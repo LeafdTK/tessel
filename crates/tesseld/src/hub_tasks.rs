@@ -650,8 +650,7 @@ impl Hub {
     }
 
     pub(super) fn escalate(&mut self, id: &str, failure: Option<FailureClass>, why: String) {
-        let commands_fail = self.tasks.get(id).and_then(|t| t.session).and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).is_some_and(|p| p.verify.iter().any(|v| !v.ok));
-        let deadlock = matches!(failure, Some(FailureClass::VerifyFailed | FailureClass::JudgeVeto)) && !commands_fail;
+        let deadlock = matches!(failure, Some(FailureClass::VerifyFailed | FailureClass::JudgeVeto));
         if deadlock && self.mode() != "me" && !self.tie_broken(id) && self.tiebreak(id, &why) {
             return;
         }
@@ -660,6 +659,10 @@ impl Hub {
             return;
         }
         self.bring(id, Fact::new(Kind::Escalated, why).failed(failure));
+    }
+
+    fn commands_fail(&self, id: &str) -> bool {
+        self.tasks.get(id).and_then(|t| t.session).and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).is_some_and(|p| p.verify.iter().any(|v| !v.ok))
     }
 
     fn tie_broken(&self, id: &str) -> bool {
@@ -681,7 +684,8 @@ impl Hub {
         }
         self.note(id, "tessel", format!("{TIE}: {}", lower_first(why)));
         self.record(id, Kind::Reviewing, format!("{TIE}: {}", lower_first(why)));
-        let (tx, backend, model, task, autonomy, bother, deadlock) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone(), why.to_owned());
+        let deadlock = if self.commands_fail(id) { format!("{why} Its check commands fail, so it can't land until they pass: find why from their output and the code, and say exactly what to change.") } else { why.to_owned() };
+        let (tx, backend, model, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone());
         let lean = self.settings.lean_for("review");
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
@@ -754,6 +758,10 @@ impl Hub {
                     board::Decision::Ask { why, .. } => format!("the reviewer has a question: {why}"),
                 };
                 self.record_fact(&id, Fact::new(Kind::Review, said).cost(cost));
+                let decision = match decision {
+                    board::Decision::Land(why) if self.commands_fail(&id) => board::Decision::Change(why, "Make the failing check commands pass.".into()),
+                    d => d,
+                };
                 match decision {
                     board::Decision::Land(why) if risky && matches!(self.mode(), "me" | "agent") => {
                         self.tasks.get_mut(&id).unwrap().review = Some(why.clone());

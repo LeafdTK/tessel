@@ -1974,11 +1974,14 @@ async fn a_task_runs_in_its_own_workspace_is_proved_sent_back_and_landed_in_orde
 
     let ws = PathBuf::from(&summary.cwd);
     std::fs::write(ws.join("broken"), "x\n").unwrap();
+    d.backend.reviews.lock().unwrap().push(("You break the tie".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Looks done.\"}\n```".to_owned()));
     c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Change { text: "also count to three".into() } }).await.unwrap();
     let sent_back = task_until(&c, &first.id, "sent back three times, then yours", |t| t.state == TaskState::Review && t.attempts == 3).await;
     assert_eq!(sent_back.ask.as_deref(), Some("It still fails its checks after 3 tries: `test ! -f broken` fails"), "it says which check, in words");
     assert_eq!(sent_back.changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), vec!["broken"], "and what the change touches");
     assert_eq!(d.backend.written.lock().unwrap().iter().filter(|l| l.contains("Checking your change found problems")).count(), 3);
+    assert!(sent_back.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "failing checks get a tie-breaker too: {:?}", sent_back.notes);
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Make the failing check commands pass")), "and it can't wave failing commands through: one last round to fix them");
 
     std::fs::remove_file(ws.join("broken")).unwrap();
     std::fs::write(ws.join("a.txt"), "two\n").unwrap();
