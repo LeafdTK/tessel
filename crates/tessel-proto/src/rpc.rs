@@ -745,6 +745,15 @@ pub const KEEP_DELETED_MS: crate::Millis = 30 * 24 * 60 * 60 * 1000;
 
 /// what the daemon is set to. kept with the daemon (not the window) so a
 /// remote daemon is set the same way as a local one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    pub name: String,
+    #[serde(default)]
+    pub repos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DaemonSettings {
@@ -758,6 +767,8 @@ pub struct DaemonSettings {
     /// session goes. none: a daemon from before it kept them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallel: Option<u32>,
     #[serde(default)]
@@ -884,7 +895,7 @@ pub const MAX_FAVORITES: usize = 5;
 impl Default for DaemonSettings {
     fn default() -> Self {
         let fav = |m: &str, effort: &str| FavoriteModel { model: m.into(), effort: Some(effort.into()), fast: false };
-        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default() }
+        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), groups: Vec::new(), parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default() }
     }
 }
 

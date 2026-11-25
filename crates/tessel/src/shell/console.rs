@@ -170,7 +170,7 @@ const COMMANDS: [(&str, &str, &str); 24] = [
     ("solve ", "solve <number>", "work on an issue"),
     ("rules", "rules", "house rules"),
     ("teach ", "teach <how we do things>", "add a rule"),
-    ("project ", "project <name>|all", "which project"),
+    ("project ", "project <name>|all|add <name> <repos…>|link <a> <b>", "projects: groups of repos"),
     ("host ", "host <name>|mac", "which machine"),
     ("bother ", "bother anything|critical|ui|never|rule <text>", "when it stops to ask you"),
     ("dest ", "dest pr|main|branch <name>|keep", "where finished work goes"),
@@ -283,7 +283,7 @@ impl Shell {
         let mut v: Vec<&Task> = self
             .tasks
             .iter()
-            .filter(|t| !t.cleared && self.board_project.as_ref().is_none_or(|r| &t.repo == r))
+            .filter(|t| !t.cleared && self.in_board(&t.repo))
             .filter(|t| t.state != TaskState::Dropped || now.saturating_sub(t.updated_ms) < 86_400_000)
             .collect();
         v.sort_by_key(|t| (rank(t.state), std::cmp::Reverse(t.updated_ms)));
@@ -510,7 +510,7 @@ impl Shell {
     fn console_command(&self, cx: &mut Context<Self>) -> AnyElement {
         let paused = self.factory_paused();
         let host = self.hosts.list.current().map_or_else(|| "this mac".to_owned(), |h| h.name.clone());
-        let project = self.board_project.as_deref().map(super::projects::folder_name).unwrap_or_else(|| "all projects".into());
+        let project = self.board_label();
         let mode = self.daemon_settings.as_ref().map_or_else(|| "agent".to_owned(), |d| d.autonomy.clone());
         let mode = MODES.iter().find(|(_, v)| *v == mode).map_or("own rule", |(w, _)| w).to_owned();
         let full = self.console_full;
@@ -1366,7 +1366,7 @@ impl Shell {
 
     fn console_help(&self) -> AnyElement {
         let hosts: Vec<String> = std::iter::once("mac".to_owned()).chain(self.hosts.list.hosts.iter().map(|h| h.name.clone())).collect();
-        let projects: Vec<String> = self.board_projects().iter().map(|p| super::projects::folder_name(p)).collect();
+        let projects: Vec<String> = self.groups().iter().map(|g| format!("{} ({})", g.name, g.repos.iter().map(|r| super::projects::folder_name(r)).collect::<Vec<_>>().join(", "))).chain(self.board_projects().iter().map(|p| super::projects::folder_name(p))).collect();
         let rows: [(&str, &str); 24] = [
             ("⌘K <anything>", "tell the factory agent; @id names a task"),
             ("new <text>", "start a task (a list makes several; no text opens the editor)"),
@@ -1406,9 +1406,9 @@ impl Shell {
 
     fn console_recent(&self, now: u64, most: usize) -> Div {
         let mut events: Vec<(u64, String, String)> = Vec::new();
-        let mine = |id: &str| self.board_project.as_ref().is_none_or(|r| self.tasks.iter().any(|t| t.id == id && &t.repo == r));
+        let mine = |id: &str| self.board_project.is_none() || self.tasks.iter().any(|t| t.id == id && self.in_board(&t.repo));
         if self.task_events.is_empty() {
-            for t in self.tasks.iter().filter(|t| self.board_project.as_ref().is_none_or(|r| &t.repo == r)) {
+            for t in self.tasks.iter().filter(|t| self.in_board(&t.repo)) {
                 for n in &t.notes {
                     events.push((n.at_ms, short_id(&t.id), super::sentence(&n.text)));
                 }
@@ -1629,7 +1629,64 @@ impl Shell {
                 }
                 None => (false, "pick a project first: project <name>".into()),
             },
-            "project" => {
+            "project" | "projects" => {
+                let (sub, args) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+                let mut groups = self.groups();
+                let set = |this: &mut Shell, groups: Vec<tessel_proto::Group>, said: String, window: &mut Window, cx: &mut Context<Shell>| match this.exec("daemon.set", &serde_json::json!({"groups": groups}), window, cx) {
+                    Ok(_) => (true, said),
+                    Err(e) => (false, e),
+                };
+                match sub {
+                    "add" => {
+                        let mut words = args.split_whitespace();
+                        let Some(name) = words.next() else { return (false, "project add <name> <repo folder>…".into()) };
+                        let repos: Vec<String> = words.map(str::to_owned).collect();
+                        if repos.is_empty() {
+                            return (false, "project add <name> <repo folder>…".into());
+                        }
+                        match groups.iter_mut().find(|g| g.name.eq_ignore_ascii_case(name)) {
+                            Some(g) => g.repos.extend(repos),
+                            None => groups.push(tessel_proto::Group { name: name.to_owned(), repos, links: Vec::new() }),
+                        }
+                        self.board_project = Some(name.to_owned());
+                        return set(self, groups, format!("project {name}"), window, cx);
+                    }
+                    "link" | "unlink" => {
+                        let names: Vec<&str> = args.split_whitespace().collect();
+                        let [a, b] = names[..] else { return (false, "project link <project> <project>".into()) };
+                        for (x, y) in [(a, b), (b, a)] {
+                            let Some(g) = groups.iter_mut().find(|g| g.name.eq_ignore_ascii_case(x)) else { return (false, format!("no project {x}")) };
+                            g.links.retain(|l| !l.eq_ignore_ascii_case(y));
+                            if sub == "link" {
+                                g.links.push(y.to_owned());
+                            }
+                        }
+                        return set(self, groups, format!("{a} and {b} {}", if sub == "link" { "can see each other" } else { "are apart" }), window, cx);
+                    }
+                    "rm" | "remove" => {
+                        let before = groups.len();
+                        groups.retain(|g| !g.name.eq_ignore_ascii_case(args));
+                        if groups.len() == before {
+                            return (false, format!("no project {args}"));
+                        }
+                        for g in groups.iter_mut() {
+                            g.links.retain(|l| !l.eq_ignore_ascii_case(args));
+                        }
+                        if self.board_project.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(args)) {
+                            self.board_project = None;
+                        }
+                        return set(self, groups, format!("removed {args}; its repos stay where they are"), window, cx);
+                    }
+                    _ => {}
+                }
+                if let Some(g) = groups.iter().find(|g| g.name.eq_ignore_ascii_case(rest)) {
+                    self.board_project = Some(g.name.clone());
+                    self.board_issues = None;
+                    self.board_rules = None;
+                    self.foreman = None;
+                    self.ask_foreman(String::new());
+                    return (true, format!("{}: {}", g.name, g.repos.iter().map(|r| super::projects::folder_name(r)).collect::<Vec<_>>().join(", ")));
+                }
                 if rest.is_empty() || rest == "all" {
                     self.board_project = None;
                     return (true, "all projects".into());

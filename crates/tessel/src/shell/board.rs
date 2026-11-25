@@ -32,7 +32,35 @@ impl Shell {
         }
     }
 
+    pub(crate) fn groups(&self) -> Vec<tessel_proto::Group> {
+        self.daemon_settings.as_ref().map(|d| d.groups.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn board_group(&self) -> Option<tessel_proto::Group> {
+        let p = self.board_project.as_ref()?;
+        self.groups().into_iter().find(|g| &g.name == p)
+    }
+
+    pub(crate) fn in_board(&self, repo: &str) -> bool {
+        match (&self.board_project, self.board_group()) {
+            (None, _) => true,
+            (_, Some(g)) => g.repos.iter().any(|r| r == repo),
+            (Some(p), None) => p == repo,
+        }
+    }
+
+    pub(crate) fn board_label(&self) -> String {
+        match (&self.board_project, self.board_group()) {
+            (None, _) => "all projects".into(),
+            (_, Some(g)) => g.name,
+            (Some(p), None) => super::projects::folder_name(p),
+        }
+    }
+
     pub(crate) fn board_repo(&self) -> Option<String> {
+        if let Some(g) = self.board_group() {
+            return g.repos.first().cloned();
+        }
         if let Some(p) = &self.board_project {
             return Some(p.clone());
         }

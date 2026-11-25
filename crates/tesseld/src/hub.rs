@@ -1951,7 +1951,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     return Some(Err(RpcError::new(ErrorCode::Invalid, "settings change with an object, like {\"agent_tools\": false}")));
                 };
                 let mut all = serde_json::to_value(&self.settings).unwrap_or_default();
-                let every = serde_json::to_value(tessel_proto::DaemonSettings { bother: " ".into(), parallel: Some(1), projects: Some(Vec::new()), ..Default::default() }).unwrap_or_default();
+                let every = serde_json::to_value(tessel_proto::DaemonSettings { bother: " ".into(), parallel: Some(1), projects: Some(Vec::new()), groups: vec![tessel_proto::Group::default()], ..Default::default() }).unwrap_or_default();
                 for (k, v) in patch {
                     if every.get(k).is_none() {
                         let known: Vec<String> = every.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
@@ -1959,10 +1959,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     }
                     all[k] = v.clone();
                 }
-                let next: tessel_proto::DaemonSettings = match serde_json::from_value(all) {
+                let mut next: tessel_proto::DaemonSettings = match serde_json::from_value(all) {
                     Ok(n) => n,
                     Err(e) => return Some(Err(RpcError::new(ErrorCode::Invalid, format!("that isn't a setting's value: {e}")))),
                 };
+                if let Err(e) = tidy_groups(&mut next.groups) {
+                    return Some(Err(RpcError::new(ErrorCode::Invalid, e)));
+                }
                 if next.models.len() > tessel_proto::MAX_FAVORITES {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, format!("at most {} models are favourites", tessel_proto::MAX_FAVORITES))));
                 }
@@ -3626,6 +3629,33 @@ pub(crate) fn profile_account(json: &str) -> Option<tessel_proto::Account> {
         String::new()
     };
     Some(tessel_proto::Account { email, plan: format!("{plan} · setup token").trim_start_matches(" · ").to_owned(), org })
+}
+
+fn tidy_groups(groups: &mut [tessel_proto::Group]) -> Result<(), String> {
+    let mut names = std::collections::HashSet::new();
+    for g in groups.iter_mut() {
+        g.name = g.name.trim().to_owned();
+        if g.name.is_empty() {
+            return Err("a project needs a name".into());
+        }
+        if !names.insert(g.name.to_lowercase()) {
+            return Err(format!("there are two projects called {}", g.name));
+        }
+        for r in g.repos.iter_mut() {
+            let path = crate::projects::expand(r);
+            if !path.join(".git").exists() {
+                return Err(format!("{r} isn't a git repository on this machine"));
+            }
+            *r = path.to_string_lossy().trim_end_matches('/').to_owned();
+        }
+        g.repos.dedup();
+    }
+    let known: Vec<String> = groups.iter().map(|g| g.name.to_lowercase()).collect();
+    for g in groups.iter_mut() {
+        g.links.retain(|l| known.contains(&l.to_lowercase()) && !l.eq_ignore_ascii_case(&g.name));
+        g.links.dedup();
+    }
+    Ok(())
 }
 
 pub(crate) fn account_from(json: &str) -> Option<tessel_proto::Account> {

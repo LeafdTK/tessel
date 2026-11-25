@@ -21,7 +21,7 @@ pub(crate) enum Focus<'a> {
 
 impl Shell {
     fn stage_mine(&self, t: &Task) -> bool {
-        self.board_project.as_ref().is_none_or(|p| &t.repo == p)
+        self.in_board(&t.repo)
     }
 
     fn stage_list(&self, states: &[TaskState]) -> Vec<&Task> {
