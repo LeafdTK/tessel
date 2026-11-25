@@ -112,16 +112,31 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
     if mode == Land::Keep {
         return Ok(Landed::Kept { branch: branch.clone(), said: format!("Kept on {branch}.") });
     }
-    let from = started.clone().unwrap_or_else(|| onto.clone());
-    let own: u64 = git(ws, &["rev-list", "--count", &format!("{from}..HEAD")]).await.map_err(other)?.trim().parse().unwrap_or(u64::MAX);
-    if own > MOST_OWN {
-        return Err(Stuck::Blocked(format!("its branch carries {own} commits that aren't on {onto}, far more than one task makes: land it by hand")));
+    let mut not = vec![onto.clone()];
+    if let Some(b) = &started {
+        not.push(b.clone());
     }
-    let rebased = git(ws, &["rebase", "--onto", &onto, &from]).await;
-    if rebased.is_err() {
-        let files: Vec<String> = git(ws, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
-        let _ = git(ws, &["rebase", "--abort"]).await;
-        return Err(Stuck::Conflict(files));
+    let local = format!("refs/heads/{}", crate::ship::main_branch(ws).await);
+    if up.is_some() && git(ws, &["rev-parse", "--verify", "--quiet", &local]).await.is_ok() {
+        not.push(local);
+    }
+    let mut list = vec!["rev-list", "--reverse", "--no-merges", "HEAD", "--not"];
+    list.extend(not.iter().map(String::as_str));
+    let own: Vec<String> = git(ws, &list).await.map_err(other)?.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect();
+    if own.len() as u64 > MOST_OWN {
+        return Err(Stuck::Blocked(format!("its branch carries {} commits that aren't on {onto}, far more than one task makes: land it by hand", own.len())));
+    }
+    let before = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
+    git(ws, &["reset", "-q", "--hard", &onto]).await.map_err(other)?;
+    if !own.is_empty() {
+        let mut pick = vec!["cherry-pick", "--allow-empty", "--keep-redundant-commits"];
+        pick.extend(own.iter().map(String::as_str));
+        if git(ws, &pick).await.is_err() {
+            let files: Vec<String> = git(ws, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
+            let _ = git(ws, &["cherry-pick", "--abort"]).await;
+            let _ = git(ws, &["reset", "-q", "--hard", &before]).await;
+            return Err(Stuck::Conflict(files));
+        }
     }
     if let Ok(now) = git(ws, &["rev-parse", &onto]).await {
         let _ = git(ws, &["update-ref", &crate::worktree::base_ref(&branch), now.trim()]).await;
@@ -312,6 +327,8 @@ mod tests {
         sh(&clone, &["update-ref", &crate::worktree::base_ref("tessel/t9"), &start]);
         std::fs::write(ws.join("a.txt"), "two\n").unwrap();
         sh(&ws, &["commit", "-q", "-am", "fix: count to two"]);
+        sh(&ws, &["rebase", "-q", "--onto", "main", &start]);
+        assert!(ws.join("stale.txt").exists(), "the branch now sits on the stale local main, as an old landing left it");
         let landed = land(backend(), &ws, &clone, "Count to two", &[], Land::Main, None, None).await.unwrap();
         let Landed::Merged { said, .. } = landed else { panic!() };
         assert_eq!(said, "Pushed to origin/main.");

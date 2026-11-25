@@ -36,6 +36,8 @@ fn lower_first(s: &str) -> String {
     }
 }
 
+const CI_ROUNDS: usize = 2;
+
 const TIE: &str = "the tie-breaker is deciding";
 
 impl Hub {
@@ -222,6 +224,24 @@ impl Hub {
                         moved(self.advance(id, TaskState::Landing, Kind::Landing, "you said land"))?;
                         self.land_queue.push_back(id.to_owned());
                     }
+                }
+            }
+            TaskAct::Pr { url } => {
+                let url = url.trim().to_owned();
+                if !url.starts_with("https://") || !url.contains("/pull/") {
+                    return refuse("that isn't a pull request link");
+                }
+                let name = url.rsplit('/').next().map_or_else(|| url.clone(), |n| format!("#{n}"));
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.pr = Some(url.clone());
+                    task.ask = None;
+                }
+                self.note(id, "you", format!("its work is in pull request {name}"));
+                if t.state == TaskState::Review {
+                    self.ci_polled.remove(id);
+                    moved(self.advance(id, TaskState::Checking, Kind::OpenedPr, format!("you linked pull request {name}: waiting for its checks")))?;
+                } else {
+                    self.record(id, Kind::Edited, format!("you linked pull request {name}"));
                 }
             }
             TaskAct::Decide => {
@@ -1156,9 +1176,9 @@ impl Hub {
                 }
             }
             Ok(Ci::Failed(failed)) => {
-                let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
                 let names: Vec<String> = failed.iter().map(|(n, _)| n.clone()).collect();
-                let sent = t.attempts < f.fix_rounds
+                let ci_rounds = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with("its checks failed (")).count();
+                let sent = ci_rounds < CI_ROUNDS
                     && t.session.is_some_and(|s| {
                         self.tell_agent(
                             s,

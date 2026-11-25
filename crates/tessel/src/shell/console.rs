@@ -135,7 +135,7 @@ fn bytes(n: u64) -> String {
     }
 }
 
-const COMMANDS: [(&str, &str, &str); 23] = [
+const COMMANDS: [(&str, &str, &str); 24] = [
     ("new ", "new <what to do>", "start a task"),
     ("add ", "add <what to do>", "save a draft"),
     ("land ", "land @id", "land it"),
@@ -143,6 +143,7 @@ const COMMANDS: [(&str, &str, &str); 23] = [
     ("start ", "start @id", "start a draft"),
     ("t ", "t @id <what to change>", "tell its agent"),
     ("decide ", "decide @id|all", "let the tie-breaker settle what waits on you"),
+    ("pr ", "pr @id <link>", "its work is in this pull request"),
     ("open ", "open @id", "open its chat"),
     ("clear done", "clear done", "take landed work off the board"),
     ("slack ", "slack <channel> [since mon] [note]", "read a channel into drafts"),
@@ -1449,6 +1450,7 @@ impl Shell {
             "l" | "land" | "d" | "drop" | "s" | "start" | "ready" | "plan" | "o" | "open" => found || (first.is_empty() && picked),
             "clear" => rest == "done" || found || (first.is_empty() && picked),
             "decide" => rest == "all" || found || (first.is_empty() && picked),
+            "pr" => found || picked,
             "choose" | "pick" | "t" | "tell" | "change" => found || picked,
             _ => true,
         };
@@ -1487,6 +1489,13 @@ impl Shell {
                 (true, format!("deciding {} tasks", ids.len()))
             }
             "decide" => act(self, TaskAct::Decide, "deciding", cx),
+            "pr" => match self.console_target(rest) {
+                Some((id, url)) if url.starts_with("https://") => {
+                    self.act_task(&id, TaskAct::Pr { url: url.to_owned() }, cx);
+                    (true, format!("linked {} to its pull request", short_id(&id)))
+                }
+                _ => (false, "pr @id <pull request link>".into()),
+            },
             "choose" | "pick" => match self.console_target(rest) {
                 Some((id, n)) => match n.trim().parse::<usize>() {
                     Ok(n) if n >= 1 => {

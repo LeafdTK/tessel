@@ -286,6 +286,7 @@ pub enum TaskAct {
     Clear,
     Choose { index: usize },
     Decide,
+    Pr { url: String },
     #[serde(other)]
     Unknown,
 }
