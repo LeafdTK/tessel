@@ -128,8 +128,24 @@ pub struct Task {
     pub week_share: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<Also>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
     pub created_ms: Millis,
     pub updated_ms: Millis,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outcome {
+    pub kind: String,
+    pub why: String,
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+pub const OUTCOMES: [(&str, &str); 4] = [("cant_reproduce", "CAN'T REPRODUCE"), ("already_done", "ALREADY DONE"), ("blocked", "MANUALLY BLOCKED"), ("partial", "PARTIAL")];
+
+pub fn outcome_word(kind: &str) -> &'static str {
+    OUTCOMES.iter().find(|(k, _)| *k == kind).map_or("OUTCOME", |(_, w)| *w)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,6 +314,8 @@ pub enum TaskAct {
     Choose { index: usize },
     Decide,
     Pr { url: String },
+    Outcome { kind: String, why: String },
+    Mark { kind: String, why: String },
     #[serde(other)]
     Unknown,
 }

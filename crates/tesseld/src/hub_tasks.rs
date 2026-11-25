@@ -164,6 +164,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
+            outcome: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -318,6 +319,57 @@ impl Hub {
                     moved(self.advance(id, TaskState::Checking, Kind::OpenedPr, format!("you linked pull request {name}: waiting for its checks")))?;
                 } else {
                     self.record(id, Kind::Edited, format!("you linked pull request {name}"));
+                }
+            }
+            TaskAct::Outcome { kind, why } => {
+                if !tessel_proto::task::OUTCOMES.iter().any(|(k, _)| *k == kind) {
+                    return refuse("outcomes are cant_reproduce, already_done, blocked and partial");
+                }
+                if why.trim().is_empty() {
+                    return refuse("say why, and what was tried");
+                }
+                if t.state != TaskState::Running {
+                    return refuse("only its agent reports an outcome, while it works");
+                }
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.outcome = Some(tessel_proto::task::Outcome { kind: kind.clone(), why: why.trim().to_owned(), confirmed: false });
+                }
+                self.note(id, "tessel", format!("its agent reports {}: {}", tessel_proto::task::outcome_word(&kind), why.trim()));
+            }
+            TaskAct::Mark { kind, why } => {
+                if !tessel_proto::task::OUTCOMES.iter().any(|(k, _)| *k == kind) {
+                    return refuse("marks are cant_reproduce, already_done, blocked and partial");
+                }
+                let why = if why.trim().is_empty() { "marked by you".to_owned() } else { why.trim().to_owned() };
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.outcome = Some(tessel_proto::task::Outcome { kind: kind.clone(), why: why.clone(), confirmed: true });
+                    task.ask = None;
+                }
+                self.note(id, "you", format!("marked it {}: {why}", tessel_proto::task::outcome_word(&kind)));
+                if !t.state.finished() {
+                    self.stop_swatches(id);
+                    if let Some(s) = t.session
+                        && let Some(live) = self.sessions.get(&s)
+                        && let Some(agent) = &live.agent
+                        && live.state.turn_open()
+                    {
+                        agent.interrupt();
+                    }
+                    self.land_queue.retain(|x| x != id);
+                    if self.landing.as_deref() == Some(id) {
+                        self.landing = None;
+                    }
+                    let to = match kind.as_str() {
+                        "blocked" if crate::machine::legal(t.state, TaskState::Review) => Some(TaskState::Review),
+                        "blocked" if crate::machine::legal(t.state, TaskState::Draft) => Some(TaskState::Draft),
+                        "blocked" => None,
+                        _ => Some(TaskState::Dropped),
+                    };
+                    if let Some(to) = to.filter(|to| *to != t.state) {
+                        let _ = self.advance(id, to, Kind::Edited, format!("you marked it {}", tessel_proto::task::outcome_word(&kind)));
+                    } else {
+                        self.task_saved(id);
+                    }
                 }
             }
             TaskAct::Decide => {
@@ -667,6 +719,13 @@ impl Hub {
             t.summary = said;
         }
         let cost = self.sessions.get(&session).map_or(0.0, |l| l.state.cost_usd());
+        if let Some(o) = self.tasks[&id].outcome.clone().filter(|o| !o.confirmed) {
+            let word = tessel_proto::task::outcome_word(&o.kind);
+            if self.advance_fact(&id, TaskState::Proving, Fact::new(Kind::TurnEnded, format!("its agent finished: checking that it's really {word}")).cost(cost)).is_ok() {
+                self.check_outcome(&id, session);
+            }
+            return true;
+        }
         if self.advance_fact(&id, TaskState::Proving, Fact::new(Kind::TurnEnded, "its agent finished a turn: proving it").cost(cost)).is_ok() && !self.proving.contains(&session) {
             self.start_proof(session, false, false);
         }
@@ -802,6 +861,7 @@ impl Hub {
         let why = lower_first(why.trim().trim_end_matches('.'));
         self.stop_swatches(id);
         self.note(id, "tessel", format!("{DRAFTED}{why}"));
+        self.report_back(id, &format!("shipped as a draft pull request, with what's still open: {why}"));
         if let Some(task) = self.tasks.get_mut(id) {
             task.ask = None;
         }
@@ -824,6 +884,109 @@ impl Hub {
         if let Some(p) = self.tasks.get(id).and_then(|t| t.parent.clone()) {
             self.parent_progress(&p);
         }
+    }
+
+    fn check_outcome(&mut self, id: &str, session: SessionId) {
+        let Some(t) = self.tasks.get(id).cloned() else { return };
+        let Some(o) = t.outcome.clone() else { return };
+        let Some(ws) = self.sessions.get(&session).map(|l| std::path::PathBuf::from(&l.state.meta.cwd)) else { return };
+        self.record(id, Kind::Reviewing, format!("checking that it's really {}", tessel_proto::task::outcome_word(&o.kind)));
+        let (tx, backend, model, task) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), id.to_owned());
+        let lean = self.settings.lean_for("review");
+        tokio::spawn(async move {
+            let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
+            let changes = crate::proof::file_stats(&diff);
+            let mut job = tessel_agent::backend::Job::review(board::outcome_prompt(&t, &o.kind, &o.why, &diff), ws, &model);
+            job.system = "You check claims agents make about their work. Believe only what the code and the evidence show.".into();
+            job.lean = lean;
+            let result = backend
+                .job(job)
+                .await
+                .map(|r| {
+                    let (true_, why, next) = board::read_checked(&r.text);
+                    board::Checked { true_, why, next, changes, cost: r.cost_usd, usage: r.usage }
+                })
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(HubMsg::OutcomeChecked { task, result });
+        });
+    }
+
+    pub(super) fn outcome_checked(&mut self, id: String, result: Result<board::Checked, String>) {
+        let Some(t) = self.tasks.get(&id).cloned() else { return };
+        if t.state != TaskState::Proving {
+            return;
+        }
+        let Some(o) = t.outcome.clone() else { return };
+        let word = tessel_proto::task::outcome_word(&o.kind);
+        let session = t.session;
+        let checked = match result {
+            Ok(c) => c,
+            Err(e) => {
+                self.note(&id, "tessel", format!("couldn't check what its agent reports ({e}): proving it as it is"));
+                if let Some(task) = self.tasks.get_mut(&id) {
+                    task.outcome = None;
+                }
+                if let Some(s) = session {
+                    self.start_proof(s, false, false);
+                }
+                return;
+            }
+        };
+        self.tasks.get_mut(&id).unwrap().proof_cost_usd += checked.cost;
+        self.meter_task(&id, &checked.usage);
+        if !checked.true_ {
+            let doubts = t.notes.iter().filter(|n| n.text.starts_with("the check doesn't believe it")).count();
+            let said = format!("the check doesn't believe it's {word} yet: {}", checked.why);
+            self.note(&id, "tessel", said.clone());
+            if let Some(task) = self.tasks.get_mut(&id) {
+                task.outcome = None;
+            }
+            let told = doubts < 2
+                && session.is_some_and(|s| {
+                    self.tell_agent(s, format!("A check doesn't believe it's {word} yet: {}\n\nTry this: {}\n\nIf it's still true after that, report it again with the evidence; otherwise finish the task.", checked.why, checked.next))
+                });
+            if told {
+                let _ = self.advance(&id, TaskState::Running, Kind::SentBack, said);
+            } else if let Some(s) = session {
+                self.start_proof(s, false, false);
+            }
+            self.task_saved(&id);
+            return;
+        }
+        if let Some(task) = self.tasks.get_mut(&id) {
+            task.outcome = Some(tessel_proto::task::Outcome { confirmed: true, ..o.clone() });
+            if !checked.changes.is_empty() {
+                task.changes = checked.changes.clone();
+            }
+        }
+        let said = format!("checked: it's really {word}. {}", if checked.why.is_empty() { o.why.clone() } else { checked.why.clone() });
+        self.note(&id, "tessel", said.clone());
+        self.record(&id, Kind::Review, said.clone());
+        let shipped = !checked.changes.is_empty() && self.ship_anyway(&id, &format!("{word}: {}", o.why));
+        if !shipped {
+            self.report_back(&id, &format!("{word}: {}", o.why));
+            match o.kind.as_str() {
+                "blocked" | "partial" => {
+                    if let Some(task) = self.tasks.get_mut(&id) {
+                        task.ask = Some(o.why.clone());
+                    }
+                    let _ = self.advance(&id, TaskState::Review, Kind::Held, said);
+                }
+                _ => {
+                    let _ = self.advance(&id, TaskState::Dropped, Kind::SetAside, said);
+                }
+            }
+        }
+        self.task_saved(&id);
+        self.dispatch();
+    }
+
+    fn report_back(&mut self, id: &str, text: &str) {
+        let Some(t) = self.tasks.get(id).cloned() else { return };
+        let all: HashMap<String, SessionId> = std::fs::read(self.cfg.paths.home.join("foreman.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.iter().any(|r| *r == t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
+        let Some(s) = group.iter().find_map(|r| all.get(r).copied()).filter(|s| self.sessions.contains_key(s)) else { return };
+        let _ = self.send_user(s, Uuid::new_v4(), format!("Report from task {} ({}): {text}\n\nIf there's follow-up work worth doing, file it; otherwise just note it in one line.", t.id, t.title), Vec::new());
     }
 
     fn commands_fail(&self, id: &str) -> bool {

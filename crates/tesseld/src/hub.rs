@@ -97,6 +97,7 @@ pub enum HubMsg {
     AlsoLanded { task: String, repo: String, pr: String },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
+    OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
     Issue { repo: String, result: Result<crate::issues::Issue, String>, ready: bool, reply: Option<(ClientId, u64)> },
     Issues { repo: String, issues: Vec<crate::issues::Issue> },
@@ -788,6 +789,7 @@ impl Hub {
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
             HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),
+            HubMsg::OutcomeChecked { task, result } => self.outcome_checked(task, result),
             HubMsg::Swatch { task, index, result } => self.swatch_shot(task, index, result),
             HubMsg::Issue { repo, result, ready, reply } => self.issue_fetched(repo, result, ready, reply),
             HubMsg::Account(account) => {

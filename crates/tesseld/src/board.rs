@@ -324,6 +324,45 @@ pub fn forget_swatch(home: &Path, id: &str) {
 
 pub const STEERING: &str = include_str!("steering.md");
 
+#[derive(Clone, Debug)]
+pub struct Checked {
+    pub true_: bool,
+    pub why: String,
+    pub next: String,
+    pub changes: Vec<tessel_proto::task::FileStat>,
+    pub cost: f64,
+    pub usage: tessel_proto::TurnUsage,
+}
+
+pub fn outcome_prompt(t: &Task, kind: &str, why: &str, diff: &str) -> String {
+    let word = tessel_proto::task::outcome_word(kind);
+    let mut p = format!(
+        "An agent working on the task below reports: {word}. Its reason: {why}\n\n\
+Check that it's really true before the person is told; don't take its word. Read the code yourself (Read, Grep, Glob).\n\
+- CAN'T REPRODUCE is true only if it tried every reasonable way to reproduce the problem (running it, the tests, a failing test written for it, the logs, data or steps the report gives) and none showed it. If any way is left to try, it isn't true yet: say exactly what to try.\n\
+- ALREADY DONE is true only if the code already does everything the task asks. If anything is left to write or change, say what.\n\
+- MANUALLY BLOCKED is true only if it needs something only the person can give (access, credentials, data, a decision) and there's no way around it. Say exactly what's needed.\n\
+- PARTIAL is true if what's left really can't be done in this task. Say what's left.\n"
+    );
+    p.push_str(&format!("\n## The task\n{}\n", t.title));
+    if !t.spec.trim().is_empty() {
+        p.push_str(&format!("\n{}\n", t.spec.trim()));
+    }
+    if let Some(s) = &t.summary {
+        p.push_str(&format!("\n## What the agent said last\n{s}\n"));
+    }
+    let diff: String = diff.chars().take(60_000).collect();
+    p.push_str(&format!("\n## Its change so far\n```diff\n{diff}\n```\n"));
+    p.push_str("\n## Answer\nEnd with one ```json block and nothing after it: {\"true\": true | false, \"why\": \"one plain sentence the person reads\", \"next\": \"what to try or do next, when it isn't true\"}.\n");
+    p
+}
+
+pub fn read_checked(text: &str) -> (bool, String, String) {
+    let v = crate::proof::json_tail(text).unwrap_or_default();
+    let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).unwrap_or("").to_owned();
+    (v.get("true").and_then(serde_json::Value::as_bool).unwrap_or(false), s("why"), s("next"))
+}
+
 pub fn steering(home: &std::path::Path) -> String {
     std::fs::read_to_string(home.join("steering.md")).ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| STEERING.to_owned())
 }
@@ -341,6 +380,7 @@ pub fn task_prompt(t: &Task) -> String {
             p.push_str(&format!("- {a}\n"));
         }
     }
+    p.push_str("\n\nIf you find the work is already done, you can't reproduce the problem after trying every way you can (running it, the tests, writing a failing test, the logs or steps in the report), or you're blocked by something only the person can give (access, credentials, data), commit anything useful and report it with tessel_task op outcome (kind: already_done, cant_reproduce or blocked; text: why, and what you tried). If you can only do part of it, commit that part and report kind partial with what's left. It's checked before anyone believes it.");
     if !t.also.is_empty() {
         let name = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         let others: Vec<String> = t.also.iter().map(|a| name(&a.repo)).collect();
@@ -398,6 +438,7 @@ mod tests {
             tokens: None,
             week_share: None,
             also: Vec::new(),
+            outcome: None,
             created_ms: at,
             updated_ms: at,
         }
@@ -520,6 +561,15 @@ mod tests {
         let back = load_attachments(home.path(), &t);
         assert_eq!(back.iter().map(|x| (x.name.as_str(), x.media_type.as_str())).collect::<Vec<_>>(), vec![("shot.png", "image/png"), ("1-shot.png", "image/png")]);
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(&back[1].data).unwrap(), b"two");
+    }
+
+    #[test]
+    fn an_agent_s_claim_is_checked_against_what_would_make_it_true() {
+        let t = task("a", TaskState::Running, &[], 0);
+        let p = outcome_prompt(&t, "cant_reproduce", "the page loads fine", "");
+        assert!(p.contains("reports: CAN'T REPRODUCE") && p.contains("If any way is left to try, it isn't true yet"));
+        assert_eq!(read_checked("ok\n```json\n{\"true\": false, \"why\": \"never ran it with 10 components\", \"next\": \"add 10 components, then load the page\"}\n```"), (false, "never ran it with 10 components".to_owned(), "add 10 components, then load the page".to_owned()));
+        assert!(!read_checked("no json at all").0, "no clear yes is a no");
     }
 
     #[test]

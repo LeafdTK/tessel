@@ -51,10 +51,27 @@ fn draft_pr(t: &Task) -> bool {
 }
 
 fn stuck(t: &Task) -> bool {
-    t.state == TaskState::Review && t.failure.is_some() && t.options.is_empty()
+    (t.state == TaskState::Review && t.failure.is_some() && t.options.is_empty()) || blocked(t)
+}
+
+fn blocked(t: &Task) -> bool {
+    t.outcome.as_ref().is_some_and(|o| o.confirmed && o.kind == "blocked") && !t.state.finished()
+}
+
+fn outcome_label(t: &Task) -> Option<(&'static str, u32)> {
+    let o = t.outcome.as_ref().filter(|o| o.confirmed)?;
+    Some(match o.kind.as_str() {
+        "blocked" => ("BLOCKED", RED),
+        "cant_reproduce" => ("NO REPRO", YELLOW),
+        "already_done" => ("ALREADY DONE", GREEN),
+        _ => ("PARTIAL", YELLOW),
+    })
 }
 
 fn state_word(t: &Task) -> (&'static str, u32) {
+    if let Some(l) = outcome_label(t) {
+        return l;
+    }
     match t.state {
         TaskState::Review if stuck(t) => ("STUCK", YELLOW),
         TaskState::Landed if draft_pr(t) => ("DRAFT PR", YELLOW),
@@ -153,7 +170,7 @@ fn bytes(n: u64) -> String {
     }
 }
 
-const COMMANDS: [(&str, &str, &str); 25] = [
+const COMMANDS: [(&str, &str, &str); 27] = [
     ("new ", "new [+main repo] [+other repos] <what to do>", "start a task"),
     ("add ", "add <what to do>", "save a draft"),
     ("land ", "land @id", "land it"),
@@ -162,6 +179,8 @@ const COMMANDS: [(&str, &str, &str); 25] = [
     ("t ", "t @id <what to change>", "tell its agent"),
     ("decide ", "decide @id|all", "let the tie-breaker settle what waits on you"),
     ("pr ", "pr @id <link>", "its work is in this pull request"),
+    ("block ", "block @id <what it's waiting on>", "mark it manually blocked"),
+    ("mark ", "mark @id done|norepro|partial <why>", "mark what came of it"),
     ("open ", "open @id", "open its chat"),
     ("clear done", "clear done", "take landed work off the board"),
     ("slack ", "slack <channel> [since mon] [note]", "read a channel into drafts"),
@@ -440,6 +459,7 @@ impl Shell {
                 "s" => Some(format!("start @{short}")),
                 "b" => Some(format!("decide @{short}")),
                 "x" => Some(format!("clear @{short}")),
+                "m" => Some(format!("block @{short} ")),
                 "c" if draft_pr(&t) => Some(format!("t @{short} finish what's still open in this pull request")),
                 "t" => Some(format!("t @{short} ")),
                 _ => None,
@@ -753,7 +773,7 @@ impl Shell {
             .child(cell("#", GREY, Some(34.)))
             .child(cell("ID", GREY, Some(64.)))
             .child(cell("TASK", GREY, None))
-            .child(cell("STATE", GREY, Some(84.)))
+            .child(cell("STATE", GREY, Some(110.)))
             .child(cell("AGE", GREY, Some(44.)))
             .child(cell("NOW", GREY, None))
             .child(cell("TOKENS", GREY, Some(70.)))
@@ -793,7 +813,7 @@ impl Shell {
                     .child(cell(format!("{}", i + 1), DIM, Some(34.)))
                     .child(cell(short_id(&t.id), WHITE, Some(64.)))
                     .child(cell(if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) }, WHITE, None))
-                    .child(cell(word, tone, Some(84.)))
+                    .child(cell(word, tone, Some(110.)))
                     .child(cell(short_age(t.created_ms, now), AMBER, Some(44.)))
                     .child(cell(now_text, GREY, None))
                     .child(cell(tokens.map_or("—".into(), short_tokens), AMBER, Some(70.)))
@@ -862,7 +882,7 @@ impl Shell {
             );
         }
         if !stuck_ones.is_empty() {
-            body = body.child(label(&format!("STUCK  {}", stuck_ones.len())));
+            body = body.child(label(&format!("STUCK OR BLOCKED  {}", stuck_ones.len())));
             for t in &stuck_ones {
                 let id = t.id.clone();
                 body = body.child(
@@ -1265,6 +1285,11 @@ impl Shell {
             acts = acts.child(act("drop", "[D] DROP", RED, TaskAct::Drop, cx));
         }
         body = body.child(acts);
+        if let Some(o) = &t.outcome {
+            let word = tessel_proto::task::outcome_word(&o.kind);
+            let by = if t.notes.iter().any(|n| n.by == "you" && n.text.starts_with("marked it")) { "marked by you" } else if o.confirmed { "checked" } else { "being checked" };
+            body = body.child(label(&format!("OUTCOME  {word}  ({by})"))).child(div().text_color(c(WHITE)).child(o.why.clone()));
+        }
         if t.state == TaskState::Review {
             body = body.child(label(if stuck(t) { "WHERE IT GOT STUCK" } else { "WHAT IT NEEDS FROM YOU" })).child(div().text_size(px(13.)).line_height(px(17.)).text_color(c(WHITE)).child(t.ask.clone().unwrap_or_else(|| self.outcome(t))));
             for (n, o) in t.options.iter().enumerate() {
@@ -1549,7 +1574,7 @@ impl Shell {
             ("any key", "starts the command line; Enter runs it, Esc backs out"),
             ("↑ ↓  j k", "select a task"),
             ("1 2 3 …", "select that row, or answer that option when the task asks"),
-            ("l d s b x", "land / drop / start / let it decide / clear: fills the command, Enter commits"),
+            ("l d s b x m", "land / drop / start / let it decide / clear / mark blocked: fills the command, Enter commits"),
             ("t", "tell the selected task what to change"),
             ("g / o / p / f", "its live log / its chat / its pull request / show the diff"),
             ("tab", "talk to the factory agent (TLK) and back"),
@@ -1737,6 +1762,7 @@ impl Shell {
             "l" | "land" | "d" | "drop" | "s" | "start" | "ready" | "plan" | "o" | "open" => found || (first.is_empty() && picked),
             "clear" => rest == "done" || found || (first.is_empty() && picked),
             "decide" => rest == "all" || found || (first.is_empty() && picked),
+            "block" | "mark" => found || picked,
             "pr" => found || picked,
             "choose" | "pick" | "t" | "tell" | "change" => found || picked,
             _ => true,
@@ -1776,6 +1802,27 @@ impl Shell {
                 (true, format!("deciding {} tasks", ids.len()))
             }
             "decide" => act(self, TaskAct::Decide, "deciding", cx),
+            "block" | "mark" => match self.console_target(rest) {
+                Some((id, text)) => {
+                    let (kind, why) = if verb == "block" {
+                        ("blocked".to_owned(), text.to_owned())
+                    } else {
+                        let (k, w) = text.split_once(char::is_whitespace).map_or((text, ""), |(k, w)| (k, w.trim()));
+                        let k = match k {
+                            "blocked" | "block" => "blocked",
+                            "done" | "already_done" | "already" => "already_done",
+                            "norepro" | "cant_reproduce" | "repro" => "cant_reproduce",
+                            "partial" => "partial",
+                            _ => return (false, "mark @id blocked|done|norepro|partial <why>".into()),
+                        };
+                        (k.to_owned(), w.to_owned())
+                    };
+                    let word = tessel_proto::task::outcome_word(&kind);
+                    self.act_task(&id, TaskAct::Mark { kind, why }, cx);
+                    (true, format!("{} is {word}", short_id(&id)))
+                }
+                None => (false, "block @id <what it's waiting on>".into()),
+            },
             "pr" => match self.console_target(rest) {
                 Some((id, url)) if url.starts_with("https://") => {
                     self.act_task(&id, TaskAct::Pr { url: url.to_owned() }, cx);

@@ -105,7 +105,8 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "name": "tessel_task",
             "description": "The board's tasks. ops: add (title, spec, repo: another project or repository, after: ids it waits on, ready), list, show, note (text), start, land, drop, clear, tell (text: what to change), choose (index), settings (patch; none shows them). Ids work by their first characters.",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome"]},
+                "kind": {"type": "string"},
                 "patch": {"type": "object"},
                 "index": {"type": "integer"},
                 "repo": {"type": "string"},
@@ -410,6 +411,13 @@ impl Server {
                             }
                         }
                     }
+                    "outcome" => {
+                        let id = Some(s("id")).filter(|i| !i.is_empty()).or_else(|| std::env::var("TESSEL_TASK").ok()).ok_or_else(|| anyhow::anyhow!("outcome is for a task's own agent"))?;
+                        match self.ask(Request::TaskAct { id, act: tessel_proto::task::TaskAct::Outcome { kind: s("kind"), why: s("text") } }).await? {
+                            Response::Task { task } => format!("reported: it's checked when you finish ({})", task.id),
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
                     "settings" => {
                         let patch = args.get("patch").cloned().filter(|p| p.as_object().is_some_and(|o| !o.is_empty()));
                         let answer = match patch {
@@ -587,6 +595,9 @@ fn show_task(t: &tessel_proto::task::Task) -> String {
 
 fn board_word(t: &tessel_proto::task::Task) -> String {
     use tessel_proto::task::TaskState;
+    if let Some(o) = t.outcome.as_ref().filter(|o| o.confirmed) {
+        return format!("{} ({}{})", tessel_proto::task::outcome_word(&o.kind).replace(' ', "-"), o.why, t.pr.as_ref().map(|p| format!("; {p}")).unwrap_or_default());
+    }
     let open = |t: &tessel_proto::task::Task| t.notes.iter().rev().find_map(|n| n.text.strip_prefix("shipping it as a draft pull request with what's still open: ").map(str::to_owned));
     match t.state {
         TaskState::Landed if t.landed.is_none() && t.pr.is_some() => match open(t) {

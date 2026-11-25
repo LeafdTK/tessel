@@ -2813,3 +2813,23 @@ async fn a_task_spans_repos_with_one_agent_and_a_worktree_in_each() {
         "a task in orchard can read the linked kubeops, without changing it"
     );
 }
+
+#[tokio::test]
+async fn a_person_marks_work_blocked_or_already_done_and_it_says_so() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "");
+    let (c, _) = d.client().await;
+    let Response::Task { task: a } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Hook up billing".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    c.request(Request::TaskAct { id: a.id.clone(), act: TaskAct::Mark { kind: "blocked".into(), why: "needs the Stripe keys".into() } }).await.unwrap();
+    let a = task_until(&c, &a.id, "blocked", |t| t.outcome.is_some()).await;
+    assert_eq!(a.state, TaskState::Draft, "a blocked draft stays put: nothing starts it");
+    let o = a.outcome.clone().unwrap();
+    assert!(o.confirmed && o.kind == "blocked" && o.why == "needs the Stripe keys");
+    let Response::Task { task: b } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Add dark mode".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    c.request(Request::TaskAct { id: b.id.clone(), act: TaskAct::Mark { kind: "already_done".into(), why: String::new() } }).await.unwrap();
+    let b = task_until(&c, &b.id, "done already", |t| t.state == TaskState::Dropped).await;
+    assert_eq!(b.outcome.unwrap().kind, "already_done");
+    let refused = c.request(Request::TaskAct { id: b.id.clone(), act: TaskAct::Outcome { kind: "cant_reproduce".into(), why: "tried".into() } }).await;
+    assert!(refused.is_err(), "only a working agent reports outcomes; they're checked before anyone believes them");
+}
