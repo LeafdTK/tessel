@@ -135,13 +135,14 @@ fn bytes(n: u64) -> String {
     }
 }
 
-const COMMANDS: [(&str, &str, &str); 22] = [
+const COMMANDS: [(&str, &str, &str); 23] = [
     ("new ", "new <what to do>", "start a task"),
     ("add ", "add <what to do>", "save a draft"),
     ("land ", "land @id", "land it"),
     ("drop ", "drop @id", "drop it"),
     ("start ", "start @id", "start a draft"),
     ("t ", "t @id <what to change>", "tell its agent"),
+    ("decide ", "decide @id|all", "let the tie-breaker settle what waits on you"),
     ("open ", "open @id", "open its chat"),
     ("clear done", "clear done", "take landed work off the board"),
     ("slack ", "slack <channel> [since mon] [note]", "read a channel into drafts"),
@@ -590,7 +591,7 @@ impl Shell {
         for (i, t) in tasks.iter().enumerate() {
             let (word, tone) = state_word(t);
             let now_text = match t.state {
-                TaskState::Review => t.ask.clone().unwrap_or_else(|| self.outcome(t)),
+                TaskState::Review => String::new(),
                 TaskState::Landed | TaskState::Dropped => self.outcome(t),
                 TaskState::Ready if !t.deps.is_empty() => format!("after {}", t.deps.iter().map(|d| short_id(d)).collect::<Vec<_>>().join(", ")),
                 TaskState::Draft => String::new(),
@@ -600,8 +601,8 @@ impl Shell {
             let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
             let on = selected.as_deref() == Some(t.id.as_str());
             let id = t.id.clone();
-            rows = rows.child(
-                h_flex()
+            let needs = (t.state == TaskState::Review).then(|| t.ask.clone().unwrap_or_else(|| self.outcome(t)));
+            let row = h_flex()
                     .id(SharedString::from(format!("console-row-{}", t.id)))
                     .h(px(ROW))
                     .flex_shrink_0()
@@ -644,8 +645,15 @@ impl Shell {
                             })
                             .into_any_element(),
                         None => cell("", DIM, Some(96.)).into_any_element(),
-                    }),
-            );
+                    });
+            rows = rows.child(match needs {
+                Some(n) => v_flex()
+                    .flex_shrink_0()
+                    .child(row)
+                    .child(h_flex().h(px(ROW)).flex_shrink_0().pl(px(70.)).pr(px(6.)).gap(px(8.)).when(on, |d| d.bg(c(0x3a2a00))).child(div().flex_shrink_0().text_color(c(RED)).child("→")).child(div().flex_1().min_w_0().truncate().text_color(c(WHITE)).child(n)))
+                    .into_any_element(),
+                None => row.into_any_element(),
+            });
         }
         if tasks.is_empty() {
             rows = rows.child(div().p(px(8.)).text_color(c(GREY)).child("No tasks. Type:  new <what to do>   slack <channel>   help"));
@@ -999,6 +1007,9 @@ impl Shell {
             let i = id.clone();
             key(format!("console-act-{name}-{id}"), text.to_owned(), color).on_click(cx.listener(move |this, _, _, cx| this.act_task(&i, a.clone(), cx)))
         };
+        if t.state == TaskState::Review {
+            acts = acts.child(act("decide", "[LET IT DECIDE]", GREEN, TaskAct::Decide, cx));
+        }
         if t.state == TaskState::Review && t.options.is_empty() {
             acts = acts.child(act("land", "[LAND]", GREEN, TaskAct::Land, cx));
         }
@@ -1037,7 +1048,7 @@ impl Shell {
         }
         body = body.child(acts);
         if t.state == TaskState::Review {
-            body = body.child(label("QUESTION")).child(line(t.ask.clone().unwrap_or_else(|| self.outcome(t)), WHITE));
+            body = body.child(label("WHAT IT NEEDS FROM YOU")).child(div().text_size(px(13.)).line_height(px(17.)).text_color(c(WHITE)).child(t.ask.clone().unwrap_or_else(|| self.outcome(t))));
             for (n, o) in t.options.iter().enumerate() {
                 let i = id.clone();
                 let text = format!("[{}] {}{}", n + 1, o.label, if o.what.is_empty() { String::new() } else { format!(" — {}", o.what) });
@@ -1437,6 +1448,7 @@ impl Shell {
         let aimed = match verb.as_str() {
             "l" | "land" | "d" | "drop" | "s" | "start" | "ready" | "plan" | "o" | "open" => found || (first.is_empty() && picked),
             "clear" => rest == "done" || found || (first.is_empty() && picked),
+            "decide" => rest == "all" || found || (first.is_empty() && picked),
             "choose" | "pick" | "t" | "tell" | "change" => found || picked,
             _ => true,
         };
@@ -1467,6 +1479,14 @@ impl Shell {
                 (true, format!("cleared {}", ids.len()))
             }
             "clear" => act(self, TaskAct::Clear, "cleared", cx),
+            "decide" if rest == "all" => {
+                let ids: Vec<String> = self.console_tasks().iter().filter(|t| t.state == TaskState::Review).map(|t| t.id.clone()).collect();
+                for id in &ids {
+                    self.act_task(id, TaskAct::Decide, cx);
+                }
+                (true, format!("deciding {} tasks", ids.len()))
+            }
+            "decide" => act(self, TaskAct::Decide, "deciding", cx),
             "choose" | "pick" => match self.console_target(rest) {
                 Some((id, n)) => match n.trim().parse::<usize>() {
                     Ok(n) if n >= 1 => {

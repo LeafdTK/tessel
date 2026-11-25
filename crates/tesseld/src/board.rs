@@ -127,6 +127,17 @@ pub fn lean_diff(diff: &str) -> String {
     format!("{kept}\n… (the rest is cut; read the files for it)")
 }
 
+pub fn tiebreak_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str, deadlock: &str) -> String {
+    format!(
+        "The agent and its checks went back and forth and couldn't agree: {}\n\
+You break the tie. Read the code yourself and don't take either side's word. If the objection is wrong, or doesn't matter for what was asked, land it. \
+If the agent is wrong, answer \"change\" and say exactly what to do: it gets one last round. \
+Only ask the person when the task itself is unclear or it's a product choice.\n\n{}",
+        deadlock.trim(),
+        final_review_prompt(t, report, diff, autonomy, bother)
+    )
+}
+
 pub fn final_review_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str) -> String {
     let mode = mode(autonomy, bother);
     let full = mode == "full";

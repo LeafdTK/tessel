@@ -36,6 +36,8 @@ fn lower_first(s: &str) -> String {
     }
 }
 
+const TIE: &str = "the tie-breaker is deciding";
+
 impl Hub {
     pub(super) fn task_saved(&mut self, id: &str) {
         let Some(t) = self.tasks.get_mut(id) else { return };
@@ -220,6 +222,15 @@ impl Hub {
                         moved(self.advance(id, TaskState::Landing, Kind::Landing, "you said land"))?;
                         self.land_queue.push_back(id.to_owned());
                     }
+                }
+            }
+            TaskAct::Decide => {
+                if t.state != TaskState::Review {
+                    return refuse("only work waiting on you can be decided");
+                }
+                let why = t.ask.clone().unwrap_or_else(|| "it was waiting on you".into());
+                if !self.tiebreak(id, &why) {
+                    return refuse("it has no workspace left to decide on");
                 }
             }
             TaskAct::Change { text } => {
@@ -639,11 +650,49 @@ impl Hub {
     }
 
     pub(super) fn escalate(&mut self, id: &str, failure: Option<FailureClass>, why: String) {
+        let commands_fail = self.tasks.get(id).and_then(|t| t.session).and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).is_some_and(|p| p.verify.iter().any(|v| !v.ok));
+        let deadlock = matches!(failure, Some(FailureClass::VerifyFailed | FailureClass::JudgeVeto)) && !commands_fail;
+        if deadlock && self.mode() != "me" && !self.tie_broken(id) && self.tiebreak(id, &why) {
+            return;
+        }
         if self.hands_off() {
             self.set_aside(id, failure, why);
             return;
         }
         self.bring(id, Fact::new(Kind::Escalated, why).failed(failure));
+    }
+
+    fn tie_broken(&self, id: &str) -> bool {
+        self.tasks.get(id).is_some_and(|t| t.notes.iter().any(|n| n.by == "tessel" && n.text.starts_with(TIE)))
+    }
+
+    pub(super) fn tiebreak(&mut self, id: &str, why: &str) -> bool {
+        let Some(t) = self.tasks.get(id).cloned() else { return false };
+        let Some(session) = t.session.filter(|s| self.sessions.contains_key(s)) else { return false };
+        let ws = std::path::PathBuf::from(&self.sessions[&session].state.meta.cwd);
+        let report = self.sessions[&session].state.proof.as_ref().map(|p| p.report()).unwrap_or_default();
+        if t.state != TaskState::Proving && self.advance(id, TaskState::Proving, Kind::Reviewing, format!("{TIE}: {}", lower_first(why))).is_err() {
+            return false;
+        }
+        let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.attempts = f.fix_rounds.saturating_sub(1);
+            task.ask = None;
+        }
+        self.note(id, "tessel", format!("{TIE}: {}", lower_first(why)));
+        self.record(id, Kind::Reviewing, format!("{TIE}: {}", lower_first(why)));
+        let (tx, backend, model, task, autonomy, bother, deadlock) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone(), why.to_owned());
+        let lean = self.settings.lean_for("review");
+        tokio::spawn(async move {
+            let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
+            let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
+            let mut job = tessel_agent::backend::Job::review(board::tiebreak_prompt(&t, &report, &diff, &autonomy, &bother, &deadlock), ws, &model);
+            job.system = "You settle disagreements about finished work, for a person who trusts you to. Be decisive and brief.".into();
+            job.lean = lean;
+            let result = backend.job(job).await.map(|r| (board::read_decision(&r.text), r.cost_usd, r.usage)).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(HubMsg::Reviewed { task, result });
+        });
+        true
     }
 
     fn bring(&mut self, id: &str, fact: Fact) {

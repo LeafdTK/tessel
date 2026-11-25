@@ -2328,6 +2328,8 @@ async fn hands_off_nobody_is_asked_a_question_lands_and_what_would_wait_is_set_a
     let aside = task_until(&c, &lower.id, "set aside", |t| t.state == TaskState::Review).await;
     assert!(aside.notes.iter().any(|n| n.by == "tessel" && n.text == "set aside for you: the reviewer still wants changes after 0 tries: Misses zero"), "{:?}", aside.notes);
     assert_eq!(aside.ask.as_deref(), Some("The reviewer still wants changes after 0 tries: Misses zero."), "the reason stays on it");
+    assert!(aside.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "a deadlock gets a tie-breaker before it's yours: {:?}", aside.notes);
+    assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("You break the tie")));
     let after = task_until(&c, &after.id, "still waits", |t| !t.deps.is_empty()).await;
     assert!(!after.state.finished(), "work set aside is never thrown away, so what waits on it keeps waiting");
 }

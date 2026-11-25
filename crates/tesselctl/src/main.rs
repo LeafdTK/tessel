@@ -60,7 +60,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             last ended, and a message is never filed twice. the token is
                                             a key named slack (Settings › Keys)
   tesselctl slack channels                  the Slack channels the bot is in
-  tesselctl task ls|ready|draft|land|drop ID | change ID TEXT…
+  tesselctl task ls|ready|draft|land|drop|decide ID | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
   tesselctl task clear                      take finished work off the board (it stays in your history)
   tesselctl task events [ID] [--since N] [--limit N] [--follow] [--json]
@@ -767,7 +767,7 @@ async fn run() -> anyhow::Result<()> {
                     let t = one(client.request(Request::TaskAct { id, act: TaskAct::Choose { index: n - 1 } }).await?)?;
                     println!("{}", line(&t));
                 }
-                "ready" | "draft" | "land" | "drop" | "change" | "plan" => {
+                "ready" | "draft" | "land" | "drop" | "change" | "plan" | "decide" => {
                     let id = args.next("a task")?;
                     let act = match sub.as_str() {
                         "ready" => TaskAct::Ready,
@@ -775,6 +775,7 @@ async fn run() -> anyhow::Result<()> {
                         "land" => TaskAct::Land,
                         "drop" => TaskAct::Drop,
                         "plan" => TaskAct::Plan,
+                        "decide" => TaskAct::Decide,
                         _ => TaskAct::Change { text: args.rest.join(" ") },
                     };
                     let t = one(client.request(Request::TaskAct { id, act }).await?)?;

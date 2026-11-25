@@ -285,6 +285,7 @@ pub enum TaskAct {
     Drop,
     Clear,
     Choose { index: usize },
+    Decide,
     #[serde(other)]
     Unknown,
 }
