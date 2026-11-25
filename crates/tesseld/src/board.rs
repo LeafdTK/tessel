@@ -97,9 +97,23 @@ pub enum Next {
     Land,
 }
 
-pub fn after_proof(task: &Task, p: &Proof, f: &Factory) -> Next {
+pub const MOST_ROUNDS: u32 = 6;
+
+pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
+    attempts < f.fix_rounds || (f.fix_rounds > 0 && fresh && attempts < MOST_ROUNDS)
+}
+
+pub fn problems(p: &Proof) -> String {
+    let mut all: Vec<String> = p.standing().filter(|f| f.severity == tessel_proto::proof::Severity::Block).map(|f| format!("{} {}", f.file.as_deref().unwrap_or(""), f.title)).collect();
+    all.extend(p.verify.iter().filter(|v| !v.ok).map(|v| v.command.clone()));
+    all.extend(p.tried.iter().filter(|t| !t.ok && !t.broken).map(|t| t.title.clone()));
+    all.sort();
+    all.join("\n")
+}
+
+pub fn after_proof(task: &Task, p: &Proof, f: &Factory, fresh: bool) -> Next {
     match p.verdict {
-        Verdict::Failed if task.attempts < f.fix_rounds && !p.skipped => Next::Fix(format!(
+        Verdict::Failed if more_rounds(task.attempts, f, fresh) && !p.skipped => Next::Fix(format!(
             "Checking your change found problems. Fix the ones that are real and say in a line which aren't and why, commit, then stop: it's checked again.\n\n{}",
             p.report()
         )),
@@ -447,12 +461,15 @@ mod tests {
         let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None };
         let failed = Proof { verdict: Verdict::Failed, ..Default::default() };
         let mut t = task("a", TaskState::Proving, &[], 0);
-        assert!(matches!(after_proof(&t, &failed, &f), Next::Fix(m) if m.contains("Fix the ones that are real")));
+        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
         t.attempts = 2;
-        assert!(matches!(after_proof(&t, &failed, &f), Next::Review(Some(_))));
+        assert!(matches!(after_proof(&t, &failed, &f, false), Next::Review(Some(_))), "the same problems again: it's stuck");
+        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(_)), "new problems each round: it's still getting somewhere");
+        t.attempts = MOST_ROUNDS;
+        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Review(Some(_))), "but never forever");
         let skipped = Proof { skipped: true, ..failed.clone() };
         t.attempts = 0;
-        assert!(matches!(after_proof(&t, &skipped, &f), Next::Review(_)), "a proof that skipped its reviewers isn't worth another round");
+        assert!(matches!(after_proof(&t, &skipped, &f, true), Next::Review(_)), "a proof that skipped its reviewers isn't worth another round");
     }
 
     #[test]
@@ -461,7 +478,7 @@ mod tests {
         let t = task("a", TaskState::Proving, &[], 0);
         let clean = Proof { verdict: Verdict::Proven, files: 2, ..Default::default() };
         assert_eq!(risk(&clean), Risk::Low);
-        assert_eq!(after_proof(&t, &clean, &f), Next::Land, "a passing proof goes on to the final review");
+        assert_eq!(after_proof(&t, &clean, &f, true), Next::Land, "a passing proof goes on to the final review");
         let near_auth = Proof { risky: true, ..clean.clone() };
         assert_eq!(risk(&near_auth), Risk::High);
         let warned = Proof { findings: vec![Finding { lens: "scope".into(), rule: None, file: None, line: None, severity: Severity::Warn, title: "x".into(), why: String::new(), confirmed: None }], ..clean.clone() };

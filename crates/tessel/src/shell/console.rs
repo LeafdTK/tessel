@@ -42,8 +42,13 @@ fn short_id(id: &str) -> String {
     id.chars().take(6).collect()
 }
 
+fn stuck(t: &Task) -> bool {
+    t.state == TaskState::Review && t.failure.is_some() && t.options.is_empty()
+}
+
 fn state_word(t: &Task) -> (&'static str, u32) {
     match t.state {
+        TaskState::Review if stuck(t) => ("STUCK", YELLOW),
         TaskState::Running if t.building.is_some() => ("OPTIONS", CYAN),
         TaskState::Running | TaskState::Planned => ("WORKING", CYAN),
         TaskState::Proving => ("PROVING", YELLOW),
@@ -65,6 +70,7 @@ fn phase(t: &Task) -> &'static str {
         TaskState::Proving => "Proving its work",
         TaskState::Landing => "Landing",
         TaskState::Checking => "Waiting on CI",
+        TaskState::Review if stuck(t) => "Stuck",
         TaskState::Review => "Needs you",
         TaskState::Ready => "Queued",
         TaskState::Draft => "Draft",
@@ -562,7 +568,8 @@ impl Shell {
     fn console_board(&self, tasks: &[&Task], now: u64, cx: &mut Context<Self>) -> AnyElement {
         let count = |f: &dyn Fn(&Task) -> bool| tasks.iter().filter(|t| f(t)).count();
         let summary = [
-            (count(&|t| t.state == TaskState::Review), "NEED YOU"),
+            (count(&|t| t.state == TaskState::Review && !stuck(t)), "NEED YOU"),
+            (count(&|t| stuck(t)), "STUCK"),
             (count(&|t| matches!(t.state, TaskState::Running | TaskState::Planned)), "WORKING"),
             (count(&|t| matches!(t.state, TaskState::Proving | TaskState::Landing | TaskState::Checking)), "CHECKING"),
             (count(&|t| t.state == TaskState::Ready), "QUEUED"),
@@ -651,7 +658,7 @@ impl Shell {
                 Some(n) => v_flex()
                     .flex_shrink_0()
                     .child(row)
-                    .child(h_flex().h(px(ROW)).flex_shrink_0().pl(px(70.)).pr(px(6.)).gap(px(8.)).when(on, |d| d.bg(c(0x3a2a00))).child(div().flex_shrink_0().text_color(c(RED)).child("→")).child(div().flex_1().min_w_0().truncate().text_color(c(WHITE)).child(n)))
+                    .child(h_flex().h(px(ROW)).flex_shrink_0().pl(px(70.)).pr(px(6.)).gap(px(8.)).when(on, |d| d.bg(c(0x3a2a00))).child(div().flex_shrink_0().text_color(c(if stuck(t) { YELLOW } else { RED })).child("→")).child(div().flex_1().min_w_0().truncate().text_color(c(WHITE)).child(n)))
                     .into_any_element(),
                 None => row.into_any_element(),
             });
@@ -665,7 +672,8 @@ impl Shell {
     fn console_home(&self, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let tasks = self.console_tasks();
         let count = |f: &dyn Fn(&Task) -> bool| tasks.iter().filter(|t| f(t)).count();
-        let need: Vec<&Task> = tasks.iter().copied().filter(|t| t.state == TaskState::Review).collect();
+        let need: Vec<&Task> = tasks.iter().copied().filter(|t| t.state == TaskState::Review && !stuck(t)).collect();
+        let stuck_ones: Vec<&Task> = tasks.iter().copied().filter(|t| stuck(t)).collect();
         let mut body = v_flex().id("console-home").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(6.)).gap(px(2.));
         body = body.child(label(&format!("NEEDS YOU  {}", need.len())));
         if need.is_empty() {
@@ -686,6 +694,25 @@ impl Shell {
                     .child(h_flex().gap(px(8.)).child(div().flex_shrink_0().text_color(c(RED)).child(short_id(&t.id))).child(div().flex_1().min_w_0().truncate().text_color(c(WHITE)).child(t.title.clone())))
                     .child(div().pl(px(52.)).text_color(c(GREY)).child(t.ask.clone().unwrap_or_else(|| self.outcome(t)))),
             );
+        }
+        if !stuck_ones.is_empty() {
+            body = body.child(label(&format!("STUCK  {}", stuck_ones.len())));
+            for t in &stuck_ones {
+                let id = t.id.clone();
+                body = body.child(
+                    v_flex()
+                        .id(SharedString::from(format!("console-stuck-{}", t.id)))
+                        .py(px(2.))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(c(0x1a1a1a)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.stage_pick = Some(id.clone());
+                            cx.notify();
+                        }))
+                        .child(h_flex().gap(px(8.)).child(div().flex_shrink_0().text_color(c(YELLOW)).child(short_id(&t.id))).child(div().flex_1().min_w_0().truncate().text_color(c(WHITE)).child(t.title.clone())))
+                        .child(div().pl(px(52.)).text_color(c(GREY)).child(t.ask.clone().unwrap_or_else(|| self.outcome(t)))),
+                );
+            }
         }
         let paused = self.factory_paused();
         let working = count(&|t| matches!(t.state, TaskState::Running | TaskState::Planned));
@@ -1049,7 +1076,7 @@ impl Shell {
         }
         body = body.child(acts);
         if t.state == TaskState::Review {
-            body = body.child(label("WHAT IT NEEDS FROM YOU")).child(div().text_size(px(13.)).line_height(px(17.)).text_color(c(WHITE)).child(t.ask.clone().unwrap_or_else(|| self.outcome(t))));
+            body = body.child(label(if stuck(t) { "WHERE IT GOT STUCK" } else { "WHAT IT NEEDS FROM YOU" })).child(div().text_size(px(13.)).line_height(px(17.)).text_color(c(WHITE)).child(t.ask.clone().unwrap_or_else(|| self.outcome(t))));
             for (n, o) in t.options.iter().enumerate() {
                 let i = id.clone();
                 let text = format!("[{}] {}{}", n + 1, o.label, if o.what.is_empty() { String::new() } else { format!(" — {}", o.what) });

@@ -632,7 +632,10 @@ impl Hub {
             return;
         }
         let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
-        let next = board::after_proof(&t, proof, &f);
+        let seen = board::problems(proof);
+        let fresh = self.seen_problems.get(&id).is_none_or(|s| *s != seen);
+        self.seen_problems.insert(id.clone(), seen);
+        let next = board::after_proof(&t, proof, &f, fresh);
         {
             let t = self.tasks.get_mut(&id).unwrap();
             t.proof_cost_usd += proof.cost_usd;
@@ -789,7 +792,7 @@ impl Hub {
                     }
                     board::Decision::Land(why) => self.approve(&id, why),
                     board::Decision::Ask { why, visual, .. } if self.mode() == "full" || (self.mode() == "ui" && !visual) => self.approve(&id, why),
-                    board::Decision::Change(why, change) if t.attempts < f.fix_rounds && t.session.is_some_and(|s| self.sessions.contains_key(&s)) => {
+                    board::Decision::Change(why, change) if board::more_rounds(t.attempts, &f, t.review.as_deref() != Some(why.as_str())) && t.session.is_some_and(|s| self.sessions.contains_key(&s)) => {
                         let session = t.session.unwrap();
                         let task = self.tasks.get_mut(&id).unwrap();
                         task.attempts += 1;
