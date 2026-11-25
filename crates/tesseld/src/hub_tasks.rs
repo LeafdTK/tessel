@@ -175,6 +175,26 @@ impl Hub {
         Ok(Response::Task { task: self.tasks[&id].clone() })
     }
 
+    fn linked_brief(&self, t: &Task) -> String {
+        let same = |a: &str, b: &str| std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(x, y)| x == y) || a == b;
+        let Some(home) = self.settings.groups.iter().find(|g| g.repos.iter().any(|r| same(r, &t.repo))) else { return String::new() };
+        let mine: Vec<&String> = t.also.iter().map(|a| &a.repo).collect();
+        let readable: Vec<String> = self
+            .settings
+            .groups
+            .iter()
+            .filter(|g| home.links.iter().any(|l| l.eq_ignore_ascii_case(&g.name)))
+            .flat_map(|g| g.repos.iter().filter(|r| !mine.iter().any(|m| same(m, r))).map(move |r| format!("{} ({}) at {r}", std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), g.name)))
+            .collect();
+        if readable.is_empty() {
+            return String::new();
+        }
+        format!(
+            "\n\nRelated repositories you can read for context, but not change in this task: {}. If the task needs a change there, say so in one line and stop: it gets added with +name.",
+            readable.join("; ")
+        )
+    }
+
     pub(super) fn known_repos(&self) -> Vec<String> {
         let mut all: Vec<String> = self.settings.groups.iter().flat_map(|g| g.repos.clone()).collect();
         all.extend(self.settings.projects.clone().unwrap_or_default());
@@ -476,7 +496,8 @@ impl Hub {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), board::task_prompt(t));
+        let (repo, title, mut prompt) = (t.repo.clone(), t.title.clone(), board::task_prompt(t));
+        prompt.push_str(&self.linked_brief(t));
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
         let f = board::factory(std::path::Path::new(&repo), std::path::Path::new(&repo));
         let create = Create {
@@ -1271,24 +1292,47 @@ impl Hub {
         if self.settings.paused {
             return;
         }
-        let due: Vec<(String, String, String)> = self
+        type Due = (String, String, String, Vec<(String, String)>);
+        let due: Vec<Due> = self
             .tasks
             .values()
             .filter(|t| t.state == TaskState::Checking && !self.ci_busy.contains(&t.id))
             .filter(|t| self.ci_polled.get(&t.id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60)))
-            .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?)))
+            .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?, t.also.iter().filter_map(|a| Some((a.repo.clone(), a.pr.clone()?))).collect())))
             .collect();
-        for (id, repo, url) in due {
+        for (id, repo, url, also) in due {
             self.ci_polled.insert(id.clone(), std::time::Instant::now());
             self.ci_busy.insert(id.clone());
             let tx = self.tx.clone();
             tokio::spawn(async move {
+                use crate::ci::Ci;
                 let repo = std::path::PathBuf::from(repo);
-                let result = crate::ci::poll(&repo, &url).await;
-                let why = match &result {
-                    Ok(crate::ci::Ci::Failed(failed)) => crate::ci::why(&repo, failed).await,
+                let mut result = crate::ci::poll(&repo, &url).await;
+                let mut why = match &result {
+                    Ok(Ci::Failed(failed)) => crate::ci::why(&repo, failed).await,
                     _ => String::new(),
                 };
+                for (arepo, aurl) in also {
+                    let arepo = std::path::PathBuf::from(arepo);
+                    let folder = arepo.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    let theirs = crate::ci::poll(&arepo, &aurl).await;
+                    result = match (result, theirs) {
+                        (Err(e), _) | (_, Err(e)) => Err(e),
+                        (Ok(Ci::Closed), _) | (_, Ok(Ci::Closed)) => Ok(Ci::Closed),
+                        (Ok(Ci::Failed(mut mine)), Ok(Ci::Failed(other))) => {
+                            why.push_str(&format!("\n{folder}:\n{}", crate::ci::why(&arepo, &other).await));
+                            mine.extend(other.into_iter().map(|(n, l)| (format!("{folder}: {n}"), l)));
+                            Ok(Ci::Failed(mine))
+                        }
+                        (Ok(Ci::Failed(mine)), _) => Ok(Ci::Failed(mine)),
+                        (_, Ok(Ci::Failed(other))) => {
+                            why.push_str(&format!("\n{folder}:\n{}", crate::ci::why(&arepo, &other).await));
+                            Ok(Ci::Failed(other.into_iter().map(|(n, l)| (format!("{folder}: {n}"), l)).collect()))
+                        }
+                        (Ok(Ci::Pending), _) | (_, Ok(Ci::Pending)) => Ok(Ci::Pending),
+                        (Ok(mine), _) => Ok(mine),
+                    };
+                }
                 let _ = tx.send(HubMsg::Ci { task: id, result, why });
             });
         }

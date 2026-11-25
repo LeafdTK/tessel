@@ -2806,4 +2806,10 @@ async fn a_task_spans_repos_with_one_agent_and_a_worktree_in_each() {
     assert_eq!(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]), main.worktree.as_ref().unwrap().branch, "on the same branch name as its main repository");
     assert!(main.linked_dirs.contains(&ws.to_string_lossy().into_owned()), "one agent works in both");
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("This task spans 2 repositories") && l.contains("kubeops land before orchard")), "and it's told how they land");
+    let Response::Task { task: alone } = c.request(new_task(&orchard, "Tidy the deploy page", vec![], None)).await.unwrap() else { panic!() };
+    task_until(&c, &alone.id, "it started", |t| t.session.is_some()).await;
+    assert!(
+        d.backend.written.lock().unwrap().iter().any(|l| l.contains("Tidy the deploy page") && l.contains("Related repositories you can read") && l.contains("kubeops (kubeops)")),
+        "a task in orchard can read the linked kubeops, without changing it"
+    );
 }
