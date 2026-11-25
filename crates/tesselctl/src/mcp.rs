@@ -103,9 +103,10 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks for this repository. ops: add (title, spec, after: ids it waits on, ready: start when a slot is free), list, note (id, text). Use it when asked to split work into tasks.",
+            "description": "The board's tasks for this repository. ops: add (title, spec, after: ids it waits on, ready: start when a slot is free), list, show (id), note (id, text), start, land, drop, clear (id), tell (id, text: what its agent should change), choose (id, index). Ids work by their first characters.",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "note"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose"]},
+                "index": {"type": "integer"},
                 "id": {"type": "string"},
                 "title": {"type": "string"},
                 "spec": {"type": "string"},
@@ -362,6 +363,36 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
+                    op @ ("show" | "start" | "land" | "drop" | "clear" | "tell" | "choose") => {
+                        let want = s("id").trim_start_matches('@').to_lowercase();
+                        let tasks = match self.ask(Request::TaskList).await? {
+                            Response::Tasks { tasks } => tasks,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        };
+                        let hits: Vec<&tessel_proto::task::Task> = tasks.iter().filter(|t| !want.is_empty() && t.id.to_lowercase().starts_with(&want)).collect();
+                        let t = match hits.as_slice() {
+                            [t] => *t,
+                            [] => anyhow::bail!("no task {want}"),
+                            _ => anyhow::bail!("{want} matches {} tasks: give more of its id", hits.len()),
+                        };
+                        if op == "show" {
+                            show_task(t)
+                        } else {
+                            use tessel_proto::task::TaskAct;
+                            let act = match op {
+                                "start" => TaskAct::Ready,
+                                "land" => TaskAct::Land,
+                                "drop" => TaskAct::Drop,
+                                "clear" => TaskAct::Clear,
+                                "tell" => TaskAct::Change { text: s("text") },
+                                _ => TaskAct::Choose { index: args.get("index").and_then(Value::as_u64).unwrap_or(0) as usize },
+                            };
+                            match self.ask(Request::TaskAct { id: t.id.clone(), act }).await? {
+                                Response::Task { task } => format!("{op}: {}", line(&task)),
+                                other => anyhow::bail!("unexpected reply: {other:?}"),
+                            }
+                        }
+                    }
                     "note" => match self.ask(Request::TaskEdit { id: s("id"), title: None, spec: None, deps: None, note: Some(s("text")) }).await? {
                         Response::Task { task } => format!("noted on {}", line(&task)),
                         other => anyhow::bail!("unexpected reply: {other:?}"),
@@ -499,4 +530,29 @@ pub async fn serve() -> anyhow::Result<()> {
 /// end, so the agent can carry on (a frozen page, an older daemon).
 async fn within<T>(limit: Duration, what: &str, fut: impl std::future::Future<Output = T>) -> anyhow::Result<T> {
     tokio::time::timeout(limit, fut).await.map_err(|_| anyhow::anyhow!("{what} didn't answer in {}s. the page may be frozen (a script that never yields), or tessel may need restarting", limit.as_secs()))
+}
+
+fn show_task(t: &tessel_proto::task::Task) -> String {
+    let mut out = vec![format!("{} {:?} {}", t.id, t.state, t.title)];
+    if !t.spec.trim().is_empty() {
+        out.push(format!("spec: {}", t.spec.trim()));
+    }
+    if let Some(a) = &t.ask {
+        out.push(format!("asks: {a}"));
+    }
+    for (n, o) in t.options.iter().enumerate() {
+        out.push(format!("option {n}: {} {}", o.label, o.what));
+    }
+    if !t.changes.is_empty() {
+        out.push(format!("changes: {}", t.changes.iter().map(|f| format!("{} +{} -{}", f.path, f.added, f.removed)).collect::<Vec<_>>().join(", ")));
+    }
+    for (k, v) in [("pr", &t.pr), ("commit", &t.link), ("review", &t.review), ("summary", &t.summary)] {
+        if let Some(v) = v {
+            out.push(format!("{k}: {v}"));
+        }
+    }
+    for n in t.notes.iter().rev().take(8).rev() {
+        out.push(format!("note by {}: {}", n.by, n.text));
+    }
+    out.join("\n")
 }

@@ -156,6 +156,7 @@ struct Client {
     detail: Vec<SessionId>,
     /// we dropped events for this client and still owe it a `Lagged`.
     lagged: bool,
+    stale: bool,
     dead: bool,
     /// set when this connection is a window: its name, and when it registered.
     window: Option<(String, u64)>,
@@ -714,7 +715,7 @@ impl Hub {
     fn handle(&mut self, msg: HubMsg) -> bool {
         match msg {
             HubMsg::Connected { client, tx } => {
-                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, dead: false, window: None, ui_kinds: None, hosts_pages: false });
+                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, ui_kinds: None, hosts_pages: false });
             }
             HubMsg::Disconnected { client } => {
                 let mine: Vec<SessionId> = self.asks.iter().filter(|(_, (c, _))| *c == client).map(|((s, _), _)| *s).collect();
@@ -1264,6 +1265,7 @@ impl Hub {
                     c.summary = summary;
                     c.detail = detail.into_iter().collect();
                     c.lagged = false;
+                    c.stale = false;
                 }
                 Ok(Response::Subscribed { sessions: summary.then(|| self.summaries()), detail: snapshot })
             }
@@ -1616,6 +1618,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TaskEdit { id, title, spec, deps, note } => self.task_edit(&id, title, spec, deps, note),
             Request::TaskAct { id, act } => self.task_act(&id, act),
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
+            Request::Foreman { repo, text } => self.foreman(repo, text),
             Request::TaskEvents { since, task, limit } => {
                 self.task_events(client, id, since, task, limit);
                 return None;
@@ -1650,6 +1653,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let costs: HashMap<String, f64> = tasks.iter().map(|t| (t.id.clone(), t.proof_cost_usd + t.session.and_then(|s| self.sessions.get(&s)).map_or(0.0, |l| l.state.cost_usd()))).collect();
                 let (tx, home, store) = (self.tx.clone(), self.cfg.paths.home.clone(), self.store.clone());
                 let (tokens_today, week_today) = self.meter_today();
+                let agents = self.sessions.values().filter(|l| l.state.turn_open()).count() as u32;
+                let workspaces = self.cfg.paths.workspaces.clone();
                 tokio::spawn(async move {
                     let mut repos: Vec<String> = tasks.iter().filter(|t| t.landed.is_some()).map(|t| t.repo.clone()).collect();
                     repos.sort();
@@ -1663,6 +1668,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     metrics.spend = store.spend_by_hour(now_ms().saturating_sub(8 * 86_400_000)).await.unwrap_or_default();
                     metrics.tokens_today = tokens_today;
                     metrics.week_today = week_today;
+                    let at = if workspaces.exists() { workspaces } else { home.clone() };
+                    metrics.machine = Some(crate::views::machine(&at, agents));
                     let _ = tx.send(HubMsg::Reply { client, id, result: Ok(Response::Metrics { metrics }) });
                 });
                 return None;
@@ -3306,7 +3313,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     fn send(&mut self, client: ClientId, out: impl Into<Out>) {
         let Some(c) = self.clients.get_mut(&client) else { return };
-        if c.lagged || c.dead {
+        if c.lagged || c.stale || c.dead {
             return;
         }
         match c.tx.try_send(out.into()) {
@@ -3316,6 +3323,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 // know its picture is stale. it resubscribes for a fresh one,
                 // and attaches to its terminals again (each starts from a dump).
                 c.lagged = true;
+                c.stale = true;
                 c.summary = false;
                 c.detail.clear();
                 for t in self.terms.values_mut() {
@@ -3432,6 +3440,9 @@ mod slack_reads;
 
 #[path = "hub_meter.rs"]
 mod meter_state;
+
+#[path = "hub_foreman.rs"]
+mod foreman;
 
 fn load_settings(path: &std::path::Path) -> tessel_proto::DaemonSettings {
     let mut s = load_settings_as_saved(path);

@@ -14,7 +14,7 @@ pub(crate) struct Step {
     pub failed: bool,
 }
 
-fn busy(s: TaskState) -> bool {
+pub(crate) fn busy(s: TaskState) -> bool {
     matches!(s, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking)
 }
 
@@ -26,6 +26,11 @@ impl Shell {
         let mut live: Vec<&Task> = self.tasks.iter().filter(|t| busy(t.state) && t.session.is_some()).collect();
         live.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
         let mut out: Vec<SessionId> = live.into_iter().filter_map(|t| t.session).take(MOST_FOLLOWED).collect();
+        if let Some(f) = self.foreman
+            && !out.contains(&f)
+        {
+            out.push(f);
+        }
         if let Some(s) = self.stage_pick.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).and_then(|t| t.session)
             && !out.contains(&s)
         {
@@ -34,7 +39,7 @@ impl Shell {
         out
     }
 
-    fn items_of(&self, session: SessionId) -> Option<&[tessel_proto::Item]> {
+    pub(crate) fn items_of(&self, session: SessionId) -> Option<&[tessel_proto::Item]> {
         if let Some(o) = self.model.open.as_ref().filter(|o| o.id == session) {
             return Some(o.items());
         }
@@ -42,6 +47,14 @@ impl Shell {
     }
 
     pub(crate) fn steps(&self, session: SessionId, most: usize) -> Vec<Step> {
+        self.steps_in(session, most, false)
+    }
+
+    pub(crate) fn steps_all(&self, session: SessionId, most: usize) -> Vec<Step> {
+        self.steps_in(session, most, true)
+    }
+
+    fn steps_in(&self, session: SessionId, most: usize, all: bool) -> Vec<Step> {
         let Some(items) = self.items_of(session) else { return Vec::new() };
         let mut out: Vec<Step> = Vec::new();
         for it in items.iter().rev() {
@@ -61,6 +74,10 @@ impl Shell {
                     if !line.is_empty() {
                         out.push(Step { icon: "message-square", verb: String::new(), what: line, code: false, running: false, failed: false });
                     }
+                }
+                ItemBody::User { text, .. } if all => {
+                    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_owned();
+                    out.push(Step { icon: "user", verb: "You".into(), what: line, code: false, running: false, failed: false });
                 }
                 ItemBody::User { .. } => break,
                 _ => {}

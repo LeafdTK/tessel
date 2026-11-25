@@ -356,6 +356,11 @@ pub struct Shell {
     pub(crate) console_input: Entity<InputState>,
     pub(crate) console_said: Option<(bool, String)>,
     pub(crate) console_full: bool,
+    pub(crate) console_palette: bool,
+    pub(crate) console_palette_focus: bool,
+    pub(crate) console_agent: Option<String>,
+    pub(crate) console_diff: bool,
+    pub(crate) foreman: Option<SessionId>,
     pub(crate) task_events: std::collections::VecDeque<tessel_proto::task::TaskEvent>,
     pub(crate) slack_channels: Option<Result<Vec<tessel_proto::SlackChannel>, String>>,
     pub(crate) slack_channel: Option<String>,
@@ -545,7 +550,7 @@ impl Shell {
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What should change?"));
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
-        let console_input = cx.new(|cx| InputState::new(window, cx).placeholder("new fix the login button · drop t9b1 · slack orchard-support since mon · checkup"));
+        let console_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tell the factory what to do, or a command: new, drop @id, slack <channel>, help"));
 
         // the `/` and `@` menus get their keys before the message box does:
         // here bindings (return sends, arrows move) run ahead of key listeners.
@@ -911,6 +916,11 @@ impl Shell {
             console_input,
             console_said: None,
             console_full: false,
+            console_palette: false,
+            console_palette_focus: false,
+            console_agent: None,
+            console_diff: false,
+            foreman: None,
             task_events: Default::default(),
             slack_channels: None,
             slack_channel: None,
@@ -1125,6 +1135,7 @@ impl Shell {
                 self.cmd(Cmd::Ask { tag: "usage", req: tessel_proto::Request::Usage });
                 if self.factory_on() {
                     self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 300 } });
+                    self.ask_foreman(String::new());
                 }
                 self.ask_deleted();
                 self.ask_workflows();
@@ -1390,6 +1401,7 @@ impl Shell {
             UiEvent::Answer { tag: "shot", result } => self.shot_answer(result),
             UiEvent::Answer { tag: "stage.diff", result } => self.stage_diff_answer(result, cx),
             UiEvent::Answer { tag: "checkup", result } => self.checkup_answer(result),
+            UiEvent::Answer { tag: "foreman", result } => self.foreman_answer(result),
             UiEvent::Answer { tag: "task.events", result } => {
                 if let Ok(tessel_proto::Response::TaskEvents { events }) = result {
                     self.task_events = events.into_iter().collect();
@@ -3193,6 +3205,7 @@ impl Shell {
             .when(show_overview, |d| d.child(self.overview_layer(now, cx)))
             .children(self.tour_layer(cx))
             .when(self.palette_ui.open, |d| d.child(self.palette_layer(window, cx)))
+            .when(self.console_palette && self.console_fills(), |d| d.child(self.console_palette_layer(window, cx)))
             .when_some(self.sheet, |d, sheet| d.child(self.sheet_layer(sheet, cx)))
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))

@@ -164,6 +164,7 @@ fn metrics() -> Metrics {
         cost_per_landed: 0.41,
         tokens_today: Default::default(),
         week_today: Some(0.06),
+        machine: Some(tessel_proto::views::Machine { cpus: 10, load: 3.2, disk_free: 41_000_000_000, disk_total: 494_000_000_000, agents: 2 }),
         waste: 0.22,
         escaped: 0,
         lenses: vec![g("correctness", 23, 4, 15, 2), g("scope", 17, 6, 8, 3), g("look", 9, 1, 7, 1), g("edge-cases", 8, 2, 5, 0), g("security", 3, 1, 2, 0)],
@@ -230,6 +231,9 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-agent", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
     Screen { name: "board-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -258,7 +262,11 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         crate::bind_keys(cx);
     });
     let mut saved = Vec::new();
+    let only = std::env::var("TESSEL_SHOTS_ONLY").ok();
     for screen in SCREENS {
+        if only.as_deref().is_some_and(|o| !screen.name.starts_with(o)) {
+            continue;
+        }
         let (cmd_tx, mut cmds) = mpsc::unbounded_channel();
         let (events, event_rx) = mpsc::unbounded_channel();
         let scratch = std::env::temp_dir().join(format!("tessel-shots-{}", uuid::Uuid::new_v4()));
@@ -296,6 +304,24 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             settle(&mut cx, &window);
             let id: &'static str = if id == "bother" { "bother" } else { "board-land" };
             let _ = cx.update_window(window.into(), |_, window, cx| window.click(id, cx));
+        }
+        if screen.name == "board-task" {
+            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
+        }
+        if matches!(screen.name, "board-agent" | "board-palette") {
+            for (n, steps) in [(2u128, vec![("Read", "src/product/stock.rs"), ("Edit", "src/product/stock.rs"), ("Grep", "low_stock"), ("Edit", "src/product/view.rs"), ("Bash", "cargo test -q stock")]), (3u128, vec![("Read", "src/hooks/retry.rs"), ("Edit", "src/hooks/retry.rs"), ("Write", "tests/retry_test.rs"), ("Bash", "cargo test -q -p hooks")])] {
+                let _ = events.send(work_snapshot(n, &steps));
+            }
+            settle(&mut cx, &window);
+        }
+        if screen.name == "board-agent" {
+            let _ = window.update(&mut cx, |s, _, _| {
+                s.stage_pick = Some("t3c4d".into());
+                s.console_agent = Some("t3c4d".into());
+            });
+        }
+        if screen.name == "board-palette" {
+            let _ = window.update(&mut cx, |s, window, cx| s.console_prompt("land @".into(), window, cx));
         }
         if screen.name == "board-all" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("all".into()));

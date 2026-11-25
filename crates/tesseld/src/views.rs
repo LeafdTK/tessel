@@ -64,7 +64,22 @@ pub fn metrics(tasks: &[tessel_proto::task::Task], cost_of: impl Fn(&tessel_prot
         spend: Vec::new(),
         tokens_today: Default::default(),
         week_today: None,
+        machine: None,
     }
+}
+
+pub fn machine(dir: &Path, agents: u32) -> tessel_proto::views::Machine {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let mut loads = [0f64; 3];
+    let load = if unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) } >= 1 { loads[0] } else { 0.0 };
+    let (disk_free, disk_total) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())
+        .ok()
+        .and_then(|c| {
+            let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+            (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0).then(|| (st.f_bavail as u64 * st.f_frsize as u64, st.f_blocks as u64 * st.f_frsize as u64))
+        })
+        .unwrap_or((0, 0));
+    tessel_proto::views::Machine { cpus, load, disk_free, disk_total, agents }
 }
 
 pub async fn reverted(repo: &Path) -> Vec<String> {

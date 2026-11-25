@@ -282,6 +282,11 @@ pub enum Request {
         act: crate::task::TaskAct,
     },
     TaskList,
+    Foreman {
+        repo: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+    },
     TaskEvents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<i64>,
@@ -1036,6 +1041,10 @@ pub enum Response {
     },
     TaskEvents {
         events: Vec<crate::task::TaskEvent>,
+    },
+    Foreman {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
     },
     Triggers {
         triggers: Vec<crate::workflow::TriggerInfo>,

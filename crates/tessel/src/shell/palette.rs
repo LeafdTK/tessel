@@ -60,6 +60,12 @@ pub(crate) struct Item {
 
 impl Shell {
     pub fn open_palette(&mut self, cx: &mut Context<Self>) {
+        if self.console_fills() {
+            self.console_palette = true;
+            self.console_palette_focus = true;
+            cx.notify();
+            return;
+        }
         // the open session's files: asked for each time, they change.
         if let Some(session) = self.ws_session {
             self.palette_ui.files_for = Some(session);

@@ -31,6 +31,17 @@ pub struct Metrics {
     pub tokens_today: crate::TurnUsage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub week_today: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Machine>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Machine {
+    pub cpus: u32,
+    pub load: f64,
+    pub disk_free: u64,
+    pub disk_total: u64,
+    pub agents: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
