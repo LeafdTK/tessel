@@ -638,7 +638,7 @@ impl Shell {
                     }))
                     .test_support()
                     .child(cell(short_id(&t.id), WHITE, Some(64.)))
-                    .child(cell(t.title.clone(), WHITE, None))
+                    .child(cell(if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) }, WHITE, None))
                     .child(cell(word, tone, Some(84.)))
                     .child(cell(short_age(t.created_ms, now), AMBER, Some(44.)))
                     .child(cell(now_text, GREY, None))
@@ -1042,6 +1042,15 @@ impl Shell {
             meta.push(format!("{:.2}% of the week", w * 100.0));
         }
         body = body.child(h_flex().gap(px(12.)).child(line(word, tone)).child(line(meta.join(" · "), GREY)));
+        if !t.also.is_empty() {
+            let mut row = h_flex().gap(px(12.)).flex_wrap().child(line(format!("also in {}", t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", ")), CYAN));
+            for (n, a) in t.also.iter().enumerate() {
+                if let Some(url) = a.pr.clone() {
+                    row = row.child(key(format!("console-also-pr-{id}-{n}"), format!("[{} PR]", super::projects::folder_name(&a.repo)), CYAN).on_click(move |_, _, cx| cx.open_url(&url)));
+                }
+            }
+            body = body.child(row);
+        }
         let mut acts = h_flex().gap(px(14.)).pt(px(4.)).flex_wrap();
         let act = |name: &str, text: &str, color: u32, a: TaskAct, cx: &mut Context<Self>| {
             let i = id.clone();

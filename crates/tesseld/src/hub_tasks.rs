@@ -120,6 +120,14 @@ impl Hub {
             return Err(RpcError::new(ErrorCode::NotFound, format!("there's no task {missing}")));
         }
         let repo = board::repo_root(&repo).to_string_lossy().into_owned();
+        let (title, also) = self.also_repos(&title, &repo);
+        let (_, more) = self.also_repos(&spec, &repo);
+        let mut also = also;
+        for a in more {
+            if !also.iter().any(|x: &tessel_proto::task::Also| x.repo == a.repo) {
+                also.push(a);
+            }
+        }
         let id = board::new_id(|id| self.tasks.contains_key(id));
         let now = now_ms();
         let task = Task {
@@ -155,6 +163,7 @@ impl Hub {
             failure: None,
             tokens: None,
             week_share: None,
+            also,
             created_ms: now,
             updated_ms: now,
         };
@@ -164,6 +173,34 @@ impl Hub {
         self.created(&id, said);
         self.dispatch();
         Ok(Response::Task { task: self.tasks[&id].clone() })
+    }
+
+    pub(super) fn known_repos(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.settings.groups.iter().flat_map(|g| g.repos.clone()).collect();
+        all.extend(self.settings.projects.clone().unwrap_or_default());
+        all.extend(self.tasks.values().map(|t| t.repo.clone()));
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    pub(super) fn also_repos(&self, text: &str, repo: &str) -> (String, Vec<tessel_proto::task::Also>) {
+        let known = self.known_repos();
+        let mut also = Vec::new();
+        let mut kept = Vec::new();
+        for word in text.split(' ') {
+            let name = word.strip_prefix('+').map(|w| w.trim_end_matches([',', '.', ':', ';']).to_lowercase());
+            let hit = name.as_deref().filter(|n| !n.is_empty()).and_then(|n| known.iter().find(|r| r.as_str() != repo && std::path::Path::new(r).file_name().is_some_and(|f| f.to_string_lossy().to_lowercase() == n)));
+            match hit {
+                Some(r) => {
+                    if !also.iter().any(|a: &tessel_proto::task::Also| &a.repo == r) {
+                        also.push(tessel_proto::task::Also { repo: r.clone(), ws: None, pr: None });
+                    }
+                }
+                None => kept.push(word),
+            }
+        }
+        (kept.join(" ").split_whitespace().collect::<Vec<_>>().join(" "), also)
     }
 
     pub(super) fn task_edit(&mut self, id: &str, title: Option<String>, spec: Option<String>, deps: Option<Vec<String>>, note: Option<String>) -> Result<Response, RpcError> {
@@ -452,9 +489,11 @@ impl Hub {
             parent: None,
             fork: None,
             task: Some(id.to_owned()),
+            linked: Vec::new(),
         };
         let name = self.free_name(id, &title, &create.cwd);
-        self.make_worktree(NOBODY, 0, create, WorktreeSpec { base: None, name: Some(name) });
+        let also: Vec<String> = self.tasks.get(id).map(|t| t.also.iter().map(|a| a.repo.clone()).collect()).unwrap_or_default();
+        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base: None, name: Some(name) }, also);
     }
 
     fn free_name(&self, id: &str, title: &str, repo: &str) -> String {
@@ -482,6 +521,7 @@ impl Hub {
             parent: None,
             fork: None,
             task: Some(id.to_owned()),
+            linked: Vec::new(),
         };
         let result = self.create_session(create, repo, None);
         self.task_started(id, &result);
@@ -508,8 +548,13 @@ impl Hub {
     pub(super) fn task_started(&mut self, id: &str, result: &Result<Response, RpcError>) {
         match result {
             Ok(Response::Session { summary }) => {
+                let linked = self.sessions.get(&summary.id).map(|l| l.state.meta.linked_dirs.clone()).unwrap_or_default();
                 let Some(t) = self.tasks.get_mut(id) else { return };
                 t.session = Some(summary.id);
+                for a in t.also.iter_mut() {
+                    let folder = std::path::Path::new(&a.repo).file_name().map(|f| f.to_os_string());
+                    a.ws = linked.iter().find(|l| std::path::Path::new(l).parent().and_then(|p| p.file_name()).map(|f| f.to_os_string()) == folder).cloned().or(a.ws.take());
+                }
                 let state = t.state;
                 if state.finished() {
                     self.interrupt_session(summary.id);
@@ -1055,6 +1100,36 @@ impl Hub {
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
+                let mut prs: Vec<String> = Vec::new();
+                for a in t.also.iter() {
+                    let Some(aws) = a.ws.as_deref().map(std::path::Path::new) else { continue };
+                    let aroot = std::path::PathBuf::from(&a.repo);
+                    let averify = crate::rules::config(aws, &aroot).verify;
+                    let folder = aroot.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    match crate::land::land(backend.clone(), aws, &aroot, &t.title, &averify, mode.clone(), a.pr.as_deref(), None, concerns.as_deref()).await {
+                        Ok(crate::land::Landed::Opened { url, .. }) => {
+                            prs.push(url.clone());
+                            let _ = tx.send(HubMsg::AlsoLanded { task: id.clone(), repo: a.repo.clone(), pr: url });
+                        }
+                        Ok(_) | Err(crate::land::Stuck::Nothing) => {}
+                        Err(crate::land::Stuck::Conflict(files)) => {
+                            let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Conflict(files.into_iter().map(|f| format!("{folder}/{f}")).collect())) });
+                            return;
+                        }
+                        Err(crate::land::Stuck::Checks(c)) => {
+                            let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Checks(format!("{folder}: {c}"))) });
+                            return;
+                        }
+                        Err(crate::land::Stuck::Blocked(b)) => {
+                            let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Blocked(format!("{folder}: {b}"))) });
+                            return;
+                        }
+                        Err(crate::land::Stuck::Other(o)) => {
+                            let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Other(format!("{folder}: {o}"))) });
+                            return;
+                        }
+                    }
+                }
                 let already = match since {
                     Some(since) => crate::land::already(ws, &root, &mode, since).await,
                     None => None,
@@ -1063,6 +1138,12 @@ impl Hub {
                     Some(done) => Ok(done),
                     None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref()).await,
                 };
+                if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
+                    prs.push(url.clone());
+                }
+                if prs.len() > 1 {
+                    crate::ci::link_prs(&root, &prs).await;
+                }
                 let _ = tx.send(HubMsg::Landed { task: id, result });
             });
             return;
@@ -1166,7 +1247,17 @@ impl Hub {
         let Some(t) = self.tasks.get(id) else { return };
         self.ci_busy.insert(id.to_owned());
         let (tx, repo, task, issue) = (self.tx.clone(), std::path::PathBuf::from(&t.repo), id.to_owned(), t.issue.clone());
+        let first: Vec<(String, String)> = t.also.iter().filter_map(|a| Some((a.repo.clone(), a.pr.clone()?))).collect();
         tokio::spawn(async move {
+            for (arepo, aurl) in &first {
+                if matches!(crate::ci::poll(std::path::Path::new(arepo), aurl).await, Ok(crate::ci::Ci::Merged(_))) {
+                    continue;
+                }
+                if let Err(e) = crate::ci::merge(std::path::Path::new(arepo), aurl, None).await {
+                    let _ = tx.send(HubMsg::Ci { task, result: Err(format!("{aurl}: {e}")), why: String::new() });
+                    return;
+                }
+            }
             let closes = match &issue {
                 Some(u) => crate::issues::closes(&repo, u).await,
                 None => None,
@@ -1294,6 +1385,7 @@ impl Hub {
             look_lean: self.settings.lean_for("look"),
             test_lean: self.settings.lean_for("test"),
             focus: None,
+            also: Vec::new(),
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

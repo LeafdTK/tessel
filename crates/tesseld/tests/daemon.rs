@@ -2781,3 +2781,29 @@ async fn a_workspace_that_cant_be_made_is_tried_three_times_with_backoff_then_co
     let last = log.last().unwrap();
     assert_eq!((last.kind, last.from, last.to), (TaskEventKind::Held, Some(TaskState::Running), TaskState::Draft));
 }
+
+#[tokio::test]
+async fn a_task_spans_repos_with_one_agent_and_a_worktree_in_each() {
+    let d = Daemon::start(&["plain+"]).await;
+    let orchard = task_repo(&d, "orchard", "");
+    let kubeops = task_repo(&d, "kubeops", "");
+    let (c, _) = d.client().await;
+    c.request(Request::SetSettings {
+        patch: serde_json::json!({"groups": [{"name": "orchard", "repos": [orchard], "links": ["kubeops"]}, {"name": "kubeops", "repos": [kubeops], "links": ["orchard", "nowhere"]}]}),
+    })
+    .await
+    .unwrap();
+    let Response::Settings { settings } = c.request(Request::Settings).await.unwrap() else { panic!() };
+    assert_eq!(settings.groups[1].links, vec!["orchard".to_owned()], "links to projects that don't exist are dropped");
+    let Response::Task { task } = c.request(new_task(&orchard, "Use the new operator +kubeops", vec![], None)).await.unwrap() else { panic!() };
+    assert_eq!(task.title, "Use the new operator", "the +repo is taken out of the title");
+    assert_eq!(task.also.len(), 1);
+    assert!(task.also[0].repo.ends_with("kubeops"));
+    let t = task_until(&c, &task.id, "its agent has both repositories", |t| t.session.is_some() && t.also.first().is_some_and(|a| a.ws.is_some())).await;
+    let ws = PathBuf::from(t.also[0].ws.clone().unwrap());
+    assert!(ws.join("a.txt").exists(), "kubeops is checked out for it");
+    let main = list(&c).await.into_iter().find(|x| Some(x.id) == t.session).unwrap();
+    assert_eq!(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]), main.worktree.as_ref().unwrap().branch, "on the same branch name as its main repository");
+    assert!(main.linked_dirs.contains(&ws.to_string_lossy().into_owned()), "one agent works in both");
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("This task spans 2 repositories") && l.contains("kubeops land before orchard")), "and it's told how they land");
+}

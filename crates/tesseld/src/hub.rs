@@ -94,6 +94,7 @@ pub enum HubMsg {
     Seen { key: String, workflow: String, cwd: Option<String>, files: std::collections::BTreeMap<String, u128> },
     Labeled { workflow: String, cwd: Option<String>, trigger: String, issues: Vec<serde_json::Value> },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
+    AlsoLanded { task: String, repo: String, pr: String },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
@@ -131,6 +132,7 @@ pub struct Create {
     parent: Option<SessionId>,
     fork: Option<Fork>,
     task: Option<String>,
+    linked: Vec<String>,
 }
 
 /// what a forked session carries on from.
@@ -778,6 +780,12 @@ impl Hub {
             HubMsg::Recover => self.recover_tasks(),
             HubMsg::RunAdvance { run } => self.advance_run(run),
             HubMsg::Landed { task, result } => self.task_landed(task, result),
+            HubMsg::AlsoLanded { task, repo, pr } => {
+                if let Some(a) = self.tasks.get_mut(&task).and_then(|t| t.also.iter_mut().find(|a| a.repo == repo)) {
+                    a.pr = Some(pr);
+                }
+                self.task_saved(&task);
+            }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
             HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),
             HubMsg::Swatch { task, index, result } => self.swatch_shot(task, index, result),
@@ -1009,7 +1017,7 @@ impl Hub {
                 if let Some(bad) = attachments.iter().find(|a| !a.is_supported()) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, format!("{} can't be attached ({}). images and pdfs can; for anything else, mention its path", bad.name, bad.media_type))));
                 }
-                let create = Create { cmd_id, cwd: cwd.clone(), goal, prompt, attachments, model, parent, fork: None, task: None };
+                let create = Create { cmd_id, cwd: cwd.clone(), goal, prompt, attachments, model, parent, fork: None, task: None, linked: Vec::new() };
                 match worktree {
                     None => self.create_session(create, cwd, None),
                     Some(spec) => {
@@ -1355,7 +1363,7 @@ impl Hub {
                     permission_mode: st.permission_mode.clone(),
                     repo: st.meta.worktree.as_ref().map(|w| w.repo.clone()),
                 };
-                let create = Create { cmd_id, cwd: st.meta.cwd.clone(), goal: Some(format!("{} (fork)", st.meta.goal)), prompt: None, attachments: Vec::new(), model: st.model.clone(), parent: None, fork: Some(fork), task: None };
+                let create = Create { cmd_id, cwd: st.meta.cwd.clone(), goal: Some(format!("{} (fork)", st.meta.goal)), prompt: None, attachments: Vec::new(), model: st.model.clone(), parent: None, fork: Some(fork), task: None, linked: Vec::new() };
                 if workspace {
                     // a worktree branched from where this one is now: its commit, not the repo's default.
                     let spec = WorktreeSpec { base: Some("HEAD".into()), name: None };
@@ -2293,11 +2301,26 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     }
 
     fn make_worktree(&self, client: ClientId, id: u64, create: Create, spec: WorktreeSpec) {
+        self.make_worktrees(client, id, create, spec, Vec::new());
+    }
+
+    fn make_worktrees(&self, client: ClientId, id: u64, mut create: Create, spec: WorktreeSpec, also: Vec<String>) {
         let tx = self.tx.clone();
         let root = self.cfg.paths.workspaces.clone();
         let hint = create.goal.clone().or_else(|| create.prompt.clone()).unwrap_or_default();
         tokio::spawn(async move {
-            let result = worktree::create(&create.cwd, &spec, &root, &hint).await;
+            let mut result = worktree::create(&create.cwd, &spec, &root, &hint).await;
+            if result.is_ok() {
+                for repo in &also {
+                    match worktree::create(repo, &spec, &root, &hint).await {
+                        Ok(made) => create.linked.push(made.path),
+                        Err(e) => {
+                            result = Err(RpcError::new(e.code, format!("{}: {}", std::path::Path::new(repo).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), e.message)));
+                            break;
+                        }
+                    }
+                }
+            }
             // what it needs before anyone works in it: the checkout's ignored files, then its setup.
             let mut setup = None;
             if let Ok(made) = &result {
@@ -2324,7 +2347,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             .unwrap_or_else(|| "untitled".to_owned());
         // a new tab in a worktree another chat made is in that worktree too: same branch, same repository.
         let wt = wt.or_else(|| self.sessions.values().find(|l| l.state.meta.cwd == cwd).and_then(|l| l.state.meta.worktree.clone()));
-        let meta = Meta { id, goal, cwd, worktree: wt, parent: c.parent, created_ms: now, linked_dirs: Vec::new() };
+        let meta = Meta { id, goal, cwd, worktree: wt, parent: c.parent, created_ms: now, linked_dirs: c.linked.clone() };
         let mut state = SessionState::new(meta);
         state.model = c.model;
         // no model asked for: tessel's own default, the first in the loadout,
@@ -2627,6 +2650,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             look_lean: self.settings.lean_for("look"),
             test_lean: self.settings.lean_for("test"),
             focus,
+            also: self
+                .tasks
+                .values()
+                .find(|t| t.session == Some(session))
+                .map(|t| t.also.iter().filter_map(|a| Some((std::path::Path::new(&a.repo).file_name()?.to_string_lossy().into_owned(), std::path::PathBuf::from(a.ws.as_ref()?), std::path::PathBuf::from(&a.repo)))).collect())
+                .unwrap_or_default(),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         tokio::spawn(async move {
@@ -2893,7 +2922,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         };
         std::fs::create_dir_all(&folder).map_err(|e| RpcError::new(ErrorCode::Internal, format!("making {}: {e}", folder.display())))?;
         let folder = folder.to_string_lossy().into_owned();
-        let create = Create { cmd_id: Uuid::new_v4(), cwd: folder.clone(), goal: Some(title), prompt: None, attachments: Vec::new(), model: w.model.clone(), parent: None, fork: None, task: None };
+        let create = Create { cmd_id: Uuid::new_v4(), cwd: folder.clone(), goal: Some(title), prompt: None, attachments: Vec::new(), model: w.model.clone(), parent: None, fork: None, task: None, linked: Vec::new() };
         let Response::Session { summary } = self.create_session(create, folder.clone(), None)? else {
             return Err(RpcError::new(ErrorCode::Internal, "the run's chat wasn't made"));
         };
@@ -2967,7 +2996,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         text = format!("What was done so far:\n\n{}\n\n---\n\n{text}", before.join("\n\n"));
                     }
                     let model = step.model.clone().or_else(|| rl.workflow.model.clone());
-                    let create = Create { cmd_id: Uuid::new_v4(), cwd: rl.folder.clone(), goal: Some(step.name.clone()), prompt: None, attachments: Vec::new(), model, parent: Some(run_id), fork: None, task: None };
+                    let create = Create { cmd_id: Uuid::new_v4(), cwd: rl.folder.clone(), goal: Some(step.name.clone()), prompt: None, attachments: Vec::new(), model, parent: Some(run_id), fork: None, task: None, linked: Vec::new() };
                     match self.create_session(create, rl.folder.clone(), None) {
                         Ok(Response::Session { summary }) => session = summary.id,
                         Ok(_) => {}

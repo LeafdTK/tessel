@@ -5,6 +5,7 @@ const FOREMAN: &str = "You run the software factory for this repository. The per
 - show (id): its spec, notes, changes, proof and review.
 - add (title, spec): files work. ready: true starts it when a slot is free; after: ids it waits on. Split big asks into small tasks that each land on their own.
 - start, land, drop, clear (id); tell (id, text) sends a task's agent what to change; choose (id, index) picks one of its options.
+A task can span repositories: put +folder in its title (like +kubeops) and its agent gets that repository too, with one pull request per repository; the + ones land first, so the task's own repository should be the one that uses the others.
 Ids work by their first characters; the person writes them as @id. List before acting on several tasks. Do what was asked, then answer in one or two short lines saying what you did.";
 
 fn foremen_path(home: &Path) -> std::path::PathBuf {
@@ -16,6 +17,21 @@ fn load_foremen(home: &Path) -> HashMap<String, SessionId> {
 }
 
 impl Hub {
+    fn projects_brief(&self) -> String {
+        if self.settings.groups.is_empty() {
+            return String::new();
+        }
+        let name = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut out = String::from("\n\nProjects on this machine:");
+        for g in &self.settings.groups {
+            out.push_str(&format!("\n- {}: {}", g.name, g.repos.iter().map(|r| format!("{} ({r})", name(r))).collect::<Vec<_>>().join(", ")));
+            if !g.links.is_empty() {
+                out.push_str(&format!("; works with {}", g.links.join(", ")));
+            }
+        }
+        out
+    }
+
     pub(super) fn foreman(&mut self, repo: String, text: String) -> Result<Response, RpcError> {
         let repo = if repo.starts_with('~') { crate::projects::expand(&repo).to_string_lossy().into_owned() } else { repo };
         if !Path::new(&repo).is_dir() {
@@ -38,12 +54,13 @@ impl Hub {
             cmd_id: Uuid::new_v4(),
             cwd: repo.clone(),
             goal: Some("Factory".into()),
-            prompt: Some(format!("{FOREMAN}\n\n{text}")),
+            prompt: Some(format!("{FOREMAN}{}\n\n{text}", self.projects_brief())),
             attachments: Vec::new(),
             model: Some(self.settings.role("plan")),
             parent: None,
             fork: None,
             task: None,
+            linked: Vec::new(),
         };
         match self.create_session(create, repo.clone(), None)? {
             Response::Session { summary } => {

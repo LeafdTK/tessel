@@ -86,6 +86,16 @@ pub async fn why(repo: &Path, failed: &[(String, String)]) -> String {
     out.trim_end().to_owned()
 }
 
+pub async fn link_prs(dir: &Path, urls: &[String]) {
+    for (i, url) in urls.iter().enumerate() {
+        let others: Vec<&str> = urls.iter().filter(|u| *u != url).map(String::as_str).collect();
+        let body = gh(dir, &["pr", "view", url, "--json", "body", "-q", ".body"], 30).await.unwrap_or_default();
+        let note = format!("Part {} of {}, goes with {}. Land in this order: {}.", i + 1, urls.len(), others.join(", "), urls.join(", then "));
+        let body = if body.trim().is_empty() { note } else { format!("{}\n\n{note}", body.trim()) };
+        let _ = gh(dir, &["pr", "edit", url, "--body", &body], 30).await;
+    }
+}
+
 pub async fn merge(repo: &Path, url: &str, closes: Option<u64>) -> Result<Ci, String> {
     let body = closes.map(|n| format!("Closes #{n}")).unwrap_or_default();
     gh(repo, &["pr", "merge", url, "--squash", "--body", &body], 120).await?;

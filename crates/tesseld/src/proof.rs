@@ -24,6 +24,29 @@ pub struct Change {
 }
 
 impl Change {
+    pub fn absorb(&mut self, other: Change, folder: &str) {
+        for line in other.diff.lines() {
+            let line = if let Some(rest) = line.strip_prefix("diff --git a/") {
+                match rest.split_once(" b/") {
+                    Some((a, b)) => format!("diff --git a/{folder}/{a} b/{folder}/{b}"),
+                    None => line.to_owned(),
+                }
+            } else if let Some(rest) = line.strip_prefix("--- a/") {
+                format!("--- a/{folder}/{rest}")
+            } else if let Some(rest) = line.strip_prefix("+++ b/") {
+                format!("+++ b/{folder}/{rest}")
+            } else {
+                line.to_owned()
+            };
+            self.diff.push('\n');
+            self.diff.push_str(&line);
+        }
+        self.added.extend(other.added.into_iter().map(|(f, n, t)| (format!("{folder}/{f}"), n, t)));
+        self.paths.extend(other.paths.into_iter().map(|p| format!("{folder}/{p}")));
+        self.changed += other.changed;
+        self.subjects.extend(other.subjects);
+    }
+
     pub fn fingerprint(&self) -> String {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -453,6 +476,7 @@ pub struct Places {
     pub look_lean: Option<tessel_proto::LeanSetup>,
     pub test_lean: Option<tessel_proto::LeanSetup>,
     pub focus: Option<Vec<String>>,
+    pub also: Vec<(String, PathBuf, PathBuf)>,
 }
 
 impl Places {
@@ -667,7 +691,14 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     let mut p = Proof { started_ms: now(), stage: "Reading the change".into(), ..Default::default() };
     tell(&p);
     let change = match change(&ws).await {
-        Ok(c) => c,
+        Ok(mut c) => {
+            for (folder, aws, _) in &places.also {
+                if let Ok(other) = change(aws).await {
+                    c.absorb(other, folder);
+                }
+            }
+            c
+        }
         Err(e) => {
             p.verdict = Verdict::Broken;
             p.problem = Some(format!("couldn't read the change: {e}"));
@@ -753,6 +784,16 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         v.rule = rule;
         p.verify.push(v);
         tell(&p);
+    }
+    for (folder, aws, aroot) in &places.also {
+        for command in crate::rules::config(aws, aroot).verify {
+            p.stage = format!("Running {command} in {folder}");
+            tell(&p);
+            let mut v = run_check(aws, &command, None).await;
+            v.command = format!("{folder}: {command}");
+            p.verify.push(v);
+            tell(&p);
+        }
     }
     for sc in picked.iter().filter(|s| s.run.is_some()) {
         let command = sc.run.clone().unwrap_or_default();
@@ -1182,6 +1223,17 @@ mod tests {
         let p = Proof { tried: vec![unsure], ..Default::default() };
         assert_eq!(verdict(&p), Verdict::Concerns, "couldn't tell isn't a failure, but it isn't proven either");
         assert!(tester_prompt(&sc, &Ask { goal: "add coupons".into(), said: vec![] }, &Change::default()).contains("Don't edit, commit or delete"));
+    }
+
+    #[test]
+    fn another_repository_s_change_joins_under_its_folder() {
+        let mut c = Change { diff: DIFF.into(), added: added_lines(DIFF), paths: vec!["src/a.rs".into()], changed: 2, ..Default::default() };
+        let other = Change { diff: DIFF.into(), added: added_lines(DIFF), paths: vec!["src/a.rs".into()], changed: 2, ..Default::default() };
+        c.absorb(other, "kubeops");
+        assert!(c.diff.contains("diff --git a/kubeops/src/a.rs b/kubeops/src/a.rs") && c.diff.contains("+++ b/kubeops/src/a.rs"));
+        assert_eq!(c.paths, vec!["src/a.rs".to_owned(), "kubeops/src/a.rs".to_owned()]);
+        assert_eq!(c.added.last().map(|a| a.0.as_str()), Some("kubeops/src/a.rs"));
+        assert_eq!(c.changed, 4);
     }
 
     #[test]

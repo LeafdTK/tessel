@@ -334,6 +334,20 @@ pub fn task_prompt(t: &Task) -> String {
             p.push_str(&format!("- {a}\n"));
         }
     }
+    if !t.also.is_empty() {
+        let name = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let others: Vec<String> = t.also.iter().map(|a| name(&a.repo)).collect();
+        p.push_str(&format!(
+            "\n\nThis task spans {} repositories, each checked out for you on its own branch: you start in {}, and {} {} added as working directories. Commit in every repository you change. {} land before {}, so keep their changes backward compatible: add, don't remove or rename anything {} uses today.",
+            others.len() + 1,
+            name(&t.repo),
+            others.join(", "),
+            if others.len() == 1 { "is" } else { "are" },
+            others.join(", "),
+            name(&t.repo),
+            name(&t.repo),
+        ));
+    }
     p
 }
 
@@ -376,6 +390,7 @@ mod tests {
             failure: None,
             tokens: None,
             week_share: None,
+            also: Vec::new(),
             created_ms: at,
             updated_ms: at,
         }
