@@ -103,10 +103,11 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks for this repository. ops: add (title, spec, after: ids it waits on, ready: start when a slot is free), list, show (id), note (id, text), start, land, drop, clear (id), tell (id, text: what its agent should change), choose (id, index). Ids work by their first characters.",
+            "description": "The board's tasks. ops: add (title, spec, repo: a project or repository name when it isn't this one, after: ids it waits on, ready: start when a slot is free), list, show (id), note (id, text), start, land, drop, clear (id), tell (id, text: what its agent should change), choose (id, index). Ids work by their first characters.",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose"]},
                 "index": {"type": "integer"},
+                "repo": {"type": "string"},
                 "id": {"type": "string"},
                 "title": {"type": "string"},
                 "spec": {"type": "string"},
@@ -355,7 +356,22 @@ impl Server {
                 let line = |t: &tessel_proto::task::Task| format!("{} {:?} {}{}", t.id, t.state, t.title, if t.deps.is_empty() { String::new() } else { format!(" (after {})", t.deps.join(", ")) });
                 match s("op").as_str() {
                     "add" => {
-                        let repo = std::env::current_dir()?.to_string_lossy().into_owned();
+                        let repo = match s("repo").trim() {
+                            "" => std::env::current_dir()?.to_string_lossy().into_owned(),
+                            want => {
+                                let want = want.to_lowercase();
+                                let groups = match self.ask(Request::Settings).await? {
+                                    Response::Settings { settings } => settings.groups,
+                                    _ => Vec::new(),
+                                };
+                                let folder = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+                                let found = groups.iter().find(|g| g.name.to_lowercase() == want).and_then(|g| g.repos.first().cloned()).or_else(|| groups.iter().flat_map(|g| g.repos.iter()).find(|r| folder(r) == want).cloned());
+                                match found {
+                                    Some(r) => r,
+                                    None => anyhow::bail!("no project or repository called {want}: projects are {}", groups.iter().map(|g| format!("{} ({})", g.name, g.repos.iter().map(|r| folder(r)).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; ")),
+                                }
+                            }
+                        };
                         let deps = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
                         let ready = args.get("ready").and_then(Value::as_bool).unwrap_or(false);
                         match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan: false, from: self.session, attachments: Vec::new(), land: None }).await? {

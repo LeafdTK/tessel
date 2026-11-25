@@ -154,7 +154,7 @@ fn bytes(n: u64) -> String {
 }
 
 const COMMANDS: [(&str, &str, &str); 24] = [
-    ("new ", "new <what to do>", "start a task"),
+    ("new ", "new [+main repo] [+other repos] <what to do>", "start a task"),
     ("add ", "add <what to do>", "save a draft"),
     ("land ", "land @id", "land it"),
     ("drop ", "drop @id", "drop it"),
@@ -1575,8 +1575,23 @@ impl Shell {
             }
             "new" | "do" | "add" => match self.board_repo() {
                 Some(_) => {
-                    self.task_title.update(cx, |s, cx| s.set_value(rest.to_owned(), window, cx));
+                    let main = self.board_group().and_then(|g| {
+                        rest.split_whitespace().find_map(|w| {
+                            let n = w.strip_prefix('+')?.trim_end_matches([',', '.', ':', ';']).to_lowercase();
+                            g.repos.iter().find(|r| super::projects::folder_name(r).to_lowercase() == n).map(|r| (w.to_owned(), r.clone()))
+                        })
+                    });
+                    let text = match &main {
+                        Some((word, _)) => rest.split_whitespace().filter(|w| w != word).collect::<Vec<_>>().join(" "),
+                        None => rest.to_owned(),
+                    };
+                    self.task_title.update(cx, |s, cx| s.set_value(text, window, cx));
+                    let kept = self.board_project.clone();
+                    if let Some((_, repo)) = main {
+                        self.board_project = Some(repo);
+                    }
                     self.add_task(verb != "add", window, cx);
+                    self.board_project = kept;
                     (true, if verb == "add" { "saved as a draft".into() } else { "started".into() })
                 }
                 None => (false, "pick a project first: project <name>".into()),
