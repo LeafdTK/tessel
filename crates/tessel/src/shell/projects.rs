@@ -287,6 +287,19 @@ impl Shell {
             ("project.folders", Ok(tessel_proto::Response::Folders { path, folders, repo })) => self.host_folders = Some(Ok((path, folders, repo))),
             ("project.folders", Ok(_)) => self.host_folders = Some(Err("The daemon there is too old to browse. Set the host up again to update it.".into())),
             ("project.folders", Err(e)) => self.host_folders = Some(Err(e)),
+            ("project.clone", Ok(tessel_proto::Response::ProjectMade { dir, .. })) => {
+                let name = folder_name(&dir);
+                if let Some(group) = self.clone_into.remove(&name) {
+                    let mut groups = self.groups();
+                    match groups.iter_mut().find(|g| g.name == group) {
+                        Some(g) => g.repos.push(dir.clone()),
+                        None => groups.push(tessel_proto::Group { name: group.clone(), repos: vec![dir.clone()], links: Vec::new() }),
+                    }
+                    self.cmd(Cmd::SetSettings(serde_json::json!({"groups": groups})));
+                    self.console_said = Some((true, format!("cloned {name} into {group}")));
+                }
+            }
+            ("project.clone", Err(e)) => self.console_said = Some((false, format!("couldn't clone: {e}"))),
             _ => {}
         }
     }

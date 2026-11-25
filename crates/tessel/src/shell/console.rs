@@ -1649,9 +1649,19 @@ impl Shell {
                     "add" => {
                         let mut words = args.split_whitespace();
                         let Some(name) = words.next() else { return (false, "project add <name> <repo folder>…".into()) };
-                        let repos: Vec<String> = words.map(str::to_owned).collect();
+                        let given: Vec<String> = words.map(str::to_owned).collect();
+                        if given.is_empty() {
+                            return (false, "project add <name> <repo folder or github link>…".into());
+                        }
+                        let (urls, repos): (Vec<String>, Vec<String>) = given.into_iter().partition(|r| r.starts_with("https://") || r.starts_with("git@"));
+                        for url in &urls {
+                            let repo_name = url.trim_end_matches('/').trim_end_matches(".git").rsplit(['/', ':']).next().unwrap_or("repo").to_owned();
+                            self.clone_into.insert(repo_name.clone(), name.to_owned());
+                            self.cmd(Cmd::Ask { tag: "project.clone", req: Request::ProjectMake { parent: "~/tessel/projects".into(), how: tessel_proto::ProjectHow::Clone { url: url.clone(), name: repo_name } } });
+                        }
                         if repos.is_empty() {
-                            return (false, "project add <name> <repo folder>…".into());
+                            self.board_project = Some(name.to_owned());
+                            return (true, format!("cloning {} into {name}…", urls.len()));
                         }
                         match groups.iter_mut().find(|g| g.name.eq_ignore_ascii_case(name)) {
                             Some(g) => g.repos.extend(repos),
