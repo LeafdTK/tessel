@@ -153,7 +153,7 @@ fn bytes(n: u64) -> String {
     }
 }
 
-const COMMANDS: [(&str, &str, &str); 24] = [
+const COMMANDS: [(&str, &str, &str); 25] = [
     ("new ", "new [+main repo] [+other repos] <what to do>", "start a task"),
     ("add ", "add <what to do>", "save a draft"),
     ("land ", "land @id", "land it"),
@@ -174,6 +174,7 @@ const COMMANDS: [(&str, &str, &str); 24] = [
     ("host ", "host <name>|mac", "which machine"),
     ("bother ", "bother anything|critical|ui|never|rule <text>", "when it stops to ask you"),
     ("dest ", "dest pr|main|branch <name>|keep", "where finished work goes"),
+    ("merge ", "merge auto|off", "pull requests merge themselves once green"),
     ("claude token ", "claude token <setup token> [as <name>]|off", "which claude account agents here use"),
     ("pause", "pause", "stop starting work"),
     ("resume", "resume", "start work again"),
@@ -344,6 +345,7 @@ impl Shell {
                     .child(div().flex_1().min_w_0().h_full().child(left))
                     .child(div().w(relative(0.42)).flex_shrink_0().h_full().child(self.console_detail(now, cx))),
             )
+            .child(self.console_status_line(cx))
             .test_support()
             .into_any_element()
     }
@@ -358,8 +360,11 @@ impl Shell {
         if self.console_palette {
             return;
         }
+        let typing = self.talk_input.focus_handle(cx).is_focused(window);
         if k.key == "escape" {
-            if self.console_agent.is_some() {
+            if typing {
+                window.blur(cx);
+            } else if self.console_agent.is_some() {
                 self.console_agent = None;
             } else if self.stage_pick.is_some() {
                 self.stage_pick = None;
@@ -370,21 +375,105 @@ impl Shell {
             cx.notify();
             return;
         }
-        if (k.key == "up" || k.key == "down") && !k.modifiers.platform {
+        if typing {
+            return;
+        }
+        let plain = !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt;
+        if k.key == "tab" && plain {
+            if self.stage_pick.as_deref() == Some("talk") {
+                self.stage_pick = None;
+            } else {
+                self.stage_pick = Some("talk".into());
+                self.talk_focus = true;
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if (k.key == "up" || k.key == "down" || (plain && (k.key == "j" || k.key == "k"))) && !k.modifiers.platform {
             let ids: Vec<String> = self.console_tasks().iter().map(|t| t.id.clone()).collect();
             if ids.is_empty() {
                 return;
             }
             let at = self.console_selected().and_then(|t| ids.iter().position(|i| *i == t.id));
-            let next = match (at, k.key.as_str()) {
-                (None, "down") => 0,
-                (None, _) => ids.len() - 1,
-                (Some(i), "down") => (i + 1).min(ids.len() - 1),
-                (Some(i), _) => i.saturating_sub(1),
+            let down = k.key == "down" || k.key == "j";
+            let next = match (at, down) {
+                (None, true) => 0,
+                (None, false) => ids.len() - 1,
+                (Some(i), true) => (i + 1).min(ids.len() - 1),
+                (Some(i), false) => i.saturating_sub(1),
             };
             self.stage_pick = Some(ids[next].clone());
+            self.console_diff = false;
             cx.stop_propagation();
             cx.notify();
+            return;
+        }
+        if !plain {
+            return;
+        }
+        if k.key == "?" || (k.key == "/" && k.modifiers.shift) {
+            self.stage_pick = Some("help".into());
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if let Some(t) = self.console_selected().cloned() {
+            let short = short_id(&t.id);
+            let fill = match k.key.as_str() {
+                "l" => Some(format!("land @{short}")),
+                "d" => Some(format!("drop @{short}")),
+                "s" => Some(format!("start @{short}")),
+                "b" => Some(format!("decide @{short}")),
+                "x" => Some(format!("clear @{short}")),
+                "t" => Some(format!("t @{short} ")),
+                _ => None,
+            };
+            if let Some(fill) = fill {
+                self.console_prompt(fill, window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            match k.key.as_str() {
+                "g" => {
+                    self.console_agent = Some(t.id.clone());
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "o" => {
+                    if let Some(s) = t.session {
+                        self.factory_view = false;
+                        self.switch_open(s, false, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "p" => {
+                    if let Some((_, url)) = task_link(&t) {
+                        cx.open_url(&url);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "f" => {
+                    self.console_diff = !self.console_diff;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if k.key == "enter" {
+            self.console_prompt(String::new(), window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        let ch = k.key_char.clone().unwrap_or_default();
+        if ch.chars().count() == 1 && ch.chars().all(|c| c.is_alphanumeric() || "@+#:".contains(c)) {
+            self.console_prompt(ch, window, cx);
+            cx.stop_propagation();
         }
     }
 
@@ -508,11 +597,6 @@ impl Shell {
     }
 
     fn console_command(&self, cx: &mut Context<Self>) -> AnyElement {
-        let paused = self.factory_paused();
-        let host = self.hosts.list.current().map_or_else(|| "this mac".to_owned(), |h| h.name.clone());
-        let project = self.board_label();
-        let mode = self.daemon_settings.as_ref().map_or_else(|| "agent".to_owned(), |d| d.autonomy.clone());
-        let mode = MODES.iter().find(|(_, v)| *v == mode).map_or("own rule", |(w, _)| w).to_owned();
         let full = self.console_full;
         let button = |id: &'static str, text: String| {
             div()
@@ -539,12 +623,7 @@ impl Shell {
             .gap(px(10.))
             .items_center()
             .bg(c(0x1a1a1a))
-            .child(div().text_color(c(YELLOW)).font_weight(FontWeight::BOLD).child("TESSEL"))
-            .child(div().text_color(c(WHITE)).child(host))
-            .children(self.account.as_ref().map(|a| div().max_w(px(220.)).truncate().text_color(c(GREY)).child(if a.email.is_empty() { a.plan.clone() } else { a.email.clone() })))
-            .child(div().text_color(c(GREY)).child(project))
-            .child(key("console-bar-asks".into(), format!("asks: {mode}"), GREY).on_click(cx.listener(|this, _, window, cx| this.console_prompt("bother ".into(), window, cx))))
-            .child(key("console-bar-lands".into(), format!("lands: {}", self.daemon_settings.as_ref().map_or_else(|| "pr".to_owned(), |d| d.land.clone())), GREY).on_click(cx.listener(|this, _, window, cx| this.console_prompt("dest ".into(), window, cx))))
+            .child(div().px(px(6.)).bg(c(YELLOW)).text_color(c(BG)).font_weight(FontWeight::BOLD).child(self.console_code()))
             .child(
                 h_flex()
                     .id("console-ask")
@@ -562,10 +641,10 @@ impl Shell {
                     .on_click(cx.listener(|this, _, window, cx| this.console_prompt(String::new(), window, cx)))
                     .test_support()
                     .child(div().text_color(c(YELLOW)).font_weight(FontWeight::BOLD).child("⌘K"))
-                    .child(div().flex_1().min_w_0().truncate().text_color(c(DIM)).child("Tell the factory what to do")),
+                    .child(div().flex_1().min_w_0().truncate().text_color(c(DIM)).child("Type a command or talk to the factory: any key starts here, ? for keys")),
             )
             .children(self.console_said.clone().filter(|(_, s)| !s.is_empty() && !self.console_palette).map(|(ok, said)| div().max_w(px(360.)).truncate().text_color(c(if ok { GREEN } else { RED })).child(said)))
-            .child(div().text_color(c(if paused { RED } else { GREEN })).child(if paused { "● PAUSED" } else { "● RUNNING" }))
+            .child(div().text_color(c(GREY)).child(chrono::Local::now().format("%H:%M").to_string()))
             .child(
                 button("console-chats", "CHATS".into())
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -574,6 +653,64 @@ impl Shell {
                     .test_support(),
             )
             .child(button("console-full", if full { "EXIT ⌃⌘F".into() } else { "FULL ⌃⌘F".into() }).on_click(cx.listener(|this, _, window, cx| this.console_toggle_full(window, cx))).test_support())
+            .into_any_element()
+    }
+
+    fn console_code(&self) -> &'static str {
+        match self.stage_pick.as_deref() {
+            Some("talk") => "TLK",
+            Some("help") => "HLP",
+            Some("rules") => "RUL",
+            Some("issues") => "ISS",
+            Some("new") => "NEW",
+            _ if self.console_agent.is_some() => "LOG",
+            _ if self.console_selected().is_some() => "TSK",
+            _ => "STS",
+        }
+    }
+
+    fn console_status_line(&self, cx: &mut Context<Self>) -> AnyElement {
+        let d = self.daemon_settings.as_ref();
+        let paused = self.factory_paused();
+        let host = self.hosts.list.current().map_or_else(|| "this mac".to_owned(), |h| h.name.clone());
+        let who = self.account.as_ref().map(|a| if a.email.is_empty() { a.plan.clone() } else { a.email.clone() }).unwrap_or_else(|| "not signed in".into());
+        let mode = d.map_or_else(|| "agent".to_owned(), |d| d.autonomy.clone());
+        let mode = MODES.iter().find(|(_, v)| *v == mode).map_or("own rule", |(w, _)| w).to_owned();
+        let land = d.map_or_else(|| "pr".to_owned(), |d| d.land.clone());
+        let merge = if d.is_some_and(|d| d.auto_merge) { "auto" } else { "you" };
+        let now = super::now_ms();
+        let pct = |name: &str| self.usage.iter().find(|w| w.name == name).map(|w| if w.resets_at.is_some_and(|r| (r as u64) * 1000 <= now) { 0 } else { (w.used * 100.0).round() as u32 });
+        let tone = |v: Option<u32>| match v {
+            Some(v) if v >= 90 => RED,
+            Some(v) if v >= 70 => YELLOW,
+            _ => GREEN,
+        };
+        let tasks = self.console_tasks();
+        let n = |f: &dyn Fn(&Task) -> bool| tasks.iter().filter(|t| f(t)).count();
+        let need = n(&|t| t.state == TaskState::Review && !stuck(t));
+        let agents = n(&|t| super::live::busy(t.state));
+        let queued = n(&|t| t.state == TaskState::Ready);
+        let item = |id: &'static str, text: String, color: u32, fill: &'static str| key(id.into(), text, color).on_click(cx.listener(move |this, _, window, cx| this.console_prompt(fill.into(), window, cx)));
+        h_flex()
+            .h(px(ROW + 2.))
+            .flex_shrink_0()
+            .px(px(6.))
+            .gap(px(14.))
+            .items_center()
+            .bg(c(0x1a1a1a))
+            .child(div().text_color(c(if paused { RED } else { GREEN })).child(if paused { "● PAUSED" } else { "● RUNNING" }))
+            .child(item("console-st-host", host, WHITE, "host "))
+            .child(item("console-st-project", self.board_label(), WHITE, "project "))
+            .child(div().max_w(px(220.)).truncate().text_color(c(GREY)).child(who))
+            .child(item("console-st-asks", format!("asks {mode}"), GREY, "bother "))
+            .child(item("console-st-lands", format!("lands {land}"), GREY, "dest "))
+            .child(item("console-st-merge", format!("merge {merge}"), GREY, "merge "))
+            .child(div().flex_1())
+            .child(div().text_color(c(if need > 0 { RED } else { GREY })).child(format!("NEED {need}")))
+            .child(div().text_color(c(CYAN)).child(format!("AGENTS {agents}")))
+            .child(div().text_color(c(GREY)).child(format!("QUEUE {queued}")))
+            .child(div().text_color(c(tone(pct("five_hour")))).child(format!("5H {}", pct("five_hour").map_or("—".into(), |v| format!("{v}%")))))
+            .child(div().text_color(c(tone(pct("seven_day")))).child(format!("WK {}", pct("seven_day").map_or("—".into(), |v| format!("{v}%")))))
             .into_any_element()
     }
 
@@ -598,6 +735,7 @@ impl Shell {
             .flex_shrink_0()
             .border_b_1()
             .border_color(c(RULE))
+            .child(cell("#", GREY, Some(34.)))
             .child(cell("ID", GREY, Some(64.)))
             .child(cell("TASK", GREY, None))
             .child(cell("STATE", GREY, Some(84.)))
@@ -637,6 +775,7 @@ impl Shell {
                         cx.notify();
                     }))
                     .test_support()
+                    .child(cell(format!("{}", i + 1), DIM, Some(34.)))
                     .child(cell(short_id(&t.id), WHITE, Some(64.)))
                     .child(cell(if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) }, WHITE, None))
                     .child(cell(word, tone, Some(84.)))
@@ -670,7 +809,7 @@ impl Shell {
                 Some(n) => v_flex()
                     .flex_shrink_0()
                     .child(row)
-                    .child(h_flex().h(px(ROW)).flex_shrink_0().pl(px(70.)).pr(px(6.)).gap(px(8.)).when(on, |d| d.bg(c(0x3a2a00))).child(div().flex_shrink_0().text_color(c(if stuck(t) { YELLOW } else { RED })).child("→")).child(div().flex_1().min_w_0().truncate().text_color(c(WHITE)).child(n)))
+                    .child(h_flex().h(px(ROW)).flex_shrink_0().pl(px(104.)).pr(px(6.)).gap(px(8.)).when(on, |d| d.bg(c(0x3a2a00))).child(div().flex_shrink_0().text_color(c(if stuck(t) { YELLOW } else { RED })).child("→")).child(div().flex_1().min_w_0().truncate().text_color(c(WHITE)).child(n)))
                     .into_any_element(),
                 None => row.into_any_element(),
             });
@@ -678,7 +817,7 @@ impl Shell {
         if tasks.is_empty() {
             rows = rows.child(div().p(px(8.)).text_color(c(GREY)).child("No tasks. Type:  new <what to do>   slack <channel>   help"));
         }
-        panel().size_full().child(bar("BOARD".into(), summary, BAR_RED, WHITE)).child(head).child(rows).into_any_element()
+        panel().size_full().child(bar("BRD  BOARD".into(), summary, BAR_RED, WHITE)).child(head).child(rows).into_any_element()
     }
 
     fn console_home(&self, now: u64, cx: &mut Context<Self>) -> AnyElement {
@@ -762,6 +901,15 @@ impl Shell {
         let branch = land.strip_prefix("branch:").map(str::to_owned);
         lands = lands.child(chip("console-lands-branch".into(), &branch.as_ref().map_or_else(|| "commit to a branch…".to_owned(), |b| format!("commit to {b}")), branch.is_some()).on_click(cx.listener(|this, _, window, cx| this.console_prompt("dest branch ".into(), window, cx))));
         body = body.child(label("FINISHED WORK BECOMES")).child(lands);
+        let auto = self.daemon_settings.as_ref().is_some_and(|d| d.auto_merge);
+        let mut merges = h_flex().gap(px(4.));
+        for (on, word) in [(true, "auto-merge when green"), (false, "wait for you")] {
+            merges = merges.child(chip(format!("console-merge-{on}"), word, auto == on).on_click(cx.listener(move |this, _, window, cx| {
+                let _ = this.exec("daemon.set", &serde_json::json!({"auto_merge": on}), window, cx);
+                cx.notify();
+            })));
+        }
+        body = body.child(label("PULL REQUESTS")).child(merges);
         let rules = match &self.board_rules {
             Some((_, Some(Ok(book)))) => format!("{} rules · {} knowledge", book.rules.len(), book.knowledge.len()),
             _ => String::new(),
@@ -867,7 +1015,7 @@ impl Shell {
             );
         }
         body = body.child(label("RECENT")).child(self.console_recent(now, 10));
-        panel().size_full().child(bar("STATUS".into(), if paused { "PAUSED".into() } else { "RUNNING".into() }, BAR_ORANGE, 0x000000)).child(body).into_any_element()
+        panel().size_full().child(bar("STS  STATUS".into(), if paused { "PAUSED".into() } else { "RUNNING".into() }, BAR_ORANGE, 0x000000)).child(body).into_any_element()
     }
 
     fn console_agents(&self, tasks: &[&Task], now: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -884,7 +1032,7 @@ impl Shell {
             row = row.child(self.console_card(t.id.clone(), format!("{}  {}", short_id(&t.id), phase(t)), t.title.clone(), short_age(t.updated_ms.min(now), now), t.session.unwrap_or_default(), cx));
         }
         let n = live.len() + usize::from(foreman.is_some());
-        Some(panel().h(px(190.)).flex_shrink_0().child(bar(format!("AGENTS  {n}"), String::new(), BAR_BLUE, WHITE)).child(row).into_any_element())
+        Some(panel().h(px(190.)).flex_shrink_0().child(bar(format!("AGT  AGENTS {n} · g opens one"), String::new(), BAR_BLUE, WHITE)).child(row).into_any_element())
     }
 
     fn console_card(&self, key_id: String, head: String, title: String, age: String, session: SessionId, cx: &mut Context<Self>) -> AnyElement {
@@ -935,7 +1083,7 @@ impl Shell {
     fn console_agent_view(&self, key_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let session = self.console_agent_session(key_id);
         let task = self.tasks.iter().find(|t| t.id == key_id);
-        let title = task.map_or_else(|| "FACTORY AGENT".to_owned(), |t| format!("{}  {}  {}", short_id(&t.id), phase(t).to_uppercase(), t.title));
+        let title = task.map_or_else(|| "LOG  FACTORY AGENT".to_owned(), |t| format!("LOG  {}  {}  {}", short_id(&t.id), phase(t).to_uppercase(), t.title));
         let steps = session.map(|s| self.steps_all(s, 400)).unwrap_or_default();
         let newest = steps.len().saturating_sub(1);
         let mut log = v_flex().id("console-agent-log").flex_1().min_w_0().h_full().overflow_y_scroll().px(px(8.)).py(px(4.));
@@ -1017,6 +1165,7 @@ impl Shell {
             Some("issues") => return self.console_issues(cx),
             Some("rules") => return self.console_rules(),
             Some("help") => return self.console_help(),
+            Some("talk") => return self.console_talk(cx),
             _ => {}
         }
         match self.console_selected() {
@@ -1057,28 +1206,28 @@ impl Shell {
             key(format!("console-act-{name}-{id}"), text.to_owned(), color).on_click(cx.listener(move |this, _, _, cx| this.act_task(&i, a.clone(), cx)))
         };
         if t.state == TaskState::Review {
-            acts = acts.child(act("decide", "[LET IT DECIDE]", GREEN, TaskAct::Decide, cx));
+            acts = acts.child(act("decide", "[B] LET IT DECIDE", GREEN, TaskAct::Decide, cx));
         }
         if t.state == TaskState::Review && t.options.is_empty() {
-            acts = acts.child(act("land", "[LAND]", GREEN, TaskAct::Land, cx));
+            acts = acts.child(act("land", "[L] LAND", GREEN, TaskAct::Land, cx));
         }
         if t.state == TaskState::Draft {
-            acts = acts.child(act("start", "[START]", GREEN, TaskAct::Ready, cx));
+            acts = acts.child(act("start", "[S] START", GREEN, TaskAct::Ready, cx));
         }
         if t.state == TaskState::Dropped {
             acts = acts.child(act("revive", if t.session.is_some() { "[BRING BACK]" } else { "[START AGAIN]" }, GREEN, TaskAct::Ready, cx));
         }
         if !t.state.finished() {
             let tell = format!("t @{short} ");
-            acts = acts.child(key(format!("console-act-tell-{id}"), "[TELL]".into(), CYAN).on_click(cx.listener(move |this, _, window, cx| this.console_prompt(tell.clone(), window, cx))));
+            acts = acts.child(key(format!("console-act-tell-{id}"), "[T] TELL".into(), CYAN).on_click(cx.listener(move |this, _, window, cx| this.console_prompt(tell.clone(), window, cx))));
         }
         if let Some(s) = t.session {
             let k = t.id.clone();
-            acts = acts.child(key(format!("console-act-log-{id}"), "[AGENT LOG]".into(), CYAN).on_click(cx.listener(move |this, _, _, cx| {
+            acts = acts.child(key(format!("console-act-log-{id}"), "[G] LOG".into(), CYAN).on_click(cx.listener(move |this, _, _, cx| {
                 this.console_agent = Some(k.clone());
                 cx.notify();
             })));
-            acts = acts.child(key(format!("console-act-chat-{id}"), "[CHAT]".into(), CYAN).on_click(cx.listener(move |this, _, _, cx| {
+            acts = acts.child(key(format!("console-act-chat-{id}"), "[O] CHAT".into(), CYAN).on_click(cx.listener(move |this, _, _, cx| {
                 this.factory_view = false;
                 this.switch_open(s, false, cx);
                 cx.notify();
@@ -1090,10 +1239,10 @@ impl Shell {
             }
         }
         if t.state == TaskState::Landed {
-            acts = acts.child(act("clear", "[CLEAR]", GREY, TaskAct::Clear, cx));
+            acts = acts.child(act("clear", "[X] CLEAR", GREY, TaskAct::Clear, cx));
         }
         if !t.state.finished() {
-            acts = acts.child(act("drop", "[DROP]", RED, TaskAct::Drop, cx));
+            acts = acts.child(act("drop", "[D] DROP", RED, TaskAct::Drop, cx));
         }
         body = body.child(acts);
         if t.state == TaskState::Review {
@@ -1125,7 +1274,7 @@ impl Shell {
                     _ => ("OPEN", WHITE),
                 };
                 let url = pr.clone();
-                body = body.child(h_flex().gap(px(12.)).child(key(format!("console-pr-{id}"), format!("[{name}]"), CYAN).on_click(move |_, _, cx| cx.open_url(&url))).child(line(ci_word, ci_tone)));
+                body = body.child(h_flex().gap(px(12.)).child(key(format!("console-pr-{id}"), format!("[P] {name}"), CYAN).on_click(move |_, _, cx| cx.open_url(&url))).child(line(ci_word, ci_tone)));
                 for e in ci.iter().rev().take(4).rev() {
                     for l in e.detail.lines().filter(|l| !l.trim().is_empty()).take(6) {
                         body = body.child(h_flex().gap(px(8.)).child(div().flex_shrink_0().text_color(c(DIM)).child(clock(e.at_ms))).child(div().flex_1().min_w_0().text_color(c(if l.contains('✗') { RED } else { GREY })).child(l.to_owned())));
@@ -1224,7 +1373,7 @@ impl Shell {
                     .gap(px(12.))
                     .child(label(&format!("CHANGES  {} files  +{added} −{removed}", t.changes.len())))
                     .when(!t.changes.is_empty(), |d| {
-                        d.child(div().pt(px(8.)).child(key(format!("console-diff-{id}"), if open { "[HIDE DIFF]".into() } else { "[SHOW DIFF]".into() }, CYAN).on_click(cx.listener(|this, _, _, cx| {
+                        d.child(div().pt(px(8.)).child(key(format!("console-diff-{id}"), if open { "[F] HIDE DIFF".into() } else { "[F] SHOW DIFF".into() }, CYAN).on_click(cx.listener(|this, _, _, cx| {
                             this.console_diff = !this.console_diff;
                             cx.notify();
                         }))))
@@ -1269,7 +1418,7 @@ impl Shell {
             this.console_agent = None;
             cx.notify();
         }));
-        panel().size_full().child(bar_el(format!("{short}  {word}"), back.into_any_element(), BAR_BLUE, WHITE)).child(body).into_any_element()
+        panel().size_full().child(bar_el(format!("TSK  {short}  {word}"), back.into_any_element(), BAR_BLUE, WHITE)).child(body).into_any_element()
     }
 
     fn console_new(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1279,7 +1428,7 @@ impl Shell {
         let me = cx.entity().downgrade();
         panel()
             .size_full()
-            .child(bar("NEW TASK".into(), format!("{repo} → {dest}"), BAR_BLUE, WHITE))
+            .child(bar("NEW  NEW TASK".into(), format!("{repo} → {dest}"), BAR_BLUE, WHITE))
             .child(
                 v_flex()
                     .flex_1()
@@ -1342,7 +1491,7 @@ impl Shell {
                 }
             }
         }
-        panel().size_full().child(bar("ISSUES".into(), "solve <number>".into(), BAR_BLUE, WHITE)).child(body).into_any_element()
+        panel().size_full().child(bar("ISS  ISSUES".into(), "solve <number>".into(), BAR_BLUE, WHITE)).child(body).into_any_element()
     }
 
     fn console_rules(&self) -> AnyElement {
@@ -1370,37 +1519,34 @@ impl Shell {
                 }
             }
         }
-        panel().size_full().child(bar("RULES".into(), "teach <how we do things here>".into(), BAR_BLUE, WHITE)).child(body).into_any_element()
+        panel().size_full().child(bar("RUL  RULES".into(), "teach <how we do things here>".into(), BAR_BLUE, WHITE)).child(body).into_any_element()
     }
 
     fn console_help(&self) -> AnyElement {
         let hosts: Vec<String> = std::iter::once("mac".to_owned()).chain(self.hosts.list.hosts.iter().map(|h| h.name.clone())).collect();
         let projects: Vec<String> = self.groups().iter().map(|g| format!("{} ({})", g.name, g.repos.iter().map(|r| super::projects::folder_name(r)).collect::<Vec<_>>().join(", "))).chain(self.board_projects().iter().map(|p| super::projects::folder_name(p))).collect();
-        let rows: [(&str, &str); 24] = [
-            ("⌘K <anything>", "tell the factory agent; @id names a task"),
-            ("new <text>", "start a task (a list makes several; no text opens the editor)"),
-            ("add <text>", "save a draft"),
-            ("↑ ↓", "select a task; its detail shows here"),
-            ("l / d / s", "land / drop / start the selected task"),
-            ("1 2 3", "answer the selected question with that option"),
-            ("t <text>", "tell the selected task what to change"),
-            ("o", "open its chat"),
-            ("land|drop|start|plan|clear <id>", "act on any task by id prefix"),
-            ("slack <channel> [since mon] [note]", "read a channel into drafts"),
-            ("checkup", "look through the project for things to fix"),
-            ("issues / solve <n>", "github issues"),
-            ("rules / teach <text>", "house rules"),
-            ("project <name>|all", "which project"),
+        let rows: Vec<(&str, &str)> = vec![
+            ("any key", "starts the command line; Enter runs it, Esc backs out"),
+            ("↑ ↓  j k", "select a task"),
+            ("1 2 3 …", "select that row, or answer that option when the task asks"),
+            ("l d s b x", "land / drop / start / let it decide / clear: fills the command, Enter commits"),
+            ("t", "tell the selected task what to change"),
+            ("g / o / p / f", "its live log / its chat / its pull request / show the diff"),
+            ("tab", "talk to the factory agent (TLK) and back"),
+            ("? / esc", "this help / back"),
+            ("BRD STS TSK LOG TLK", "the views: board, status, a task, its log, talk; type a code to go there"),
+            ("<anything else>", "goes to the factory agent: ask it anything, tell it what to do"),
+            ("new [+main] [+repo] <text>", "start a task; +repo makes it span that repository"),
+            ("project <name>|all|add|link", "projects: groups of repositories"),
+            ("slack <channel> [since mon]", "read a channel into tasks, skipping what's done"),
+            ("merge auto|off", "pull requests merge themselves once green"),
+            ("bother anything|critical|ui|never", "when it stops to ask you"),
+            ("dest pr|main|branch <name>|keep", "where finished work goes"),
+            ("teach <how we do things>", "add a house rule"),
+            ("claude token <token> [as name]", "which Claude account agents use"),
+            ("pause / resume / checkup", "the whole factory / look for things to fix"),
             ("host <name>|mac", "which machine"),
-            ("mode anything|critical|ui|never", "when to bother you"),
-            ("mode rule <text>", "your own rule"),
-            ("dest main|pr|keep|branch <name>", "where new tasks land"),
-            ("claude token <token> [as <name>]|off", "which claude account this machine's agents use"),
-            ("pause / resume", "the whole factory"),
-            ("clear done", "take landed work off the board"),
-            ("chats", "back to chats"),
-            ("full", "fullscreen (⌃⌘F, esc leaves)"),
-            ("help", "this"),
+            ("⌃⌘F", "fullscreen"),
         ];
         let mut body = v_flex().id("console-help").flex_1().min_h_0().overflow_y_scroll().p(px(6.));
         for (cmd, what) in rows {
@@ -1410,7 +1556,73 @@ impl Shell {
         if !projects.is_empty() {
             body = body.child(label("PROJECTS")).child(line(projects.join("  "), WHITE));
         }
-        panel().size_full().child(bar("HELP".into(), String::new(), BAR_BLUE, WHITE)).child(body).into_any_element()
+        panel().size_full().child(bar("HLP  HELP".into(), String::new(), BAR_BLUE, WHITE)).child(body).into_any_element()
+    }
+
+    pub(crate) fn console_talk_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.talk_input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let said = self.console_foreman(&text);
+        if said.0 {
+            self.talk_input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.console_said = Some(said);
+        cx.notify();
+    }
+
+    fn console_talk(&self, cx: &mut Context<Self>) -> AnyElement {
+        use tessel_proto::item::ItemBody;
+        let mut body = v_flex().id("console-talk").flex_1().min_h_0().overflow_y_scroll().justify_end().px(px(8.)).py(px(6.)).gap(px(6.));
+        let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
+        let plain = |text: &str| -> String {
+            let text = if text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
+            let text = text.split("\n\nTasks mentioned:").next().unwrap_or(text);
+            text.split("\n\nThe task selected on screen").next().unwrap_or(text).trim().to_owned()
+        };
+        let start = items.len().saturating_sub(80);
+        if items.is_empty() {
+            body = body.child(line("Ask it anything about the factory, or tell it what to do. It files tasks, reads Slack, changes settings and explains how things work.", GREY));
+        }
+        for it in &items[start..] {
+            match &it.body {
+                ItemBody::User { text, .. } => {
+                    body = body.child(v_flex().child(div().text_color(c(CYAN)).font_weight(FontWeight::BOLD).child("YOU")).child(div().text_color(c(WHITE)).child(plain(text))));
+                }
+                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => {
+                    body = body.child(v_flex().child(div().text_color(c(YELLOW)).font_weight(FontWeight::BOLD).child("AGENT")).child(div().text_color(c(AMBER)).child(text.trim().to_owned())));
+                }
+                ItemBody::Tool { tool, input, .. } if it.parent.is_none() => {
+                    let (_, verb, what, _) = super::tool_parts(tool, input);
+                    body = body.child(div().pl(px(12.)).truncate().text_color(c(DIM)).child(format!("{verb} {what}")));
+                }
+                _ => {}
+            }
+        }
+        let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
+        panel()
+            .id("console-talk-panel")
+            .size_full()
+            .child(bar("TLK  TALK · factory agent · tab".into(), if busy { "working…".into() } else { String::new() }, BAR_BLUE, WHITE))
+            .child(body)
+            .child(
+                h_flex()
+                    .h(px(34.))
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .items_center()
+                    .border_t_1()
+                    .border_color(c(RULE))
+                    .child(div().text_color(c(YELLOW)).font_weight(FontWeight::BOLD).child("›"))
+                    .child(div().flex_1().min_w_0().text_color(c(0xffbf3f)).child(Input::new(&self.talk_input).id("console-talk-input").appearance(false))),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.talk_focus = true;
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     fn console_recent(&self, now: u64, most: usize) -> Div {
@@ -1484,11 +1696,18 @@ impl Shell {
             && rest.is_empty()
         {
             return match self.console_selected().map(|t| (t.id.clone(), t.options.len())) {
-                Some((id, count)) if n >= 1 && n <= count => {
+                Some((id, count)) if count > 0 && n >= 1 && n <= count => {
                     self.act_task(&id, TaskAct::Choose { index: n - 1 }, cx);
                     (true, format!("chose {n} for {}", short_id(&id)))
                 }
-                _ => (false, "no option with that number".into()),
+                _ => match self.console_tasks().get(n.saturating_sub(1)).map(|t| t.id.clone()) {
+                    Some(id) if n >= 1 => {
+                        self.stage_pick = Some(id.clone());
+                        self.console_agent = None;
+                        (true, String::new())
+                    }
+                    _ => (false, format!("there's no row {n}")),
+                },
             };
         }
         let first = rest.split_whitespace().next().unwrap_or("");
@@ -1619,6 +1838,31 @@ impl Shell {
                 self.stage_pick = Some("rules".into());
                 self.ask_rules();
                 (true, "teaching it".into())
+            }
+            "brd" | "sts" | "home" => {
+                self.stage_pick = None;
+                self.console_agent = None;
+                (true, String::new())
+            }
+            "hlp" => {
+                self.stage_pick = Some("help".into());
+                (true, String::new())
+            }
+            "rul" => {
+                self.stage_pick = Some("rules".into());
+                self.ask_rules();
+                (true, String::new())
+            }
+            "tsk" | "log" if found => {
+                let id = self.console_find(first).unwrap_or_default();
+                self.stage_pick = Some(id.clone());
+                self.console_agent = (verb == "log").then_some(id);
+                (true, String::new())
+            }
+            "talk" | "chat" | "tlk" => {
+                self.stage_pick = Some("talk".into());
+                self.talk_focus = true;
+                (true, String::new())
             }
             "help" | "?" => {
                 self.stage_pick = Some("help".into());
@@ -1767,6 +2011,13 @@ impl Shell {
                 self.board_land = None;
                 match self.exec("daemon.set", &serde_json::json!({"land": value}), window, cx) {
                     Ok(_) => (true, format!("finished work becomes {}", land_name(&value))),
+                    Err(e) => (false, e),
+                }
+            }
+            "merge" if matches!(rest, "auto" | "on" | "off" | "manual") => {
+                let on = matches!(rest, "auto" | "on");
+                match self.exec("daemon.set", &serde_json::json!({"auto_merge": on}), window, cx) {
+                    Ok(_) => (true, if on { "pull requests merge themselves once green".into() } else { "pull requests wait for you to merge".into() }),
                     Err(e) => (false, e),
                 }
             }

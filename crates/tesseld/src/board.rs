@@ -179,7 +179,8 @@ Send it back with \"change\" when something specific is wrong or missing that th
 Set \"visual\" to true only when the choice is about how something looks or reads on screen and seeing each option would settle it. ",
         );
     }
-    p.push_str("You can read the repository (Read, Grep, Glob).\n");
+    p.push_str("You can read the repository (Read, Grep, Glob). Judge it the way the person below would: scope creep and unverified UI count against it; taste they haven't stated doesn't.\n");
+    p.push_str(&format!("\n## {}\n", STEERING.trim()));
     p.push_str(&format!("\n## The task\n{}\n", t.title));
     if !t.spec.trim().is_empty() {
         p.push_str(&format!("\n{}\n", t.spec.trim()));
@@ -319,6 +320,12 @@ pub fn load_swatch(home: &Path, id: &str) -> Option<Swatch> {
 
 pub fn forget_swatch(home: &Path, id: &str) {
     let _ = std::fs::remove_file(swatch_file(home, id));
+}
+
+pub const STEERING: &str = include_str!("steering.md");
+
+pub fn steering(home: &std::path::Path) -> String {
+    std::fs::read_to_string(home.join("steering.md")).ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| STEERING.to_owned())
 }
 
 pub fn task_prompt(t: &Task) -> String {

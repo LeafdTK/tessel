@@ -498,6 +498,7 @@ impl Hub {
         let Some(t) = self.tasks.get(id) else { return };
         let (repo, title, mut prompt) = (t.repo.clone(), t.title.clone(), board::task_prompt(t));
         prompt.push_str(&self.linked_brief(t));
+        prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
         let f = board::factory(std::path::Path::new(&repo), std::path::Path::new(&repo));
         let create = Create {
@@ -1346,9 +1347,26 @@ impl Hub {
             return;
         }
         match result {
+            Err(e) if e == "auto-merge on" => self.pr_ready(&id, "its pull request merges by itself once GitHub's review passes (auto-merge is on)"),
+            Err(e) if e.starts_with("review wanted") => self.pr_ready(&id, "its pull request is ready: GitHub wants a review before it merges"),
             Err(e) if ["not mergeable", "prohibits", "review is required", "approving review"].iter().any(|w| e.contains(w)) => {
-                self.pr_ready(&id, "its pull request is ready: GitHub wants a review before it merges");
+                if self.settings.auto_merge
+                    && let Some(url) = t.pr.clone()
+                {
+                    let (tx, repo, task) = (self.tx.clone(), std::path::PathBuf::from(&t.repo), id.clone());
+                    self.ci_busy.insert(id.clone());
+                    tokio::spawn(async move {
+                        let result = match crate::ci::enable_auto(&repo, &url).await {
+                            Ok(()) => Err("auto-merge on".to_owned()),
+                            Err(e) => Err(format!("review wanted: {e}")),
+                        };
+                        let _ = tx.send(HubMsg::Ci { task, result, why: String::new() });
+                    });
+                } else {
+                    self.pr_ready(&id, "its pull request is ready: GitHub wants a review before it merges");
+                }
             }
+
             Err(e) => {
                 if t.notes.last().is_none_or(|n| !n.text.starts_with("couldn't ask GitHub")) {
                     self.note(&id, "tessel", format!("couldn't ask GitHub about its pull request: {e}"));
@@ -1374,7 +1392,7 @@ impl Hub {
             Ok(Ci::Passed) if drafted(&t).is_some() => self.pr_ready(&id, "its draft pull request is ready: its checks pass, and what's still open is in its description"),
             Ok(Ci::Passed) => {
                 let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
-                if (f.auto_land && t.risk == Some(tessel_proto::task::Risk::Low)) || self.hands_off() {
+                if self.settings.auto_merge || (f.auto_land && t.risk == Some(tessel_proto::task::Risk::Low)) {
                     self.note(&id, "tessel", "its checks passed: merging");
                     self.record(&id, Kind::Merging, "its checks passed: merging");
                     self.merge_pr(&id, t.pr.clone().unwrap_or_default());

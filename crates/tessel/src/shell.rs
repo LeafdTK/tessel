@@ -354,6 +354,8 @@ pub struct Shell {
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
     pub(crate) account: Option<tessel_proto::Account>,
     pub(crate) console_input: Entity<InputState>,
+    pub(crate) talk_input: Entity<InputState>,
+    pub(crate) talk_focus: bool,
     pub(crate) console_said: Option<(bool, String)>,
     pub(crate) console_full: bool,
     pub(crate) console_palette: bool,
@@ -552,6 +554,7 @@ impl Shell {
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let console_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tell the factory what to do, or a command: new, drop @id, slack <channel>, help"));
+        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Talk to the factory agent"));
 
         // the `/` and `@` menus get their keys before the message box does:
         // here bindings (return sends, arrows move) run ahead of key listeners.
@@ -599,6 +602,11 @@ impl Shell {
             cx.subscribe_in(&console_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.console_run(window, cx);
+                }
+            }),
+            cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.console_talk_send(window, cx);
                 }
             }),
             cx.subscribe_in(&bother_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -915,6 +923,8 @@ impl Shell {
             checkup: None,
             account: None,
             console_input,
+            talk_input,
+            talk_focus: false,
             console_said: None,
             console_full: false,
             console_palette: false,
@@ -2966,6 +2976,9 @@ impl Render for Shell {
 
 impl Shell {
     fn render_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.talk_focus) && self.stage_pick.as_deref() == Some("talk") {
+            self.talk_input.update(cx, |s, cx| s.focus(window, cx));
+        }
         // once the window has its view: drops of pictures and promised files.
         if let Some(tx) = self.drops.take() {
             match view_of(window) {

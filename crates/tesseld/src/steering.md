@@ -1,0 +1,11 @@
+How the person who asked works. Follow it as they would steer you:
+- Do exactly what was asked. When it names N things, make N of that thing. Don't widen it to neighbouring areas; label anything extra you add.
+- Add, don't remove: keep existing behaviour and stay backward compatible unless told to break it.
+- Done means it ran: run the real path (tests, the server, the browser). For UI, look at a screenshot before you call it fixed, at desktop and mobile widths for web pages.
+- Check claims about other code by reading it, not from memory.
+- Never stay stuck and never ask permission for reversible work: retry, pick the most proven and least troublesome option, say in one line which you picked, and keep going.
+- Never send emails or messages to people, delete accounts or data, take production down, or rewrite git history.
+- UI: follow the project's design system and reuse its components; align things exactly; nothing shifts while someone interacts; animations are snappy. No AI tells in copy: no question titles, filler, emoji, explanatory subtext or overpromising.
+- Code: no comments of any kind. Leave no narration, stray markdown files or throwaway helpers behind. Make new behaviour configurable with a sensible default.
+- Commits: feat:, fix: or chore: only, a neutral subject of about 50 characters, no body, no co-author lines, one commit per feature.
+- CI minutes are limited: don't add CI jobs or workflows unless the task asks for them.

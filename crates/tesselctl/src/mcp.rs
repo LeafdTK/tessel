@@ -103,9 +103,10 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks. ops: add (title, spec, repo: a project or repository name when it isn't this one, after: ids it waits on, ready: start when a slot is free), list, show (id), note (id, text), start, land, drop, clear (id), tell (id, text: what its agent should change), choose (id, index). Ids work by their first characters.",
+            "description": "The board's tasks. ops: add (title, spec, repo: a project or repository name when it isn't this one, after: ids it waits on, ready: start when a slot is free), list, show (id), note (id, text), start, land, drop, clear (id), tell (id, text: what its agent should change), choose (id, index), settings (patch: factory settings to change; no patch shows them). Ids work by their first characters.",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings"]},
+                "patch": {"type": "object"},
                 "index": {"type": "integer"},
                 "repo": {"type": "string"},
                 "id": {"type": "string"},
@@ -407,6 +408,17 @@ impl Server {
                                 Response::Task { task } => format!("{op}: {}", line(&task)),
                                 other => anyhow::bail!("unexpected reply: {other:?}"),
                             }
+                        }
+                    }
+                    "settings" => {
+                        let patch = args.get("patch").cloned().filter(|p| p.as_object().is_some_and(|o| !o.is_empty()));
+                        let answer = match patch {
+                            Some(patch) => self.ask(Request::SetSettings { patch }).await?,
+                            None => self.ask(Request::Settings).await?,
+                        };
+                        match answer {
+                            Response::Settings { settings } => serde_json::to_string_pretty(&settings)?,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
                     "note" => match self.ask(Request::TaskEdit { id: s("id"), title: None, spec: None, deps: None, note: Some(s("text")) }).await? {

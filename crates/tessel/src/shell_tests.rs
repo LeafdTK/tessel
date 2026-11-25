@@ -1239,7 +1239,7 @@ fn the_model_and_mode_pickers_open_above_the_message_box_and_pick(cx: &mut TestA
         cx,
         vec![
             UiEvent::Models(vec![model("opus", "claude-opus-5-5", "Opus 5.5", true), model("sonnet", "claude-sonnet-5-5", "Sonnet 5.5", false), model("claude-opus-4-7", "claude-opus-4-7", "Opus 4.7", false)], vec![]),
-            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { groups: Vec::new(), roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false,
+            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false,
                 agent_tools: true,
                 models: vec![FavoriteModel { model: "opus".into(), effort: Some("max".into()), fast: true }, FavoriteModel { model: "sonnet".into(), effort: Some("low".into()), fast: false }],
                 lean: true,
@@ -1306,7 +1306,7 @@ fn the_models_page_keeps_the_loadout(cx: &mut TestAppContext) {
         cx,
         vec![
             UiEvent::Models(vec![model("opus", "Opus 5.5", true), model("haiku", "Haiku 5.5", false)], vec![]),
-            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { groups: Vec::new(), roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, models: vec![FavoriteModel { model: "opus".into(), effort: Some("high".into()), fast: false }], lean: true, lean_roles: Default::default() }),
+            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, models: vec![FavoriteModel { model: "opus".into(), effort: Some("high".into()), fast: false }], lean: true, lean_roles: Default::default() }),
         ],
     );
     rig.shell.update(cx, |s, cx| {
@@ -1948,7 +1948,7 @@ fn agents_can_be_kept_from_tessels_tools_from_settings(cx: &mut TestAppContext) 
     rig.click(cx, "agent-tools");
     assert!(!rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(_))));
 
-    rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { groups: Vec::new(), roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, ..Default::default() })]);
+    rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, ..Default::default() })]);
     rig.click(cx, "agent-tools");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(p) if *p == serde_json::json!({"agent_tools": false}))));
 }
@@ -3508,7 +3508,7 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("tessel-pause-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut rig = Rig::with_sessions_launched(cx, a, vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
-    let settings = |paused: bool| tessel_proto::DaemonSettings { groups: Vec::new(), roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused, agent_tools: true, models: vec![], lean: true, lean_roles: Default::default() };
+    let settings = |paused: bool| tessel_proto::DaemonSettings { groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused, agent_tools: true, models: vec![], lean: true, lean_roles: Default::default() };
     rig.feed(cx, vec![UiEvent::DaemonSettings(settings(false)), UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![] }) }]);
     let exec = |rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
     exec(&mut rig, cx, "app.factory", serde_json::json!({"on": true})).unwrap();

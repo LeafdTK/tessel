@@ -457,8 +457,22 @@ pub fn traced(tasks: Vec<Filed>, shown: &HashMap<String, String>) -> Vec<Filed> 
         .collect()
 }
 
-pub fn prompt(repo: &str, existing: &[String], note: &str, messages: &str) -> String {
-    let existing = if existing.is_empty() { "(none yet)".to_owned() } else { existing.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n") };
+async fn recent_work(repo: &Path) -> String {
+    let main = match crate::ship::remote_main(repo).await {
+        Some((remote, branch)) => {
+            let _ = crate::ship::git(repo, &["fetch", "--quiet", &remote]).await;
+            format!("{remote}/{branch}")
+        }
+        None => crate::ship::main_branch(repo).await,
+    };
+    crate::ship::git(repo, &["log", "--no-merges", "--since=45 days ago", "-n", "200", "--format=- %s", &main]).await.unwrap_or_default()
+}
+
+pub fn prompt(repo: &str, existing: &[String], note: &str, messages: &str, recent: &str) -> String {
+    let mut existing = if existing.is_empty() { "(none yet)".to_owned() } else { existing.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n") };
+    if !recent.trim().is_empty() {
+        existing.push_str(&format!("\n\nAnd what's already done in the repository: skip anything one of these recent commits on its main branch already did:\n{}", recent.trim()));
+    }
     let note = if note.trim().is_empty() { "(no note)".to_owned() } else { note.trim().to_owned() };
     format!(
         "You read a team's Slack channel and turn its requests, bugs and decisions into tasks for coding agents working in the repository {repo}.\n\n\
@@ -755,7 +769,8 @@ pub async fn read(api: Arc<dyn Api>, backend: Arc<dyn Backend>, ask: Ask) -> Res
         return Ok(Outcome { channel, read, skipped, watermark, oldest, tasks: Vec::new(), links, roots, tokens: Default::default() });
     }
     let repo_name = Path::new(&ask.repo).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| ask.repo.clone());
-    let mut job = Job::review(prompt(&repo_name, &ask.existing, &ask.note, &rendered.text), PathBuf::from(&ask.repo), &ask.model);
+    let recent = recent_work(Path::new(&ask.repo)).await;
+    let mut job = Job::review(prompt(&repo_name, &ask.existing, &ask.note, &rendered.text, &recent), PathBuf::from(&ask.repo), &ask.model);
     job.tools = String::new();
     job.system = "You turn a team's chat into clear tasks for coding agents. Be precise and brief, and never invent work nobody asked for.".into();
     job.minutes = 5;
