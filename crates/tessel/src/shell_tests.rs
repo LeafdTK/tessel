@@ -3526,3 +3526,35 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
     rig.click(cx, "board-pause");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(v) if v["paused"] == serde_json::json!(false))));
 }
+
+#[gpui_kit::test]
+fn the_factory_terminal_answers_the_keyboard(cx: &mut TestAppContext) {
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let dir = layout_dir("keys");
+    let mut rig = Rig::with_sessions_launched(cx, a, vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.shell.update(cx, |s, cx| {
+            s.exec("app.factory", &serde_json::json!({"on": true}), window, cx).unwrap();
+            s.exec("app.view", &serde_json::json!({"view": "factory"}), window, cx).unwrap();
+        })
+    })
+    .unwrap();
+    rig.settle(cx);
+    rig.settle(cx);
+    assert!(rig.shell.read_with(cx, |s, _| s.console_fills()));
+    let focused = cx.update_window(rig.window, |_, window, cx| rig.shell.read(cx).console_focus.is_focused(window)).unwrap();
+    assert!(focused, "the terminal has the keyboard");
+    rig.press(cx, "?");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("help"), "? opens help first");
+    rig.press(cx, "escape");
+    rig.press(cx, "tab");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("talk"), "tab opens the talk panel");
+    rig.press(cx, "escape");
+    rig.settle(cx);
+    rig.press(cx, "escape");
+    rig.press(cx, "?");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("help"), "? opens help");
+    rig.press(cx, "escape");
+    rig.press(cx, "n");
+    assert!(rig.shell.read_with(cx, |s, _| s.console_palette), "any key starts the command line");
+}

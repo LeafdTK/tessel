@@ -285,6 +285,7 @@ pub struct Shell {
     pane_move: Option<panes::PaneMove>,
     /// the window's own focus, held when nothing inside has it, so keys always arrive.
     root_focus: FocusHandle,
+    pub(crate) console_focus: FocusHandle,
     /// window commands scripts sent, run on the next frame (they need the window).
     ui_calls: Vec<(u64, String, serde_json::Value)>,
     /// someone listens to what this window publishes.
@@ -884,6 +885,7 @@ impl Shell {
             pane_zoom: None,
             pane_move: None,
             root_focus: cx.focus_handle(),
+            console_focus: cx.focus_handle(),
             ui_calls: Vec::new(),
             ui_watched: false,
             surfaces_docked: false,
@@ -3098,7 +3100,9 @@ impl Shell {
         if std::mem::take(&mut self.focus_overview) {
             window.focus(&self.overview_focus, cx);
         }
-        if window.focused(cx).is_none() {
+        if self.console_fills() && !self.console_palette && (window.focused(cx).is_none() || self.root_focus.is_focused(window)) {
+            window.focus(&self.console_focus, cx);
+        } else if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
         if std::mem::take(&mut self.focus_sheet) {

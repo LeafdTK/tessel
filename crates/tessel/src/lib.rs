@@ -44,6 +44,7 @@ actions!(
         PaletteUp,
         PaletteDown,
         PaletteScope,
+        ConsoleTalk,
         SplitRight,
         SplitDown,
         NewTerminal,
@@ -109,6 +110,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-p", PaletteUp, Some("Palette")),
         KeyBinding::new("ctrl-n", PaletteDown, Some("Palette")),
         KeyBinding::new("tab", PaletteScope, Some("Palette")),
+        KeyBinding::new("tab", ConsoleTalk, Some("Console")),
         // the pane last clicked in.
         KeyBinding::new("cmd-d", SplitRight, None),
         KeyBinding::new("shift-cmd-d", SplitDown, None),

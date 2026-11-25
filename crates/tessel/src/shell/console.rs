@@ -326,6 +326,20 @@ impl Shell {
         };
         v_flex()
             .id("console")
+            .key_context("Console")
+            .track_focus(&self.console_focus)
+            .on_action(cx.listener(|this, _: &crate::ConsoleTalk, window, cx| {
+                if this.talk_input.focus_handle(cx).is_focused(window) {
+                    window.blur(cx);
+                }
+                if this.stage_pick.as_deref() == Some("talk") {
+                    this.stage_pick = None;
+                } else {
+                    this.stage_pick = Some("talk".into());
+                    this.talk_focus = true;
+                }
+                cx.notify();
+            }))
             .size_full()
             .min_w_0()
             .bg(c(BG))
