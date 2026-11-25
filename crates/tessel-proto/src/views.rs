@@ -27,6 +27,10 @@ pub struct Metrics {
     pub lenses: Vec<Graded>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spend: Vec<(u64, f64)>,
+    #[serde(default)]
+    pub tokens_today: crate::TurnUsage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub week_today: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

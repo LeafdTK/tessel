@@ -131,6 +131,8 @@ impl Hub {
             source: None,
             link: None,
             failure: None,
+            tokens: None,
+            week_share: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -657,16 +659,19 @@ impl Hub {
         self.note(id, "tessel", "in final review");
         self.record(id, Kind::Reviewing, "in final review");
         let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), proof.report(), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone());
+        let lean = self.settings.lean_for("review");
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
+            let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
             let mut job = tessel_agent::backend::Job::review(board::final_review_prompt(&t, &report, &diff, &autonomy, &bother), ws, &model);
             job.system = "You decide whether finished work lands, for a person who trusts you to. Be decisive and brief.".into();
-            let result = backend.job(job).await.map(|r| (board::read_decision(&r.text), r.cost_usd)).map_err(|e| format!("{e:#}"));
+            job.lean = lean;
+            let result = backend.job(job).await.map(|r| (board::read_decision(&r.text), r.cost_usd, r.usage)).map_err(|e| format!("{e:#}"));
             let _ = tx.send(HubMsg::Reviewed { task, result });
         });
     }
 
-    pub(super) fn task_reviewed(&mut self, id: String, result: Result<(board::Decision, f64), String>) {
+    pub(super) fn task_reviewed(&mut self, id: String, result: Result<(board::Decision, f64, tessel_proto::TurnUsage), String>) {
         let Some(t) = self.tasks.get(&id).cloned() else { return };
         if t.state != TaskState::Proving {
             return;
@@ -681,8 +686,9 @@ impl Hub {
                     self.escalate(&id, Some(FailureClass::ProviderTransient), why);
                 }
             }
-            Ok((decision, cost)) => {
+            Ok((decision, cost, used)) => {
                 self.tasks.get_mut(&id).unwrap().proof_cost_usd += cost;
+                self.meter_task(&id, &used);
                 let said = match &decision {
                     board::Decision::Land(why) => format!("the reviewer would land it: {why}"),
                     board::Decision::Change(why, _) => format!("the reviewer wants a change: {why}"),
@@ -1124,6 +1130,9 @@ impl Hub {
             check_model: self.settings.role("check"),
             look_model: self.settings.role("look"),
             test_model: self.settings.role("test"),
+            check_lean: self.settings.lean_for("check"),
+            look_lean: self.settings.lean_for("look"),
+            test_lean: self.settings.lean_for("test"),
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

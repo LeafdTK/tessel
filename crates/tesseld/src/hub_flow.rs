@@ -60,6 +60,20 @@ const START_OVER: &str = "You went quiet for a long time, so tessel stopped you.
 const NUDGE: &str = "Nothing has happened for a while. If something is in your way, say what; otherwise carry on with the task, then commit and stop.";
 const AFTER_ERROR: &str = "That turn stopped with an error. Carry on with the task where you left off; when it's done, commit, then stop.";
 
+pub(super) fn with_tokens(kind: Kind, t: &tessel_proto::task::Task, extra: serde_json::Value) -> serde_json::Value {
+    let closing = matches!(kind, Kind::Landed | Kind::Merged | Kind::Held | Kind::Escalated | Kind::SetAside | Kind::Dropped | Kind::Review);
+    let Some(tokens) = t.tokens.filter(|_| closing) else { return extra };
+    let mut out = match extra {
+        serde_json::Value::Object(o) => o,
+        _ => serde_json::Map::new(),
+    };
+    out.insert("tokens".into(), serde_json::json!(tokens));
+    if let Some(w) = t.week_share {
+        out.insert("week_share".into(), serde_json::json!(w));
+    }
+    serde_json::Value::Object(out)
+}
+
 impl Hub {
     fn log(&mut self, id: &str, from: Option<TaskState>, fact: Fact) {
         let Some(to) = self.tasks.get(id).map(|t| t.state) else { return };
@@ -67,7 +81,11 @@ impl Hub {
         *seq += 1;
         self.next_event += 1;
         let event = TaskEvent { id: self.next_event, task_id: id.to_owned(), seq: *seq, at_ms: now_ms(), kind: fact.kind, from, to, detail: fact.detail, cost_usd: fact.cost, failure: fact.failure };
-        self.unsaved_events.entry(id.to_owned()).or_default().push(EventRow { event, build: self.cfg.build.clone(), extra: fact.extra });
+        let extra = match self.tasks.get(id) {
+            Some(t) => with_tokens(fact.kind, t, fact.extra),
+            None => fact.extra,
+        };
+        self.unsaved_events.entry(id.to_owned()).or_default().push(EventRow { event, build: self.cfg.build.clone(), extra });
     }
 
     pub(super) fn created(&mut self, id: &str, detail: impl Into<String>) {
@@ -400,5 +418,24 @@ impl Hub {
             let result = store.task_events(since, task, limit).await.map(|events| Response::TaskEvents { events }).map_err(|e| RpcError::new(ErrorCode::Internal, format!("couldn't read the task log: {e:#}")));
             let _ = tx.send(HubMsg::Reply { client, id, result });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_s_tokens_go_with_the_events_that_close_it() {
+        let mut t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "created_ms": 0, "updated_ms": 0})).unwrap();
+        assert_eq!(with_tokens(Kind::Landed, &t, serde_json::Value::Null), serde_json::Value::Null, "nothing spent, nothing said");
+        t.tokens = Some(tessel_proto::TurnUsage { input: 1, output: 2, cache_read: 3, cache_write: 4 });
+        t.week_share = Some(0.004);
+        let landed = with_tokens(Kind::Landed, &t, serde_json::json!({"verdict": "proven"}));
+        assert_eq!(landed["tokens"]["output"], 2);
+        assert_eq!(landed["week_share"], 0.004);
+        assert_eq!(landed["verdict"], "proven");
+        assert_eq!(with_tokens(Kind::Held, &t, serde_json::Value::Null)["tokens"]["cache_write"], 4);
+        assert_eq!(with_tokens(Kind::Started, &t, serde_json::Value::Null), serde_json::Value::Null);
     }
 }

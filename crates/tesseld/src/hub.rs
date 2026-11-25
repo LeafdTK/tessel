@@ -95,7 +95,7 @@ pub enum HubMsg {
     Labeled { workflow: String, cwd: Option<String>, trigger: String, issues: Vec<serde_json::Value> },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
-    Reviewed { task: String, result: Result<(crate::board::Decision, f64), String> },
+    Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
     Issue { repo: String, result: Result<crate::issues::Issue, String>, ready: bool, reply: Option<(ClientId, u64)> },
     Issues { repo: String, issues: Vec<crate::issues::Issue> },
@@ -285,6 +285,7 @@ pub struct Hub {
     ports: crate::setup::Ports,
     /// the account's usage limits, as an agent last said them.
     usage: Vec<tessel_proto::UsageWindow>,
+    meter: crate::meter::Meter,
     account: Option<tessel_proto::Account>,
     /// the browser, and who's watching each session's page.
     browser: Arc<crate::browser::Browser>,
@@ -398,10 +399,12 @@ impl Hub {
             browser,
             browser_watch: HashMap::new(),
             usage: Vec::new(),
+            meter: Default::default(),
             account: None,
         };
         hub.usage = std::fs::read_to_string(hub.cfg.paths.home.join("usage.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         hub.settings = load_settings(&hub.cfg.paths.settings());
+        hub.meter = crate::meter::load(&hub.cfg.paths.home);
         hub.egress = match crate::egress::Egress::start(hub.cfg.paths.home.join("egress"), hub.key_secrets()).await {
             Ok(e) => Some(e),
             Err(e) => {
@@ -783,7 +786,10 @@ impl Hub {
                     let _ = self.task_from(repo.clone(), i, true);
                 }
             }
-            HubMsg::CheckedUp { repo, proof, failures, reply } => self.checked_up(repo, *proof, failures, reply),
+            HubMsg::CheckedUp { repo, proof, failures, reply } => {
+                self.meter_job(&proof.tokens);
+                self.checked_up(repo, *proof, failures, reply)
+            }
             HubMsg::SlackRead { repo, result, ready, reply } => self.slack_read_done(repo, result, ready, reply),
             HubMsg::Seen { key, workflow, cwd, files } => self.files_seen(key, workflow, cwd, files),
             HubMsg::Labeled { workflow, cwd, trigger, issues } => self.labeled(workflow, cwd, trigger, issues),
@@ -794,6 +800,7 @@ impl Hub {
             HubMsg::Proof { session, proof } => {
                 if proof.verdict.done() {
                     self.proving.remove(&session);
+                    self.meter_session(session, &proof.tokens, true);
                     if let Some(live) = self.sessions.get(&session) {
                         let repo = live.state.meta.worktree.as_ref().map_or_else(|| live.state.meta.cwd.clone(), |w| w.repo.clone());
                         let before = live.state.proof.as_ref().filter(|p| p.verdict.done());
@@ -1642,6 +1649,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let tasks: Vec<tessel_proto::task::Task> = self.tasks.values().cloned().collect();
                 let costs: HashMap<String, f64> = tasks.iter().map(|t| (t.id.clone(), t.proof_cost_usd + t.session.and_then(|s| self.sessions.get(&s)).map_or(0.0, |l| l.state.cost_usd()))).collect();
                 let (tx, home, store) = (self.tx.clone(), self.cfg.paths.home.clone(), self.store.clone());
+                let (tokens_today, week_today) = self.meter_today();
                 tokio::spawn(async move {
                     let mut repos: Vec<String> = tasks.iter().filter(|t| t.landed.is_some()).map(|t| t.repo.clone()).collect();
                     repos.sort();
@@ -1653,6 +1661,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     let mut metrics = crate::views::metrics(&tasks, |t| costs.get(&t.id).copied().unwrap_or(0.0), &reverted);
                     metrics.lenses = crate::grades::all(&crate::grades::load(&home));
                     metrics.spend = store.spend_by_hour(now_ms().saturating_sub(8 * 86_400_000)).await.unwrap_or_default();
+                    metrics.tokens_today = tokens_today;
+                    metrics.week_today = week_today;
                     let _ = tx.send(HubMsg::Reply { client, id, result: Ok(Response::Metrics { metrics }) });
                 });
                 return None;
@@ -1944,6 +1954,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 }
                 if let Some(bad) = next.models.iter().filter_map(|m| m.effort.as_deref()).find(|e| !tessel_proto::EFFORTS.contains(e)) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, format!("\"{bad}\" isn't an effort: {}", tessel_proto::EFFORTS.join(", ")))));
+                }
+                if let Some(bad) = next.lean_roles.keys().find(|r| !tessel_proto::ROLES.iter().any(|(k, _, _)| k == r)) {
+                    let known: Vec<&str> = tessel_proto::ROLES.iter().map(|r| r.0).collect();
+                    return Some(Err(RpcError::new(ErrorCode::Invalid, format!("\"{bad}\" isn't a role: {}", known.join(", ")))));
+                }
+                if let Some(bad) = next.lean_roles.values().filter_map(|r| r.effort.as_deref()).find(|e| *e != "default" && !tessel_proto::EFFORTS.contains(e)) {
+                    return Some(Err(RpcError::new(ErrorCode::Invalid, format!("\"{bad}\" isn't an effort: default, {}", tessel_proto::EFFORTS.join(", ")))));
                 }
                 if next != self.settings {
                     if let Err(e) = save_settings(&self.cfg.paths.settings(), &next) {
@@ -2320,6 +2337,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             self.name_session(id, was, prompt.to_owned());
         }
         self.publish_summary(id, now);
+        if let Some(t) = c.task.as_ref().and_then(|t| self.tasks.get_mut(t)) {
+            t.session = Some(id);
+        }
         let prompt = c.prompt.unwrap_or_default();
         if !prompt.trim().is_empty() || !c.attachments.is_empty() {
             // the session exists either way; a failed first send is reported in it.
@@ -2406,6 +2426,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if let Some(t) = self.tasks.values().find(|t| t.session == Some(session) && !t.plan) {
             workspace_env.push(("TESSEL_TASK".into(), t.id.clone()));
         }
+        let lean = self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" }));
         workspace_env.push(("TESSEL_SESSION".into(), session.to_string()));
         self.prefixed.remove(&session);
         // visual mode: every shell the agent starts goes through `tessel-shell`,
@@ -2457,6 +2478,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             add_dirs: live.state.meta.linked_dirs.iter().map(Into::into).collect(),
             env: workspace_env,
             sandbox,
+            lean,
             raw_log: Some(self.cfg.paths.raw_log(&session)),
             tools: self.cfg.tools_bin.as_ref().filter(|_| self.settings.agent_tools).map(|bin| tessel_agent::backend::AgentTools {
                 command: bin.clone(),
@@ -2507,6 +2529,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let _ = self.apply(session, Input::Alive);
             }
             AgentOutput::Events(events) => {
+                let turns: Vec<tessel_proto::TurnUsage> = events.iter().filter_map(|e| match e {
+                    AgentEvent::TurnFinished { usage: Some(u), .. } => Some(*u),
+                    _ => None,
+                }).collect();
                 for ev in events {
                     // the account's limits, as any of its agents last heard them: everyone's.
                     if let AgentEvent::RateLimit { windows, .. } = &ev
@@ -2519,6 +2545,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                             let _ = std::fs::write(self.cfg.paths.home.join("usage.json"), text);
                         }
                         self.tell_everyone(Event::Usage { windows: self.usage.clone(), account: self.account.clone() });
+                        self.meter_week();
                     }
                     // its tool servers are still connecting as it starts: ask again in a bit.
                     if let AgentEvent::Init { mcp_servers, .. } = &ev
@@ -2535,6 +2562,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         });
                     }
                     let _ = self.apply(session, Input::Agent(ev));
+                }
+                for u in turns {
+                    self.meter_session(session, &u, false);
                 }
             }
             AgentOutput::Exited { code } => {
@@ -2575,6 +2605,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             home: std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()),
             tessel_home: self.cfg.paths.home.clone(),
             no_comments: self.settings.no_comments,
+            check_lean: self.settings.lean_for("check"),
+            look_lean: self.settings.lean_for("look"),
+            test_lean: self.settings.lean_for("test"),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         tokio::spawn(async move {
@@ -3396,6 +3429,9 @@ mod triggers_state;
 
 #[path = "hub_slack.rs"]
 mod slack_reads;
+
+#[path = "hub_meter.rs"]
+mod meter_state;
 
 fn load_settings(path: &std::path::Path) -> tessel_proto::DaemonSettings {
     let mut s = load_settings_as_saved(path);

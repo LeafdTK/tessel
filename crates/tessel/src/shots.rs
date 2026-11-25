@@ -126,6 +126,8 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         source: None,
         link: None,
         failure: None,
+        tokens: None,
+        week_share: None,
         created_ms: now() - 3_600_000,
         updated_ms: now() - 60_000,
     }
@@ -160,6 +162,8 @@ fn metrics() -> Metrics {
         ready: 1,
         dropped: 1,
         cost_per_landed: 0.41,
+        tokens_today: Default::default(),
+        week_today: Some(0.06),
         waste: 0.22,
         escaped: 0,
         lenses: vec![g("correctness", 23, 4, 15, 2), g("scope", 17, 6, 8, 3), g("look", 9, 1, 7, 1), g("edge-cases", 8, 2, 5, 0), g("security", 3, 1, 2, 0)],

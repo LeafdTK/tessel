@@ -39,6 +39,7 @@ pub struct SpawnOpts {
     /// what it's told about its workspace: `TESSEL_PORT` and the like.
     pub env: Vec<(String, String)>,
     pub sandbox: Option<String>,
+    pub lean: Option<tessel_proto::LeanSetup>,
 }
 
 /// how to start tessel's tool server for one agent.
@@ -108,6 +109,7 @@ pub struct Job {
     pub act: bool,
     pub minutes: u64,
     pub env: Vec<(String, String)>,
+    pub lean: Option<tessel_proto::LeanSetup>,
 }
 
 impl Job {
@@ -123,6 +125,7 @@ impl Job {
             act: false,
             minutes: 15,
             env: Vec::new(),
+            lean: None,
         }
     }
 }
@@ -131,6 +134,7 @@ impl Job {
 pub struct Reviewed {
     pub text: String,
     pub cost_usd: f64,
+    pub usage: tessel_proto::TurnUsage,
 }
 
 pub struct Spawned {

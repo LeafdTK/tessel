@@ -71,7 +71,7 @@ impl Backend for ReplayBackend {
         let answer = self.reviews.lock().unwrap().iter().find(|(key, _)| prompt.contains(key.as_str())).map(|(_, a)| a.clone()).unwrap_or_else(|| "```json\n[]\n```".into());
         self.jobs.lock().unwrap().push((job.tools, job.act, job.dirs, job.sandbox.is_some()));
         self.asked.lock().unwrap().push((prompt, job.model));
-        Box::pin(async move { Ok(crate::backend::Reviewed { text: answer, cost_usd: 0.01 }) })
+        Box::pin(async move { Ok(crate::backend::Reviewed { text: answer, cost_usd: 0.01, usage: tessel_proto::TurnUsage { input: 10, output: 5, cache_read: 0, cache_write: 0 } }) })
     }
 
     fn models(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<tessel_proto::Catalog>> + Send>> {

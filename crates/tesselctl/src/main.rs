@@ -617,7 +617,8 @@ async fn run() -> anyhow::Result<()> {
             let line = |t: &Task| {
                 let cost = if t.proof_cost_usd > 0.0 { format!("  ${:.2} proving", t.proof_cost_usd) } else { String::new() };
                 let after = if t.deps.is_empty() { String::new() } else { format!("  after {}", t.deps.join(", ")) };
-                format!("{}  {:<8} {}{after}{cost}", t.id, format!("{:?}", t.state).to_lowercase(), t.title)
+                let spent = spent_word(t).map(|w| format!("  {w}")).unwrap_or_default();
+                format!("{}  {:<8} {}{after}{cost}{spent}", t.id, format!("{:?}", t.state).to_lowercase(), t.title)
             };
             let sub = if cmd == "tasks" { "ls".to_owned() } else { args.next("ls, add, events, ready, draft, land, change, choose or drop")? };
             let one = |r: Response| match r {
@@ -636,6 +637,18 @@ async fn run() -> anyhow::Result<()> {
                             for o in option_lines(t) {
                                 println!("{o}");
                             }
+                        }
+                    }
+                }
+                "show" => {
+                    let id = args.next("a task")?;
+                    let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
+                    let t = tasks.iter().find(|t| t.id == id).or_else(|| tasks.iter().find(|t| t.id.starts_with(&id))).with_context(|| format!("no task {id}"))?;
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(t)?);
+                    } else {
+                        for l in task_detail(t) {
+                            println!("{l}");
                         }
                     }
                 }
@@ -767,7 +780,7 @@ async fn run() -> anyhow::Result<()> {
                     let t = one(client.request(Request::TaskAct { id, act }).await?)?;
                     println!("{}", line(&t));
                 }
-                other => bail!("task {other}? ls, add, events, slack, ready, draft, land, change, choose or drop"),
+                other => bail!("task {other}? ls, show, add, events, slack, ready, draft, land, change, choose or drop"),
             }
         }
         "slack" => {
@@ -867,6 +880,7 @@ async fn run() -> anyhow::Result<()> {
             } else {
                 println!("landed {}  waiting on you {}  working {}  up next {}  dropped {}", m.landed, m.review, m.working, m.ready, m.dropped);
                 println!("${:.3} per landed task  ${:.3} wasted  {} reverted later", m.cost_per_landed, m.waste, m.escaped);
+                println!("{}", today_line(&m));
                 for g in &m.lenses {
                     println!("  {:<12} found {:<4} refuted {:<4} fixed {:<4} landed anyway {}", g.lens, g.found, g.refuted, g.fixed, g.ignored);
                 }
@@ -1763,6 +1777,53 @@ fn bother_line(s: &tessel_proto::DaemonSettings) -> String {
     }
 }
 
+fn count(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
+        _ => format!("{:.1}M", n as f64 / 1e6).replace(".0M", "M"),
+    }
+}
+
+fn share(f: f64) -> String {
+    let pct = f * 100.0;
+    if pct >= 10.0 { format!("{pct:.0}%") } else if pct >= 0.1 { format!("{pct:.1}%") } else { format!("{pct:.2}%") }
+}
+
+fn spent_word(t: &tessel_proto::task::Task) -> Option<String> {
+    let tokens = t.tokens.filter(|u| !u.is_zero())?;
+    let week = t.week_share.filter(|w| *w > 0.0).map(|w| format!(" · {} of the week", share(w))).unwrap_or_default();
+    Some(format!("{} tokens{week}", count(tokens.total())))
+}
+
+fn task_detail(t: &tessel_proto::task::Task) -> Vec<String> {
+    let mut out = vec![format!("{}  {}  {}", t.id, t.state.word(), t.title), format!("repo     {}", t.repo)];
+    if !t.spec.trim().is_empty() {
+        out.push(format!("spec     {}", t.spec.trim().replace('\n', "\n         ")));
+    }
+    if let Some(u) = t.tokens {
+        out.push(format!("tokens   {} in  {} out  {} cache read  {} cache write  ({} total)", count(u.input), count(u.output), count(u.cache_read), count(u.cache_write), count(u.total())));
+    }
+    if let Some(w) = t.week_share {
+        out.push(format!("week     about {} of the weekly limit", share(w)));
+    }
+    if t.proof_cost_usd > 0.0 {
+        out.push(format!("proving  ${:.2}", t.proof_cost_usd));
+    }
+    if let Some(s) = &t.summary {
+        out.push(format!("said     {}", s.lines().next().unwrap_or_default()));
+    }
+    if let Some(f) = t.failure {
+        out.push(format!("failure  {}", f.word()));
+    }
+    out
+}
+
+fn today_line(m: &tessel_proto::views::Metrics) -> String {
+    let week = m.week_today.map(|w| format!(", {} of the weekly limit", share(w))).unwrap_or_default();
+    format!("today: {} tokens of factory work{week}", count(m.tokens_today.total()))
+}
+
 fn option_lines(t: &tessel_proto::task::Task) -> Vec<String> {
     t.options
         .iter()
@@ -1782,6 +1843,20 @@ fn option_lines(t: &tessel_proto::task::Task) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_task_says_what_it_took_in_tokens_and_of_the_week() {
+        let mut t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "created_ms": 0, "updated_ms": 0})).unwrap();
+        assert_eq!(super::spent_word(&t), None);
+        t.tokens = Some(tessel_proto::TurnUsage { input: 1_200, output: 8_000, cache_read: 400_000, cache_write: 30_000 });
+        assert_eq!(super::spent_word(&t).as_deref(), Some("439.2k tokens"));
+        t.week_share = Some(0.0042);
+        assert_eq!(super::spent_word(&t).as_deref(), Some("439.2k tokens · 0.4% of the week"));
+        let detail = super::task_detail(&t).join("\n");
+        assert!(detail.contains("8k out") && detail.contains("400k cache read") && detail.contains("about 0.4% of the weekly limit"), "{detail}");
+        let m = tessel_proto::views::Metrics { tokens_today: tessel_proto::TurnUsage { input: 0, output: 2_000_000, cache_read: 0, cache_write: 0 }, week_today: Some(0.031), ..Default::default() };
+        assert_eq!(super::today_line(&m), "today: 2M tokens of factory work, 3.1% of the weekly limit");
+    }
+
     #[test]
     fn a_task_s_options_are_numbered_from_one_with_their_screenshots() {
         use tessel_proto::task::{Task, TaskOption, TaskState};

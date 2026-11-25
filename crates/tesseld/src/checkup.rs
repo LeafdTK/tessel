@@ -105,11 +105,13 @@ pub async fn run(backend: Arc<dyn Backend>, root: PathBuf, places: Places, room:
             let mut job = tessel_agent::backend::Job::review(crate::proof::look_prompt(&ask, &change, &shots, &rules), scratch.clone(), &model);
             job.tools = "Read".into();
             job.dirs = places.shots.iter().cloned().collect();
+            job.lean = places.look_lean.clone();
             let names: Vec<String> = shots.iter().filter_map(|s| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
             let start = std::time::Instant::now();
             match backend.job(job).await {
                 Ok(r) => {
                     p.cost_usd += r.cost_usd;
+                    p.tokens.add(&r.usage);
                     let found = crate::proof::parse_findings(&["look".into()], &r.text, &names, &rules.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
                     p.reviewers.push(Reviewer { lens: "look".into(), error: found.as_ref().err().cloned(), cost_usd: r.cost_usd, ms: start.elapsed().as_millis() as u64 });
                     p.findings.extend(found.unwrap_or_default());
@@ -118,8 +120,9 @@ pub async fn run(backend: Arc<dyn Backend>, root: PathBuf, places: Places, room:
             }
         }
         for sc in book.scenarios.iter().filter(|s| s.run.is_none()).take(cfg.testers.max(1) * 2) {
-            let t = crate::proof::try_scenario(&backend, &scratch, &root, &places, sc, &ask, &change, &model).await;
+            let (t, used) = crate::proof::try_scenario(&backend, &scratch, &root, &places, sc, &ask, &change, &model).await;
             p.cost_usd += t.cost_usd;
+            p.tokens.add(&used);
             p.tried.push(t);
         }
     }

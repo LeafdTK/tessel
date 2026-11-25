@@ -14,6 +14,7 @@ pub mod grades;
 pub mod keys;
 pub mod lab;
 pub mod machine;
+pub mod meter;
 pub mod handoff;
 pub mod hub;
 pub mod issues;

@@ -763,6 +763,38 @@ pub struct DaemonSettings {
     pub land: String,
     #[serde(default)]
     pub watchdog: Watchdog,
+    #[serde(default = "yes")]
+    pub lean: bool,
+    #[serde(default)]
+    pub lean_roles: std::collections::BTreeMap<String, LeanRole>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LeanRole {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeanSetup {
+    pub effort: Option<String>,
+    pub web: bool,
+    pub subagents: bool,
+}
+
+pub fn lean_default(role: &str) -> LeanSetup {
+    let low = Some("low".to_owned());
+    match role {
+        "build" => LeanSetup { effort: low, web: false, subagents: false },
+        "plan" => LeanSetup { effort: None, web: true, subagents: true },
+        "look" | "test" | "triage" => LeanSetup { effort: low, web: false, subagents: false },
+        _ => LeanSetup::default(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -800,6 +832,25 @@ pub const ROLES: [(&str, &str, &str); 7] = [
 ];
 
 impl DaemonSettings {
+    pub fn lean_for(&self, role: &str) -> Option<LeanSetup> {
+        if !self.lean {
+            return None;
+        }
+        let mut setup = lean_default(role);
+        if let Some(r) = self.lean_roles.get(role) {
+            if let Some(e) = &r.effort {
+                setup.effort = Some(e.trim().to_owned()).filter(|e| !e.is_empty() && e != "default");
+            }
+            if let Some(w) = r.web {
+                setup.web = w;
+            }
+            if let Some(a) = r.subagents {
+                setup.subagents = a;
+            }
+        }
+        Some(setup)
+    }
+
     pub fn role(&self, job: &str) -> String {
         self.roles.get(job).cloned().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| ROLES.iter().find(|r| r.0 == job).map_or("sonnet", |r| r.2).to_owned())
     }
@@ -822,7 +873,7 @@ pub const MAX_FAVORITES: usize = 5;
 impl Default for DaemonSettings {
     fn default() -> Self {
         let fav = |m: &str, effort: &str| FavoriteModel { model: m.into(), effort: Some(effort.into()), fast: false };
-        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: main(), watchdog: Watchdog::default() }
+        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: main(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default() }
     }
 }
 

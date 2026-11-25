@@ -7,6 +7,7 @@ use tessel_proto::proof::{Check, Finding, Knowledge, Proof, Reviewer, Rule, Rule
 use crate::ship::git;
 
 const DIFF_CAP: usize = 160 * 1024;
+const LEAN_DIFF_CAP: usize = 64 * 1024;
 const OUTPUT_CAP: usize = 6 * 1024;
 const PER_RULE: usize = 5;
 
@@ -235,7 +236,7 @@ fn lens_brief(lens: &str) -> &'static str {
     }
 }
 
-pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Rule], knowledge: &[&Knowledge], guidance: &[String]) -> String {
+pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Rule], knowledge: &[&Knowledge], guidance: &[String], cap: usize) -> String {
     let mut p = match lenses {
         [one] => format!("You are reviewing a change for one thing only: {one}.\n{}\n", lens_brief(one)),
         many => {
@@ -273,12 +274,7 @@ pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Ru
             p.push_str(&format!("\n### `{}` ({sev}): {}\n{}\n", r.id, r.title, r.body.chars().take(4000).collect::<String>()));
         }
     }
-    let diff = if change.diff.len() > DIFF_CAP {
-        let cut = (0..=DIFF_CAP).rev().find(|&i| change.diff.is_char_boundary(i)).unwrap_or(0);
-        format!("{}\n… (the rest is cut; read the files for it)", &change.diff[..cut])
-    } else {
-        change.diff.clone()
-    };
+    let diff = cut_diff(&change.diff, cap);
     p.push_str(&format!("\n## The change ({} files)\n```diff\n{diff}\n```\n", change.paths.len()));
     p.push_str(
         "\n## Answer\nEnd with a JSON array in a ```json block, and nothing after it. One object per problem:\n\
@@ -289,7 +285,7 @@ Every problem cites a file and a line in the new code. No style preferences unle
     p
 }
 
-pub fn recheck_prompt(change: &Change, findings: &[Finding]) -> String {
+pub fn recheck_prompt(change: &Change, findings: &[Finding], cap: usize) -> String {
     let mut p = String::from(
         "Other reviewers reported the problems below in a change. Check each one against the code (Read, Grep, Glob; you can't change anything). \
 For each, decide whether the claim is true: does the code really behave the way they say? Refute it only when the code shows the claim is wrong (it misreads the code, the case can't happen, or something else already handles it). Don't refute something because it seems small: lower its severity instead.\n\n## Reported\n",
@@ -304,7 +300,7 @@ For each, decide whether the claim is true: does the code really behave the way 
             f.why
         ));
     }
-    let diff: String = change.diff.chars().take(DIFF_CAP / 2).collect();
+    let diff = cut_diff(&change.diff, cap / 2);
     p.push_str(&format!("\n## The change\n```diff\n{diff}\n```\n"));
     p.push_str("\n## Answer\nEnd with a JSON array in a ```json block: one {\"n\": 0, \"real\": true, \"severity\": \"block\" | \"warn\" | \"note\", \"note\": \"why\"} per reported problem.\n");
     p
@@ -450,6 +446,23 @@ pub struct Places {
     pub check_model: String,
     pub look_model: String,
     pub test_model: String,
+    pub check_lean: Option<tessel_proto::LeanSetup>,
+    pub look_lean: Option<tessel_proto::LeanSetup>,
+    pub test_lean: Option<tessel_proto::LeanSetup>,
+}
+
+impl Places {
+    pub fn diff_cap(&self) -> usize {
+        if self.check_lean.is_some() { LEAN_DIFF_CAP } else { DIFF_CAP }
+    }
+}
+
+fn cut_diff(diff: &str, cap: usize) -> String {
+    if diff.len() <= cap {
+        return diff.to_owned();
+    }
+    let end = (0..=cap).rev().find(|&i| diff.is_char_boundary(i)).unwrap_or(0);
+    format!("{}\n… (the rest is cut; read the files for it)", &diff[..end])
 }
 
 pub fn big(c: &Change) -> bool {
@@ -616,7 +629,7 @@ async fn put_back(ws: &Path, before: &Before) {
     }
 }
 
-pub async fn try_scenario(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, places: &Places, sc: &Scenario, ask: &Ask, change: &Change, model: &str) -> Tried {
+pub async fn try_scenario(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, places: &Places, sc: &Scenario, ask: &Ask, change: &Change, model: &str) -> (Tried, tessel_proto::TurnUsage) {
     let start = Instant::now();
     let before = remember(ws).await;
     let sandbox = cfg!(target_os = "macos").then(|| crate::sandbox::tester(ws, root, &places.home, &places.tessel_home));
@@ -631,13 +644,14 @@ pub async fn try_scenario(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, pl
         act: true,
         minutes: 15,
         env: crate::worktree::shared_build(ws, root),
+        lean: places.test_lean.clone(),
     };
     let got = backend.job(job).await;
     put_back(ws, &before).await;
     let ms = start.elapsed().as_millis() as u64;
     match got {
-        Ok(r) => parse_tried(sc, &r.text, r.cost_usd, ms),
-        Err(e) => Tried { id: sc.id.clone(), title: sc.title.clone(), ok: false, said: format!("the tester couldn't finish: {e:#}"), ms, cost_usd: 0.0, holdout: sc.holdout, broken: true },
+        Ok(r) => (parse_tried(sc, &r.text, r.cost_usd, ms), r.usage),
+        Err(e) => (Tried { id: sc.id.clone(), title: sc.title.clone(), ok: false, said: format!("the tester couldn't finish: {e:#}"), ms, cost_usd: 0.0, holdout: sc.holdout, broken: true }, tessel_proto::TurnUsage::default()),
     }
 }
 
@@ -783,6 +797,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         job.tools = "Read".into();
         job.system = "You judge how software looks from screenshots, like a careful designer. Be precise and brief.".into();
         job.dirs = places.shots.iter().cloned().collect();
+        job.lean = places.look_lean.clone();
         let names: Vec<String> = shots.iter().filter_map(|s| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         let ids: Vec<String> = look_rules.iter().map(|r| r.id.clone()).collect();
         let start = Instant::now();
@@ -791,6 +806,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         match got {
             Ok(r) => {
                 p.cost_usd += r.cost_usd;
+                p.tokens.add(&r.usage);
                 match parse_findings(&["look".into()], &r.text, &names, &ids) {
                     Ok(f) => {
                         p.findings.extend(f.into_iter().map(|mut f| {
@@ -821,8 +837,9 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         for sc in testing {
             p.stage = format!("Trying {}", sc.title);
             tell(&p);
-            let t = try_scenario(&backend, &ws, &root, &places, sc, &ask, &change, &model).await;
+            let (t, used) = try_scenario(&backend, &ws, &root, &places, sc, &ask, &change, &model).await;
             p.cost_usd += t.cost_usd;
+            p.tokens.add(&used);
             p.tried.push(t);
             tell(&p);
         }
@@ -853,26 +870,28 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
             .filter(|r| lenses.iter().any(|l| l == "rules") || (r.check == Check::Judge && r.severity == Severity::Block && lenses.iter().any(|l| l == "security")))
             .collect();
         let know_refs: Vec<&Knowledge> = knowledge.iter().collect();
-        let prompt = review_prompt(&lenses, &ask, &change, &rule_refs, &know_refs, &book.guidance);
-        let (b, cwd, model, changed, ids) = (backend.clone(), ws.clone(), model.clone(), change.paths.clone(), rule_ids.clone());
+        let prompt = review_prompt(&lenses, &ask, &change, &rule_refs, &know_refs, &book.guidance, places.diff_cap());
+        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(prompt, ws.clone(), &model) };
+        let (b, changed, ids) = (backend.clone(), change.paths.clone(), rule_ids.clone());
         reviewers.spawn(async move {
             let start = Instant::now();
-            let got = b.review(prompt, cwd, &model).await;
+            let got = b.job(job).await;
             let ms = start.elapsed().as_millis() as u64;
             let lens = lenses.join(" · ");
             match got {
                 Ok(r) => match parse_findings(&lenses, &r.text, &changed, &ids) {
-                    Ok(f) => (Reviewer { lens, error: None, cost_usd: r.cost_usd, ms }, f),
-                    Err(e) => (Reviewer { lens, error: Some(e), cost_usd: r.cost_usd, ms }, Vec::new()),
+                    Ok(f) => (Reviewer { lens, error: None, cost_usd: r.cost_usd, ms }, f, r.usage),
+                    Err(e) => (Reviewer { lens, error: Some(e), cost_usd: r.cost_usd, ms }, Vec::new(), r.usage),
                 },
-                Err(e) => (Reviewer { lens, error: Some(format!("{e:#}")), cost_usd: 0.0, ms }, Vec::new()),
+                Err(e) => (Reviewer { lens, error: Some(format!("{e:#}")), cost_usd: 0.0, ms }, Vec::new(), tessel_proto::TurnUsage::default()),
             }
         });
     }
     let mut found = Vec::new();
     while let Some(done) = reviewers.join_next().await {
-        if let Ok((r, f)) = done {
+        if let Ok((r, f, used)) = done {
             p.cost_usd += r.cost_usd;
+            p.tokens.add(&used);
             p.reviewers.push(r);
             found.extend(f);
             tell(&p);
@@ -889,8 +908,10 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         tell(&p);
         let start = Instant::now();
         let mut checking: Vec<Finding> = weighty.iter().map(|&i| found[i].clone()).collect();
-        match backend.review(recheck_prompt(&change, &checking), ws.clone(), &model).await {
+        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(recheck_prompt(&change, &checking, places.diff_cap()), ws.clone(), &model) };
+        match backend.job(job).await {
             Ok(r) => {
+                p.tokens.add(&r.usage);
                 apply_recheck(&mut checking, &r.text);
                 for (k, &i) in weighty.iter().enumerate() {
                     found[i].confirmed = checking[k].confirmed;

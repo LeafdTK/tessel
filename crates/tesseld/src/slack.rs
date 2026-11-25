@@ -659,6 +659,7 @@ pub struct Ask {
     pub existing: Vec<String>,
     pub model: String,
     pub now: i64,
+    pub lean: Option<tessel_proto::LeanSetup>,
 }
 
 #[derive(Clone, Debug)]
@@ -671,6 +672,7 @@ pub struct Outcome {
     pub tasks: Vec<Filed>,
     pub links: HashMap<String, String>,
     pub roots: BTreeSet<String>,
+    pub tokens: tessel_proto::TurnUsage,
 }
 
 pub async fn read(api: Arc<dyn Api>, backend: Arc<dyn Backend>, ask: Ask) -> Result<Outcome, String> {
@@ -750,16 +752,17 @@ pub async fn read(api: Arc<dyn Api>, backend: Arc<dyn Backend>, ask: Ask) -> Res
     let roots: BTreeSet<String> = rendered.included.iter().filter(|s| s.msg.thread.is_none()).map(|s| s.msg.ts.clone()).collect();
     let watermark = watermark(&rendered, &every);
     if rendered.included.is_empty() {
-        return Ok(Outcome { channel, read, skipped, watermark, oldest, tasks: Vec::new(), links, roots });
+        return Ok(Outcome { channel, read, skipped, watermark, oldest, tasks: Vec::new(), links, roots, tokens: Default::default() });
     }
     let repo_name = Path::new(&ask.repo).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| ask.repo.clone());
     let mut job = Job::review(prompt(&repo_name, &ask.existing, &ask.note, &rendered.text), PathBuf::from(&ask.repo), &ask.model);
     job.tools = String::new();
     job.system = "You turn a team's chat into clear tasks for coding agents. Be precise and brief, and never invent work nobody asked for.".into();
     job.minutes = 5;
+    job.lean = ask.lean.clone();
     let answer = backend.job(job).await.map_err(|e| format!("The model couldn't read the channel: {e:#}"))?;
     let tasks = traced(parse(&answer.text)?, &links);
-    Ok(Outcome { channel, read, skipped, watermark, oldest, tasks, links, roots })
+    Ok(Outcome { channel, read, skipped, watermark, oldest, tasks, links, roots, tokens: answer.usage })
 }
 
 #[cfg(test)]

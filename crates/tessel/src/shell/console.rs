@@ -116,6 +116,12 @@ pub(crate) const MODES: [(&str, &str); 4] = [("anything", "me"), ("critical", "a
 
 impl Shell {
     fn task_tokens(&self, t: &Task) -> Option<u64> {
+        if let Some(u) = &t.tokens {
+            let n = u.input + u.output + u.cache_write;
+            if n > 0 {
+                return Some(n);
+            }
+        }
         let s = t.session?;
         let items = if let Some(o) = self.model.open.as_ref().filter(|o| o.id == s) { o.items() } else { self.model.others.get(&s)?.items() };
         let total: u64 = items
@@ -275,9 +281,12 @@ impl Shell {
                 .child(text)
         };
         h_flex()
-            .h(px(26.))
+            .id("console-bar")
+            .h(px(if full { 30. } else { 52. }))
             .flex_shrink_0()
-            .pl(px(if full { 6. } else { 78. }))
+            .pl(px(if full { 8. } else { 84. }))
+            .on_double_click(|_, window, _| window.titlebar_double_click())
+            .on_mouse_move(self.moves_window(cx))
             .pr(px(6.))
             .gap(px(10.))
             .items_center()
@@ -354,6 +363,7 @@ impl Shell {
             .child(cell("AGE", GREY, Some(44.)))
             .child(cell("NOW", GREY, None))
             .child(cell("TOKENS", GREY, Some(70.)))
+            .child(cell("WK%", GREY, Some(56.)))
             .child(cell("DIFF", GREY, Some(100.)))
             .child(cell("LINK", GREY, Some(96.)));
         let mut rows = v_flex().id("console-board-rows").flex_1().min_h_0().overflow_y_scroll();
@@ -391,6 +401,7 @@ impl Shell {
                     .child(cell(short_age(t.created_ms, now), AMBER, Some(44.)))
                     .child(cell(now_text, GREY, None))
                     .child(cell(tokens.map_or("—".into(), short_tokens), AMBER, Some(70.)))
+                    .child(cell(t.week_share.filter(|w| *w > 0.0).map_or("—".into(), |w| format!("{:.2}", w * 100.0)), AMBER, Some(56.)))
                     .child(
                         h_flex()
                             .w(px(100.))
@@ -453,7 +464,8 @@ impl Shell {
                     .child(tile("TOKENS/LANDED", per.map_or("—".into(), |v| short_tokens(v as u64)), WHITE))
                     .child(tile("SUCCESS", success.map_or("—".into(), |s| format!("{s}%")), WHITE))
                     .child(tile("5H", pct(five), tone(five)))
-                    .child(tile("WEEK", pct(week), tone(week))),
+                    .child(tile("WEEK", pct(week), tone(week)))
+                    .child(tile("WEEK TODAY", self.metrics.as_ref().and_then(|m| m.week_today).map_or("—".into(), |w| format!("+{:.1}%", w * 100.0)), WHITE)),
             )
             .into_any_element()
     }

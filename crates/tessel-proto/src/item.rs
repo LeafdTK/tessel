@@ -135,6 +135,27 @@ pub struct TurnUsage {
     pub cache_write: u64,
 }
 
+impl TurnUsage {
+    pub fn add(&mut self, other: &TurnUsage) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+    }
+
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write
+    }
+
+    pub fn weighed(&self) -> u64 {
+        self.input + self.output + self.cache_write
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.total() == 0
+    }
+}
+
 /// a file a turn changed, and by how many lines.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnFile {

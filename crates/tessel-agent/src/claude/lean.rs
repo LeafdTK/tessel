@@ -1,0 +1,68 @@
+use serde_json::{Map, Value, json};
+use tessel_proto::LeanSetup;
+
+pub const NOTE: &str = "You are a background worker in tessel's factory. Nobody reads your prose: a reviewer reads only your final message and the diff. \
+Work silently: reply only with tool calls. No explanations, no narration between tool calls, no summaries of what you read, no plans, no markdown headers. \
+Read only what you need, and search before you read whole files. \
+Your final message is at most 3 short lines: what changed, and what's left if anything.";
+
+pub const JOB_NOTE: &str = "\n\nWork silently: no narration between tool calls and no preamble. Answer only in the form asked for, as briefly as it allows.";
+
+pub const BASH_CHARS: u32 = 12_000;
+pub const COMPACT_AT: u32 = 200_000;
+
+const NEVER: [&str; 11] = ["NotebookEdit", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "DesignSync", "EnterWorktree", "ExitWorktree", "Workflow"];
+const WEB: [&str; 2] = ["WebSearch", "WebFetch"];
+const SUBAGENTS: [&str; 4] = ["Task", "Agent", "SendMessage", "ListAgents"];
+
+const CARRIED: [&str; 5] = ["permissions", "env", "apiKeyHelper", "effortLevel", "modelSettings"];
+const DROPPED_ENV: [&str; 1] = ["CLAUDE_CODE_PLUGIN_DIRS"];
+
+pub fn denied(lean: &LeanSetup) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = NEVER.to_vec();
+    if !lean.web {
+        out.extend(WEB);
+    }
+    if !lean.subagents {
+        out.extend(SUBAGENTS);
+    }
+    out
+}
+
+pub fn env() -> Vec<(String, String)> {
+    vec![("BASH_MAX_OUTPUT_LENGTH".into(), BASH_CHARS.to_string()), ("CLAUDE_CODE_DISABLE_AUTO_MEMORY".into(), "1".into())]
+}
+
+pub fn dropped_env() -> &'static [&'static str] {
+    &DROPPED_ENV
+}
+
+pub fn settings(user: &Value, settings: &mut Value) {
+    let Some(out) = settings.as_object_mut() else { return };
+    if let Some(user) = user.as_object() {
+        for key in CARRIED {
+            if let Some(v) = user.get(key)
+                && !out.contains_key(key)
+            {
+                out.insert(key.to_owned(), v.clone());
+            }
+        }
+    }
+    let mut env: Map<String, Value> = out.get("env").and_then(Value::as_object).cloned().unwrap_or_default();
+    for k in DROPPED_ENV {
+        env.remove(k);
+    }
+    for (k, v) in env_values() {
+        env.insert(k, v);
+    }
+    out.insert("env".into(), Value::Object(env));
+}
+
+fn env_values() -> Vec<(String, Value)> {
+    env().into_iter().map(|(k, v)| (k, json!(v))).collect()
+}
+
+pub fn user_settings() -> Value {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude")));
+    dir.and_then(|d| std::fs::read(d.join("settings.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}

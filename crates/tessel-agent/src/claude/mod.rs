@@ -4,6 +4,7 @@
 //! 2.1.319 (see tests/fixtures), not from memory. when the cli changes shape,
 //! re-record and let the golden tests say what moved.
 
+pub mod lean;
 pub mod normalize;
 pub mod process;
 pub mod wire;

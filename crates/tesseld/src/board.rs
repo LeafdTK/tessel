@@ -117,6 +117,16 @@ pub fn mode<'a>(autonomy: &'a str, bother: &str) -> &'a str {
     }
 }
 
+pub const LEAN_REVIEW_DIFF: usize = 40_000;
+
+pub fn lean_diff(diff: &str) -> String {
+    if diff.chars().count() <= LEAN_REVIEW_DIFF {
+        return diff.to_owned();
+    }
+    let kept: String = diff.chars().take(LEAN_REVIEW_DIFF).collect();
+    format!("{kept}\n… (the rest is cut; read the files for it)")
+}
+
 pub fn final_review_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str) -> String {
     let mode = mode(autonomy, bother);
     let full = mode == "full";
@@ -339,6 +349,8 @@ mod tests {
             source: None,
             link: None,
             failure: None,
+            tokens: None,
+            week_share: None,
             created_ms: at,
             updated_ms: at,
         }

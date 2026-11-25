@@ -197,6 +197,11 @@ pub struct ClaudeBackend {
 
 impl ClaudeBackend {
     pub fn args(opts: &SpawnOpts) -> Vec<String> {
+        Self::args_with(opts, &serde_json::Value::Null)
+    }
+
+    pub fn args_with(opts: &SpawnOpts, user: &serde_json::Value) -> Vec<String> {
+        let lean = opts.lean.as_ref();
         let mut args: Vec<String> = wire::base_args().into_iter().map(str::to_owned).collect();
         if opts.resume {
             args.extend(["--resume".to_owned(), opts.agent_session_id.clone()]);
@@ -212,20 +217,31 @@ impl ClaudeBackend {
         if let Some(model) = &opts.model {
             args.extend(["--model".to_owned(), model.clone()]);
         }
-        if let Some(effort) = &opts.effort {
+        if let Some(effort) = opts.effort.as_ref().or_else(|| lean.and_then(|l| l.effort.as_ref())) {
             args.extend(["--effort".to_owned(), effort.clone()]);
         }
         let mut settings = serde_json::json!({"includeCoAuthoredBy": false, "attribution": {"commit": "", "pr": ""}});
         if opts.fast {
             settings["fastMode"] = serde_json::json!(true);
         }
+        if lean.is_some() {
+            super::lean::settings(user, &mut settings);
+        }
         args.extend(["--settings".to_owned(), settings.to_string()]);
+        if let Some(l) = lean {
+            args.extend(
+                ["--setting-sources", "project", "--strict-mcp-config", "--exclude-dynamic-system-prompt-sections"].into_iter().map(str::to_owned),
+            );
+            args.extend(["--autocompact".to_owned(), super::lean::COMPACT_AT.to_string()]);
+            args.extend(["--disallowedTools".to_owned(), super::lean::denied(l).join(",")]);
+        }
         if let Some(mode) = &opts.permission_mode {
             args.extend(["--permission-mode".to_owned(), mode.clone()]);
         }
         for dir in &opts.add_dirs {
             args.extend(["--add-dir".to_owned(), dir.to_string_lossy().into_owned()]);
         }
+        let mut note = if lean.is_some() { super::lean::NOTE.to_owned() } else { wire::HOST_NOTE.to_owned() };
         if opts.tools.is_some() {
             // the server itself is added once it's running (see `first_lines`).
             // tessel's own tools only touch tessel (its window, this session's
@@ -233,25 +249,47 @@ impl ClaudeBackend {
             // person are refused by the server itself.
             args.extend(["--allowedTools".to_owned(), "mcp__tessel".to_owned()]);
             // the note about how replies are shown grows a paragraph about the tools.
-            if let Some(i) = args.iter().position(|a| a == wire::HOST_NOTE) {
-                args[i] = format!("{}{}", wire::HOST_NOTE, wire::TOOLS_NOTE);
-                if opts.env.iter().any(|(k, _)| k == "TESSEL_TASK") {
-                    args[i].push_str(wire::TASK_NOTE);
-                }
-                if opts.no_comments {
-                    args[i].push_str(wire::NO_COMMENTS_NOTE);
-                }
-                if tessel_proto::proof::has_house_rules(&opts.cwd) {
-                    args[i].push_str(wire::PROVE_NOTE);
-                }
+            note.push_str(wire::TOOLS_NOTE);
+            if opts.env.iter().any(|(k, _)| k == "TESSEL_TASK") {
+                note.push_str(wire::TASK_NOTE);
+            }
+            if opts.no_comments {
+                note.push_str(wire::NO_COMMENTS_NOTE);
+            }
+            if tessel_proto::proof::has_house_rules(&opts.cwd) {
+                note.push_str(wire::PROVE_NOTE);
             }
             // visual mode: the person watches, so the agent is told. nothing
             // else changes for it: its own Bash is what they see run.
-            if opts.visual
-                && let Some(i) = args.iter().position(|a| a.starts_with(wire::HOST_NOTE))
-            {
-                args[i].push_str(wire::VISUAL_NOTE);
+            if opts.visual {
+                note.push_str(wire::VISUAL_NOTE);
             }
+        }
+        if let Some(i) = args.iter().position(|a| a == wire::HOST_NOTE) {
+            args[i] = note;
+        }
+        args
+    }
+
+    pub fn job_args(&self, job: &crate::backend::Job) -> Vec<String> {
+        let mut args: Vec<String> = Vec::new();
+        if let Some(profile) = &job.sandbox {
+            args.extend(["-p".into(), profile.clone(), self.program.to_string_lossy().into_owned()]);
+        }
+        let system = if job.lean.is_some() { format!("{}{}", job.system, super::lean::JOB_NOTE) } else { job.system.clone() };
+        args.extend(
+            ["-p", "--model", &job.model, "--output-format", "json", "--tools", &job.tools, "--strict-mcp-config", "--setting-sources", "", "--system-prompt", &system]
+                .into_iter()
+                .map(str::to_owned),
+        );
+        if let Some(effort) = job.lean.as_ref().and_then(|l| l.effort.as_ref()) {
+            args.extend(["--effort".into(), effort.clone()]);
+        }
+        if job.act {
+            args.extend(["--permission-mode".into(), "bypassPermissions".into()]);
+        }
+        for d in &job.dirs {
+            args.extend(["--add-dir".into(), d.to_string_lossy().into_owned()]);
         }
         args
     }
@@ -266,6 +304,11 @@ impl ClaudeBackend {
         let servers = serde_json::json!({"tessel": {"type": "stdio", "command": tools.command, "args": ["mcp"], "env": env, "alwaysLoad": true}});
         vec![wire::mcp_set_servers("tessel-tools", &servers).to_string()]
     }
+}
+
+pub fn usage_of(result: &serde_json::Value) -> tessel_proto::TurnUsage {
+    let n = |k: &str| result.get("usage").and_then(|u| u.get(k)).and_then(serde_json::Value::as_u64).unwrap_or(0);
+    tessel_proto::TurnUsage { input: n("input_tokens"), output: n("output_tokens"), cache_read: n("cache_read_input_tokens"), cache_write: n("cache_creation_input_tokens") }
 }
 
 /// pick the model list out of the answer to `initialize`.
@@ -343,27 +386,19 @@ impl Backend for ClaudeBackend {
     }
 
     fn job(&self, job: crate::backend::Job) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<crate::backend::Reviewed>> + Send>> {
-        let mut args: Vec<String> = Vec::new();
-        if let Some(profile) = &job.sandbox {
-            args.extend(["-p".into(), profile.clone(), self.program.to_string_lossy().into_owned()]);
-        }
-        args.extend(
-            ["-p", "--model", &job.model, "--output-format", "json", "--tools", &job.tools, "--strict-mcp-config", "--setting-sources", "", "--system-prompt", &job.system]
-                .into_iter()
-                .map(str::to_owned),
-        );
-        if job.act {
-            args.extend(["--permission-mode".into(), "bypassPermissions".into()]);
-        }
-        for d in &job.dirs {
-            args.extend(["--add-dir".into(), d.to_string_lossy().into_owned()]);
-        }
+        let args = self.job_args(&job);
         let mut cmd = tokio::process::Command::new(if job.sandbox.is_some() { std::path::PathBuf::from("/usr/bin/sandbox-exec") } else { self.program.clone() });
         cmd.args(&args).current_dir(&job.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         if let Some(env) = &self.env {
             cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         }
         cmd.envs(job.env.iter().map(|(k, v)| (k, v)));
+        if job.lean.is_some() {
+            for k in super::lean::dropped_env() {
+                cmd.env_remove(k);
+            }
+            cmd.envs(super::lean::env());
+        }
         let (prompt, minutes) = (job.prompt, job.minutes.max(1));
         Box::pin(async move {
             let mut child = cmd.spawn().context("could not start the agent")?;
@@ -378,7 +413,7 @@ impl Backend for ClaudeBackend {
             if v.get("is_error").and_then(serde_json::Value::as_bool) == Some(true) {
                 anyhow::bail!("the agent failed: {text}");
             }
-            Ok(crate::backend::Reviewed { text, cost_usd: v.get("total_cost_usd").and_then(serde_json::Value::as_f64).unwrap_or(0.0) })
+            Ok(crate::backend::Reviewed { text, cost_usd: v.get("total_cost_usd").and_then(serde_json::Value::as_f64).unwrap_or(0.0), usage: usage_of(&v) })
         })
     }
 
@@ -450,7 +485,8 @@ impl Backend for ClaudeBackend {
             }
             None => tokio::process::Command::new(&self.program),
         };
-        cmd.args(Self::args(&opts))
+        let user = if opts.lean.is_some() { super::lean::user_settings() } else { serde_json::Value::Null };
+        cmd.args(Self::args_with(&opts, &user))
             .args(&self.extra_args)
             .current_dir(&opts.cwd)
             .stdin(Stdio::piped())
@@ -462,6 +498,12 @@ impl Backend for ClaudeBackend {
             cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         }
         cmd.envs(opts.env.iter().map(|(k, v)| (k, v)));
+        if opts.lean.is_some() {
+            for k in super::lean::dropped_env() {
+                cmd.env_remove(k);
+            }
+            cmd.envs(super::lean::env());
+        }
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && opts.cwd.is_dir() => {
@@ -686,7 +728,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tessel-handoff-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let backend = echo_agent(&dir);
-        let opts = SpawnOpts { cwd: dir.clone(), agent_session_id: "a".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None };
+        let opts = SpawnOpts { cwd: dir.clone(), agent_session_id: "a".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None, lean: None };
         let Spawned { agent, mut output } = backend.spawn(opts).unwrap();
         agent.send_user("before", &[]);
         assert!(matches!(next(&mut output).await, Some(AgentOutput::Events(_) | AgentOutput::Alive)), "it talks");
@@ -730,7 +772,7 @@ mod tests {
         std::fs::write(&script, format!("#!/bin/sh\nn=1\nwhile IFS= read -r l; do cat '{}'/out-$n; n=$((n+1)); done\n", dir.display())).unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let backend = ClaudeBackend { program: script, env: None, extra_args: vec![] };
-        let opts = SpawnOpts { cwd: dir.clone(), agent_session_id: "a".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None };
+        let opts = SpawnOpts { cwd: dir.clone(), agent_session_id: "a".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None, lean: None };
         let Spawned { agent, mut output } = backend.spawn(opts).unwrap();
         assert!(agent.can_hand_over());
         agent.send_user("go", &[]);
@@ -786,7 +828,7 @@ mod tests {
 
     #[test]
     fn effort_and_fast_mode_are_asked_for_at_start() {
-        let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: Some("xhigh".into()), fast: true, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None };
+        let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: Some("xhigh".into()), fast: true, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None, lean: None };
         let args = ClaudeBackend::args(&opts);
         assert!(args.windows(2).any(|w| w == ["--effort", "xhigh"]));
         let settings = |args: &[String]| serde_json::from_str::<serde_json::Value>(&args[args.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap();
@@ -818,7 +860,7 @@ mod tests {
     #[test]
     fn an_agent_given_tessels_tools_gets_them_scoped_to_its_session_and_is_told_why() {
         let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())] };
-        let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: Some(tools), env: vec![], sandbox: None };
+        let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: Some(tools), env: vec![], sandbox: None, lean: None };
         let args = ClaudeBackend::args(&opts);
         // not on the command line: that makes the agent wait for every server before starting.
         assert!(!args.iter().any(|a| a == "--mcp-config"));
@@ -842,9 +884,106 @@ mod tests {
         assert!(!ClaudeBackend::args(&opts).iter().any(|a| a.contains("Visual mode")), "and nothing of it otherwise");
     }
 
+    fn chat_opts() -> SpawnOpts {
+        SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: true, visual: false, add_dirs: vec![], raw_log: None, tools: Some(tessel_agent_tools()), env: vec![("TESSEL_TASK".into(), "t1".into())], sandbox: None, lean: None }
+    }
+
+    fn settings_of(args: &[String]) -> serde_json::Value {
+        serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap()
+    }
+
+    fn value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        args.iter().position(|a| a == flag).map(|i| args[i + 1].as_str())
+    }
+
+    #[test]
+    fn a_chat_keeps_the_person_s_own_setup() {
+        let user = serde_json::json!({"permissions": {"defaultMode": "auto"}, "hooks": {"Stop": []}});
+        let args = ClaudeBackend::args_with(&chat_opts(), &user);
+        for flag in ["--setting-sources", "--strict-mcp-config", "--disallowedTools", "--autocompact", "--exclude-dynamic-system-prompt-sections", "--effort"] {
+            assert!(!args.iter().any(|a| a == flag), "{flag} is only for factory work");
+        }
+        let settings = settings_of(&args);
+        assert!(settings.get("permissions").is_none() && settings.get("env").is_none(), "nothing is copied into a chat's settings");
+        let note = value_of(&args, "--append-system-prompt").unwrap();
+        assert!(note.starts_with(wire::HOST_NOTE) && !note.contains("background worker"));
+    }
+
+    #[test]
+    fn a_factory_worker_loads_only_the_project_and_tessel_and_works_quietly() {
+        let user = serde_json::json!({
+            "permissions": {"defaultMode": "auto", "allow": ["Bash(cargo *)"]},
+            "env": {"CLAUDE_CODE_PLUGIN_DIRS": "/mine", "ANTHROPIC_BASE_URL": "https://gw"},
+            "hooks": {"Stop": []},
+            "enabledPlugins": {"x@y": true},
+            "statusLine": {"type": "command"},
+            "effortLevel": "high"
+        });
+        let build = tessel_proto::lean_default("build");
+        let args = ClaudeBackend::args_with(&SpawnOpts { lean: Some(build.clone()), ..chat_opts() }, &user);
+        assert_eq!(value_of(&args, "--setting-sources"), Some("project"), "no user CLAUDE.md, skills, plugins or hooks");
+        assert!(args.iter().any(|a| a == "--strict-mcp-config"), "no MCP servers but tessel's own");
+        assert!(args.iter().any(|a| a == "--exclude-dynamic-system-prompt-sections"));
+        assert_eq!(value_of(&args, "--autocompact"), Some("200000"));
+        assert_eq!(value_of(&args, "--effort"), Some("low"));
+        let denied: Vec<&str> = value_of(&args, "--disallowedTools").unwrap().split(',').collect();
+        for t in ["WebSearch", "WebFetch", "NotebookEdit", "Task", "Workflow"] {
+            assert!(denied.contains(&t), "{t} is denied to a build worker");
+        }
+        assert!(!denied.contains(&"Bash") && !denied.contains(&"Edit") && !denied.iter().any(|d| d.starts_with("mcp__")));
+        assert!(args.windows(2).any(|w| w == ["--allowedTools", "mcp__tessel"]), "tessel's tools stay");
+        assert!(!ClaudeBackend::first_lines(&SpawnOpts { lean: Some(build.clone()), ..chat_opts() }).is_empty(), "tessel's server is still added");
+
+        let settings = settings_of(&args);
+        assert_eq!(settings["permissions"]["defaultMode"], "auto", "the person's permissions carry over, or every tool would stop to ask");
+        assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "https://gw");
+        assert!(settings["env"].get("CLAUDE_CODE_PLUGIN_DIRS").is_none());
+        assert_eq!(settings["env"]["BASH_MAX_OUTPUT_LENGTH"], "12000");
+        assert_eq!(settings["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
+        assert!(settings.get("hooks").is_none() && settings.get("enabledPlugins").is_none() && settings.get("statusLine").is_none());
+        assert_eq!(settings["attribution"], serde_json::json!({"commit": "", "pr": ""}));
+
+        let note = value_of(&args, "--append-system-prompt").unwrap();
+        assert!(note.starts_with(super::super::lean::NOTE) && note.contains("at most 3 short lines"));
+        assert!(!note.contains("```mermaid"), "nobody reads its replies, so it isn't told how they're drawn");
+        assert!(note.contains(wire::TASK_NOTE) && note.contains(wire::NO_COMMENTS_NOTE) && note.contains("tessel_surface"), "the notes it had stay");
+
+        let chosen = ClaudeBackend::args_with(&SpawnOpts { lean: Some(build), effort: Some("high".into()), ..chat_opts() }, &user);
+        assert_eq!(value_of(&chosen, "--effort"), Some("high"), "an effort set on the session wins");
+
+        let plan = ClaudeBackend::args_with(&SpawnOpts { lean: tessel_proto::DaemonSettings::default().lean_for("plan"), ..chat_opts() }, &user);
+        let denied: Vec<&str> = value_of(&plan, "--disallowedTools").unwrap().split(',').collect();
+        assert!(!denied.contains(&"WebFetch") && !denied.contains(&"Task"), "a planner researches");
+        assert!(!plan.iter().any(|a| a == "--effort"), "planning thinks as it did");
+        assert_eq!(settings_of(&plan)["effortLevel"], "high");
+    }
+
+    #[test]
+    fn a_lean_job_thinks_less_and_answers_tersely() {
+        let backend = ClaudeBackend { program: "claude".into(), env: None, extra_args: vec![] };
+        let job = crate::backend::Job::review("p".into(), "/tmp".into(), "sonnet");
+        let plain = backend.job_args(&job);
+        assert!(!plain.iter().any(|a| a == "--effort"));
+        assert!(!value_of(&plain, "--system-prompt").unwrap().contains("Work silently"));
+        let lean = backend.job_args(&crate::backend::Job { lean: tessel_proto::DaemonSettings::default().lean_for("test"), ..job.clone() });
+        assert_eq!(value_of(&lean, "--effort"), Some("low"));
+        assert!(value_of(&lean, "--system-prompt").unwrap().ends_with(super::super::lean::JOB_NOTE));
+        let review = backend.job_args(&crate::backend::Job { lean: tessel_proto::DaemonSettings::default().lean_for("review"), ..job });
+        assert!(!review.iter().any(|a| a == "--effort"), "the final review thinks as it did");
+        let off = tessel_proto::DaemonSettings { lean: false, ..Default::default() };
+        assert!(off.lean_for("build").is_none(), "lean can be turned off");
+    }
+
+    #[test]
+    fn a_job_s_tokens_are_read_from_its_answer() {
+        let v = serde_json::json!({"result": "ok", "usage": {"input_tokens": 3, "output_tokens": 40, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 1200}});
+        assert_eq!(usage_of(&v), tessel_proto::TurnUsage { input: 3, output: 40, cache_read: 9000, cache_write: 1200 });
+        assert!(usage_of(&serde_json::json!({"result": "ok"})).is_zero());
+    }
+
     #[test]
     fn first_spawn_names_the_session_and_later_ones_resume_it() {
-        let mut opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None };
+        let mut opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: None, env: vec![], sandbox: None, lean: None };
         let args = ClaudeBackend::args(&opts);
         assert!(args.windows(2).any(|w| w == ["--session-id", "abc"]));
         assert!(!args.iter().any(|a| a == "--resume"));

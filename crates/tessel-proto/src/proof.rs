@@ -204,6 +204,8 @@ pub struct Proof {
     pub files: u32,
     #[serde(default)]
     pub cost_usd: f64,
+    #[serde(default, skip_serializing_if = "crate::TurnUsage::is_zero")]
+    pub tokens: crate::TurnUsage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

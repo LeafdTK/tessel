@@ -52,6 +52,7 @@ impl Hub {
             existing,
             model: self.settings.role("triage"),
             now: (now / 1000) as i64,
+            lean: self.settings.lean_for("triage"),
         };
         let (tx, home, stub, backend) = (self.tx.clone(), self.cfg.paths.home.clone(), self.cfg.slack.clone(), self.backend.clone());
         tokio::spawn(async move {
@@ -67,7 +68,10 @@ impl Hub {
     pub(super) fn slack_read_done(&mut self, repo: String, result: Result<Box<Outcome>, String>, ready: bool, reply: Option<(ClientId, u64)>) {
         self.slack_reads.remove(&repo);
         let answer = match result {
-            Ok(outcome) => Ok(self.slack_file(&repo, *outcome, ready)),
+            Ok(outcome) => {
+                self.meter_job(&outcome.tokens);
+                Ok(self.slack_file(&repo, *outcome, ready))
+            }
             Err(e) => Err(RpcError::new(ErrorCode::Invalid, e)),
         };
         if let Some((client, id)) = reply {

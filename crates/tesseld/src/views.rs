@@ -62,6 +62,8 @@ pub fn metrics(tasks: &[tessel_proto::task::Task], cost_of: impl Fn(&tessel_prot
         escaped: landed.iter().filter(|t| t.landed.as_ref().is_some_and(|sha| reverted.iter().any(|r| r.starts_with(sha.as_str()) || sha.starts_with(r.as_str())))).count() as u32,
         lenses: Vec::new(),
         spend: Vec::new(),
+        tokens_today: Default::default(),
+        week_today: None,
     }
 }
 
@@ -94,7 +96,7 @@ mod tests {
     }
 
     fn task(id: &str, state: TaskState, landed: Option<&str>) -> Task {
-        Task { id: id.into(), title: id.into(), spec: String::new(), repo: "/r".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.1, budget_usd: None, risk: None, landed: landed.map(str::to_owned), pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, link: None, failure: None, created_ms: 0, updated_ms: 0 }
+        Task { id: id.into(), title: id.into(), spec: String::new(), repo: "/r".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.1, budget_usd: None, risk: None, landed: landed.map(str::to_owned), pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, link: None, failure: None, tokens: None, week_share: None, created_ms: 0, updated_ms: 0 }
     }
 
     #[tokio::test]

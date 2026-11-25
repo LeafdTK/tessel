@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Millis, SessionId};
 
+pub type TokenUse = crate::TurnUsage;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
@@ -120,6 +122,10 @@ pub struct Task {
     pub link: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<FailureClass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<TokenUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub week_share: Option<f64>,
     pub created_ms: Millis,
     pub updated_ms: Millis,
 }
