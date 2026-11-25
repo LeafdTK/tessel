@@ -261,6 +261,7 @@ pub struct Hub {
     landing: Option<String>,
     landing_at: Millis,
     seen_problems: HashMap<String, String>,
+    seen_heads: HashMap<String, String>,
     ci_polled: HashMap<String, std::time::Instant>,
     ci_busy: HashSet<String>,
     next_event: i64,
@@ -378,6 +379,7 @@ impl Hub {
             landing: None,
             landing_at: 0,
             seen_problems: HashMap::new(),
+            seen_heads: HashMap::new(),
             ci_polled: Default::default(),
             ci_busy: Default::default(),
             next_event: 0,
@@ -2606,6 +2608,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let said = said.into_iter().rev().take(4).rev().collect();
         let ask = crate::proof::Ask { goal: live.state.meta.goal.clone(), said };
         let last = live.state.proof.as_ref().map(|p| p.fingerprint.clone());
+        let focus = live.state.proof.as_ref().filter(|_| self.tasks.values().any(|t| t.session == Some(session) && t.attempts > 0)).and_then(crate::proof::focus_after);
         self.proving.insert(session);
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, anyway);
         let places = crate::proof::Places {
@@ -2620,6 +2623,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             check_lean: self.settings.lean_for("check"),
             look_lean: self.settings.lean_for("look"),
             test_lean: self.settings.lean_for("test"),
+            focus,
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         tokio::spawn(async move {

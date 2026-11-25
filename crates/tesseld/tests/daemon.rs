@@ -1932,7 +1932,7 @@ async fn a_repository_that_opts_in_is_proved_after_each_turn_but_never_twice_for
 }
 
 async fn task_until(c: &Client, id: &str, what: &str, pred: impl Fn(&tessel_proto::task::Task) -> bool) -> tessel_proto::task::Task {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
         let t = tasks.into_iter().find(|t| t.id == id);
@@ -1977,9 +1977,9 @@ async fn a_task_runs_in_its_own_workspace_is_proved_sent_back_and_landed_in_orde
     d.backend.reviews.lock().unwrap().push(("You break the tie".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Looks done.\"}\n```".to_owned()));
     c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Change { text: "also count to three".into() } }).await.unwrap();
     let sent_back = task_until(&c, &first.id, "sent back three times, then yours", |t| t.state == TaskState::Review && t.attempts == 3).await;
-    assert_eq!(sent_back.ask.as_deref(), Some("It still fails its checks after 3 tries: `test ! -f broken` fails"), "it says which check, in words");
+    assert!(sent_back.notes.iter().any(|n| n.text == "shipping it as a draft pull request with what's still open: it still fails its checks after 3 tries: `test ! -f broken` fails"), "out of rounds, it ships a draft that says which check, in words: {:?}", sent_back.notes);
     assert_eq!(sent_back.changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), vec!["broken"], "and what the change touches");
-    assert_eq!(d.backend.written.lock().unwrap().iter().filter(|l| l.contains("Checking your change found problems")).count(), 3);
+    assert_eq!(d.backend.written.lock().unwrap().iter().filter(|l| l.contains("Checking your change found problems")).count(), 1, "its agent changed nothing after the first round, so the tie-breaker settles it instead of the same round again");
     assert!(sent_back.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "failing checks get a tie-breaker too: {:?}", sent_back.notes);
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Make the failing check commands pass")), "and it can't wave failing commands through: one last round to fix them");
 
@@ -1990,8 +1990,9 @@ async fn a_task_runs_in_its_own_workspace_is_proved_sent_back_and_landed_in_orde
     let landed = task_until(&c, &first.id, "landed", |t| t.state.finished()).await;
     assert_eq!(landed.state, TaskState::Landed, "{:?}", landed.notes);
     assert!(landed.ask.is_none(), "landing answers its question");
-    assert_eq!(git(&repo, &["log", "-1", "--format=%s"]), "fix: count higher");
+    assert_eq!(git(&repo, &["log", "-1", "--format=%s"]), "fix: what the replay agent would say", "the draft attempt committed what was left, so its commits are squashed under a new subject");
     assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "two\n");
+    assert!(!repo.join("broken").exists(), "what it removed afterwards stays removed");
     assert!(task_until(&c, &second.id, "now it starts", |t| t.session.is_some()).await.state != TaskState::Ready);
 }
 

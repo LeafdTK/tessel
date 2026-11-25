@@ -452,6 +452,7 @@ pub struct Places {
     pub check_lean: Option<tessel_proto::LeanSetup>,
     pub look_lean: Option<tessel_proto::LeanSetup>,
     pub test_lean: Option<tessel_proto::LeanSetup>,
+    pub focus: Option<Vec<String>>,
 }
 
 impl Places {
@@ -852,7 +853,10 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     }
 
     let judged = applying.iter().any(|r| r.check == Check::Judge);
-    let calls = panel(&cfg, &change, judged);
+    let calls = match places.focus.as_ref().filter(|f| !f.is_empty()) {
+        Some(f) => vec![f.clone()],
+        None => panel(&cfg, &change, judged),
+    };
     let chosen = if cfg.model == "auto" && !places.check_model.is_empty() { places.check_model.clone() } else { cfg.model.clone() };
     let model = match chosen.as_str() {
         "haiku" | "sonnet" | "opus" | "auto" => model_for(&chosen, &calls, room).to_owned(),
@@ -928,6 +932,19 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     found.sort_by_key(|f| (f.confirmed == Some(false), f.severity != Severity::Block, f.severity != Severity::Warn));
     p.findings.extend(found);
     finish(p, None)
+}
+
+pub fn focus_after(last: &tessel_proto::proof::Proof) -> Option<Vec<String>> {
+    if last.verdict != tessel_proto::proof::Verdict::Failed {
+        return None;
+    }
+    let mut lenses: Vec<String> = last.standing().filter(|f| f.severity == Severity::Block).map(|f| f.lens.clone()).filter(|l| crate::rules::LENSES.contains(&l.as_str())).collect();
+    if !lenses.iter().any(|l| l == "correctness") {
+        lenses.push("correctness".into());
+    }
+    lenses.sort();
+    lenses.dedup();
+    Some(lenses)
 }
 
 pub fn panel(cfg: &crate::rules::Config, c: &Change, judged: bool) -> Vec<Vec<String>> {

@@ -42,6 +42,14 @@ fn short_id(id: &str) -> String {
     id.chars().take(6).collect()
 }
 
+fn pr_open(t: &Task) -> bool {
+    t.state == TaskState::Landed && t.landed.is_none() && t.pr.is_some()
+}
+
+fn draft_pr(t: &Task) -> bool {
+    pr_open(t) && t.notes.iter().any(|n| n.text.starts_with("shipping it as a draft pull request"))
+}
+
 fn stuck(t: &Task) -> bool {
     t.state == TaskState::Review && t.failure.is_some() && t.options.is_empty()
 }
@@ -49,6 +57,8 @@ fn stuck(t: &Task) -> bool {
 fn state_word(t: &Task) -> (&'static str, u32) {
     match t.state {
         TaskState::Review if stuck(t) => ("STUCK", YELLOW),
+        TaskState::Landed if draft_pr(t) => ("DRAFT PR", YELLOW),
+        TaskState::Landed if pr_open(t) => ("PR READY", CYAN),
         TaskState::Running if t.building.is_some() => ("OPTIONS", CYAN),
         TaskState::Running | TaskState::Planned => ("WORKING", CYAN),
         TaskState::Proving => ("PROVING", YELLOW),
@@ -71,6 +81,8 @@ fn phase(t: &Task) -> &'static str {
         TaskState::Landing => "Landing",
         TaskState::Checking => "Waiting on CI",
         TaskState::Review if stuck(t) => "Stuck",
+        TaskState::Landed if draft_pr(t) => "Draft PR",
+        TaskState::Landed if pr_open(t) => "PR ready",
         TaskState::Review => "Needs you",
         TaskState::Ready => "Queued",
         TaskState::Draft => "Draft",

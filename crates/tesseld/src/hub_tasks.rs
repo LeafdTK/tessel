@@ -38,6 +38,24 @@ fn lower_first(s: &str) -> String {
 
 const CI_ROUNDS: usize = 2;
 
+const DRAFTED: &str = "shipping it as a draft pull request with what's still open: ";
+
+fn drafted(t: &Task) -> Option<String> {
+    for n in t.notes.iter().rev() {
+        if n.by == "you" {
+            return None;
+        }
+        if let Some(why) = n.text.strip_prefix(DRAFTED) {
+            return Some(why.to_owned());
+        }
+    }
+    None
+}
+
+fn gives_up(failure: Option<FailureClass>) -> bool {
+    matches!(failure, Some(FailureClass::VerifyFailed | FailureClass::JudgeVeto | FailureClass::Timeout))
+}
+
 const TIE: &str = "the tie-breaker is deciding";
 
 impl Hub {
@@ -222,6 +240,7 @@ impl Hub {
                     }
                     _ => {
                         moved(self.advance(id, TaskState::Landing, Kind::Landing, "you said land"))?;
+                        self.note(id, "you", "land it");
                         self.land_queue.push_back(id.to_owned());
                     }
                 }
@@ -364,6 +383,9 @@ impl Hub {
     }
 
     fn set_aside(&mut self, id: &str, failure: Option<FailureClass>, why: String) {
+        if gives_up(failure) && self.ship_anyway(id, &why) {
+            return;
+        }
         let said = format!("set aside for you: {}", lower_first(&why));
         self.note(id, "tessel", said.clone());
         if let Some(t) = self.tasks.get_mut(id) {
@@ -379,6 +401,9 @@ impl Hub {
 
     pub(super) fn hold(&mut self, id: &str, failure: FailureClass, why: impl Into<String>) {
         let why = why.into();
+        if gives_up(Some(failure)) && self.ship_anyway(id, &why) {
+            return;
+        }
         if self.hands_off() {
             self.set_aside(id, Some(failure), why);
             return;
@@ -632,6 +657,7 @@ impl Hub {
             return;
         }
         let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
+        let unchanged = !proof.fingerprint.is_empty() && self.seen_heads.insert(id.clone(), proof.fingerprint.clone()).is_some_and(|h| h == proof.fingerprint);
         let seen = board::problems(proof);
         let fresh = self.seen_problems.get(&id).is_none_or(|s| *s != seen);
         self.seen_problems.insert(id.clone(), seen);
@@ -647,6 +673,7 @@ impl Hub {
         let problem = first_problem(proof).map(|p| format!(": {p}")).unwrap_or_default();
         self.record_fact(&id, Fact::new(Kind::Proof, format!("proved: {word}{problem}")).cost(proof.cost_usd).extra(serde_json::json!({"verdict": proof.verdict})));
         match next {
+            Next::Fix(_) if unchanged && !self.tie_broken(&id) && self.tiebreak(&id, &format!("Its agent changed nothing and says the findings are wrong: {}", first_problem(proof).unwrap_or_else(|| word.clone()))) => {}
             Next::Fix(text) => {
                 self.tasks.get_mut(&id).unwrap().attempts += 1;
                 let said = format!("{word}: sent back to fix ({} of {})", t.attempts + 1, f.fix_rounds);
@@ -677,11 +704,46 @@ impl Hub {
         if deadlock && self.mode() != "me" && !self.tie_broken(id) && self.tiebreak(id, &why) {
             return;
         }
+        if gives_up(failure) && self.ship_anyway(id, &why) {
+            return;
+        }
         if self.hands_off() {
             self.set_aside(id, failure, why);
             return;
         }
         self.bring(id, Fact::new(Kind::Escalated, why).failed(failure));
+    }
+
+    fn ship_anyway(&mut self, id: &str, why: &str) -> bool {
+        let Some(t) = self.tasks.get(id).cloned() else { return false };
+        if t.pr.is_some() || drafted(&t).is_some() || t.changes.is_empty() || !t.session.is_some_and(|s| self.sessions.contains_key(&s)) {
+            return false;
+        }
+        let why = lower_first(why.trim().trim_end_matches('.'));
+        self.stop_swatches(id);
+        self.note(id, "tessel", format!("{DRAFTED}{why}"));
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.ask = None;
+        }
+        if t.state != TaskState::Landing && self.advance(id, TaskState::Landing, Kind::Landing, format!("{DRAFTED}{why}")).is_err() {
+            return false;
+        }
+        if !self.land_queue.contains(&id.to_owned()) {
+            self.land_queue.push_back(id.to_owned());
+        }
+        self.pump_land();
+        true
+    }
+
+    fn pr_ready(&mut self, id: &str, why: &str) {
+        self.note(id, "tessel", why.to_owned());
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.ask = None;
+        }
+        let _ = self.advance_fact(id, TaskState::Landed, Fact::new(Kind::OpenedPr, why.to_owned()));
+        if let Some(p) = self.tasks.get(id).and_then(|t| t.parent.clone()) {
+            self.parent_progress(&p);
+        }
     }
 
     fn commands_fail(&self, id: &str) -> bool {
@@ -984,6 +1046,7 @@ impl Hub {
             };
             let root = std::path::PathBuf::from(&t.repo);
             let (pr, issue) = (t.pr.clone(), t.issue.clone());
+            let concerns = drafted(&t);
             let verify = crate::rules::config(std::path::Path::new(&ws), &root).verify;
             let mode = t.land.as_deref().map(board::parse_land).or(board::factory(std::path::Path::new(&ws), &root).land).unwrap_or_else(|| board::parse_land(&self.settings.land));
             self.landing = Some(id.clone());
@@ -998,7 +1061,7 @@ impl Hub {
                 };
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref()).await,
+                    None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref()).await,
                 };
                 let _ = tx.send(HubMsg::Landed { task: id, result });
             });
@@ -1148,6 +1211,9 @@ impl Hub {
             return;
         }
         match result {
+            Err(e) if ["not mergeable", "prohibits", "review is required", "approving review"].iter().any(|w| e.contains(w)) => {
+                self.pr_ready(&id, "its pull request is ready: GitHub wants a review before it merges");
+            }
             Err(e) => {
                 if t.notes.last().is_none_or(|n| !n.text.starts_with("couldn't ask GitHub")) {
                     self.note(&id, "tessel", format!("couldn't ask GitHub about its pull request: {e}"));
@@ -1166,7 +1232,11 @@ impl Hub {
                     self.parent_progress(&p);
                 }
             }
-            Ok(Ci::Closed) => self.hold(&id, FailureClass::Cancelled, "its pull request was closed"),
+            Ok(Ci::Closed) => {
+                self.note(&id, "tessel", "its pull request was closed on GitHub");
+                let _ = self.advance_fact(&id, TaskState::Dropped, Fact::new(Kind::Dropped, "its pull request was closed on GitHub").failed(FailureClass::Cancelled));
+            }
+            Ok(Ci::Passed) if drafted(&t).is_some() => self.pr_ready(&id, "its draft pull request is ready: its checks pass, and what's still open is in its description"),
             Ok(Ci::Passed) => {
                 let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
                 if (f.auto_land && t.risk == Some(tessel_proto::task::Risk::Low)) || self.hands_off() {
@@ -1174,8 +1244,7 @@ impl Hub {
                     self.record(&id, Kind::Merging, "its checks passed: merging");
                     self.merge_pr(&id, t.pr.clone().unwrap_or_default());
                 } else {
-                    self.note(&id, "tessel", "its checks passed: Land merges it");
-                    let _ = self.advance(&id, TaskState::Review, Kind::Ci, "its checks passed: Land merges it");
+                    self.pr_ready(&id, "its pull request is ready: its checks pass");
                 }
             }
             Ok(Ci::Failed(failed)) => {
@@ -1194,7 +1263,7 @@ impl Hub {
                     self.note(&id, "tessel", said.clone());
                     let _ = self.advance_fact(&id, TaskState::Running, Fact::new(Kind::Ci, said).failed(FailureClass::VerifyFailed));
                 } else {
-                    self.hold(&id, FailureClass::VerifyFailed, format!("its checks failed on GitHub: {}", names.join(", ")));
+                    self.pr_ready(&id, &format!("its pull request is open, but its checks still fail on GitHub: {}", names.join(", ")));
                 }
             }
         }
@@ -1224,6 +1293,7 @@ impl Hub {
             check_lean: self.settings.lean_for("check"),
             look_lean: self.settings.lean_for("look"),
             test_lean: self.settings.lean_for("test"),
+            focus: None,
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

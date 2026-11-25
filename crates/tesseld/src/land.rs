@@ -63,7 +63,8 @@ async fn checked_out_in(root: &Path, branch: &str) -> Option<std::path::PathBuf>
     None
 }
 
-pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>) -> Result<Landed, Stuck> {
+pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>) -> Result<Landed, Stuck> {
+    let mode = if concerns.is_some() && mode != Land::Keep { Land::PullRequest } else { mode };
     let other = |e: String| Stuck::Other(e);
     let up = crate::ship::remote_main(root).await;
     if let Some((remote, _)) = &up {
@@ -141,7 +142,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
     if let Ok(now) = git(ws, &["rev-parse", &onto]).await {
         let _ = git(ws, &["update-ref", &crate::worktree::base_ref(&branch), now.trim()]).await;
     }
-    for command in verify {
+    for command in verify.iter().filter(|_| concerns.is_none()) {
         let v = crate::proof::run_check(ws, command, None).await;
         if !v.ok {
             return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
@@ -210,7 +211,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
             Ok(Landed::Opened { url: url.to_owned(), said: "Pushed the fix to its pull request.".into() })
         }
         Land::PullRequest => {
-            let (said, url) = crate::ship::ship(ws, root, title, ShipStep::PullRequest { title: message, body: closes.unwrap_or_default(), draft: false }).await.map_err(other)?;
+            let (said, url) = crate::ship::ship(ws, root, title, ShipStep::PullRequest { title: message, body: [concerns.map(|c| format!("Not finished: {c}")), closes].into_iter().flatten().collect::<Vec<_>>().join("\n\n"), draft: concerns.is_some() }).await.map_err(other)?;
             Ok(Landed::Opened { url: url.unwrap_or_default(), said })
         }
         Land::Keep => unreachable!(),
@@ -286,7 +287,7 @@ mod tests {
         std::fs::write(ws.join(".DS_Store"), "junk").unwrap();
         std::fs::write(root.join("b.txt"), "moved on\n").unwrap();
         sh(&root, &["commit", "-q", "-am", "chore: meanwhile"]);
-        let landed = land(backend(), &ws, &root, "Count to two", &["test -f c.txt".into()], Land::Main, None, None).await.unwrap();
+        let landed = land(backend(), &ws, &root, "Count to two", &["test -f c.txt".into()], Land::Main, None, None, None).await.unwrap();
         let Landed::Merged { sha, .. } = landed else { panic!() };
         assert_eq!(sha, sh(&root, &["rev-parse", "--short", "HEAD"]));
         assert_eq!(sh(&root, &["log", "-1", "--format=%s"]), "fix: what the replay agent would say", "uncommitted work is committed, then all of it squashed");
@@ -329,7 +330,7 @@ mod tests {
         sh(&ws, &["commit", "-q", "-am", "fix: count to two"]);
         sh(&ws, &["rebase", "-q", "--onto", "main", &start]);
         assert!(ws.join("stale.txt").exists(), "the branch now sits on the stale local main, as an old landing left it");
-        let landed = land(backend(), &ws, &clone, "Count to two", &[], Land::Main, None, None).await.unwrap();
+        let landed = land(backend(), &ws, &clone, "Count to two", &[], Land::Main, None, None, None).await.unwrap();
         let Landed::Merged { said, .. } = landed else { panic!() };
         assert_eq!(said, "Pushed to origin/main.");
         assert_eq!(sh(&bare, &["log", "--format=%s", "main"]), "fix: count to two\nfeat: upstream moved\nfeat: start", "one commit on top of the remote's main");
@@ -343,12 +344,12 @@ mod tests {
         sh(&root, &["remote", "add", "origin", "https://github.com/o/r.git"]);
         std::fs::write(ws.join("a.txt"), "two\n").unwrap();
         sh(&ws, &["commit", "-q", "-am", "fix: count to two"]);
-        land(backend(), &ws, &root, "Count to two", &[], Land::Main, None, Some("https://github.com/o/r/issues/9")).await.unwrap();
+        land(backend(), &ws, &root, "Count to two", &[], Land::Main, None, Some("https://github.com/o/r/issues/9"), None).await.unwrap();
         assert_eq!(sh(&root, &["log", "-1", "--format=%B"]), "fix: count to two\n\nCloses #9");
         assert!(!sh(&root, &["log", "-1", "--format=%B"]).to_lowercase().contains("co-authored"));
         std::fs::write(ws.join("b.txt"), "three\n").unwrap();
         sh(&ws, &["commit", "-q", "-am", "fix: three"]);
-        land(backend(), &ws, &root, "Three", &[], Land::Main, None, Some("https://github.com/someone/else/issues/9")).await.unwrap();
+        land(backend(), &ws, &root, "Three", &[], Land::Main, None, Some("https://github.com/someone/else/issues/9"), None).await.unwrap();
         assert_eq!(sh(&root, &["log", "-1", "--format=%B"]), "fix: three", "another repository's issue isn't closed from here");
     }
 
@@ -360,13 +361,13 @@ mod tests {
         std::fs::write(root.join("a.txt"), "theirs\n").unwrap();
         sh(&root, &["commit", "-q", "-am", "fix: theirs"]);
         let before = sh(&root, &["rev-parse", "HEAD"]);
-        assert_eq!(land(backend(), &ws, &root, "x", &[], Land::Main, None, None).await, Err(Stuck::Conflict(vec!["a.txt".into()])));
+        assert_eq!(land(backend(), &ws, &root, "x", &[], Land::Main, None, None, None).await, Err(Stuck::Conflict(vec!["a.txt".into()])));
         assert_eq!(sh(&ws, &["status", "--porcelain"]), "", "the rebase was taken back");
 
         sh(&ws, &["reset", "-q", "--hard", "main"]);
         std::fs::write(ws.join("b.txt"), "new\n").unwrap();
         sh(&ws, &["commit", "-q", "-am", "fix: b"]);
-        let stuck = land(backend(), &ws, &root, "x", &["echo 'error: nope' && false".into()], Land::Main, None, None).await.unwrap_err();
+        let stuck = land(backend(), &ws, &root, "x", &["echo 'error: nope' && false".into()], Land::Main, None, None, None).await.unwrap_err();
         assert!(matches!(&stuck, Stuck::Checks(out) if out.contains("error: nope")), "{stuck:?}");
         assert_eq!(sh(&root, &["rev-parse", "HEAD"]), before);
         assert_eq!(subject(&backend(), &ws, "main", "x").await, "fix: b", "a single typed commit keeps its own subject, for free");
@@ -377,12 +378,12 @@ mod tests {
         let (_base, root, ws) = repo();
         std::fs::write(ws.join("a.txt"), "two\n").unwrap();
         sh(&ws, &["commit", "-q", "-am", "fix: two"]);
-        let Landed::Merged { said, .. } = land(backend(), &ws, &root, "Two", &[], Land::Branch("staging".into()), None, None).await.unwrap() else { panic!() };
+        let Landed::Merged { said, .. } = land(backend(), &ws, &root, "Two", &[], Land::Branch("staging".into()), None, None, None).await.unwrap() else { panic!() };
         assert_eq!(said, "Merged into staging.");
         assert_eq!(sh(&root, &["log", "-1", "--format=%s", "staging"]), "fix: two", "a branch nobody has checked out is moved along");
         assert_eq!(sh(&root, &["log", "-1", "--format=%s", "main"]), "feat: start", "main is left alone");
         std::fs::write(ws.join("b.txt"), "kept\n").unwrap();
-        let Landed::Kept { branch, .. } = land(backend(), &ws, &root, "Keep", &[], Land::Keep, None, None).await.unwrap() else { panic!() };
+        let Landed::Kept { branch, .. } = land(backend(), &ws, &root, "Keep", &[], Land::Keep, None, None, None).await.unwrap() else { panic!() };
         assert_eq!(branch, "tessel/t1");
         assert_eq!(sh(&ws, &["status", "--porcelain"]), "", "its work is committed on its own branch");
     }
