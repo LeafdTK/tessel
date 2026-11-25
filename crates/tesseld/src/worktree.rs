@@ -93,21 +93,9 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
 /// the remote's default branch, freshly fetched when there is a remote;
 /// otherwise wherever the repo is now.
 async fn default_base(repo: &Path) -> String {
-    if let Ok(up) = git(repo, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], QUICK).await
-        && let Some((remote, _)) = up.split_once('/')
-        && git(repo, &["remote", "get-url", remote], QUICK).await.is_ok()
-    {
-        let _ = git(repo, &["fetch", "--quiet", remote], Duration::from_secs(20)).await;
-        return up;
-    }
-    if git(repo, &["remote", "get-url", "origin"], QUICK).await.is_ok() {
-        // best effort: offline or slow must not stop a session from starting.
-        let _ = git(repo, &["fetch", "--quiet", "origin"], Duration::from_secs(20)).await;
-        if let Ok(head) = git(repo, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], QUICK).await
-            && !head.is_empty()
-        {
-            return head;
-        }
+    if let Some((remote, branch)) = crate::ship::remote_main(repo).await {
+        let _ = git(repo, &["fetch", "--quiet", &remote], Duration::from_secs(20)).await;
+        return format!("{remote}/{branch}");
     }
     "HEAD".to_owned()
 }

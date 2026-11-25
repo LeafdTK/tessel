@@ -1005,6 +1005,9 @@ impl Shell {
         if t.state == TaskState::Draft {
             acts = acts.child(act("start", "[START]", GREEN, TaskAct::Ready, cx));
         }
+        if t.state == TaskState::Dropped {
+            acts = acts.child(act("revive", if t.session.is_some() { "[BRING BACK]" } else { "[START AGAIN]" }, GREEN, TaskAct::Ready, cx));
+        }
         if !t.state.finished() {
             let tell = format!("t @{short} ");
             acts = acts.child(key(format!("console-act-tell-{id}"), "[TELL]".into(), CYAN).on_click(cx.listener(move |this, _, window, cx| this.console_prompt(tell.clone(), window, cx))));

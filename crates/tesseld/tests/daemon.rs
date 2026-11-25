@@ -2325,13 +2325,11 @@ async fn hands_off_nobody_is_asked_a_question_lands_and_what_would_wait_is_set_a
     assert!(landed.notes.iter().any(|n| n.text == "approved: Went with counting by one, like the rest of the app."), "{:?}", landed.notes);
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("Count higher") && q.contains("Nobody will answer questions")));
 
-    let aside = task_until(&c, &lower.id, "set aside", |t| t.state.finished()).await;
-    assert_eq!(aside.state, TaskState::Dropped, "{:?}", aside.notes);
-    assert!(aside.notes.iter().any(|n| n.by == "tessel" && n.text == "set aside: the reviewer still wants changes after 0 tries: Misses zero"), "{:?}", aside.notes);
+    let aside = task_until(&c, &lower.id, "set aside", |t| t.state == TaskState::Review).await;
+    assert!(aside.notes.iter().any(|n| n.by == "tessel" && n.text == "set aside for you: the reviewer still wants changes after 0 tries: Misses zero"), "{:?}", aside.notes);
     assert_eq!(aside.ask.as_deref(), Some("The reviewer still wants changes after 0 tries: Misses zero."), "the reason stays on it");
-    let after = task_until(&c, &after.id, "no longer waits", |t| t.deps.is_empty()).await;
-    assert_eq!(after.state, TaskState::Draft);
-    assert!(after.notes.iter().any(|n| n.text.contains("“Count lower”, which it waited for, was dropped")));
+    let after = task_until(&c, &after.id, "still waits", |t| !t.deps.is_empty()).await;
+    assert!(!after.state.finished(), "work set aside is never thrown away, so what waits on it keeps waiting");
 }
 
 #[tokio::test]
@@ -2443,8 +2441,8 @@ async fn only_ui_choices_come_to_you_and_the_reviewer_settles_the_rest() {
     let landed = task_until(&c, &cache.id, "settled by the reviewer", |t| t.state.finished()).await;
     assert_eq!(landed.state, TaskState::Landed, "{:?}", landed.notes);
     assert!(landed.notes.iter().any(|n| n.text == "approved: Kept it for a minute, like the other caches."));
-    let aside = task_until(&c, &lower.id, "set aside", |t| t.state.finished()).await;
-    assert_eq!(aside.state, TaskState::Dropped, "{:?}", aside.notes);
+    let aside = task_until(&c, &lower.id, "set aside", |t| t.state == TaskState::Review && t.notes.iter().any(|n| n.text.starts_with("set aside for you"))).await;
+    assert!(aside.ask.is_some(), "{:?}", aside.notes);
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("Cache the list") && q.contains("only for a choice about how something looks")));
 }
 

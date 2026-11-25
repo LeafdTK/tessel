@@ -23,7 +23,7 @@ pub fn legal(from: TaskState, to: TaskState) -> bool {
         Checking => matches!(to, Landed | Review | Running | Dropped),
         Planned => matches!(to, Landed | Review | Dropped),
         Landed => false,
-        Dropped => to == Ready,
+        Dropped => matches!(to, Ready | Review),
         Unknown => matches!(to, Draft | Ready | Review | Dropped),
     }
 }
@@ -113,7 +113,7 @@ mod tests {
     fn nothing_leaves_landed_and_dropped_only_comes_back_when_a_person_starts_it_again() {
         for to in STATES {
             assert!(!legal(Landed, to), "landed went to {to:?}");
-            assert_eq!(legal(Dropped, to), to == Ready, "dropped went to {to:?}");
+            assert_eq!(legal(Dropped, to), matches!(to, Ready | Review), "dropped went to {to:?}");
         }
         assert!(!legal(Landed, Landed) && !legal(Dropped, Dropped), "a finished task doesn't finish twice");
     }

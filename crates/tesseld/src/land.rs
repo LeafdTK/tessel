@@ -22,6 +22,8 @@ pub enum Stuck {
     Other(String),
 }
 
+const MOST_OWN: u64 = 100;
+
 const LITTER: [&str; 8] = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/.DS_Store", ":(exclude,glob)**/.pytest_cache/**", ":(exclude,glob)**/.mypy_cache/**", ":(exclude,glob)**/.ruff_cache/**", ":(exclude,glob)**/.tessel/settings.local.toml"];
 
 fn typed(subject: &str) -> bool {
@@ -62,30 +64,64 @@ async fn checked_out_in(root: &Path, branch: &str) -> Option<std::path::PathBuf>
 }
 
 pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>) -> Result<Landed, Stuck> {
-    let main = crate::ship::main_branch(ws).await;
     let other = |e: String| Stuck::Other(e);
-    let mut add = vec!["add", "-A", "--", "."];
-    add.extend(LITTER);
-    git(ws, &add).await.map_err(other)?;
-    if !git(ws, &["diff", "--cached", "--name-only"]).await.map_err(other)?.is_empty() {
-        let message = subject(&backend, ws, &main, title).await;
-        git(ws, &["commit", "-q", "-m", &message]).await.map_err(other)?;
+    let up = crate::ship::remote_main(root).await;
+    if let Some((remote, _)) = &up {
+        let _ = git(ws, &["fetch", "--quiet", remote]).await;
     }
-    let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await.map_err(other)?;
-    if mode == Land::Keep {
-        return Ok(Landed::Kept { branch: branch.clone(), said: format!("Kept on {branch}.") });
-    }
+    let main = match &up {
+        Some((_, m)) => m.clone(),
+        None => crate::ship::main_branch(ws).await,
+    };
     let target = match &mode {
         Land::Branch(b) => b.clone(),
         _ => main.clone(),
     };
-    if git(ws, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{target}")]).await.is_err() {
-        git(root, &["branch", &target, &main]).await.map_err(other)?;
+    let remote_has = |r: &str, b: &str| {
+        let r = format!("refs/remotes/{r}/{b}");
+        async move { git(ws, &["show-ref", "--verify", "--quiet", &r]).await.is_ok() }
+    };
+    let onto = match &up {
+        Some((r, m)) => {
+            if remote_has(r, &target).await {
+                format!("{r}/{target}")
+            } else {
+                format!("{r}/{m}")
+            }
+        }
+        None => {
+            if mode != Land::Keep && git(ws, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{target}")]).await.is_err() {
+                git(root, &["branch", &target, &main]).await.map_err(other)?;
+            }
+            target.clone()
+        }
+    };
+    let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await.map_err(other)?;
+    let started = git(ws, &["rev-parse", "--verify", "--quiet", &crate::worktree::base_ref(&branch)]).await.ok().filter(|b| !b.trim().is_empty());
+    let since = started.clone().unwrap_or_else(|| onto.clone());
+    let mut add = vec!["add", "-A", "--", "."];
+    add.extend(LITTER);
+    git(ws, &add).await.map_err(other)?;
+    if !git(ws, &["diff", "--cached", "--name-only"]).await.map_err(other)?.is_empty() {
+        let message = subject(&backend, ws, &since, title).await;
+        git(ws, &["commit", "-q", "-m", &message]).await.map_err(other)?;
     }
-    if git(ws, &["rebase", &target]).await.is_err() {
+    if mode == Land::Keep {
+        return Ok(Landed::Kept { branch: branch.clone(), said: format!("Kept on {branch}.") });
+    }
+    let from = started.clone().unwrap_or_else(|| onto.clone());
+    let own: u64 = git(ws, &["rev-list", "--count", &format!("{from}..HEAD")]).await.map_err(other)?.trim().parse().unwrap_or(u64::MAX);
+    if own > MOST_OWN {
+        return Err(Stuck::Blocked(format!("its branch carries {own} commits that aren't on {onto}, far more than one task makes: land it by hand")));
+    }
+    let rebased = git(ws, &["rebase", "--onto", &onto, &from]).await;
+    if rebased.is_err() {
         let files: Vec<String> = git(ws, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
         let _ = git(ws, &["rebase", "--abort"]).await;
         return Err(Stuck::Conflict(files));
+    }
+    if let Ok(now) = git(ws, &["rev-parse", &onto]).await {
+        let _ = git(ws, &["update-ref", &crate::worktree::base_ref(&branch), now.trim()]).await;
     }
     for command in verify {
         let v = crate::proof::run_check(ws, command, None).await;
@@ -93,35 +129,57 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
             return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
         }
     }
-    let message = subject(&backend, ws, &target, title).await;
+    let message = subject(&backend, ws, &onto, title).await;
     let closes = match issue {
         Some(url) if target == main => crate::issues::closes(root, url).await.map(|n| format!("Closes #{n}")),
         _ => None,
     };
     match mode {
         Land::Main | Land::Branch(_) => {
-            if git(ws, &["rev-list", "--count", &format!("{target}..HEAD")]).await.map_err(other)?.trim() == "0" {
+            if git(ws, &["rev-list", "--count", &format!("{onto}..HEAD")]).await.map_err(other)?.trim() == "0" {
                 return Err(Stuck::Nothing);
             }
             let there = checked_out_in(root, &target).await;
-            if let Some(dir) = &there
-                && !git(dir, &["status", "--porcelain", "--untracked-files=no"]).await.map_err(other)?.is_empty()
-            {
+            let dirty = match &there {
+                Some(dir) => !git(dir, &["status", "--porcelain", "--untracked-files=no"]).await.map_err(other)?.is_empty(),
+                None => false,
+            };
+            if dirty && up.is_none() {
                 return Err(Stuck::Blocked(format!("{target} is checked out with changes of its own")));
             }
-            git(ws, &["reset", "--soft", &target]).await.map_err(other)?;
+            git(ws, &["reset", "--soft", &onto]).await.map_err(other)?;
             let whole = match &closes {
                 Some(c) => format!("{message}\n\n{c}"),
                 None => message.clone(),
             };
             git(ws, &["commit", "-q", "-m", &whole]).await.map_err(other)?;
+            let new = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
+            if let Some((remote, _)) = &up {
+                git(ws, &["push", remote, &format!("HEAD:refs/heads/{target}")]).await.map_err(|e| Stuck::Blocked(format!("couldn't push to {remote}/{target}: {}", e.lines().last().unwrap_or(&e))))?;
+                let _ = git(ws, &["update-ref", &format!("refs/remotes/{remote}/{target}"), &new]).await;
+                let local = format!("refs/heads/{target}");
+                match &there {
+                    Some(dir) if !dirty => {
+                        let _ = git(dir, &["merge", "--ff-only", "-q", &new]).await;
+                    }
+                    Some(_) => {}
+                    None => {
+                        if let Ok(old) = git(ws, &["rev-parse", "--verify", "--quiet", &local]).await
+                            && git(ws, &["merge-base", "--is-ancestor", &old, &new]).await.is_ok()
+                        {
+                            let _ = git(ws, &["update-ref", &local, &new, &old]).await;
+                        }
+                    }
+                }
+                let sha = git(ws, &["rev-parse", "--short", "HEAD"]).await.unwrap_or_default();
+                return Ok(Landed::Merged { sha, said: format!("Pushed to {remote}/{target}.") });
+            }
             match &there {
                 Some(dir) => {
                     git(dir, &["merge", "--ff-only", &branch]).await.map_err(other)?;
                 }
                 None => {
                     let old = git(ws, &["rev-parse", &format!("refs/heads/{target}")]).await.map_err(other)?;
-                    let new = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
                     git(ws, &["update-ref", &format!("refs/heads/{target}"), &new, &old]).await.map_err(other)?;
                 }
             }
@@ -129,7 +187,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
             Ok(Landed::Merged { sha, said: format!("Merged into {target}.") })
         }
         Land::PullRequest if let Some(url) = pr => {
-            let remote = crate::ship::home(root).await.remote;
+            let remote = up.as_ref().map_or_else(|| "origin".to_owned(), |(r, _)| r.clone());
             git(ws, &["push", "--force-with-lease", "-u", &remote, "HEAD"]).await.map_err(other)?;
             Ok(Landed::Opened { url: url.to_owned(), said: "Pushed the fix to its pull request.".into() })
         }
@@ -154,7 +212,11 @@ pub async fn already(ws: &Path, root: &Path, mode: &Land, since_ms: u64) -> Opti
                 return None;
             }
             let head = git(ws, &["rev-parse", "HEAD"]).await.ok()?;
-            git(root, &["merge-base", "--is-ancestor", &head, &format!("refs/heads/{target}")]).await.ok()?;
+            let there = match crate::ship::remote_main(root).await {
+                Some((r, _)) => format!("refs/remotes/{r}/{target}"),
+                None => format!("refs/heads/{target}"),
+            };
+            git(root, &["merge-base", "--is-ancestor", &head, &there]).await.ok()?;
             let when: u64 = git(ws, &["log", "-1", "--format=%ct", &head]).await.ok()?.trim().parse().ok()?;
             if when * 1000 + 1000 <= since_ms {
                 return None;
@@ -214,6 +276,45 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "moved on\n", "on top of what main got meanwhile");
         let files = sh(&root, &["show", "--name-only", "--format=", "HEAD"]);
         assert!(files.contains("c.txt") && !files.contains("pycache") && !files.contains("DS_Store"), "build litter isn't landed: {files}");
+    }
+
+    #[tokio::test]
+    async fn with_a_remote_it_lands_on_the_remote_s_main_and_a_stale_local_main_changes_nothing() {
+        let base = tempfile::tempdir().unwrap();
+        let (seed, bare, clone) = (base.path().join("seed"), base.path().join("origin.git"), base.path().join("clone"));
+        std::fs::create_dir_all(&seed).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"]] {
+            sh(&seed, args);
+        }
+        std::fs::write(seed.join("a.txt"), "one\n").unwrap();
+        sh(&seed, &["add", "-A"]);
+        sh(&seed, &["commit", "-q", "-m", "feat: start"]);
+        sh(base.path(), &["clone", "-q", "--bare", seed.to_str().unwrap(), bare.to_str().unwrap()]);
+        sh(base.path(), &["clone", "-q", bare.to_str().unwrap(), clone.to_str().unwrap()]);
+        for args in [&["config", "user.name", "t"][..], &["config", "user.email", "t@example.invalid"]] {
+            sh(&clone, args);
+        }
+        std::fs::write(clone.join("stale.txt"), "only here\n").unwrap();
+        sh(&clone, &["add", "-A"]);
+        sh(&clone, &["commit", "-q", "-m", "chore: local only"]);
+        sh(&clone, &["checkout", "-q", "-b", "feature/elsewhere"]);
+        std::fs::write(seed.join("b.txt"), "upstream\n").unwrap();
+        sh(&seed, &["add", "-A"]);
+        sh(&seed, &["commit", "-q", "-m", "feat: upstream moved"]);
+        sh(&seed, &["push", "-q", bare.to_str().unwrap(), "main"]);
+        sh(&clone, &["fetch", "-q", "origin"]);
+        let ws = base.path().join("ws");
+        sh(&clone, &["worktree", "add", "-q", "-b", "tessel/t9", ws.to_str().unwrap(), "origin/main"]);
+        let start = sh(&clone, &["rev-parse", "origin/main"]);
+        sh(&clone, &["update-ref", &crate::worktree::base_ref("tessel/t9"), &start]);
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        sh(&ws, &["commit", "-q", "-am", "fix: count to two"]);
+        let landed = land(backend(), &ws, &clone, "Count to two", &[], Land::Main, None, None).await.unwrap();
+        let Landed::Merged { said, .. } = landed else { panic!() };
+        assert_eq!(said, "Pushed to origin/main.");
+        assert_eq!(sh(&bare, &["log", "--format=%s", "main"]), "fix: count to two\nfeat: upstream moved\nfeat: start", "one commit on top of the remote's main");
+        assert!(sh(&bare, &["ls-tree", "-r", "--name-only", "main"]).lines().all(|f| f != "stale.txt"), "nothing from the stale local main");
+        assert_eq!(sh(&clone, &["log", "-1", "--format=%s", "main"]), "chore: local only", "a diverged local main is left alone");
     }
 
     #[tokio::test]

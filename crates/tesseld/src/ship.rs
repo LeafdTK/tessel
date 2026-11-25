@@ -58,6 +58,32 @@ pub async fn home(dir: &Path) -> Home {
     }
 }
 
+pub async fn remote_main(dir: &Path) -> Option<(String, String)> {
+    let mut remotes = Vec::new();
+    if let Ok(up) = git(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).await
+        && let Some((r, _)) = up.split_once('/')
+    {
+        remotes.push(r.to_owned());
+    }
+    remotes.push("origin".to_owned());
+    for r in remotes {
+        if git(dir, &["remote", "get-url", &r]).await.is_err() {
+            continue;
+        }
+        if let Ok(head) = git(dir, &["symbolic-ref", "--short", &format!("refs/remotes/{r}/HEAD")]).await
+            && let Some(b) = head.strip_prefix(&format!("{r}/"))
+        {
+            return Some((r, b.to_owned()));
+        }
+        for b in ["main", "master"] {
+            if git(dir, &["show-ref", "--verify", "--quiet", &format!("refs/remotes/{r}/{b}")]).await.is_ok() {
+                return Some((r, b.to_owned()));
+            }
+        }
+    }
+    None
+}
+
 pub async fn main_branch(dir: &Path) -> String {
     if let Some(h) = tracked(dir).await {
         return h.branch;

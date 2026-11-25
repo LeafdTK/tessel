@@ -185,8 +185,12 @@ impl Hub {
                 if !matches!(t.state, TaskState::Draft | TaskState::Dropped) {
                     return refuse("only a draft can be made ready");
                 }
-                let said = if t.state == TaskState::Dropped { "started again by you" } else { "started by you" };
-                moved(self.advance(id, TaskState::Ready, Kind::Ready, said))?;
+                if t.state == TaskState::Dropped && t.session.is_some_and(|s| self.sessions.contains_key(&s)) {
+                    moved(self.advance(id, TaskState::Review, Kind::Ready, "brought back by you, with its work"))?;
+                } else {
+                    let said = if t.state == TaskState::Dropped { "started again by you" } else { "started by you" };
+                    moved(self.advance(id, TaskState::Ready, Kind::Ready, said))?;
+                }
             }
             TaskAct::Plan => {
                 if !matches!(t.state, TaskState::Draft | TaskState::Ready) {
@@ -329,11 +333,17 @@ impl Hub {
     }
 
     fn set_aside(&mut self, id: &str, failure: Option<FailureClass>, why: String) {
-        self.note(id, "tessel", format!("set aside: {}", lower_first(&why)));
+        let said = format!("set aside for you: {}", lower_first(&why));
+        self.note(id, "tessel", said.clone());
         if let Some(t) = self.tasks.get_mut(id) {
             t.ask = Some(why.clone());
         }
-        self.drop_task(id, Fact::new(Kind::SetAside, format!("set aside: {}", lower_first(&why))).failed(failure));
+        self.stop_swatches(id);
+        self.land_queue.retain(|x| x != id);
+        if self.landing.as_deref() == Some(id) {
+            self.landing = None;
+        }
+        let _ = self.advance_fact(id, TaskState::Review, Fact::new(Kind::SetAside, said).failed(failure));
     }
 
     pub(super) fn hold(&mut self, id: &str, failure: FailureClass, why: impl Into<String>) {
@@ -897,6 +907,7 @@ impl Hub {
             let verify = crate::rules::config(std::path::Path::new(&ws), &root).verify;
             let mode = t.land.as_deref().map(board::parse_land).or(board::factory(std::path::Path::new(&ws), &root).land).unwrap_or_else(|| board::parse_land(&self.settings.land));
             self.landing = Some(id.clone());
+            self.landing_at = now_ms();
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             tokio::spawn(async move {

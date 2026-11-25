@@ -264,7 +264,7 @@ pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Ru
     }
     let judged: Vec<&&Rule> = rules.iter().filter(|r| r.check == Check::Judge).collect();
     if !judged.is_empty() {
-        p.push_str("\n## House rules\n");
+        p.push_str("\n## House rules\nThey apply to the lines this change adds or edits (the + lines). Code that was already there isn't this change's problem, even in a file it touches.\n");
         for r in judged {
             let sev = match r.severity {
                 Severity::Block => "block",
@@ -288,7 +288,7 @@ Every problem cites a file and a line in the new code. No style preferences unle
 pub fn recheck_prompt(change: &Change, findings: &[Finding], cap: usize) -> String {
     let mut p = String::from(
         "Other reviewers reported the problems below in a change. Check each one against the code (Read, Grep, Glob; you can't change anything). \
-For each, decide whether the claim is true: does the code really behave the way they say? Refute it only when the code shows the claim is wrong (it misreads the code, the case can't happen, or something else already handles it). Don't refute something because it seems small: lower its severity instead.\n\n## Reported\n",
+For each, decide whether the claim is true: does the code really behave the way they say? Refute it only when the code shows the claim is wrong (it misreads the code, the case can't happen, or something else already handles it). Don't refute something because it seems small: lower its severity instead. Refute anything about code this change didn't add or edit.\n\n## Reported\n",
     );
     for (n, f) in findings.iter().enumerate() {
         p.push_str(&format!(

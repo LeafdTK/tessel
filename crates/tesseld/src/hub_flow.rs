@@ -232,7 +232,8 @@ impl Hub {
             .filter(|t| !self.shooting.contains(&t.id) && !self.redo.contains(&t.id))
             .filter(|t| t.session.and_then(|s| self.sessions.get(&s)).is_none_or(|l| l.state.pending().is_empty()))
             .filter(|t| self.retries.get(&t.id).is_none_or(|r| r.due.is_none()))
-            .map(|t| (t.id.clone(), t.state, t.session, self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms)))
+            .filter(|t| t.state != TaskState::Landing || self.landing.as_deref() == Some(t.id.as_str()))
+            .map(|t| (t.id.clone(), t.state, t.session, if t.state == TaskState::Landing { self.landing_at } else { self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms) }))
             .collect();
         for (id, state, session, since) in watched {
             let active = session.and_then(|s| self.sessions.get(&s)).map_or(0, |l| l.state.last_output_ms());
