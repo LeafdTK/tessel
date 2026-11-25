@@ -1133,6 +1133,7 @@ impl Shell {
                 self.model.connection = Connection::Connected;
                 self.down_since = None;
                 self.cmd(Cmd::Ask { tag: "usage", req: tessel_proto::Request::Usage });
+                self.console_said = None;
                 if self.factory_on() {
                     self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 300 } });
                     self.ask_foreman(String::new());

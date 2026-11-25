@@ -1559,7 +1559,12 @@ impl Shell {
 
     pub(crate) fn foreman_answer(&mut self, result: Result<tessel_proto::Response, String>) {
         match result {
-            Ok(tessel_proto::Response::Foreman { session }) => self.foreman = session,
+            Ok(tessel_proto::Response::Foreman { session }) => {
+                self.foreman = session;
+                if self.console_said.as_ref().is_some_and(|(ok, _)| !ok) {
+                    self.console_said = None;
+                }
+            }
             Ok(_) => {}
             Err(e) => self.console_said = Some((false, e)),
         }
