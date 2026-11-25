@@ -440,6 +440,7 @@ impl Shell {
                 "s" => Some(format!("start @{short}")),
                 "b" => Some(format!("decide @{short}")),
                 "x" => Some(format!("clear @{short}")),
+                "c" if draft_pr(&t) => Some(format!("t @{short} finish what's still open in this pull request")),
                 "t" => Some(format!("t @{short} ")),
                 _ => None,
             };
@@ -1228,10 +1229,15 @@ impl Shell {
         if t.state == TaskState::Draft {
             acts = acts.child(act("start", "[S] START", GREEN, TaskAct::Ready, cx));
         }
+        if draft_pr(t) {
+            let why = t.notes.iter().rev().find_map(|n| n.text.strip_prefix("shipping it as a draft pull request with what's still open: ").map(str::to_owned)).unwrap_or_default();
+            let i = id.clone();
+            acts = acts.child(key(format!("console-act-continue-{id}"), "[C] CONTINUE".into(), GREEN).on_click(cx.listener(move |this, _, _, cx| this.act_task(&i, TaskAct::Change { text: format!("Finish what's still open in this pull request: {why}") }, cx))));
+        }
         if t.state == TaskState::Dropped {
             acts = acts.child(act("revive", if t.session.is_some() { "[BRING BACK]" } else { "[START AGAIN]" }, GREEN, TaskAct::Ready, cx));
         }
-        if !t.state.finished() {
+        if !t.state.finished() || pr_open(t) {
             let tell = format!("t @{short} ");
             acts = acts.child(key(format!("console-act-tell-{id}"), "[T] TELL".into(), CYAN).on_click(cx.listener(move |this, _, window, cx| this.console_prompt(tell.clone(), window, cx))));
         }

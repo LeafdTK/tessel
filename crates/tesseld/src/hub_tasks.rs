@@ -333,10 +333,23 @@ impl Hub {
                 if text.trim().is_empty() {
                     return Err(RpcError::new(ErrorCode::Invalid, "say what to change"));
                 }
-                let live = t.session.filter(|s| self.sessions.contains_key(s) && matches!(t.state, TaskState::Review | TaskState::Running));
+                let open_pr = t.state == TaskState::Landed && t.landed.is_none() && t.pr.is_some();
+                if t.state == TaskState::Landed && !open_pr {
+                    return refuse("it's merged already: file a new task for more");
+                }
+                let live = t.session.filter(|s| self.sessions.contains_key(s) && (open_pr || matches!(t.state, TaskState::Review | TaskState::Running)));
+                if open_pr && live.is_none() {
+                    return refuse("its workspace is gone: file a new task for more");
+                }
                 let to = if live.is_some() { TaskState::Running } else { TaskState::Ready };
                 if !crate::machine::legal(t.state, to) {
                     return refuse("it can't be changed now");
+                }
+                if open_pr {
+                    self.ci_polled.remove(id);
+                    if let Some(task) = self.tasks.get_mut(id) {
+                        task.attempts = 0;
+                    }
                 }
                 self.stop_swatches(id);
                 self.note(id, "you", text.clone());

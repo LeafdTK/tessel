@@ -103,7 +103,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks. ops: add (title, spec, repo: a project or repository name when it isn't this one, after: ids it waits on, ready: start when a slot is free), list, show (id), note (id, text), start, land, drop, clear (id), tell (id, text: what its agent should change), choose (id, index), settings (patch: factory settings to change; no patch shows them). Ids work by their first characters.",
+            "description": "The board's tasks. ops: add (title, spec, repo: another project or repository, after: ids it waits on, ready), list, show, note (text), start, land, drop, clear, tell (text: what to change), choose (index), settings (patch; none shows them). Ids work by their first characters.",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings"]},
                 "patch": {"type": "object"},
@@ -354,7 +354,7 @@ impl Server {
             }
             "tessel_task" => {
                 let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-                let line = |t: &tessel_proto::task::Task| format!("{} {:?} {}{}", t.id, t.state, t.title, if t.deps.is_empty() { String::new() } else { format!(" (after {})", t.deps.join(", ")) });
+                let line = |t: &tessel_proto::task::Task| format!("{} {} {}{}", t.id, board_word(t), t.title, if t.deps.is_empty() { String::new() } else { format!(" (after {})", t.deps.join(", ")) });
                 match s("op").as_str() {
                     "add" => {
                         let repo = match s("repo").trim() {
@@ -583,4 +583,18 @@ fn show_task(t: &tessel_proto::task::Task) -> String {
         out.push(format!("note by {}: {}", n.by, n.text));
     }
     out.join("\n")
+}
+
+fn board_word(t: &tessel_proto::task::Task) -> String {
+    use tessel_proto::task::TaskState;
+    let open = |t: &tessel_proto::task::Task| t.notes.iter().rev().find_map(|n| n.text.strip_prefix("shipping it as a draft pull request with what's still open: ").map(str::to_owned));
+    match t.state {
+        TaskState::Landed if t.landed.is_none() && t.pr.is_some() => match open(t) {
+            Some(why) => format!("DRAFT-PR {} (still open: {why}; tell it to finish)", t.pr.clone().unwrap_or_default()),
+            None => format!("PR-READY {}", t.pr.clone().unwrap_or_default()),
+        },
+        TaskState::Review if t.failure.is_some() && t.options.is_empty() => format!("STUCK ({})", t.ask.clone().unwrap_or_default()),
+        TaskState::Review => format!("NEEDS-YOU ({})", t.ask.clone().unwrap_or_default()),
+        s => format!("{s:?}").to_uppercase(),
+    }
 }

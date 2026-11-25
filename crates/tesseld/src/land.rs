@@ -208,6 +208,9 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
         Land::PullRequest if let Some(url) = pr => {
             let remote = up.as_ref().map_or_else(|| "origin".to_owned(), |(r, _)| r.clone());
             git(ws, &["push", "--force-with-lease", "-u", &remote, "HEAD"]).await.map_err(other)?;
+            if concerns.is_none() {
+                let _ = tokio::process::Command::new("gh").args(["pr", "ready", url]).current_dir(root).stdin(std::process::Stdio::null()).output().await;
+            }
             Ok(Landed::Opened { url: url.to_owned(), said: "Pushed the fix to its pull request.".into() })
         }
         Land::PullRequest => {
