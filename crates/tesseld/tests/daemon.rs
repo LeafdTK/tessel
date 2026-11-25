@@ -34,6 +34,7 @@ impl Daemon {
         let tmp = tempfile::Builder::new().prefix("ph").tempdir_in("/tmp").unwrap();
         let mut cfg = Config::new(Paths::at(tmp.path()));
         cfg.tick = Duration::from_millis(20);
+        std::fs::write(cfg.paths.settings(), r#"{"land": "main"}"#).unwrap();
         tweak(&mut cfg);
         let mut d = Self { cfg, backend: Arc::new(ReplayBackend::new(vec![fixture("plain")])), running: None, _tmp: Some(tmp) };
         d.boot(fixtures).await;

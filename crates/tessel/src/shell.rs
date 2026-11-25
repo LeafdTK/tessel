@@ -1403,6 +1403,7 @@ impl Shell {
             UiEvent::Answer { tag: "stage.diff", result } => self.stage_diff_answer(result, cx),
             UiEvent::Answer { tag: "checkup", result } => self.checkup_answer(result),
             UiEvent::Answer { tag: "foreman", result } => self.foreman_answer(result),
+            UiEvent::Answer { tag: "claude.token", result } => self.claude_token_answer(result),
             UiEvent::Answer { tag: "task.events", result } => {
                 if let Ok(tessel_proto::Response::TaskEvents { events }) = result {
                     self.task_events = events.into_iter().collect();

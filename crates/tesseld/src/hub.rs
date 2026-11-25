@@ -497,10 +497,10 @@ impl Hub {
     }
 
     pub async fn run(mut self, mut rx: mpsc::UnboundedReceiver<HubMsg>) {
-        let tx = self.tx.clone();
+        let (tx, home) = (self.tx.clone(), self.cfg.paths.home.clone());
         tokio::spawn(async move {
             loop {
-                if tx.send(HubMsg::Account(read_account().await)).is_err() {
+                if tx.send(HubMsg::Account(read_account(&home).await)).is_err() {
                     return;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
@@ -1619,6 +1619,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TaskAct { id, act } => self.task_act(&id, act),
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
             Request::Foreman { repo, text } => self.foreman(repo, text),
+            Request::ClaudeToken { token, name } => self.set_claude_token(token, name),
             Request::TaskEvents { since, task, limit } => {
                 self.task_events(client, id, since, task, limit);
                 return None;
@@ -3573,9 +3574,50 @@ mod on_disk_tests {
     }
 }
 
-async fn read_account() -> Option<tessel_proto::Account> {
+pub(crate) async fn read_account(home: &Path) -> Option<tessel_proto::Account> {
+    let token = std::fs::read_to_string(tessel_remote::carry::claude_token_file(home)).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    if let Some(token) = token {
+        let tail: String = token.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        let name = std::fs::read_to_string(tessel_remote::carry::claude_token_file(home).with_file_name("claude-token-name")).map(|n| n.trim().to_owned()).unwrap_or_default();
+        return Some(token_account(&token).await.unwrap_or_else(|| tessel_proto::Account { email: name, plan: format!("setup token …{tail}"), org: String::new() }));
+    }
     let out = tokio::process::Command::new("claude").args(["auth", "status"]).stdin(std::process::Stdio::null()).output().await.ok()?;
     account_from(&String::from_utf8_lossy(&out.stdout))
+}
+
+async fn token_account(token: &str) -> Option<tessel_proto::Account> {
+    use tokio::io::AsyncWriteExt as _;
+    let mut child = tokio::process::Command::new("curl")
+        .args(["-s", "--max-time", "15", "-H", "@-", "-H", "anthropic-beta: oauth-2025-04-20", "https://api.anthropic.com/api/oauth/profile"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    stdin.write_all(format!("Authorization: Bearer {token}\n").as_bytes()).await.ok()?;
+    drop(stdin);
+    let out = child.wait_with_output().await.ok()?;
+    profile_account(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub(crate) fn profile_account(json: &str) -> Option<tessel_proto::Account> {
+    let v: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
+    let email = v["account"]["email"].as_str().or(v["account"]["email_address"].as_str())?.to_owned();
+    let org = v["organization"]["name"].as_str().unwrap_or("").to_owned();
+    let tier = v["organization"]["rate_limit_tier"].as_str().unwrap_or("");
+    let kind = v["organization"]["organization_type"].as_str().unwrap_or("");
+    let plan = if let Some(x) = tier.rsplit("max_").next().filter(|_| tier.contains("max_")) {
+        format!("Max {x}")
+    } else if kind.contains("max") || v["account"]["has_claude_max"].as_bool() == Some(true) {
+        "Max".into()
+    } else if kind.contains("pro") || v["account"]["has_claude_pro"].as_bool() == Some(true) {
+        "Pro".into()
+    } else {
+        String::new()
+    };
+    Some(tessel_proto::Account { email, plan: format!("{plan} · setup token").trim_start_matches(" · ").to_owned(), org })
 }
 
 pub(crate) fn account_from(json: &str) -> Option<tessel_proto::Account> {
@@ -3586,6 +3628,7 @@ pub(crate) fn account_from(json: &str) -> Option<tessel_proto::Account> {
     let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
     let plan = match (s("subscriptionType").as_str(), s("planTier").as_str()) {
         (_, t) if t.starts_with("max_") => format!("Max {}", t.trim_start_matches("max_")),
+        ("", _) if s("authMethod") == "oauth_token" => "setup token".to_owned(),
         ("", _) if s("authMethod") != "claude.ai" => "API key".to_owned(),
         (sub, _) if !sub.is_empty() => {
             let mut c = sub.chars();

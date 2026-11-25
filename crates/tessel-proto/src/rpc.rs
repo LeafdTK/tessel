@@ -282,6 +282,12 @@ pub enum Request {
         act: crate::task::TaskAct,
     },
     TaskList,
+    ClaudeToken {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        token: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+    },
     Foreman {
         repo: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -764,7 +770,7 @@ pub struct DaemonSettings {
     pub autonomy: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bother: String,
-    #[serde(default = "main")]
+    #[serde(default = "pull_request")]
     pub land: String,
     #[serde(default)]
     pub watchdog: Watchdog,
@@ -822,8 +828,8 @@ fn agent() -> String {
     "agent".into()
 }
 
-fn main() -> String {
-    "main".into()
+fn pull_request() -> String {
+    "pr".into()
 }
 
 pub const ROLES: [(&str, &str, &str); 7] = [
@@ -878,7 +884,7 @@ pub const MAX_FAVORITES: usize = 5;
 impl Default for DaemonSettings {
     fn default() -> Self {
         let fav = |m: &str, effort: &str| FavoriteModel { model: m.into(), effort: Some(effort.into()), fast: false };
-        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: main(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default() }
+        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default() }
     }
 }
 

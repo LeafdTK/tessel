@@ -187,6 +187,14 @@ fn drive_from(mut transport: Transport, raw_log: Option<PathBuf>, mut normalizer
 }
 
 /// the real thing.
+fn signed_in(cmd: &mut tokio::process::Command) {
+    if let Ok(t) = std::fs::read_to_string(tessel_proto::local::home().join("remote").join("claude-token"))
+        && !t.trim().is_empty()
+    {
+        cmd.env("CLAUDE_CODE_OAUTH_TOKEN", t.trim());
+    }
+}
+
 pub struct ClaudeBackend {
     pub program: PathBuf,
     /// environment to run the agent in. `None` inherits ours.
@@ -372,6 +380,7 @@ impl Backend for ClaudeBackend {
         if let Some(env) = &self.env {
             cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         }
+        signed_in(&mut cmd);
         Box::pin(async move {
             let mut child = cmd.spawn().context("could not start the agent")?;
             let mut stdin = child.stdin.take().context("no stdin")?;
@@ -392,6 +401,7 @@ impl Backend for ClaudeBackend {
         if let Some(env) = &self.env {
             cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         }
+        signed_in(&mut cmd);
         cmd.envs(job.env.iter().map(|(k, v)| (k, v)));
         if job.lean.is_some() {
             for k in super::lean::dropped_env() {

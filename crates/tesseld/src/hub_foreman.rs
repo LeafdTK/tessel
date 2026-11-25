@@ -57,3 +57,37 @@ impl Hub {
         }
     }
 }
+
+impl Hub {
+    pub(super) fn set_claude_token(&mut self, token: String, name: String) -> Result<Response, RpcError> {
+        let file = tessel_remote::carry::claude_token_file(&self.cfg.paths.home);
+        let token: String = token.chars().filter(|c| !c.is_whitespace()).collect();
+        let named = file.with_file_name("claude-token-name");
+        if token.is_empty() || token == "off" {
+            let _ = std::fs::remove_file(&file);
+            let _ = std::fs::remove_file(&named);
+        } else {
+            if !token.starts_with("sk-ant-") || token.len() < 40 {
+                return Err(RpcError::new(ErrorCode::Invalid, "that isn't a claude token: they start with sk-ant-oat01- (make one with `claude setup-token`)"));
+            }
+            if let Some(d) = file.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&file).map_err(|e| RpcError::new(ErrorCode::Internal, format!("couldn't keep the token: {e}")))?;
+            f.write_all(token.as_bytes()).map_err(|e| RpcError::new(ErrorCode::Internal, format!("couldn't keep the token: {e}")))?;
+            let name = name.trim();
+            if name.is_empty() {
+                let _ = std::fs::remove_file(&named);
+            } else {
+                let _ = std::fs::write(&named, name);
+            }
+        }
+        let (tx, home) = (self.tx.clone(), self.cfg.paths.home.clone());
+        tokio::spawn(async move {
+            let _ = tx.send(HubMsg::Account(super::read_account(&home).await));
+        });
+        Ok(Response::Ack)
+    }
+}

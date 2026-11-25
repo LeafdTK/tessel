@@ -104,6 +104,30 @@ fn meter(used: f64, color: u32) -> Div {
     div().w(px(120.)).h(px(8.)).flex_shrink_0().bg(c(0x222222)).child(div().h_full().w(relative(used.clamp(0.0, 1.0) as f32)).bg(c(color)))
 }
 
+const PICKS: [&str; 6] = ["new ", "teach ", "bother ", "dest ", "slack ", "claude token "];
+
+fn chip(id: String, text: &str, on: bool) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .px(px(6.))
+        .h(px(ROW))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .when(on, |d| d.bg(c(AMBER)).text_color(c(BG)).font_weight(FontWeight::BOLD))
+        .when(!on, |d| d.text_color(c(CYAN)).hover(|d| d.bg(c(0x1f1f1f))))
+        .child(text.to_owned())
+}
+
+fn land_name(land: &str) -> String {
+    match land {
+        "pr" | "pull-request" => "a pull request".into(),
+        "main" => "a commit on main".into(),
+        "keep" => "its own branch".into(),
+        b => b.strip_prefix("branch:").map_or_else(|| b.to_owned(), |b| format!("a commit on {b}")),
+    }
+}
+
 fn bytes(n: u64) -> String {
     match n {
         0..1_000_000_000 => format!("{}M", n / 1_000_000),
@@ -111,7 +135,7 @@ fn bytes(n: u64) -> String {
     }
 }
 
-const COMMANDS: [(&str, &str, &str); 20] = [
+const COMMANDS: [(&str, &str, &str); 22] = [
     ("new ", "new <what to do>", "start a task"),
     ("add ", "add <what to do>", "save a draft"),
     ("land ", "land @id", "land it"),
@@ -128,7 +152,9 @@ const COMMANDS: [(&str, &str, &str); 20] = [
     ("teach ", "teach <how we do things>", "add a rule"),
     ("project ", "project <name>|all", "which project"),
     ("host ", "host <name>|mac", "which machine"),
-    ("mode ", "mode anything|critical|ui|never|rule <text>", "when to bother you"),
+    ("bother ", "bother anything|critical|ui|never|rule <text>", "when it stops to ask you"),
+    ("dest ", "dest pr|main|branch <name>|keep", "where finished work goes"),
+    ("claude token ", "claude token <setup token> [as <name>]|off", "which claude account agents here use"),
     ("pause", "pause", "stop starting work"),
     ("resume", "resume", "start work again"),
     ("help", "help", "every command"),
@@ -372,6 +398,9 @@ impl Shell {
             return Vec::new();
         }
         let w = typed.to_lowercase();
+        if w.is_empty() {
+            return COMMANDS.iter().filter(|(v, _, _)| PICKS.contains(v) || *v == "help").map(|(v, usage, what)| ((*v).to_owned(), (*usage).to_owned(), (*what).to_owned())).collect();
+        }
         COMMANDS.iter().filter(|(v, _, _)| v.starts_with(&w)).take(8).map(|(v, usage, what)| ((*v).to_owned(), (*usage).to_owned(), (*what).to_owned())).collect()
     }
 
@@ -492,8 +521,10 @@ impl Shell {
             .bg(c(0x1a1a1a))
             .child(div().text_color(c(YELLOW)).font_weight(FontWeight::BOLD).child("TESSEL"))
             .child(div().text_color(c(WHITE)).child(host))
+            .children(self.account.as_ref().map(|a| div().max_w(px(220.)).truncate().text_color(c(GREY)).child(if a.email.is_empty() { a.plan.clone() } else { a.email.clone() })))
             .child(div().text_color(c(GREY)).child(project))
-            .child(div().text_color(c(GREY)).child(format!("bother: {mode}")))
+            .child(key("console-bar-asks".into(), format!("asks: {mode}"), GREY).on_click(cx.listener(|this, _, window, cx| this.console_prompt("bother ".into(), window, cx))))
+            .child(key("console-bar-lands".into(), format!("lands: {}", self.daemon_settings.as_ref().map_or_else(|| "pr".to_owned(), |d| d.land.clone())), GREY).on_click(cx.listener(|this, _, window, cx| this.console_prompt("dest ".into(), window, cx))))
             .child(
                 h_flex()
                     .id("console-ask")
@@ -656,6 +687,57 @@ impl Shell {
         if paused {
             body = body.child(line("Paused: nothing new starts until you type resume.", RED));
         }
+        let (autonomy, land) = self.daemon_settings.as_ref().map_or_else(|| ("agent".to_owned(), "pr".to_owned()), |d| (d.autonomy.clone(), d.land.clone()));
+        let mut asks = h_flex().gap(px(4.)).flex_wrap();
+        for (word, value) in MODES {
+            let on = autonomy == value;
+            asks = asks.child(chip(format!("console-asks-{word}"), word, on).on_click(cx.listener(move |this, _, window, cx| {
+                let _ = this.exec("daemon.set", &serde_json::json!({"autonomy": value}), window, cx);
+                cx.notify();
+            })));
+        }
+        asks = asks.child(chip("console-asks-rule".into(), "own rule…", autonomy == "custom").on_click(cx.listener(|this, _, window, cx| this.console_prompt("bother rule ".into(), window, cx))));
+        body = body.child(label("STOPS TO ASK YOU")).child(asks);
+        if autonomy == "custom"
+            && let Some(rule) = self.daemon_settings.as_ref().map(|d| d.bother.clone()).filter(|b| !b.is_empty())
+        {
+            body = body.child(line(rule, GREY));
+        }
+        let mut lands = h_flex().gap(px(4.)).flex_wrap();
+        for (value, word) in [("pr", "pull request"), ("main", "commit to main"), ("keep", "keep the branch")] {
+            lands = lands.child(chip(format!("console-lands-{value}"), word, land == value).on_click(cx.listener(move |this, _, window, cx| {
+                let _ = this.exec("daemon.set", &serde_json::json!({"land": value}), window, cx);
+                this.board_land = None;
+                cx.notify();
+            })));
+        }
+        let branch = land.strip_prefix("branch:").map(str::to_owned);
+        lands = lands.child(chip("console-lands-branch".into(), &branch.as_ref().map_or_else(|| "commit to a branch…".to_owned(), |b| format!("commit to {b}")), branch.is_some()).on_click(cx.listener(|this, _, window, cx| this.console_prompt("dest branch ".into(), window, cx))));
+        body = body.child(label("FINISHED WORK BECOMES")).child(lands);
+        let rules = match &self.board_rules {
+            Some((_, Some(Ok(book)))) => format!("{} rules · {} knowledge", book.rules.len(), book.knowledge.len()),
+            _ => String::new(),
+        };
+        body = body.child(label("HOUSE RULES")).child(
+            h_flex()
+                .gap(px(14.))
+                .when(!rules.is_empty(), |d| d.child(line(rules, WHITE)))
+                .child(key("console-teach".into(), "[TEACH]".into(), CYAN).on_click(cx.listener(|this, _, window, cx| this.console_prompt("teach ".into(), window, cx))))
+                .child(key("console-see-rules".into(), "[SEE THEM]".into(), CYAN).on_click(cx.listener(|this, _, _, cx| {
+                    this.stage_pick = Some("rules".into());
+                    this.ask_rules();
+                    cx.notify();
+                }))),
+        );
+        body = body.child(label("ACCOUNT")).child(match &self.account {
+            Some(a) => {
+                let who = if a.email.is_empty() { a.plan.clone() } else { a.email.clone() };
+                let plan = if a.email.is_empty() { String::new() } else { a.plan.clone() };
+                let rest: Vec<&str> = [plan.as_str(), a.org.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+                h_flex().gap(px(10.)).child(div().text_color(c(WHITE)).child(who)).child(div().flex_1().min_w_0().truncate().text_color(c(GREY)).child(rest.join(" · ")))
+            }
+            None => h_flex().child(line("Not signed in. claude token <token>, or claude auth login in a terminal.", RED)),
+        });
         body = body.child(label("LIMITS"));
         for (name, word) in [("five_hour", "5 hours"), ("seven_day", "Week")] {
             let Some(w) = self.usage.iter().find(|w| w.name == name) else { continue };
@@ -1231,7 +1313,7 @@ impl Shell {
     fn console_help(&self) -> AnyElement {
         let hosts: Vec<String> = std::iter::once("mac".to_owned()).chain(self.hosts.list.hosts.iter().map(|h| h.name.clone())).collect();
         let projects: Vec<String> = self.board_projects().iter().map(|p| super::projects::folder_name(p)).collect();
-        let rows: [(&str, &str); 23] = [
+        let rows: [(&str, &str); 24] = [
             ("⌘K <anything>", "tell the factory agent; @id names a task"),
             ("new <text>", "start a task (a list makes several; no text opens the editor)"),
             ("add <text>", "save a draft"),
@@ -1250,6 +1332,7 @@ impl Shell {
             ("mode anything|critical|ui|never", "when to bother you"),
             ("mode rule <text>", "your own rule"),
             ("dest main|pr|keep|branch <name>", "where new tasks land"),
+            ("claude token <token> [as <name>]|off", "which claude account this machine's agents use"),
             ("pause / resume", "the whole factory"),
             ("clear done", "take landed work off the board"),
             ("chats", "back to chats"),
@@ -1500,32 +1583,44 @@ impl Shell {
                     Err(e) => (false, e),
                 }
             }
-            "mode" => {
+            "mode" | "bother" | "asks" => {
                 let (word, text) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(w, t)| (w, t.trim()));
                 let body = match (word, MODES.iter().find(|(w, _)| *w == word)) {
                     ("rule", _) if !text.is_empty() => serde_json::json!({"autonomy": "custom", "bother": text}),
                     (_, Some((_, v))) => serde_json::json!({"autonomy": v}),
-                    _ => return (false, "mode anything|critical|ui|never|rule <text>".into()),
+                    _ => return (false, "bother anything|critical|ui|never|rule <text>".into()),
                 };
                 match self.exec("daemon.set", &body, window, cx) {
                     Ok(_) => (true, format!("bother: {word}")),
                     Err(e) => (false, e),
                 }
             }
-            "dest" => {
+            "dest" | "lands" => {
                 let (word, name) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(w, n)| (w, n.trim()));
-                match word {
-                    "main" | "pr" | "keep" => {
-                        self.board_land = Some(word.to_owned());
-                        (true, format!("new tasks land: {word}"))
-                    }
-                    "branch" if !name.is_empty() => {
-                        self.board_land = Some("branch".into());
-                        self.board_branch.update(cx, |s, cx| s.set_value(name.to_owned(), window, cx));
-                        (true, format!("new tasks land on {name}"))
-                    }
-                    _ => (false, "dest main|pr|keep|branch <name>".into()),
+                let value = match word {
+                    "main" | "pr" | "keep" => word.to_owned(),
+                    "branch" if !name.is_empty() => format!("branch:{name}"),
+                    _ => return (false, "dest pr|main|branch <name>|keep".into()),
+                };
+                self.board_land = None;
+                match self.exec("daemon.set", &serde_json::json!({"land": value}), window, cx) {
+                    Ok(_) => (true, format!("finished work becomes {}", land_name(&value))),
+                    Err(e) => (false, e),
                 }
+            }
+            "claude" if rest.starts_with("token") => {
+                let given = rest.trim_start_matches("token").trim();
+                let (token, name) = given.split_once(" as ").map_or((given, ""), |(t, n)| (t.trim(), n.trim()));
+                if token.is_empty() {
+                    return (false, "claude token <setup token from `claude setup-token`>, or claude token off".into());
+                }
+                let token = if token == "off" { String::new() } else { token.to_owned() };
+                if !token.is_empty() && !token.starts_with("sk-ant-") {
+                    return (false, "that isn't a claude token: they start with sk-ant-oat01-".into());
+                }
+                let off = token.is_empty();
+                self.cmd(Cmd::Ask { tag: "claude.token", req: Request::ClaudeToken { token, name: name.to_owned() } });
+                (true, if off { "back to this machine's own claude login".into() } else { "signing in with the token…".into() })
             }
             "chats" => {
                 let _ = self.exec("app.view", &serde_json::json!({"view": "chats"}), window, cx);
@@ -1555,6 +1650,14 @@ impl Shell {
         let Some(repo) = self.board_repo() else { return false };
         self.cmd(Cmd::Ask { tag: "foreman", req: Request::Foreman { repo, text } });
         true
+    }
+
+    pub(crate) fn claude_token_answer(&mut self, result: Result<tessel_proto::Response, String>) {
+        self.console_said = Some(match result {
+            Ok(_) => (true, "signed in: agents switch over when they're between turns".into()),
+            Err(e) => (false, e),
+        });
+        self.cmd(Cmd::Ask { tag: "usage", req: Request::Usage });
     }
 
     pub(crate) fn foreman_answer(&mut self, result: Result<tessel_proto::Response, String>) {
