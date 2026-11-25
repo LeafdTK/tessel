@@ -132,7 +132,8 @@ pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<
             Ok((format!("Pushed {branch}."), None))
         }
         ShipStep::PullRequest { title, body, draft } => {
-            run("git", ws, &["push", "-u", &remote, "HEAD"], 120).await?;
+            let ours = branch.starts_with("tessel/");
+            run("git", ws, &if ours { vec!["push", "--force-with-lease", "-u", &remote, "HEAD"] } else { vec!["push", "-u", &remote, "HEAD"] }, 120).await?;
             let title = if title.trim().is_empty() { goal.to_owned() } else { title };
             let repo = github_repo(&git(ws, &["remote", "get-url", &remote]).await.unwrap_or_default());
             let base = upstream.split_once('/').map_or(main.as_str(), |(_, b)| b).to_owned();
@@ -143,7 +144,14 @@ pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<
             if draft {
                 args.push("--draft");
             }
-            let out = run("gh", ws, &args, 60).await?;
+            let out = match run("gh", ws, &args, 60).await {
+                Ok(out) => out,
+                Err(e) if e.contains("already exists") => {
+                    let url = e.split_whitespace().find(|w| w.starts_with("https://") && w.contains("/pull/")).map(str::to_owned);
+                    return Ok((format!("Updated its pull request into {main}."), url));
+                }
+                Err(e) => return Err(e),
+            };
             let url = out.lines().rev().find(|l| l.starts_with("http")).map(str::to_owned);
             Ok((format!("Opened a pull request into {main}."), url))
         }
