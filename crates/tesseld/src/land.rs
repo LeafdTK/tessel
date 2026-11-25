@@ -97,7 +97,10 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
         }
     };
     let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await.map_err(other)?;
-    let started = git(ws, &["rev-parse", "--verify", "--quiet", &crate::worktree::base_ref(&branch)]).await.ok().filter(|b| !b.trim().is_empty());
+    let started = match git(ws, &["rev-parse", "--verify", "--quiet", &crate::worktree::base_ref(&branch)]).await.ok().filter(|b| !b.trim().is_empty()) {
+        Some(b) => Some(b),
+        None => crate::proof::base_of(ws, &crate::ship::main_branch(ws).await).await,
+    };
     let since = started.clone().unwrap_or_else(|| onto.clone());
     let mut add = vec!["add", "-A", "--", "."];
     add.extend(LITTER);

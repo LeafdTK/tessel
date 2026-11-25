@@ -151,6 +151,9 @@ pub fn matched(rules: &[Rule], c: &Change) -> Vec<Finding> {
         match within {
             Within::Added => {
                 for (file, line, text) in &c.added {
+                    if r.id == "no-comments" && crate::rules::generated(file) {
+                        continue;
+                    }
                     if !*must && crate::rules::applies(&r.paths, std::slice::from_ref(file)) && re.is_match(text) {
                         found.push(finding(Some(file.clone()), Some(*line), text.trim().chars().take(160).collect()));
                     }
@@ -1162,6 +1165,14 @@ mod tests {
         let p = Proof { tried: vec![unsure], ..Default::default() };
         assert_eq!(verdict(&p), Verdict::Concerns, "couldn't tell isn't a failure, but it isn't proven either");
         assert!(tester_prompt(&sc, &Ask { goal: "add coupons".into(), said: vec![] }, &Change::default()).contains("Don't edit, commit or delete"));
+    }
+
+    #[test]
+    fn generated_files_keep_the_comments_their_tools_write() {
+        let diff = "diff --git a/prisma/migrations/2026_x/migration.sql b/prisma/migrations/2026_x/migration.sql\n--- a/prisma/migrations/2026_x/migration.sql\n+++ b/prisma/migrations/2026_x/migration.sql\n@@ -0,0 +1,2 @@\n+-- AlterTable\n+ALTER TABLE x ADD y int;\ndiff --git a/src/q.sql b/src/q.sql\n--- a/src/q.sql\n+++ b/src/q.sql\n@@ -0,0 +1 @@\n+-- mine\n";
+        let c = Change { diff: diff.into(), added: added_lines(diff), paths: vec!["prisma/migrations/2026_x/migration.sql".into(), "src/q.sql".into()], ..Default::default() };
+        let found: Vec<String> = matched(&crate::rules::no_comments(), &c).into_iter().map(|f| f.file.unwrap()).collect();
+        assert_eq!(found, vec!["src/q.sql".to_owned()]);
     }
 
     #[test]

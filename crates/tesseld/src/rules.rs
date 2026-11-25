@@ -331,6 +331,13 @@ pub fn parse_knowledge(stem: &str, path: &str, raw: &str) -> Knowledge {
     Knowledge { id: stem.to_owned(), title: text(get("title")).unwrap_or_else(|| title_of(&body, stem)), path: path.to_owned(), paths, body }
 }
 
+pub fn generated(file: &str) -> bool {
+    let f = format!("/{file}");
+    ["/migrations/", "/generated/", "/__generated__/", "/vendor/", "/node_modules/", "/dist/"].iter().any(|d| f.contains(d))
+        || [".gen.", "_generated.", ".generated.", ".pb.", ".min."].iter().any(|m| f.contains(m))
+        || f.ends_with(".lock")
+}
+
 pub fn no_comments() -> Vec<Rule> {
     let globs = |exts: &[&str]| exts.iter().map(|e| format!("**/*.{e}")).collect::<Vec<String>>();
     let body = "Code here carries no comments: no inline comments, doc comments or docstrings. Names carry the meaning and the commit message carries the why.";
