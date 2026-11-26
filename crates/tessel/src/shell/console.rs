@@ -47,7 +47,19 @@ fn pr_open(t: &Task) -> bool {
 }
 
 fn draft_pr(t: &Task) -> bool {
-    pr_open(t) && t.notes.iter().any(|n| n.text.starts_with("shipping it as a draft pull request"))
+    pr_open(t) && draft_reason(t).is_some()
+}
+
+fn draft_reason(t: &Task) -> Option<String> {
+    for n in t.notes.iter().rev() {
+        if n.by == "you" || n.text.starts_with("its pull request is ready") || n.text.starts_with("Pushed the fix") {
+            return None;
+        }
+        if let Some(why) = n.text.strip_prefix("shipping it as a draft pull request with what's still open: ") {
+            return Some(why.to_owned());
+        }
+    }
+    None
 }
 
 fn stuck(t: &Task) -> bool {
@@ -1250,7 +1262,7 @@ impl Shell {
             acts = acts.child(act("start", "[S] START", GREEN, TaskAct::Ready, cx));
         }
         if draft_pr(t) {
-            let why = t.notes.iter().rev().find_map(|n| n.text.strip_prefix("shipping it as a draft pull request with what's still open: ").map(str::to_owned)).unwrap_or_default();
+            let why = draft_reason(t).unwrap_or_default();
             let i = id.clone();
             acts = acts.child(key(format!("console-act-continue-{id}"), "[C] CONTINUE".into(), GREEN).on_click(cx.listener(move |this, _, _, cx| this.act_task(&i, TaskAct::Change { text: format!("Finish what's still open in this pull request: {why}") }, cx))));
         }

@@ -598,7 +598,17 @@ fn board_word(t: &tessel_proto::task::Task) -> String {
     if let Some(o) = t.outcome.as_ref().filter(|o| o.confirmed) {
         return format!("{} ({}{})", tessel_proto::task::outcome_word(&o.kind).replace(' ', "-"), o.why, t.pr.as_ref().map(|p| format!("; {p}")).unwrap_or_default());
     }
-    let open = |t: &tessel_proto::task::Task| t.notes.iter().rev().find_map(|n| n.text.strip_prefix("shipping it as a draft pull request with what's still open: ").map(str::to_owned));
+    let open = |t: &tessel_proto::task::Task| {
+        for n in t.notes.iter().rev() {
+            if n.by == "you" || n.text.starts_with("its pull request is ready") || n.text.starts_with("Pushed the fix") {
+                return None;
+            }
+            if let Some(why) = n.text.strip_prefix("shipping it as a draft pull request with what's still open: ") {
+                return Some(why.to_owned());
+            }
+        }
+        None
+    };
     match t.state {
         TaskState::Landed if t.landed.is_none() && t.pr.is_some() => match open(t) {
             Some(why) => format!("DRAFT-PR {} (still open: {why}; tell it to finish)", t.pr.clone().unwrap_or_default()),
