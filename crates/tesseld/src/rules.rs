@@ -375,6 +375,13 @@ pub fn starter() -> Vec<Rule> {
             "Keys and tokens never go into the repository. Use the environment or a secret store.",
         ),
         builtin(
+            "no-hidden-failures",
+            "Failures aren't hidden",
+            Check::Match { pattern: r"2>\s*/dev/null\s*\|\|\s*(true|:)\b|\|\|\s*true\s*$".into(), within: Within::Added, must: false },
+            Severity::Warn,
+            "A command that fails says so: log the failure instead of swallowing it with 2>/dev/null || true.",
+        ),
+        builtin(
             "no-skipped-tests",
             "No tests turned off",
             Check::Match { pattern: r"(\b(it|test|describe)\.(only|skip)\(|\bx(it|describe)\(|#\[ignore\]|@pytest\.mark\.skip|\bt\.Skip\()".into(), within: Within::Added, must: false },

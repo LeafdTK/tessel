@@ -38,6 +38,8 @@ fn lower_first(s: &str) -> String {
 
 const CI_ROUNDS: usize = 2;
 
+const STOPPED: &str = "stopped it to report what it found: ";
+
 const DRAFTED: &str = "shipping it as a draft pull request with what's still open: ";
 
 fn drafted(t: &Task) -> Option<String> {
@@ -365,7 +367,9 @@ impl Hub {
                         "blocked" => None,
                         _ => Some(TaskState::Dropped),
                     };
-                    if let Some(to) = to.filter(|to| *to != t.state) {
+                    if to == Some(TaskState::Dropped) {
+                        self.drop_task(id, Fact::new(Kind::Edited, format!("you marked it {}", tessel_proto::task::outcome_word(&kind))));
+                    } else if let Some(to) = to.filter(|to| *to != t.state) {
                         let _ = self.advance(id, to, Kind::Edited, format!("you marked it {}", tessel_proto::task::outcome_word(&kind)));
                     } else {
                         self.task_saved(id);
@@ -505,7 +509,7 @@ impl Hub {
     }
 
     fn set_aside(&mut self, id: &str, failure: Option<FailureClass>, why: String) {
-        if gives_up(failure) && self.ship_anyway(id, &why) {
+        if gives_up(failure) && self.stop_and_report(id, &why) {
             return;
         }
         let said = format!("set aside for you: {}", lower_first(&why));
@@ -523,7 +527,7 @@ impl Hub {
 
     pub(super) fn hold(&mut self, id: &str, failure: FailureClass, why: impl Into<String>) {
         let why = why.into();
-        if gives_up(Some(failure)) && self.ship_anyway(id, &why) {
+        if gives_up(Some(failure)) && self.stop_and_report(id, &why) {
             return;
         }
         if self.hands_off() {
@@ -563,6 +567,9 @@ impl Hub {
         let Some(t) = self.tasks.get(id) else { return };
         let (repo, title, mut prompt) = (t.repo.clone(), t.title.clone(), board::task_prompt(t));
         prompt.push_str(&self.linked_brief(t));
+        if std::path::Path::new(&repo).join("AGENTS.md").is_file() {
+            prompt.push_str("\n\nRead AGENTS.md (and the AGENTS.md of each folder you change) before you change anything, and follow it: its generated-files steps, commit scopes and stable interfaces too.");
+        }
         prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
         let f = board::factory(std::path::Path::new(&repo), std::path::Path::new(&repo));
@@ -719,6 +726,13 @@ impl Hub {
             t.summary = said;
         }
         let cost = self.sessions.get(&session).map_or(0.0, |l| l.state.cost_usd());
+        let stopped = self.tasks[&id].notes.iter().any(|n| n.text.starts_with(STOPPED));
+        if stopped && self.tasks[&id].outcome.is_none() {
+            let words = self.tasks[&id].summary.clone().unwrap_or_else(|| "it stopped without saying what it found".into());
+            if let Some(task) = self.tasks.get_mut(&id) {
+                task.outcome = Some(tessel_proto::task::Outcome { kind: "no_root_cause".into(), why: words, confirmed: false });
+            }
+        }
         if let Some(o) = self.tasks[&id].outcome.clone().filter(|o| !o.confirmed) {
             let word = tessel_proto::task::outcome_word(&o.kind);
             if self.advance_fact(&id, TaskState::Proving, Fact::new(Kind::TurnEnded, format!("its agent finished: checking that it's really {word}")).cost(cost)).is_ok() {
@@ -843,7 +857,7 @@ impl Hub {
         if deadlock && self.mode() != "me" && !self.tie_broken(id) && self.tiebreak(id, &why) {
             return;
         }
-        if gives_up(failure) && self.ship_anyway(id, &why) {
+        if gives_up(failure) && self.stop_and_report(id, &why) {
             return;
         }
         if self.hands_off() {
@@ -851,6 +865,40 @@ impl Hub {
             return;
         }
         self.bring(id, Fact::new(Kind::Escalated, why).failed(failure));
+    }
+
+    fn stop_and_report(&mut self, id: &str, why: &str) -> bool {
+        let Some(t) = self.tasks.get(id).cloned() else { return false };
+        if t.outcome.is_some() || t.notes.iter().any(|n| n.text.starts_with(STOPPED)) {
+            return false;
+        }
+        let Some(session) = t.session.filter(|s| self.sessions.contains_key(s)) else { return false };
+        if !crate::machine::legal(t.state, TaskState::Running) {
+            return false;
+        }
+        let why = lower_first(why.trim().trim_end_matches('.'));
+        self.stop_swatches(id);
+        self.land_queue.retain(|x| x != id);
+        if self.landing.as_deref() == Some(id) {
+            self.landing = None;
+        }
+        let told = self.tell_agent(
+            session,
+            format!(
+                "Stop changing code: after these attempts it still doesn't pass ({why}). Don't add more commits. Report what you found with tessel_task op outcome:\n\
+- kind no_root_cause if you never found the cause: what you suspect, the evidence for and against, and what you would measure next.\n\
+- kind partial if part of it is done and works on its own: what's done and what's left. Revert anything else first.\n\
+- kind blocked if something only the person can give is missing: exactly what.\n\
+- kind cant_reproduce or already_done if one of those is what you found.\n\
+Then stop."
+            ),
+        );
+        if !told {
+            return false;
+        }
+        self.note(id, "tessel", format!("{STOPPED}{why}"));
+        let _ = self.advance(id, TaskState::Running, Kind::SentBack, format!("{STOPPED}{why}"));
+        true
     }
 
     fn ship_anyway(&mut self, id: &str, why: &str) -> bool {
@@ -941,12 +989,19 @@ impl Hub {
             if let Some(task) = self.tasks.get_mut(&id) {
                 task.outcome = None;
             }
+            let stopped = t.notes.iter().any(|n| n.text.starts_with(STOPPED));
             let told = doubts < 2
                 && session.is_some_and(|s| {
                     self.tell_agent(s, format!("A check doesn't believe it's {word} yet: {}\n\nTry this: {}\n\nIf it's still true after that, report it again with the evidence; otherwise finish the task.", checked.why, checked.next))
                 });
             if told {
                 let _ = self.advance(&id, TaskState::Running, Kind::SentBack, said);
+            } else if stopped {
+                if let Some(task) = self.tasks.get_mut(&id) {
+                    task.outcome = Some(tessel_proto::task::Outcome { kind: "no_root_cause".into(), why: format!("{} (the check still doubts it: {})", o.why, checked.why), confirmed: true });
+                }
+                self.report_back(&id, &format!("NO ROOT CAUSE: {}", o.why));
+                self.drop_task(&id, Fact::new(Kind::SetAside, format!("no root cause found: {}", o.why)));
             } else if let Some(s) = session {
                 self.start_proof(s, false, false);
             }
@@ -962,7 +1017,7 @@ impl Hub {
         let said = format!("checked: it's really {word}. {}", if checked.why.is_empty() { o.why.clone() } else { checked.why.clone() });
         self.note(&id, "tessel", said.clone());
         self.record(&id, Kind::Review, said.clone());
-        let shipped = !checked.changes.is_empty() && self.ship_anyway(&id, &format!("{word}: {}", o.why));
+        let shipped = o.kind == "partial" && !checked.changes.is_empty() && self.ship_anyway(&id, &format!("{word}: {}", o.why));
         if !shipped {
             self.report_back(&id, &format!("{word}: {}", o.why));
             match o.kind.as_str() {
@@ -972,9 +1027,7 @@ impl Hub {
                     }
                     let _ = self.advance(&id, TaskState::Review, Kind::Held, said);
                 }
-                _ => {
-                    let _ = self.advance(&id, TaskState::Dropped, Kind::SetAside, said);
-                }
+                _ => self.drop_task(&id, Fact::new(Kind::SetAside, said)),
             }
         }
         self.task_saved(&id);
@@ -1007,7 +1060,7 @@ impl Hub {
         }
         let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
         if let Some(task) = self.tasks.get_mut(id) {
-            task.attempts = f.fix_rounds.saturating_sub(1);
+            task.attempts = f.fix_rounds.min(board::MOST_ROUNDS).saturating_sub(1);
             task.ask = None;
         }
         self.note(id, "tessel", format!("{TIE}: {}", lower_first(why)));
@@ -1290,6 +1343,7 @@ impl Hub {
             let root = std::path::PathBuf::from(&t.repo);
             let (pr, issue) = (t.pr.clone(), t.issue.clone());
             let concerns = drafted(&t);
+            let root_cause = t.summary.as_deref().and_then(|s| s.lines().find_map(|l| l.trim().trim_start_matches(['*', '-', ' ']).strip_prefix("Root cause:").map(|r| r.trim().to_owned()))).filter(|r| !r.is_empty());
             let verify = crate::rules::config(std::path::Path::new(&ws), &root).verify;
             let mode = t.land.as_deref().map(board::parse_land).or(board::factory(std::path::Path::new(&ws), &root).land).unwrap_or_else(|| board::parse_land(&self.settings.land));
             self.landing = Some(id.clone());
@@ -1304,7 +1358,7 @@ impl Hub {
                     let aroot = std::path::PathBuf::from(&a.repo);
                     let averify = crate::rules::config(aws, &aroot).verify;
                     let folder = aroot.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                    match crate::land::land(backend.clone(), aws, &aroot, &t.title, &averify, mode.clone(), a.pr.as_deref(), None, concerns.as_deref()).await {
+                    match crate::land::land(backend.clone(), aws, &aroot, &t.title, &averify, mode.clone(), a.pr.as_deref(), None, concerns.as_deref(), root_cause.as_deref()).await {
                         Ok(crate::land::Landed::Opened { url, .. }) => {
                             prs.push(url.clone());
                             let _ = tx.send(HubMsg::AlsoLanded { task: id.clone(), repo: a.repo.clone(), pr: url });
@@ -1334,7 +1388,7 @@ impl Hub {
                 };
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref()).await,
+                    None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), root_cause.as_deref()).await,
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());
@@ -1591,8 +1645,8 @@ impl Hub {
                     let said = format!("its checks failed ({}): sent back to fix", names.join(", "));
                     self.note(&id, "tessel", said.clone());
                     let _ = self.advance_fact(&id, TaskState::Running, Fact::new(Kind::Ci, said).failed(FailureClass::VerifyFailed));
-                } else {
-                    self.pr_ready(&id, &format!("its pull request is open, but its checks still fail on GitHub: {}", names.join(", ")));
+                } else if !self.stop_and_report(&id, &format!("its pull request's checks still fail on GitHub: {}", names.join(", "))) {
+                    self.hold(&id, FailureClass::VerifyFailed, format!("its pull request's checks still fail on GitHub: {}", names.join(", ")));
                 }
             }
         }

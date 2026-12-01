@@ -97,10 +97,11 @@ pub enum Next {
     Land,
 }
 
-pub const MOST_ROUNDS: u32 = 6;
+pub const MOST_ROUNDS: u32 = 2;
 
 pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
-    attempts < f.fix_rounds || (f.fix_rounds > 0 && fresh && attempts < MOST_ROUNDS)
+    let _ = fresh;
+    attempts < f.fix_rounds.min(MOST_ROUNDS)
 }
 
 pub fn problems(p: &Proof) -> String {
@@ -342,7 +343,8 @@ Check that it's really true before the person is told; don't take its word. Read
 - CAN'T REPRODUCE is true only if it tried every reasonable way to reproduce the problem (running it, the tests, a failing test written for it, the logs, data or steps the report gives) and none showed it. If any way is left to try, it isn't true yet: say exactly what to try.\n\
 - ALREADY DONE is true only if the code already does everything the task asks. If anything is left to write or change, say what.\n\
 - MANUALLY BLOCKED is true only if it needs something only the person can give (access, credentials, data, a decision) and there's no way around it. Say exactly what's needed.\n\
-- PARTIAL is true if what's left really can't be done in this task. Say what's left.\n"
+- PARTIAL is true if what's left really can't be done in this task and the done part works on its own. Say what's left.\n\
+- NO ROOT CAUSE is true when it really tried to find the cause (reproduced it, or tried to, with realistic data and load; tested its hypotheses) and the report says what it suspects, the evidence for and against, and what to measure next. If an obvious way to find the cause was never tried, say what.\n"
     );
     p.push_str(&format!("\n## The task\n{}\n", t.title));
     if !t.spec.trim().is_empty() {
@@ -380,6 +382,7 @@ pub fn task_prompt(t: &Task) -> String {
             p.push_str(&format!("- {a}\n"));
         }
     }
+    p.push_str("\n\nFor a bug, reproduce it first: with realistic data and load when the report says it errors or takes something down, and in the real runtime when the code runs inside a container. Find the cause before you change anything, and write a test that fails on the base commit and passes with your fix. A test that can't fail proves nothing; never delete or weaken a test to get past a check. End your last message with one line starting `Root cause:` saying what it was.");
     p.push_str("\n\nIf you find the work is already done, you can't reproduce the problem after trying every way you can (running it, the tests, writing a failing test, the logs or steps in the report), or you're blocked by something only the person can give (access, credentials, data), commit anything useful and report it with tessel_task op outcome (kind: already_done, cant_reproduce or blocked; text: why, and what you tried). If you can only do part of it, commit that part and report kind partial with what's left. It's checked before anyone believes it.");
     if !t.also.is_empty() {
         let name = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
@@ -526,10 +529,7 @@ mod tests {
         let mut t = task("a", TaskState::Proving, &[], 0);
         assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
         t.attempts = 2;
-        assert!(matches!(after_proof(&t, &failed, &f, false), Next::Review(Some(_))), "the same problems again: it's stuck");
-        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(_)), "new problems each round: it's still getting somewhere");
-        t.attempts = MOST_ROUNDS;
-        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Review(Some(_))), "but never forever");
+        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Review(Some(_))), "two failed attempts: it stops and reports instead of stacking commits");
         let skipped = Proof { skipped: true, ..failed.clone() };
         t.attempts = 0;
         assert!(matches!(after_proof(&t, &skipped, &f, true), Next::Review(_)), "a proof that skipped its reviewers isn't worth another round");

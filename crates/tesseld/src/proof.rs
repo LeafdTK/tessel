@@ -155,6 +155,39 @@ pub fn added_lines(diff: &str) -> Vec<(String, u32, String)> {
     out
 }
 
+pub fn removed_tests(c: &Change) -> Vec<Finding> {
+    let decl = regex::Regex::new(r"^\s*(it|test|describe)(\.(each|concurrent))?\(|^\s*#\[(tokio::)?test|^\s*func Test|^\s*def test_|^\s*@Test").expect("test pattern");
+    let mut per: std::collections::BTreeMap<String, (i32, i32)> = std::collections::BTreeMap::new();
+    let mut file = String::new();
+    for line in c.diff.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git a/") {
+            file = rest.split(" b/").next().unwrap_or(rest).to_owned();
+        } else if line.starts_with("---") || line.starts_with("+++") {
+        } else if let Some(text) = line.strip_prefix('-') {
+            if decl.is_match(text) {
+                per.entry(file.clone()).or_default().0 += 1;
+            }
+        } else if let Some(text) = line.strip_prefix('+')
+            && decl.is_match(text)
+        {
+            per.entry(file.clone()).or_default().1 += 1;
+        }
+    }
+    per.into_iter()
+        .filter(|(_, (gone, added))| gone > added)
+        .map(|(file, (gone, added))| Finding {
+            lens: "rules".into(),
+            rule: Some("no-deleted-tests".into()),
+            file: Some(file),
+            line: None,
+            severity: Severity::Block,
+            title: "Tests removed".into(),
+            why: format!("{} test{} removed and {added} added: a test is fixed, not deleted, unless the task asks for it", gone, if gone == 1 { "" } else { "s" }),
+            confirmed: Some(true),
+        })
+        .collect()
+}
+
 pub fn matched(rules: &[Rule], c: &Change) -> Vec<Finding> {
     let mut out = Vec::new();
     for r in rules {
@@ -257,7 +290,7 @@ fn lens_brief(lens: &str) -> &'static str {
         "edge-cases" => "Find inputs and states that break it: empty, huge, malformed, unicode, concurrent, failing dependencies, retries, timeouts. Report missing tests only where a real risk is untested.",
         "security" => "Look for injection, path traversal, missing authorization, secrets, unsafe deserialization, SSRF, cross-tenant access, and untrusted input (including text an agent will read) reaching something powerful.",
         "rules" => "Check the change against each house rule below. Every finding must name the rule's id. Report only real violations by the changed code.",
-        "scope" => "Compare the change with what was asked. Report unrelated edits, refactors nobody asked for, weakened or disabled tests, new dependencies without a reason, leftover debugging, and unfinished work (TODOs, stubs).",
+        "scope" => "Compare the change with what was asked. Report unrelated edits, refactors nobody asked for, weakened or disabled tests, new dependencies without a reason, leftover debugging, and unfinished work (TODOs, stubs). A change to authentication, roles, permissions or tenancy the task doesn't name is blocking unless it sits in its own commit whose subject says so. Client retries or timeouts added for a server-side failure, without a measurement of the server under that load, are blocking.",
         _ => "Review the change for real problems.",
     }
 }
@@ -739,6 +772,9 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     p.rules = applying.iter().map(|r| r.id.clone()).collect();
     p.knowledge = knowledge.iter().map(|k| k.id.clone()).collect();
     p.findings = matched(&applying, &change);
+    if cfg.starter {
+        p.findings.extend(removed_tests(&change));
+    }
     let finish = |mut p: Proof, why: Option<&str>| {
         if let Some(why) = why {
             p.problem = Some(why.to_owned());
@@ -1234,6 +1270,17 @@ mod tests {
         assert_eq!(c.paths, vec!["src/a.rs".to_owned(), "kubeops/src/a.rs".to_owned()]);
         assert_eq!(c.added.last().map(|a| a.0.as_str()), Some("kubeops/src/a.rs"));
         assert_eq!(c.changed, 4);
+    }
+
+    #[test]
+    fn deleting_tests_is_caught_and_moving_them_is_not() {
+        let gone = "diff --git a/test/a.test.ts b/test/a.test.ts\n--- a/test/a.test.ts\n+++ b/test/a.test.ts\n@@ -1,3 +1,1 @@\n-it('fails on main', () => {\n-  expect(x).toBe(1)\n-})\n";
+        let c = Change { diff: gone.into(), ..Default::default() };
+        let f = removed_tests(&c);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].severity, Severity::Block);
+        let moved = "diff --git a/test/a.test.ts b/test/a.test.ts\n--- a/test/a.test.ts\n+++ b/test/a.test.ts\n@@ -1,1 +1,1 @@\n-it('old name', () => {})\n+it('new name', () => {})\n";
+        assert!(removed_tests(&Change { diff: moved.into(), ..Default::default() }).is_empty(), "a renamed test isn't a deleted one");
     }
 
     #[test]

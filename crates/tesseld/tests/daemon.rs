@@ -1976,9 +1976,10 @@ async fn a_task_runs_in_its_own_workspace_is_proved_sent_back_and_landed_in_orde
     std::fs::write(ws.join("broken"), "x\n").unwrap();
     d.backend.reviews.lock().unwrap().push(("You break the tie".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Looks done.\"}\n```".to_owned()));
     c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Change { text: "also count to three".into() } }).await.unwrap();
-    let sent_back = task_until(&c, &first.id, "sent back three times, then yours", |t| t.state == TaskState::Review && t.attempts == 3).await;
-    assert!(sent_back.notes.iter().any(|n| n.text == "shipping it as a draft pull request with what's still open: it still fails its checks after 3 tries: `test ! -f broken` fails"), "out of rounds, it ships a draft that says which check, in words: {:?}", sent_back.notes);
-    assert_eq!(sent_back.changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), vec!["broken"], "and what the change touches");
+    let sent_back = task_until(&c, &first.id, "stops and reports", |t| t.outcome.as_ref().is_some_and(|o| o.confirmed)).await;
+    assert_eq!((sent_back.state, sent_back.outcome.as_ref().unwrap().kind.as_str()), (TaskState::Dropped, "no_root_cause"), "{:?}", sent_back.notes);
+    assert!(sent_back.notes.iter().any(|n| n.text.starts_with("stopped it to report what it found")), "{:?}", sent_back.notes);
+    assert!(!sent_back.notes.iter().any(|n| n.text.starts_with("shipping it as a draft")), "no pull request of failed attempts");
     assert_eq!(d.backend.written.lock().unwrap().iter().filter(|l| l.contains("Checking your change found problems")).count(), 1, "its agent changed nothing after the first round, so the tie-breaker settles it instead of the same round again");
     assert!(sent_back.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "failing checks get a tie-breaker too: {:?}", sent_back.notes);
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Make the failing check commands pass")), "and it can't wave failing commands through: one last round to fix them");
@@ -1986,14 +1987,17 @@ async fn a_task_runs_in_its_own_workspace_is_proved_sent_back_and_landed_in_orde
     std::fs::remove_file(ws.join("broken")).unwrap();
     std::fs::write(ws.join("a.txt"), "two\n").unwrap();
     git(&ws, &["commit", "-q", "-am", "fix: count higher"]);
+    c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Ready }).await.unwrap();
+    task_until(&c, &first.id, "brought back with its work", |t| t.state == TaskState::Review).await;
     c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Land }).await.unwrap();
     let landed = task_until(&c, &first.id, "landed", |t| t.state.finished()).await;
     assert_eq!(landed.state, TaskState::Landed, "{:?}", landed.notes);
     assert!(landed.ask.is_none(), "landing answers its question");
-    assert_eq!(git(&repo, &["log", "-1", "--format=%s"]), "fix: what the replay agent would say", "the draft attempt committed what was left, so its commits are squashed under a new subject");
+    assert_eq!(git(&repo, &["log", "-1", "--format=%s"]), "fix: count higher");
     assert_eq!(std::fs::read_to_string(repo.join("a.txt")).unwrap(), "two\n");
     assert!(!repo.join("broken").exists(), "what it removed afterwards stays removed");
-    assert!(task_until(&c, &second.id, "now it starts", |t| t.session.is_some()).await.state != TaskState::Ready);
+    let second = task_until(&c, &second.id, "let go when the first stopped", |t| t.deps.is_empty()).await;
+    assert_eq!(second.state, TaskState::Draft, "what waited on work that stopped goes back to draft rather than starting on its own");
 }
 
 #[tokio::test]
@@ -2329,13 +2333,14 @@ async fn hands_off_nobody_is_asked_a_question_lands_and_what_would_wait_is_set_a
     assert!(landed.notes.iter().any(|n| n.text == "approved: Went with counting by one, like the rest of the app."), "{:?}", landed.notes);
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("Count higher") && q.contains("Nobody will answer questions")));
 
-    let aside = task_until(&c, &lower.id, "set aside", |t| t.state == TaskState::Review).await;
-    assert!(aside.notes.iter().any(|n| n.by == "tessel" && n.text == "set aside for you: the reviewer still wants changes after 0 tries: Misses zero"), "{:?}", aside.notes);
-    assert_eq!(aside.ask.as_deref(), Some("The reviewer still wants changes after 0 tries: Misses zero."), "the reason stays on it");
-    assert!(aside.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "a deadlock gets a tie-breaker before it's yours: {:?}", aside.notes);
+    let aside = task_until(&c, &lower.id, "stops and reports", |t| t.outcome.as_ref().is_some_and(|o| o.confirmed)).await;
+    assert_eq!((aside.state, aside.outcome.as_ref().unwrap().kind.as_str()), (TaskState::Dropped, "no_root_cause"), "{:?}", aside.notes);
+    assert!(aside.notes.iter().any(|n| n.text == "stopped it to report what it found: the reviewer still wants changes after 0 tries: Misses zero"), "{:?}", aside.notes);
+    assert!(aside.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "a deadlock gets a tie-breaker first: {:?}", aside.notes);
+    assert!(!aside.notes.iter().any(|n| n.text.starts_with("shipping it as a draft")), "no pull request of failed attempts");
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("You break the tie")));
-    let after = task_until(&c, &after.id, "still waits", |t| !t.deps.is_empty()).await;
-    assert!(!after.state.finished(), "work set aside is never thrown away, so what waits on it keeps waiting");
+    let after = task_until(&c, &after.id, "no longer waits", |t| t.deps.is_empty()).await;
+    assert!(after.notes.iter().any(|n| n.text.contains("which it waited for, was dropped")));
 }
 
 #[tokio::test]
@@ -2447,8 +2452,8 @@ async fn only_ui_choices_come_to_you_and_the_reviewer_settles_the_rest() {
     let landed = task_until(&c, &cache.id, "settled by the reviewer", |t| t.state.finished()).await;
     assert_eq!(landed.state, TaskState::Landed, "{:?}", landed.notes);
     assert!(landed.notes.iter().any(|n| n.text == "approved: Kept it for a minute, like the other caches."));
-    let aside = task_until(&c, &lower.id, "set aside", |t| t.state == TaskState::Review && t.notes.iter().any(|n| n.text.starts_with("set aside for you"))).await;
-    assert!(aside.ask.is_some(), "{:?}", aside.notes);
+    let aside = task_until(&c, &lower.id, "stops and reports", |t| t.outcome.as_ref().is_some_and(|o| o.confirmed)).await;
+    assert_eq!(aside.outcome.as_ref().unwrap().kind, "no_root_cause", "{:?}", aside.notes);
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("Cache the list") && q.contains("only for a choice about how something looks")));
 }
 
@@ -2470,8 +2475,8 @@ async fn a_rule_of_your_own_decides_what_comes_to_you_and_trouble_still_does() {
     assert_eq!(asked.ask.as_deref(), Some("Charge on the first or on signup day?"));
     assert_eq!(asked.options.len(), 2);
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("Charge monthly") && q.contains("Ask the person only when this applies: it changes how billing works. Otherwise decide yourself, as nobody else will look.")));
-    let stuck = task_until(&c, &lower.id, "comes to you", |t| t.state == TaskState::Review).await;
-    assert_eq!(stuck.ask.as_deref(), Some("The reviewer still wants changes after 0 tries: Misses zero."), "not set aside: {:?}", stuck.notes);
+    let stuck = task_until(&c, &lower.id, "stops and reports", |t| t.outcome.as_ref().is_some_and(|o| o.confirmed)).await;
+    assert_eq!(stuck.outcome.as_ref().unwrap().kind, "no_root_cause", "it doesn't wait on you: it stops and says what it found: {:?}", stuck.notes);
 }
 
 fn fake_slack(messages: Arc<std::sync::Mutex<Vec<serde_json::Value>>>) -> Arc<dyn tesseld::slack::Api> {

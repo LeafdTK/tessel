@@ -142,7 +142,7 @@ pub struct Outcome {
     pub confirmed: bool,
 }
 
-pub const OUTCOMES: [(&str, &str); 4] = [("cant_reproduce", "CAN'T REPRODUCE"), ("already_done", "ALREADY DONE"), ("blocked", "MANUALLY BLOCKED"), ("partial", "PARTIAL")];
+pub const OUTCOMES: [(&str, &str); 5] = [("cant_reproduce", "CAN'T REPRODUCE"), ("already_done", "ALREADY DONE"), ("blocked", "MANUALLY BLOCKED"), ("partial", "PARTIAL"), ("no_root_cause", "NO ROOT CAUSE")];
 
 pub fn outcome_word(kind: &str) -> &'static str {
     OUTCOMES.iter().find(|(k, _)| *k == kind).map_or("OUTCOME", |(_, w)| *w)

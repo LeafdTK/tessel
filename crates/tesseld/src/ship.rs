@@ -136,6 +136,15 @@ pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<
             run("git", ws, &if ours { vec!["push", "--force-with-lease", "-u", &remote, "HEAD"] } else { vec!["push", "-u", &remote, "HEAD"] }, 120).await?;
             let title = if title.trim().is_empty() { goal.to_owned() } else { title };
             let repo = github_repo(&git(ws, &["remote", "get-url", &remote]).await.unwrap_or_default());
+            let mut look = vec!["pr", "list", "--head", branch.as_str(), "--state", "open", "--json", "url", "-q", ".[0].url"];
+            if let Some(r) = &repo {
+                look.extend(["--repo", r.as_str()]);
+            }
+            if let Ok(found) = run("gh", ws, &look, 30).await
+                && let Some(url) = found.lines().map(str::trim).find(|l| l.starts_with("https://"))
+            {
+                return Ok((format!("Updated its open pull request into {main}."), Some(url.to_owned())));
+            }
             let base = upstream.split_once('/').map_or(main.as_str(), |(_, b)| b).to_owned();
             let mut args = vec!["pr", "create", "--head", &branch, "--base", &base, "--title", &title, "--body", &body];
             if let Some(r) = &repo {

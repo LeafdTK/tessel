@@ -76,6 +76,7 @@ fn outcome_label(t: &Task) -> Option<(&'static str, u32)> {
         "blocked" => ("BLOCKED", RED),
         "cant_reproduce" => ("NO REPRO", YELLOW),
         "already_done" => ("ALREADY DONE", GREEN),
+        "no_root_cause" => ("NO ROOT CAUSE", RED),
         _ => ("PARTIAL", YELLOW),
     })
 }
@@ -1825,7 +1826,8 @@ impl Shell {
                             "done" | "already_done" | "already" => "already_done",
                             "norepro" | "cant_reproduce" | "repro" => "cant_reproduce",
                             "partial" => "partial",
-                            _ => return (false, "mark @id blocked|done|norepro|partial <why>".into()),
+                            "noroot" | "no_root_cause" => "no_root_cause",
+                            _ => return (false, "mark @id blocked|done|norepro|noroot|partial <why>".into()),
                         };
                         (k.to_owned(), w.to_owned())
                     };
