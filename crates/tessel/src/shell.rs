@@ -2288,16 +2288,18 @@ impl Shell {
                 }
                 Some(col.into_any_element())
             }
-            ItemBody::Text { text, .. } if !pictures_in(text).1.is_empty() => {
-                let (clean, pictures) = pictures_in(text);
-                let mut col = v_flex().gap_3().child(div().set(Type::Prose).text_color(p.label).child(TextView::markdown(ElementId::from(SharedString::from(format!("md-{}", item.id))), clean).selectable(true).style(theme::prose(&p))));
-                for (alt, src) in pictures {
-                    col = col.child(self.picture_el(session, &alt, &src));
-                }
-                Some(col.into_any_element())
-            }
             ItemBody::Text { text, .. } => {
-                Some(div().set(Type::Prose).text_color(p.label).child(TextView::markdown(ElementId::from(SharedString::from(format!("md-{}", item.id))), text.clone()).selectable(true).style(theme::prose(&p))).into_any_element())
+                let pictured = text.contains("![").then(|| pictures_in(text)).filter(|(_, pictures)| !pictures.is_empty());
+                match pictured {
+                    Some((clean, pictures)) => {
+                        let mut col = v_flex().gap_3().child(div().set(Type::Prose).text_color(p.label).child(TextView::markdown(ElementId::from(SharedString::from(format!("md-{}", item.id))), clean).selectable(true).style(theme::prose(&p))));
+                        for (alt, src) in pictures {
+                            col = col.child(self.picture_el(session, &alt, &src));
+                        }
+                        Some(col.into_any_element())
+                    }
+                    None => Some(div().set(Type::Prose).text_color(p.label).child(TextView::markdown(ElementId::from(SharedString::from(format!("md-{}", item.id))), text.clone()).selectable(true).style(theme::prose(&p))).into_any_element()),
+                }
             }
             ItemBody::Thinking { text, streaming: true } if text.is_empty() => Some(div().set(Type::Callout).text_color(p.secondary).child("Thinking…").into_any_element()),
             ItemBody::Thinking { text, .. } if text.is_empty() => None,

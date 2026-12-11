@@ -440,7 +440,7 @@ pub fn bench_render() -> Result<String, String> {
         .open_offscreen_window(size(px(1440.), px(900.)), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let working = std::env::var("TESSEL_BENCH_WORKING").ok().and_then(|v| v.parse::<u128>().ok()).unwrap_or(25);
-    let mut all: Vec<SessionSummary> = (1..=30u128).map(|n| chat(n, &format!("Task number {n}"), if n <= working { RunState::Working } else { RunState::Idle }, 0.1 * n as f64, None)).collect();
+    let all: Vec<SessionSummary> = (1..=30u128).map(|n| chat(n, &format!("Task number {n}"), if n <= working { RunState::Working } else { RunState::Idle }, 0.1 * n as f64, None)).collect();
     let open = all[0].clone();
     for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(DaemonSettings::default()), UiEvent::Sessions(all), long_snapshot(open, 400)] {
         let _ = events.send(ev);
