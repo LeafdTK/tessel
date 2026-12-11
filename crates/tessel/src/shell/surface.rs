@@ -9,7 +9,8 @@
 use super::*;
 use crate::theme::{ButtonKind, z};
 use gpui_kit::component::Icon;
-use serde_json::Value;
+use serde_json::{Value, json};
+use tessel_proto::task::{Task, TaskState};
 
 fn s<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(Value::as_str)
@@ -20,7 +21,121 @@ fn shown(v: Option<&Value>) -> String {
     v.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned)).unwrap_or_default()
 }
 
+fn state_word(s: TaskState) -> String {
+    serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+pub(crate) fn spend_by_day(hours: &[(u64, f64)], now: u64, days: usize) -> Vec<(String, f64)> {
+    let today = day_of(now).0;
+    let mut by_day: Vec<(String, f64)> = (0..days).rev().map(|back| (day_of(now.saturating_sub(back as u64 * 86_400_000)).1, 0.0)).collect();
+    for (at, cost) in hours {
+        let back = today - day_of(*at).0;
+        if (0..days as i64).contains(&back) {
+            by_day[days - 1 - back as usize].1 += cost;
+        }
+    }
+    by_day
+}
+
+fn day_of(ms: u64) -> (i64, String) {
+    use chrono::{Datelike as _, TimeZone as _};
+    match chrono::Local.timestamp_millis_opt(ms as i64).single() {
+        Some(t) => (i64::from(t.num_days_from_ce()), t.format("%a").to_string()),
+        None => ((ms / 86_400_000) as i64, String::new()),
+    }
+}
+
 impl Shell {
+    fn task_cost_of(&self, t: &Task) -> f64 {
+        t.proof_cost_usd + t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).map_or(0.0, |s| s.cost_usd)
+    }
+
+    pub(crate) fn bound_props(&self, kind: &str, p: Value) -> Value {
+        let Some(bind) = p.get("bind").and_then(Value::as_str).map(str::to_owned) else { return p };
+        let mut out = p.clone();
+        let mut put = |k: &str, v: Value| {
+            if let Some(o) = out.as_object_mut() {
+                o.insert(k.to_owned(), v);
+            }
+        };
+        let money = |v: f64| format!("${v:.2}");
+        match bind.as_str() {
+            b if b == "tasks" || b.starts_with("tasks.") => {
+                let want = b.strip_prefix("tasks.");
+                let mut tasks: Vec<&Task> = self.tasks.iter().filter(|t| t.state != TaskState::Dropped && want.is_none_or(|w| state_word(t.state) == w || (w == "running" && t.state.active()))).collect();
+                tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
+                match kind {
+                    "metric" => put("value", json!(tasks.len())),
+                    "list" => put("items", json!(tasks.iter().map(|t| json!({"title": t.title, "note": state_word(t.state)})).collect::<Vec<_>>())),
+                    _ => {
+                        put("columns", json!(["Task", "State", "Cost"]));
+                        put("rows", json!(tasks.iter().map(|t| json!([t.title, state_word(t.state), money(self.task_cost_of(t))])).collect::<Vec<_>>()));
+                    }
+                }
+            }
+            "chats" => {
+                let mut chats: Vec<&tessel_proto::SessionSummary> = self.model.sessions.iter().collect();
+                chats.sort_by_key(|s| (!s.run_state.is_busy(), std::cmp::Reverse(s.updated_ms)));
+                match kind {
+                    "metric" => put("value", json!(chats.iter().filter(|s| s.run_state.is_busy()).count())),
+                    "list" => put("items", json!(chats.iter().take(20).map(|s| json!({"title": s.goal, "note": format!("{:?}", s.run_state).to_lowercase()})).collect::<Vec<_>>())),
+                    _ => {
+                        put("columns", json!(["Chat", "State", "Cost"]));
+                        put("rows", json!(chats.iter().take(40).map(|s| json!([s.goal, format!("{:?}", s.run_state).to_lowercase(), money(s.cost_usd)])).collect::<Vec<_>>()));
+                    }
+                }
+            }
+            "proofs" => {
+                let proved: Vec<(&tessel_proto::SessionSummary, &tessel_proto::proof::Proof)> = self.model.sessions.iter().filter_map(|s| s.proof.as_ref().map(|p| (s, p))).collect();
+                match kind {
+                    "metric" => put("value", json!(format!("{}/{}", proved.iter().filter(|(_, p)| p.verdict == tessel_proto::proof::Verdict::Proven).count(), proved.len()))),
+                    _ => {
+                        put("columns", json!(["Chat", "Proof", "Cost"]));
+                        put("rows", json!(proved.iter().map(|(s, p)| json!([s.goal, super::proof::verdict_word(p), money(p.cost_usd)])).collect::<Vec<_>>()));
+                    }
+                }
+            }
+            "cost.daily" => {
+                let by_day = spend_by_day(&self.metrics.as_ref().map(|m| m.spend.clone()).unwrap_or_default(), super::now_ms(), 7);
+                match kind {
+                    "metric" => put("value", json!(money(by_day.last().map_or(0.0, |d| d.1)))),
+                    "line" => put("points", json!(by_day.iter().map(|d| d.1).collect::<Vec<_>>())),
+                    _ => put("items", json!(by_day.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>())),
+                }
+            }
+            "factory.reviewers" => {
+                let m = self.metrics.clone().unwrap_or_default();
+                let pct = |n: u32, of: u32| if of == 0 { "–".to_owned() } else { format!("{:.0}%", f64::from(n) * 100.0 / f64::from(of)) };
+                match kind {
+                    "metric" => put("value", json!(m.lenses.iter().map(|g| g.found).sum::<u32>())),
+                    _ => {
+                        put("columns", json!(["Lens", "Found", "Refuted", "Fixed", "Landed anyway"]));
+                        put("rows", json!(m.lenses.iter().map(|g| json!([g.lens, g.found, pct(g.refuted, g.found), pct(g.fixed, g.found), pct(g.ignored, g.found)])).collect::<Vec<_>>()));
+                    }
+                }
+            }
+            b if b.starts_with("factory.") => {
+                let m = self.metrics.clone().unwrap_or_default();
+                let value = match &b[8..] {
+                    "landed" => json!(m.landed),
+                    "review" => json!(m.review),
+                    "working" => json!(m.working),
+                    "ready" => json!(m.ready),
+                    "cost_per_landed" => json!(money(m.cost_per_landed)),
+                    "waste" => json!(money(m.waste)),
+                    "escaped" => json!(m.escaped),
+                    _ => Value::Null,
+                };
+                put("value", value);
+                if b == "factory.escaped" && m.escaped > 0 {
+                    put("tone", json!("error"));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
     pub(crate) fn prepare_asks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.model.open.as_ref() else { return };
         let mut wanted = Vec::new();
@@ -569,5 +684,16 @@ impl Shell {
             // the daemon refuses unknown elements; one drawn by an older build shows as nothing.
             _ => div().into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod spend_days {
+    #[test]
+    fn spend_lands_on_the_local_day_each_hour_belongs_to() {
+        use chrono::TimeZone as _;
+        let noon = chrono::Local.with_ymd_and_hms(2026, 11, 24, 12, 0, 0).single().unwrap().timestamp_millis() as u64;
+        let days = super::spend_by_day(&[(noon - 3_600_000, 1.5), (noon - 86_400_000, 2.0), (noon - 30 * 86_400_000, 900.0)], noon, 3);
+        assert_eq!(days.iter().map(|d| d.1).collect::<Vec<_>>(), vec![0.0, 2.0, 1.5], "yesterday, today, and nothing from a month ago");
     }
 }

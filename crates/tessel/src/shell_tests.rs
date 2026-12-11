@@ -173,7 +173,7 @@ impl Rig {
         let mut out = Vec::new();
         while let Ok(c) = self.cmds.try_recv() {
             // asking whether a folder is a repository is the form's own plumbing.
-            if !matches!(c, Cmd::Ask { tag: "folder.info" | "usage" | "deleted.list" | "workflows" | "tasks" | "views" | "metrics", .. } | Cmd::Ask { req: tessel_proto::Request::Scripts { .. }, .. }) {
+            if !matches!(c, Cmd::Ask { tag: "folder.info" | "usage" | "deleted.list" | "workflows" | "tasks" | "metrics", .. } | Cmd::Ask { req: tessel_proto::Request::Scripts { .. }, .. }) {
                 out.push(c);
             }
         }
@@ -3338,26 +3338,14 @@ fn keys_are_listed_added_with_a_hidden_secret_and_removed(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn views_fill_themselves_from_live_work_and_new_ones_are_asked_for_in_words(cx: &mut TestAppContext) {
+fn surfaces_bind_to_live_work(cx: &mut TestAppContext) {
     use serde_json::json;
     use tessel_proto::task::{Task, TaskState};
     let mut a = session(1, "Fix login", RunState::Working, None);
     a.cost_usd = 1.5;
     a.updated_ms = crate::shell::now_ms();
-    let dir = layout_dir("views");
-    let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
+    let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch::default());
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.factory", &json!({"on": true}), window, cx))).unwrap().unwrap();
-    let exec = |rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
-    let ls = exec(&mut rig, cx, "ui.ls", serde_json::Value::Null).unwrap();
-    let conv = ls["panes"].as_array().unwrap().iter().find(|p| p["module"] == "conversation").map(|p| p["id"].as_str().unwrap().to_owned()).unwrap();
-    let new = exec(&mut rig, cx, "pane.split", json!({"pane": conv, "dir": "right"})).unwrap()["pane"].as_str().unwrap().to_owned();
-    exec(&mut rig, cx, "pane.show", json!({"pane": new, "module": "views"})).unwrap();
-    rig.settle(cx);
-    assert!(rig.exists(cx, "views") && rig.exists(cx, "view-tab-factory"));
-    let built_in = crate::shell::views::factory_view();
-    assert!(tessel_proto::surface::validate(&built_in).is_empty(), "the built-in view is a valid surface");
-    assert!(built_in.to_string().matches("\"bind\"").count() >= 8);
-
     let t = |id: &str, state: TaskState| Task { id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.25, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, created_ms: 1, updated_ms: 1 };
     rig.feed(cx, vec![
         UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("t1", TaskState::Review), t("t2", TaskState::Landed), t("t3", TaskState::Running)] }) },
@@ -3373,26 +3361,6 @@ fn views_fill_themselves_from_live_work_and_new_ones_are_asked_for_in_words(cx: 
     assert_eq!(bound(&mut rig, "metric", "chats")["value"], 1);
     assert_eq!(bound(&mut rig, "metric", "nothing")["value"], serde_json::Value::Null, "an unknown source leaves the props alone");
 
-    let good = tessel_proto::views::View { id: "deploys".into(), title: "Deploys".into(), icon: None, node: json!({"k": "metric", "p": {"label": "Landed", "bind": "factory.landed"}}), path: String::new(), problems: vec![] };
-    let bad = tessel_proto::views::View { id: "broken".into(), title: "Broken".into(), problems: vec!["\"weather\" isn't a source".into()], ..Default::default() };
-    rig.feed(cx, vec![UiEvent::Answer { tag: "views", result: Ok(Response::Views { views: vec![good, bad] }) }]);
-    rig.click(cx, "view-tab-deploys");
-    assert_eq!(rig.shell.read_with(cx, |s, _| s.view_shown.clone()), "deploys");
-    rig.click(cx, "view-tab-broken");
-    assert!(rig.exists(cx, "views-body"));
-
-    rig.click(cx, "views-new");
-    assert!(rig.exists(cx, "view-chip"));
-    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.new_prompt.update(cx, |p, cx| p.set_value("what my agents cost per repo", window, cx)))).unwrap();
-    rig.asked();
-    rig.click(cx, "create");
-    let made = rig.asked().into_iter().find_map(|c| match c {
-        Cmd::Create { prompt, worktree, model, .. } => Some((prompt, worktree, model)),
-        _ => None,
-    });
-    let (prompt, worktree, model) = made.expect("a chat to make it");
-    assert!(prompt.contains("what my agents cost per repo") && prompt.contains("~/.tessel/views/") && prompt.contains("cost.daily"));
-    assert_eq!((worktree, model.as_deref()), (false, Some("sonnet")));
 }
 
 #[gpui_kit::test]

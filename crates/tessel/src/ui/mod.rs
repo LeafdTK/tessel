@@ -1407,12 +1407,12 @@ pub enum Module {
     Editor,
     Doc,
     Board,
-    Views,
-    Home,
 }
 
+const RETIRED_MODULES: [&str; 2] = ["views", "home"];
+
 /// name, module, title, lucide icon, what it is.
-pub const MODULES: [(&str, Module, &str, &str, &str); 19] = [
+pub const MODULES: [(&str, Module, &str, &str, &str); 17] = [
     ("conversation", Module::Conversation, "Conversation", "message-square", "The session: what the agent says and does, and the message box"),
     ("sessions", Module::Sessions, "Sessions", "list", "Every session, the ones that need you first"),
     ("workspace", Module::Workspace, "Workspace", "panels-top-left", "Changes, files, checks, artifacts and info as tabs"),
@@ -1428,8 +1428,6 @@ pub const MODULES: [(&str, Module, &str, &str, &str); 19] = [
     ("kubernetes", Module::Kube, "Kubernetes", "ship-wheel", "A cluster at a glance: pods, deployments, services and nodes, their logs and shells"),
     ("doc", Module::Doc, "Doc", "file-text", "The doc a workflow made, rendered, to read, copy and save"),
     ("board", Module::Board, "Board", "square-kanban", "Tasks agents work on in workspaces of their own, proved, then landed"),
-    ("views", Module::Views, "Views", "layout-dashboard", "Live numbers, charts and tables, made for you"),
-    ("home", Module::Home, "Home", "house", "What's working, what's waiting on you, and what it cost, at a glance"),
     ("editor", Module::Editor, "Editor", "file-pen-line", "The file picked in Files, in a pane of its own"),
     ("processes", Module::Processes, "Processes", "activity", "What agents started that's still running: servers, browsers, watchers, and the ones left behind"),
 ];
@@ -1447,9 +1445,12 @@ impl Module {
     pub fn about(self) -> &'static str {
         MODULES.iter().find(|m| m.1 == self).map(|m| m.4).expect("every module is named")
     }
-    fn parse(v: &Value, at: &str) -> Result<Module, String> {
+    fn parse(v: &Value, at: &str) -> Result<Option<Module>, String> {
         let s = text(v, at)?;
-        MODULES.iter().find(|m| m.0 == s).map(|m| m.1).ok_or_else(|| {
+        if RETIRED_MODULES.contains(&s) {
+            return Ok(None);
+        }
+        MODULES.iter().find(|m| m.0 == s).map(|m| Some(m.1)).ok_or_else(|| {
             let names: Vec<&str> = MODULES.iter().map(|m| m.0).collect();
             let near = names.iter().find(|n| close(n, s)).map(|n| format!(" (did you mean \"{n}\"?)")).unwrap_or_default();
             format!("{at}: there is no \"{s}\" module{near}. modules: {}", names.join(", "))
@@ -1556,7 +1557,7 @@ impl PaneTree {
         let mut allowed = vec!["id", "module", "size", "open", "pip"];
         allowed.extend(options_keys);
         keys(obj, at, &allowed)?;
-        let module = obj.get("module").map(|m| Module::parse(m, &format!("{at}.module"))).transpose()?;
+        let module = obj.get("module").map(|m| Module::parse(m, &format!("{at}.module"))).transpose()?.flatten();
         let mut opts = Map::new();
         for k in options_keys {
             if let Some(v) = obj.get(k) {
@@ -1810,5 +1811,7 @@ mod tests {
     fn a_file_written_before_the_cuts_still_loads() {
         let ui = parse(include_str!("fixtures/before-cuts.json")).expect("an old ui.json keeps its layout");
         assert!(ui.panes().iter().any(|p| p.module == Some(Module::Conversation)), "the showing desktop's conversation survives");
+        let retired = parse(r#"{"desktops": [{"layout": {"split": "row", "children": [{"module": "conversation"}, {"module": "views"}, {"module": "home"}]}}]}"#).expect("retired modules still load");
+        assert_eq!(retired.panes().iter().map(|p| p.module).collect::<Vec<_>>(), [Some(Module::Conversation), None, None], "as empty panes");
     }
 }

@@ -9,6 +9,18 @@ const ROW: f32 = 40.;
 const ROUND: f32 = theme::R_CONTROL + GUTTER / theme::SQUIRCLE;
 
 impl Shell {
+    pub(crate) fn metrics_tick(&mut self) {
+        if self.factory_on() {
+            self.cmd(Cmd::Ask { tag: "metrics", req: Request::Metrics });
+        }
+    }
+
+    pub(crate) fn metrics_answer(&mut self, result: Result<Response, String>) {
+        if let Ok(Response::Metrics { metrics }) = result {
+            self.metrics = Some(metrics);
+        }
+    }
+
     pub(crate) fn task_updated(&mut self, task: Task) {
         match self.tasks.iter_mut().find(|t| t.id == task.id) {
             Some(t) => *t = task,

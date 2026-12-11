@@ -38,9 +38,7 @@ mod live;
 mod console;
 #[cfg(test)]
 pub(crate) use board::{Split, split_for_test as board_split_for_test};
-mod home;
 mod keys;
-pub(crate) mod views;
 mod workflows;
 mod panes;
 mod projects;
@@ -367,11 +365,8 @@ pub struct Shell {
     pub(crate) select_w: std::cell::RefCell<std::collections::HashMap<&'static str, std::rc::Rc<std::cell::Cell<f32>>>>,
     pub(crate) tasks: Vec<tessel_proto::task::Task>,
     pub(crate) changing_task: Option<String>,
-    pub(crate) saved_views: Vec<tessel_proto::views::View>,
     pub(crate) metrics: Option<tessel_proto::views::Metrics>,
     pub(crate) shots: std::collections::HashMap<String, Option<std::sync::Arc<gpui_kit::Image>>>,
-    pub(crate) view_shown: String,
-    pub(crate) making_view: bool,
     /// a folder on a dev box, being browsed: where, its folders, whether it's a repository.
     pub(crate) host_folders: Option<Result<(String, Vec<String>, bool), String>>,
     github_repo: Entity<InputState>,
@@ -931,7 +926,6 @@ impl Shell {
             select_w: Default::default(),
             tasks: Vec::new(),
             changing_task: None,
-            saved_views: Vec::new(),
             metrics: None,
             board_project: None,
             stage_pick: None,
@@ -948,8 +942,6 @@ impl Shell {
             board_rules: None,
             board_teach,
             shots: Default::default(),
-            view_shown: "factory".into(),
-            making_view: false,
             host_folders: None,
             github_repo,
             template: projects::Template::default(),
@@ -1139,7 +1131,7 @@ impl Shell {
                 self.ask_deleted();
                 self.ask_workflows();
                 self.cmd(Cmd::Ask { tag: "tasks", req: tessel_proto::Request::TaskList });
-                self.refresh_views();
+                self.cmd(Cmd::Ask { tag: "metrics", req: tessel_proto::Request::Metrics });
                 if self.models.is_empty() {
                     self.cmd(Cmd::Models);
                 }
@@ -1395,7 +1387,6 @@ impl Shell {
             }
             UiEvent::Answer { tag: "tasks", result } => self.tasks_answer(result),
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
-            UiEvent::Answer { tag: "views", result } => self.views_answer(result),
             UiEvent::Answer { tag: "metrics", result } => self.metrics_answer(result),
             UiEvent::Answer { tag: "shot", result } => self.shot_answer(result),
             UiEvent::Answer { tag: "stage.diff", result } => self.stage_diff_answer(result, cx),
@@ -1748,7 +1739,7 @@ impl Shell {
         if self.creating.is_some() {
             return;
         }
-        let teaching = self.teaching || self.making_view;
+        let teaching = self.teaching;
         let worktree = !authoring && !teaching && self.new_worktree && self.folder_is_git(&cwd) != Some(false);
         let prompt = self.authoring_prompt(prompt);
         let model = teaching.then(|| "sonnet".to_owned());
@@ -2221,7 +2212,7 @@ impl Shell {
         let picker = self.project_picker(cx);
         let chips = self.attachment_chips(cx);
         let workflow_chip = self.workflow_chip(cx);
-        let authoring_chip = self.authoring_chip(cx).or_else(|| self.teaching_chip(cx)).or_else(|| self.making_view_chip(cx));
+        let authoring_chip = self.authoring_chip(cx).or_else(|| self.teaching_chip(cx));
         let workflow_cards = self.workflow_cards(cx);
         let paste = cx.entity().downgrade();
         let segment = |id: &'static str, label: &'static str, on: bool, set: bool| {
