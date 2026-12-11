@@ -13,11 +13,12 @@ pub enum Land {
 
 pub fn parse_land(s: &str) -> Land {
     match s.trim() {
+        "main" => Land::Main,
         "pr" | "pull-request" => Land::PullRequest,
         "keep" => Land::Keep,
         other => match other.strip_prefix("branch:").map(str::trim).filter(|b| !b.is_empty()) {
             Some(b) => Land::Branch(b.to_owned()),
-            None => Land::Main,
+            None => Land::PullRequest,
         },
     }
 }
@@ -549,6 +550,15 @@ mod tests {
         let skipped = Proof { skipped: true, ..failed.clone() };
         t.attempts = 0;
         assert!(matches!(after_proof(&t, &skipped, &f, true), Next::Review(_)), "a proof that skipped its reviewers isn't worth another round");
+    }
+
+    #[test]
+    fn a_land_setting_it_doesn_t_know_opens_a_pull_request_never_touches_main() {
+        assert_eq!(parse_land("main"), Land::Main);
+        assert_eq!(parse_land("pr"), Land::PullRequest);
+        assert_eq!(parse_land("branch: staging"), Land::Branch("staging".into()));
+        assert_eq!(parse_land("mian"), Land::PullRequest);
+        assert_eq!(parse_land(""), Land::PullRequest);
     }
 
     #[test]

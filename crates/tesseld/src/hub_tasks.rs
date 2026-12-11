@@ -536,6 +536,9 @@ impl Hub {
         }
         self.stop_swatches(id);
         self.note(id, "tessel", why.clone());
+        if let Some(t) = self.tasks.get_mut(id) {
+            t.ask = Some(why.clone());
+        }
         let _ = self.advance_fact(id, TaskState::Review, Fact::new(Kind::Held, why).failed(failure));
     }
 
@@ -1829,7 +1832,7 @@ Then stop."
             {
                 agent.interrupt();
             }
-            self.hold(&id, FailureClass::Timeout, "stopped: it reached its budget");
+            self.hold(&id, FailureClass::Cancelled, "stopped: it reached its budget");
         }
         if self.tasks.values().any(|t| t.state == TaskState::Ready) {
             self.dispatch();
