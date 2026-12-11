@@ -25,6 +25,7 @@ pub struct Config {
     pub testers: usize,
     pub lab: Option<String>,
     pub lab_setup: Vec<String>,
+    pub fail_before: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +70,7 @@ pub fn config(root: &Path) -> Config {
         testers: get("testers").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 10) as usize),
         lab: get("lab").and_then(toml::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
         lab_setup: list(get("lab_setup")).unwrap_or_default(),
+        fail_before: get("fail_before").and_then(toml::Value::as_bool).unwrap_or(true),
     }
 }
 

@@ -263,6 +263,62 @@ pub fn trimmed(output: &str) -> String {
     out.trim_end().to_owned()
 }
 
+pub fn is_test(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    let name = p.rsplit('/').next().unwrap_or(&p);
+    let stem = name.split('.').next().unwrap_or(name);
+    p.split('/').any(|c| matches!(c, "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e"))
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || stem.ends_with("_test")
+        || stem.ends_with("_spec")
+        || stem.starts_with("test_")
+        || (stem.ends_with("test") && path.rsplit('/').next().is_some_and(|n| n.contains("Test.")))
+}
+
+pub fn is_doc(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.ends_with(".md") || p.ends_with(".mdx") || p.ends_with(".txt") || p.starts_with("docs/") || p.contains("/docs/")
+}
+
+pub fn adds_inline_tests(diff: &str) -> bool {
+    diff.lines().any(|l| l.starts_with('+') && ["#[test]", "#[tokio::test]", "#[gpui::test]"].iter().any(|t| l.contains(t)))
+}
+
+pub async fn fail_before(ws: &Path, base: &str, tests: &[String], commands: &[String]) -> Option<Verified> {
+    let start = Instant::now();
+    let dir = std::env::temp_dir().join(format!("tessel-before-{}", uuid::Uuid::new_v4().simple()));
+    let dir_s = dir.to_string_lossy().into_owned();
+    if git(ws, &["worktree", "add", "-q", "--detach", &dir_s, base]).await.is_err() {
+        return None;
+    }
+    for t in tests {
+        let (from, to) = (ws.join(t), dir.join(t));
+        if from.is_file() {
+            if let Some(parent) = to.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+    let mut passed = true;
+    for c in commands {
+        if !run_check(&dir, c, None).await.ok {
+            passed = false;
+            break;
+        }
+    }
+    let _ = git(ws, &["worktree", "remove", "--force", &dir_s]).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    Some(Verified {
+        command: format!("the new tests fail without the change ({})", tests.join(", ")),
+        ok: !passed,
+        output: if passed { "they pass on the commit this started from too, so they don't test this change: make them fail without the fix, pass with it".into() } else { String::new() },
+        ms: start.elapsed().as_millis() as u64,
+        rule: None,
+    })
+}
+
 pub async fn run_check(ws: &Path, command: &str, rule: Option<String>) -> Verified {
     run_with(ws, command, rule, &[]).await
 }
@@ -818,6 +874,29 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         p.verify.push(v);
         tell(&p);
     }
+    if cfg.fail_before && lab.is_none() && !cfg.verify.is_empty() && p.verify.iter().all(|v| v.ok) {
+        let tests: Vec<String> = change.paths.iter().filter(|x| is_test(x) && ws.join(x).is_file()).cloned().collect();
+        let code = change.paths.iter().any(|x| !is_test(x) && !is_doc(x));
+        if !tests.is_empty() {
+            p.stage = "Running the new tests without the change".into();
+            tell(&p);
+            if let Some(v) = fail_before(&ws, &change.base, &tests, &cfg.verify).await {
+                p.verify.push(v);
+                tell(&p);
+            }
+        } else if code && !adds_inline_tests(&change.diff) {
+            p.findings.push(Finding {
+                lens: "tests".into(),
+                rule: None,
+                file: None,
+                line: None,
+                severity: Severity::Warn,
+                title: "No test in this change".into(),
+                why: "Nothing shows it works or keeps it working: add a test that fails without the change and passes with it.".into(),
+                confirmed: None,
+            });
+        }
+    }
     for (folder, aws, aroot) in &places.also {
         for command in crate::rules::config(aroot).verify {
             p.stage = format!("Running {command} in {folder}");
@@ -1124,7 +1203,7 @@ mod tests {
 
     #[test]
     fn the_panel_grows_with_the_change_and_its_risk() {
-        let cfg = |lenses: Option<Vec<String>>| crate::rules::Config { verify: vec![], model: "auto".into(), lenses, risk: crate::rules::RISK.iter().map(|s| (*s).to_owned()).collect(), starter: true, gate: true, auto: false, look: vec![], look_paths: vec![], scenarios: crate::rules::Scenarios::Matching, testers: 3, lab: None, lab_setup: vec![] };
+        let cfg = |lenses: Option<Vec<String>>| crate::rules::Config { verify: vec![], model: "auto".into(), lenses, risk: crate::rules::RISK.iter().map(|s| (*s).to_owned()).collect(), starter: true, gate: true, auto: false, look: vec![], look_paths: vec![], scenarios: crate::rules::Scenarios::Matching, testers: 3, lab: None, lab_setup: vec![], fail_before: true };
         let change = |changed: usize, paths: &[&str]| Change { changed, paths: paths.iter().map(|p| (*p).to_owned()).collect(), ..Default::default() };
         let small = change(12, &["src/list.rs"]);
         assert_eq!(panel(&cfg(None), &small, false), vec![vec!["correctness".to_owned(), "scope".to_owned()]], "a small change is one reviewer");
@@ -1248,6 +1327,42 @@ mod tests {
         cfg.look = vec!["shots".into()];
         cfg.look_paths = vec!["ui/**".into()];
         assert!(!looks(&cfg, &small) && looks(&cfg, &Change { paths: vec!["ui/board.rs".into()], ..small }));
+    }
+
+    #[test]
+    fn tests_and_docs_are_told_apart_from_code() {
+        for t in ["src/cart_test.go", "web/cart.test.ts", "tests/daemon.rs", "app/__tests__/a.js", "test_cart.py", "spec/models/user_spec.rb", "src/CartTest.java"] {
+            assert!(is_test(t), "{t}");
+        }
+        for c in ["src/cart.go", "src/attest.rs", "contest/main.py", "README.md"] {
+            assert!(!is_test(c), "{c}");
+        }
+        assert!(is_doc("docs/operate.md") && is_doc("apps/docs/src/a.mdx") && !is_doc("src/doc.rs"));
+        assert!(adds_inline_tests("+    #[tokio::test]\n+    async fn x() {}"));
+    }
+
+    #[tokio::test]
+    async fn a_test_that_passes_without_the_change_doesn_t_count() {
+        let repo = tempfile::tempdir().unwrap();
+        let r = repo.path();
+        let sh = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(r).args(args).status().unwrap().success());
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"]] {
+            sh(args);
+        }
+        std::fs::write(r.join("value"), "1\n").unwrap();
+        sh(&["add", "-A"]);
+        sh(&["commit", "-q", "-m", "feat: start"]);
+        let base = String::from_utf8(std::process::Command::new("git").arg("-C").arg(r).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap().trim().to_owned();
+        std::fs::create_dir_all(r.join("tests")).unwrap();
+        std::fs::write(r.join("value"), "2\n").unwrap();
+        std::fs::write(r.join("tests/real.sh"), "grep -q 2 value\n").unwrap();
+        let real = fail_before(r, &base, &["tests/real.sh".into()], &["sh tests/real.sh".into()]).await.unwrap();
+        assert!(real.ok, "it fails on the base, where value is still 1: {}", real.output);
+        std::fs::write(r.join("tests/hollow.sh"), "true\n").unwrap();
+        let hollow = fail_before(r, &base, &["tests/hollow.sh".into()], &["sh tests/hollow.sh".into()]).await.unwrap();
+        assert!(!hollow.ok && hollow.output.contains("don't test this change"));
+        let worktrees = String::from_utf8(std::process::Command::new("git").arg("-C").arg(r).args(["worktree", "list"]).output().unwrap().stdout).unwrap();
+        assert_eq!(worktrees.lines().count(), 1, "the scratch checkout is gone: {worktrees}");
     }
 
     #[test]
