@@ -1,0 +1,6 @@
+- Protocol first: every new capability is a daemon request or event that the app, tesselctl and agents all reach the same way. The app never assumes the daemon's files are on its own disk; local-only actions sit behind a capability.
+- No session types. Sessions get independent attributes that compose; nothing branches on a kind or mode of session.
+- Fast by measurement. No work for what isn't visible, no per-frame allocation in hot paths, no notify of the whole window for a local change, long lists virtualized, bytes as binary frames. A change to a hot path says what it measured before and after.
+- The factory fails closed: anything it can't confirm (checks, merges, reviews, proofs) is waiting or held, never done. A restart at any point neither loses work nor does it twice.
+- Factory and daemon behaviour is tested end to end in tests/daemon.rs through a real socket; UI changes add or update a screen in shots.rs and were looked at offscreen.
+- UI is built from theme.rs components and palette roles: no hard-coded colours, no one-off buttons, no AI tells in copy (question titles, explanatory subtext, filler).
