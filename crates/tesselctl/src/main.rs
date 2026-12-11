@@ -39,13 +39,9 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl link SESSION DIR                let the agent work in another folder too
   tesselctl visual SESSION on|off           watch the agent work: its Bash commands live in a terminal, browser steps paced
   tesselctl models                          the models the agent offers
-  tesselctl kube [pods|deployments|services|nodes] [-n NS] [--context C] [--json]
-  tesselctl kube contexts|namespaces        what the kubernetes module shows, through your kubectl
   tesselctl ps [--json]                     what agents started that's still running (left behind ones first)
   tesselctl ps stop PID [--force]           stop one, and everything under it
-  tesselctl voice tidy TEXT… [--session S]  dictation as it was meant (what talking in the message box does)
-  tesselctl secret groq|vercel [--remove]   keep a key in the keychain: groq tidies dictation (fast);
-                                            vercel makes dev boxes in vercel sandboxes
+  tesselctl secret vercel [--remove]        keep a key in the keychain: vercel makes dev boxes in vercel sandboxes
   tesselctl task add TITLE… [--spec TEXT] [--after ID]… [--ready] [--plan] [--budget USD] [--repo DIR]
              [--land main|pr|keep|branch:NAME]   where it goes when it's done
                                             --plan: an agent splits it into small tasks first
@@ -380,8 +376,8 @@ async fn run() -> anyhow::Result<()> {
     // macOS itself (hidden as it's typed), so it's in no argument, file or log.
     if args.rest.first().map(String::as_str) == Some("secret") {
         args.rest.remove(0);
-        let name = args.next("which: groq or vercel")?;
-        anyhow::ensure!(name == "groq" || name == "vercel", "the keys tessel keeps: groq, vercel");
+        let name = args.next("which: vercel")?;
+        anyhow::ensure!(name == "vercel", "the keys tessel keeps: vercel");
         let remove = args.flag("--remove");
         let status = if remove {
             std::process::Command::new("security").args(["delete-generic-password", "-s", "tessel", "-a", &name]).status()?
@@ -391,10 +387,7 @@ async fn run() -> anyhow::Result<()> {
             std::process::Command::new("security").args(["add-generic-password", "-U", "-s", "tessel", "-a", &name, "-l", &format!("tessel: {name} key"), "-w"]).status()?
         };
         anyhow::ensure!(status.success(), "the keychain said no");
-        let saved = match name.as_str() {
-            "groq" => "talking in the message box is tidied by it now",
-            _ => "dev boxes can be made in vercel sandboxes with it",
-        };
+        let saved = "dev boxes can be made in vercel sandboxes with it";
         println!("{}", if remove { format!("{name} key removed") } else { format!("{name} key saved; {saved}") });
         return Ok(());
     }
@@ -1108,63 +1101,6 @@ async fn run() -> anyhow::Result<()> {
                         }
                     }
                     other => bail!("unexpected reply: {other:?}"),
-                }
-            }
-        }
-        "voice" => {
-            let what = args.next("tidy")?;
-            anyhow::ensure!(what == "tidy", "tesselctl voice tidy TEXT… [--session S]");
-            let session = match args.opt("--session")? {
-                Some(s) => Some(resolve(&client, &s).await?),
-                None => None,
-            };
-            let text = args.rest.join(" ");
-            match client.request(Request::VoiceTidy { session, text }).await? {
-                Response::Tidied { text, by } => {
-                    eprintln!("({by})");
-                    println!("{text}");
-                }
-                other => bail!("unexpected reply: {other:?}"),
-            }
-        }
-        "kube" => {
-            let context = args.opt("--context")?;
-            let namespace = args.opt("-n")?.or(args.opt("--namespace")?);
-            let json = args.flag("--json");
-            let what = args.rest.first().cloned().unwrap_or_else(|| "pods".into());
-            match what.as_str() {
-                "contexts" => match client.request(Request::KubeContexts).await? {
-                    Response::KubeContexts { current, contexts } => {
-                        for c in contexts {
-                            println!("{} {c}", if current.as_deref() == Some(c.as_str()) { "*" } else { " " });
-                        }
-                    }
-                    other => bail!("unexpected reply: {other:?}"),
-                },
-                "namespaces" | "ns" => match client.request(Request::KubeNamespaces { context }).await? {
-                    Response::KubeNamespaces { namespaces } => namespaces.iter().for_each(|n| println!("{n}")),
-                    other => bail!("unexpected reply: {other:?}"),
-                },
-                kind => {
-                    let kind: kube::KubeKind = serde_json::from_value(serde_json::Value::String(kind.to_owned()))?;
-                    if kind == kube::KubeKind::Unknown {
-                        bail!("pods, deployments, services, nodes, contexts or namespaces, not {what}");
-                    }
-                    match client.request(Request::KubeList { context, namespace, kind }).await? {
-                        Response::KubeObjects { objects, .. } if json => println!("{}", serde_json::to_string_pretty(&objects)?),
-                        Response::KubeObjects { objects, metrics, .. } => {
-                            for o in objects {
-                                let ns = o.namespace.map(|n| format!("{n}/")).unwrap_or_default();
-                                let usage = if metrics {
-                                    format!("{:>6} {:>8}", o.cpu_milli.map(|c| format!("{c}m")).unwrap_or_default(), o.mem_bytes.map(|b| format!("{}Mi", b / 1048576)).unwrap_or_default())
-                                } else {
-                                    String::new()
-                                };
-                                println!("{:<48} {:<22} {:>6} {:>3} {usage}", format!("{ns}{}", o.name), o.status, o.ready.unwrap_or_default(), o.restarts.map(|r| r.to_string()).unwrap_or_default());
-                            }
-                        }
-                        other => bail!("unexpected reply: {other:?}"),
-                    }
                 }
             }
         }

@@ -16,12 +16,10 @@ mod backdrop;
 mod browser;
 pub(crate) use browser::{floating_at, view_of};
 mod chats;
-pub(crate) mod dictate;
 mod models;
 mod looks;
 mod files;
 mod git;
-mod kube;
 mod procs;
 pub(crate) mod hosts;
 mod avatar;
@@ -258,7 +256,6 @@ pub struct Shell {
     pub(crate) new_append: Option<String>,
     /// Settings → Scripts, while it's showing.
     pub(crate) scripts_form: Option<scripts::ScriptsForm>,
-    pub(crate) dictation: dictate::Dictation,
     /// the pane maximized over the others, if one is.
     pub(crate) pane_zoom: Option<String>,
     /// a pane being carried by its grip.
@@ -283,7 +280,6 @@ pub struct Shell {
     /// a terminal pane that takes the keys as soon as its shell is up.
     term_focus: Option<String>,
     git: git::GitView,
-    kube: kube::KubeView,
     procs: procs::ProcsView,
     pub(crate) hosts: hosts::HostsView,
     bench_term: Option<terminal::BenchTerm>,
@@ -513,7 +509,6 @@ impl Shell {
         let palette_ui = palette::PaletteState::new(window, cx);
         let palette_input = palette_ui.input.clone();
         let changes_search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
-        let kube_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
         let projects_home = std::env::var("TESSEL_PROJECTS").unwrap_or_else(|_| "~/tessel/projects".into());
         let project_parent = cx.new(|cx| InputState::new(window, cx).default_value(projects_home));
         let github_repo = cx.new(|cx| InputState::new(window, cx).placeholder("owner/repo"));
@@ -540,26 +535,10 @@ impl Shell {
                 }
             })
         };
-        // talking: a key while ⌥ is held makes it a ⌥ combination, and escape throws a take away.
-        let voice_keys = {
-            let me = cx.entity().downgrade();
-            cx.intercept_keystrokes(move |ev, window, cx| {
-                let key = ev.keystroke.key.clone();
-                if me.update(cx, |this, cx| this.dictate_key(&key, window, cx)).unwrap_or(false) {
-                    cx.stop_propagation();
-                }
-            })
-        };
         let subscriptions = vec![
             menu_keys,
-            voice_keys,
             // the changes list narrows as you type.
             cx.subscribe_in(&changes_search, window, |_, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&kube_filter, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
@@ -726,7 +705,6 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = in_window(&this, cx, |this, window, cx| {
                     this.workspace_tick();
-                    this.kube_tick();
                     this.procs_tick();
                     if now_ms() / 1000 % 60 == 0 {
                         this.metrics_tick();
@@ -827,7 +805,6 @@ impl Shell {
             teaching: false,
             rulebook: None,
             rewound: false,
-            dictation: dictate::Dictation::new(),
             pane_zoom: None,
             pane_move: None,
             root_focus: cx.focus_handle(),
@@ -841,7 +818,6 @@ impl Shell {
             term_opening: Default::default(),
             term_focus: None,
             git: git::GitView::new(window, cx),
-            kube: kube::KubeView::new(kube_filter),
             procs: procs::ProcsView::default(),
             hosts: hosts::HostsView::new(tessel_proto::local::home()),
             bench_term: launch.bench_term.then(terminal::BenchTerm::default),
@@ -1276,8 +1252,6 @@ impl Shell {
                 self.reflow_sidebar();
             }
             UiEvent::Answer { tag, result } if tag.starts_with("git.") => self.git_answer(tag, result, cx),
-            UiEvent::Answer { tag, result } if tag.starts_with("kube.") => self.kube_answer(tag, result, cx),
-            UiEvent::Answer { tag: "voice.tidy", result } => self.voice_answer(result, cx),
             UiEvent::Answer { tag, result } if tag.starts_with("procs.") => self.procs_answer(tag, result, cx),
             UiEvent::Answer { tag: "host.restart", result } => self.host_restart_answer(result, cx),
             UiEvent::Answer { tag, result } if tag.starts_with("deleted.") => self.deleted_answer(tag, result, cx),
@@ -2966,7 +2940,6 @@ impl Shell {
         self.sync_terminals(window, cx);
         self.step_bench_term(window, cx);
         self.sync_git_message(window, cx);
-        self.sync_dictation(window, cx);
         if std::mem::take(&mut self.clear_new_prompt) {
             self.new_prompt.update(cx, |s, cx| s.set_value("", window, cx));
         }
@@ -3091,8 +3064,6 @@ impl Shell {
             }))
             // drop a file anywhere on the window to send it with the next message.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.attach_paths(paths.paths().to_vec(), window, cx)))
-            // ⌥ held on its own in the message box is talking.
-            .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, window, cx| this.dictate_modifiers(&ev.modifiers, window, cx)))
             // a click outside a page takes the keyboard back from it.
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, window, cx| this.page_focus(ev.position, window, cx)))
             .children(root)

@@ -1479,30 +1479,6 @@ impl Hub {
                     .map_err(|e| e.to_string())?
                 });
             }
-            Request::VoiceTidy { session, text } => {
-                let backend = self.backend.clone();
-                let at = session.and_then(|s| self.sessions.get(&s)).map(|l| (std::path::PathBuf::from(&l.state.meta.cwd), l.state.meta.goal.clone()));
-                return self.later(client, id, async move {
-                    let context = match &at {
-                        Some((dir, goal)) => crate::voice::context(dir, goal).await,
-                        None => String::new(),
-                    };
-                    let (text, by) = crate::voice::tidy(backend, text, context).await;
-                    Ok(Response::Tidied { text, by: by.to_owned() })
-                });
-            }
-            Request::KubeContexts => {
-                return self.later(client, id, async { crate::kube::contexts().await.map(|(current, contexts)| Response::KubeContexts { current, contexts }) });
-            }
-            Request::KubeNamespaces { context } => {
-                return self.later(client, id, async move { crate::kube::namespaces(context).await.map(|namespaces| Response::KubeNamespaces { namespaces }) });
-            }
-            Request::KubeList { context, namespace, kind } => {
-                return self.later(client, id, async move { crate::kube::list(context, namespace, kind).await.map(|(objects, metrics)| Response::KubeObjects { of: kind, objects, metrics }) });
-            }
-            Request::KubeAct { context, namespace, kind, name, act } => {
-                return self.later(client, id, async move { crate::kube::act(context, namespace, kind, name, act).await.map(|said| Response::Shipped { said, url: None }) });
-            }
             Request::GitLog { session, skip, limit } => {
                 return self.in_workdir(client, id, session, move |dir| async move { workspace::git_log(&dir, skip, limit).await.map(|log| Response::GitLog { log }) });
             }
@@ -1701,7 +1677,6 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return None;
             }
             Request::Triggers => Ok(self.triggers_response()),
-            Request::Views => Ok(Response::Views { views: crate::views::load(&self.cfg.paths.home) }),
             Request::Metrics => {
                 let tasks: Vec<tessel_proto::task::Task> = self.tasks.values().cloned().collect();
                 let costs: HashMap<String, f64> = tasks.iter().map(|t| (t.id.clone(), t.proof_cost_usd + t.session.and_then(|s| self.sessions.get(&s)).map_or(0.0, |l| l.state.cost_usd()))).collect();

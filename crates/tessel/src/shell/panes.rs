@@ -684,7 +684,6 @@ impl Shell {
             // a terminal needs no session: without one it's a shell in your home folder.
             Module::Terminal => self.terminal_el(pane.map_or("", |p| p.id.as_str()), cx),
             // nor does a cluster.
-            Module::Kube => self.kube_el(cx),
             Module::Board => self.stage_el(cx),
             Module::Processes => self.procs_el(cx),
             _ if session.is_none() => quiet("Open a session to see this."),
@@ -765,7 +764,6 @@ impl Shell {
                     .child(self.mcp_menu(cx))
                     .children(self.usage_meter_el(cx))
                     .children(self.context_meter_el(cx))
-                    .child(self.mic_button(cx))
                     .child(div().pl(theme::z(4.)).child(send)),
             );
         // what the keys do, as keys: the same caps the menus use, the words in
@@ -785,9 +783,7 @@ impl Shell {
             .child(hint("⏎", "send"))
             .child(hint("⇧ ⏎", "new line"))
             .child(hint("/", "commands"))
-            .child(hint("@", "files"))
-            .child(hint("⌥", "hold to talk"))
-            .child(hint("⇧ ⌥", "talk, hands free"));
+            .child(hint("@", "files"));
         // while the agent works, say so right where you're looking: orchard's
         // orbiting dot, what it's doing, and for how long.
         let working = self.model.open_summary().filter(|s| !self.show_new && matches!(s.run_state, RunState::Working | RunState::Starting | RunState::Stalled)).map(|s| {

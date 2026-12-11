@@ -13,7 +13,6 @@ pub mod frame;
 pub mod ids;
 pub mod item;
 pub mod keys;
-pub mod kube;
 pub mod local;
 pub mod procs;
 pub mod proof;
@@ -24,7 +23,6 @@ pub mod surface;
 pub mod task;
 pub mod term;
 pub mod views;
-pub mod voice;
 pub mod workspace;
 pub mod workflow;
 
@@ -40,7 +38,7 @@ pub use workflow::{Choice, Input, InputKind, Options, Pick, Run, RunStep, Step, 
 
 /// bump major on a breaking wire change, minor on an additive one.
 pub const PROTO_MAJOR: u16 = 0;
-pub const PROTO_MINOR: u16 = 43;
+pub const PROTO_MINOR: u16 = 44;
 pub const MIN_CLIENT_MINOR: u16 = 0;
 
 /// milliseconds since the unix epoch.

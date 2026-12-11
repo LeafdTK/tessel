@@ -1,50 +1,4 @@
-use serde_json::Value;
-use std::path::{Path, PathBuf};
-use tessel_proto::views::View;
-
-pub fn dir(home: &Path) -> PathBuf {
-    home.join("views")
-}
-
-fn binds(node: &Value, out: &mut Vec<String>) {
-    if let Some(b) = node.get("p").and_then(|p| p.get("bind")).and_then(Value::as_str) {
-        out.push(b.to_owned());
-    }
-    for c in node.get("c").and_then(Value::as_array).into_iter().flatten() {
-        binds(c, out);
-    }
-}
-
-pub fn check(node: &Value) -> Vec<String> {
-    let mut problems = tessel_proto::surface::validate(node);
-    let mut found = Vec::new();
-    binds(node, &mut found);
-    for b in found.into_iter().filter(|b| !tessel_proto::surface::source_known(b)) {
-        problems.push(format!("\"{b}\" isn't a source: see the format for the ones there are"));
-    }
-    problems
-}
-
-pub fn load(home: &Path) -> Vec<View> {
-    let Ok(entries) = std::fs::read_dir(dir(home)) else { return Vec::new() };
-    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
-    files.sort();
-    files
-        .into_iter()
-        .map(|f| {
-            let id = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let path = f.to_string_lossy().into_owned();
-            match std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-                Some(v) => {
-                    let node = v.get("node").cloned().unwrap_or(Value::Null);
-                    let problems = if node.is_null() { vec!["it has no \"node\"".to_owned()] } else { check(&node) };
-                    View { title: v.get("title").and_then(Value::as_str).map_or_else(|| id.replace(['-', '_'], " "), str::to_owned), icon: v.get("icon").and_then(Value::as_str).map(str::to_owned), id, node, path, problems }
-                }
-                None => View { title: id.clone(), id, path, problems: vec!["it isn't valid JSON".into()], ..Default::default() },
-            }
-        })
-        .collect()
-}
+use std::path::Path;
 
 pub fn metrics(tasks: &[tessel_proto::task::Task], cost_of: impl Fn(&tessel_proto::task::Task) -> f64, reverted: &[String]) -> tessel_proto::views::Metrics {
     use tessel_proto::task::TaskState;
@@ -91,24 +45,7 @@ pub async fn reverted(repo: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use tessel_proto::task::{Task, TaskState};
-
-    #[test]
-    fn a_view_is_checked_like_a_surface_and_its_sources_must_exist() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(super::dir(dir.path())).unwrap();
-        std::fs::write(super::dir(dir.path()).join("good.json"), json!({"title": "Mine", "node": {"k": "column", "c": [{"k": "metric", "p": {"label": "Landed", "bind": "factory.landed"}}, {"k": "table", "p": {"bind": "tasks.review"}}]}}).to_string()).unwrap();
-        std::fs::write(super::dir(dir.path()).join("bad.json"), json!({"node": {"k": "chart", "p": {"bind": "weather"}}}).to_string()).unwrap();
-        std::fs::write(super::dir(dir.path()).join("junk.json"), "{nope").unwrap();
-        let views = load(dir.path());
-        let get = |id: &str| views.iter().find(|v| v.id == id).unwrap();
-        assert!(get("good").problems.is_empty(), "{:?}", get("good").problems);
-        assert_eq!(get("good").title, "Mine");
-        assert!(get("bad").problems.iter().any(|p| p.contains("\"chart\" isn't an element")));
-        assert!(get("junk").problems[0].contains("JSON"));
-        assert!(check(&json!({"k": "metric", "p": {"bind": "weather"}})).iter().any(|p| p.contains("\"weather\" isn't a source")));
-    }
 
     fn task(id: &str, state: TaskState, landed: Option<&str>) -> Task {
         Task { id: id.into(), title: id.into(), spec: String::new(), repo: "/r".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.1, budget_usd: None, risk: None, landed: landed.map(str::to_owned), pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, created_ms: 0, updated_ms: 0 }

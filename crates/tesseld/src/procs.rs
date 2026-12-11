@@ -152,7 +152,7 @@ pub fn list(known: &Known) -> (Vec<AgentProcess>, HashMap<i32, (SessionId, u64)>
         }
         let command = args.join(" ");
         // tessel's own tool server: part of the agent, not something it left.
-        if command.contains("tesselctl mcp") || p.comm.ends_with("tessel-voice") {
+        if command.contains("tesselctl mcp") {
             continue;
         }
         // in a terminal of tessel's that's still running: the person's, not left.
@@ -183,7 +183,7 @@ pub fn list(known: &Known) -> (Vec<AgentProcess>, HashMap<i32, (SessionId, u64)>
         let remembered = known.seen.get(&p.pid).filter(|(_, started)| now.saturating_sub(p.age).abs_diff(*started) <= 3).map(|(s, _)| *s);
         if let Some(s) = under_agent.or(remembered) {
             let command = args_env(p.pid).map_or_else(|| p.comm.clone(), |(a, _)| a.join(" "));
-            if command.contains("tesselctl mcp") || p.comm.ends_with("tessel-voice") {
+            if command.contains("tesselctl mcp") {
                 continue;
             }
             ours.insert(p.pid, (p.clone(), Some(s), false, command));
