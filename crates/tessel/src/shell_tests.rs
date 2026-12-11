@@ -1607,25 +1607,6 @@ fn every_shortcut_the_window_shows_is_bound(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_backdrop_switches_on_from_settings_and_says_so_in_the_file(cx: &mut TestAppContext) {
-    let dir = layout_dir("backdrop");
-    let file = dir.join("ui.json");
-    let mut rig = Rig::launched(cx, Launch { ui: Some(file.clone()), ..Launch::default() });
-    assert!(!rig.shell.read_with(cx, |s, _| s.backdrop_on()), "off by default");
-    rig.shell.update(cx, |s, cx| {
-        s.settings_section = "themes";
-        s.open_settings(cx);
-    });
-    rig.settle(cx);
-    rig.click(cx, "backdrop-dither");
-    let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(written["theme"]["backdrop"], "dither");
-    rig.settle(cx);
-    assert!(rig.shell.read_with(cx, |s, _| s.backdrop_on()), "and the window follows the file");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[gpui_kit::test]
 fn menus_float_on_the_raised_colour_not_the_librarys_black(cx: &mut TestAppContext) {
     let rig = Rig::new(cx);
     let raised = rig.shell.read_with(cx, |s, _| s.palette.get().raised);

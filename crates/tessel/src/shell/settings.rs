@@ -199,7 +199,6 @@ impl Shell {
         } else {
             "solid"
         };
-        let backdrop = theme.backdrop.unwrap_or_default().name();
         let themes_rows = v_flex()
             .child(self.picture_row(
                 "Material",
@@ -217,35 +216,6 @@ impl Shell {
                         let _ = this.exec("theme.glow", &json!({"on": *on}), w, cx);
                     })),
                 ))
-            })
-            .child(self.picture_row(
-                "Backdrop",
-                "",
-                self.pictures("backdrop", &[("none", "None", pic_no_backdrop), ("dither", "Dither", pic_dither), ("space", "Space", pic_space)], backdrop, cx, |this, v, w, cx| {
-                    let _ = this.exec("theme.backdrop", &json!({"backdrop": v}), w, cx);
-                }),
-            ))
-            .when(backdrop == "space", |d| {
-                let st = self.space.borrow();
-                let status = if st.loading {
-                    "Fetching a photo from NASA's library…".to_owned()
-                } else if let Some(e) = &st.error {
-                    format!("Couldn't get one: {e}")
-                } else if let Some(ph) = &st.photo {
-                    if ph.title.is_empty() { "A photo from NASA.".to_owned() } else { format!("Showing \u{201c}{}\u{201d}, from NASA.", ph.title) }
-                } else {
-                    String::new()
-                };
-                d.child(
-                    h_flex()
-                        .px_4()
-                        .pb_3()
-                        .gap_3()
-                        .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).truncate().child(status))
-                        .child(theme::button(&p, "backdrop-next", "Next photo", Some("refresh-cw"), theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, w, cx| {
-                            let _ = this.exec("backdrop.next", &json!({}), w, cx);
-                        }))),
-                )
             })
             .child(self.picture_row(
                 "Density",
@@ -875,37 +845,6 @@ fn pic_glass(p: &theme::Palette) -> Div {
 
 fn pic_felt(p: &theme::Palette) -> Div {
     mini_window(p, frame_of(p), true, None, true)
-}
-
-fn pic_no_backdrop(p: &theme::Palette) -> Div {
-    mini_window(p, frame_of(p), true, None, false)
-}
-
-fn pic_dither(p: &theme::Palette) -> Div {
-    let mut dots = div().size_full().bg(p.window);
-    for i in 0..220u32 {
-        let h = i.wrapping_mul(2_246_822_519);
-        let (x, y) = ((h % 128) as f32, ((h / 128) % 80) as f32);
-        let band = ((x + y) - 70.0).abs() < 22.0;
-        if band || h % 7 == 0 {
-            let c = if (x + y) < 70.0 { gpui_kit::rgb(0x4f7fe3) } else { gpui_kit::rgb(0xd9541e) };
-            dots = dots.child(div().absolute().left(px(x)).top(px(y)).size(px(2.)).bg(c));
-        }
-    }
-    dots.relative()
-}
-
-fn pic_space(_: &theme::Palette) -> Div {
-    // a planet's limb against the dark, as the photos tend to be.
-    div()
-        .size_full()
-        .relative()
-        .bg(gpui_kit::rgb(0x05070d))
-        .child(div().absolute().left(px(-40.)).top(px(36.)).size(px(150.)).rounded_full().bg(gpui_kit::rgb(0x1d4f8f)).border_2().border_color(gpui_kit::rgb(0x8fc1ec)))
-        .child(div().absolute().left(px(96.)).top(px(12.)).size(px(2.)).rounded_full().bg(gpui_kit::white()))
-        .child(div().absolute().left(px(70.)).top(px(24.)).size(px(1.5)).rounded_full().bg(gpui_kit::white().opacity(0.7)))
-        .child(div().absolute().left(px(114.)).top(px(40.)).size(px(1.5)).rounded_full().bg(gpui_kit::white().opacity(0.6)))
-
 }
 
 impl Shell {

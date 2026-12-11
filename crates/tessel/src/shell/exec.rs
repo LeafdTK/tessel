@@ -461,15 +461,6 @@ impl Shell {
                 self.prove(session, args.get("anyway").and_then(|v| v.as_bool()).unwrap_or(false), cx);
                 done
             }
-            "theme.backdrop" => {
-                let b = arg(args, "backdrop").ok_or("backdrop: none, dither or space")?;
-                if !matches!(b, "none" | "dither" | "space") {
-                    return Err(format!("\"{b}\" isn't a backdrop. use none, dither or space"));
-                }
-                let v = (b != "none").then(|| json!(b));
-                self.edit_ui(|f| Self::set_in(f, "theme", "backdrop", v), window, cx);
-                done
-            }
             "terminal.look" => {
                 let size = args.get("size").and_then(Value::as_f64);
                 if let Some(n) = size
@@ -505,10 +496,6 @@ impl Shell {
                     window,
                     cx,
                 );
-                done
-            }
-            "backdrop.next" => {
-                self.next_space_photo(cx);
                 done
             }
             "layout.use" => {

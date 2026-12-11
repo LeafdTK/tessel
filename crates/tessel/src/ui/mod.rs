@@ -496,27 +496,6 @@ pub const TOKENS: [(&str, Token); 16] = [
     ("success", Token::Success),
 ];
 
-/// what's behind the panes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Backdrop {
-    #[default]
-    None,
-    /// a dithered band in the project's colours.
-    Dither,
-    /// a photograph from NASA's image library.
-    Space,
-}
-
-impl Backdrop {
-    pub fn name(self) -> &'static str {
-        match self {
-            Backdrop::None => "none",
-            Backdrop::Dither => "dither",
-            Backdrop::Space => "space",
-        }
-    }
-}
-
 /// which built-in palette a theme starts from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Base {
@@ -549,8 +528,6 @@ pub struct ThemeSpec {
     pub felt: Option<bool>,
     /// with glass: what an agent's doing glows as light under the glass (off unless asked for).
     pub glow: Option<bool>,
-    /// what's behind the panes: nothing unless asked for.
-    pub backdrop: Option<Backdrop>,
     /// the terminal's text size, in points (it uses the code font).
     pub term_size: Option<f32>,
     /// the message box's text size, in points.
@@ -637,9 +614,6 @@ impl ThemeSpec {
             }
             t.message_size = Some(n);
         }
-        if let Some(b) = obj.get("backdrop") {
-            t.backdrop = Some(one_of(b, "theme.backdrop", &[("none", Backdrop::None), ("dither", Backdrop::Dither), ("space", Backdrop::Space)])?);
-        }
         t.term_size = t_size;
         t.term_colors = t_colors;
         for (key, out) in [("light", &mut t.light), ("dark", &mut t.dark_tokens)] {
@@ -667,7 +641,6 @@ impl ThemeSpec {
         self.message_size = over.message_size.or(self.message_size);
         self.glass = over.glass.or(self.glass);
         self.felt = over.felt.or(self.felt);
-        self.backdrop = over.backdrop.or(self.backdrop);
         self.term_size = over.term_size.or(self.term_size);
         self.term_colors = over.term_colors.or(self.term_colors.take());
         self.light.extend(over.light);
@@ -1744,15 +1717,6 @@ mod tests {
         assert_eq!((t.term_size, t.term_colors.as_deref()), (Some(15.0), Some("midnight")));
         assert!(parse(r#"{"theme": {"terminal": {"size": 40}}}"#).unwrap_err().contains("terminal.size"));
         assert!(parse(r#"{"theme": {"terminal": {"colors": "neon"}}}"#).unwrap_err().contains("terminal.colors"));
-    }
-
-    #[test]
-    fn the_backdrop_is_off_unless_asked_for() {
-        assert_eq!(parse(r#"{"theme": "tessel"}"#).unwrap().theme.backdrop, None, "unsaid: the app's default, off");
-        assert_eq!(parse(r#"{"theme": {"backdrop": "none"}}"#).unwrap().theme.backdrop, Some(Backdrop::None));
-        assert_eq!(parse(r#"{"theme": {"backdrop": "dither"}}"#).unwrap().theme.backdrop, Some(Backdrop::Dither));
-        assert_eq!(parse(r#"{"theme": {"backdrop": "space"}}"#).unwrap().theme.backdrop, Some(Backdrop::Space));
-        assert!(parse(r#"{"theme": {"backdrop": "plaid"}}"#).unwrap_err().contains("theme.backdrop"));
     }
 
     #[test]

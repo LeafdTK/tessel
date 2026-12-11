@@ -123,9 +123,6 @@ pub static COMMANDS: &[Spec] = &[
     c("theme.material", "Material: Glass", "app-window", None, r#"{"material":"glass"}"#, ""),
     c("theme.material", "Material: Felt", "layers", None, r#"{"material":"felt"}"#, ""),
     c("theme.glow", "Glow under glass", "sun", None, "{}", "on?: true or false (default: the other way). with the glass material, an agent's work glows as light under the glass"),
-    c("theme.backdrop", "Backdrop: None", "square", None, r#"{"backdrop":"none"}"#, "backdrop: none|dither|space"),
-    c("theme.backdrop", "Backdrop: Dither", "sparkle", None, r#"{"backdrop":"dither"}"#, ""),
-    c("theme.backdrop", "Backdrop: Space", "orbit", None, r#"{"backdrop":"space"}"#, ""),
     // the workspace's scripts
     c("workspace.run", "Run the workspace's script", "play", None, "{}", "script?: its name (the default one if not given)"),
     c("workspace.stop", "Stop the workspace's script", "square", None, "{}", "script?: its name (the default one if not given)"),
@@ -160,7 +157,6 @@ pub static COMMANDS: &[Spec] = &[
     c("app.view", "Show the factory", "factory", None, r#"{"view":"factory"}"#, "view: chats|factory. the window shows your chats, or the factory's queue and what needs you"),
     c("app.view", "Show chats", "message-square", None, r#"{"view":"chats"}"#, ""),
     c("proof.run", "Prove this change", "badge-check", None, "{}", "session? (the open one). runs the checks, rules and reviewers"),
-    c("backdrop.next", "Next space photo", "refresh-cw", None, "{}", "another photograph from NASA's library, for the Space backdrop"),
     c("terminal.look", "Terminal colours: Theme", "square-terminal", None, r#"{"colors":"theme"}"#, "size?: 9 to 24 points; colors?: theme|ink|paper|midnight"),
     c("terminal.look", "Terminal colours: Ink", "square-terminal", None, r#"{"colors":"ink"}"#, ""),
     c("terminal.look", "Terminal colours: Paper", "square-terminal", None, r#"{"colors":"paper"}"#, ""),

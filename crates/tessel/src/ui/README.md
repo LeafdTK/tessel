@@ -437,7 +437,6 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `theme.density` | Density: Islands |  | density: islands|compact |
 | `theme.material` | Material: Solid |  | material: solid|glass|felt |
 | `theme.glow` | Glow under glass |  | on?: true or false (default: the other way). with the glass material, an agent's work glows as light under the glass |
-| `theme.backdrop` | Backdrop: None |  | backdrop: none|dither|space |
 | `workspace.run` | Run the workspace's script |  | script?: its name (the default one if not given) |
 | `workspace.stop` | Stop the workspace's script |  | script?: its name (the default one if not given) |
 | `workspace.setup` | Run the workspace's setup again |  |  |
@@ -465,7 +464,6 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `app.factory` | Software factory: On |  | on: true|false. proving changes against the house rules |
 | `app.view` | Show the factory |  | view: chats|factory. the window shows your chats, or the factory's queue and what needs you |
 | `proof.run` | Prove this change |  | session? (the open one). runs the checks, rules and reviewers |
-| `backdrop.next` | Next space photo |  | another photograph from NASA's library, for the Space backdrop |
 | `terminal.look` | Terminal colours: Theme |  | size?: 9 to 24 points; colors?: theme|ink|paper|midnight |
 | `layout.use` | Layout: Studio |  | name: studio|focus|tiles|rail |
 | `layout.reset` | Reset the layout |  |  |

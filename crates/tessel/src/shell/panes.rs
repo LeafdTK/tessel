@@ -423,12 +423,7 @@ impl Shell {
             .id(ElementId::from(SharedString::from(n.element_id())))
             .relative()
             .size_full()
-            .child(measure)
-            .children(match self.backdrop_kind() {
-                crate::ui::Backdrop::None => None,
-                crate::ui::Backdrop::Dither => Some(self.backdrop_el(cx)),
-                crate::ui::Backdrop::Space => Some(self.space_el(cx)),
-            });
+            .child(measure);
         let Some(area) = self.pane_area.get() else { return layer.into_any_element() };
         let origin = area.origin;
         let Some(tree) = tree else { return layer.into_any_element() };
@@ -575,17 +570,14 @@ impl Shell {
         let fid = id.to_owned();
         let compact = self.ui.theme.compact.unwrap_or(false);
         let felt = self.felt_on();
-        // a conversation with nothing in it yet is a window onto the backdrop:
-        // the prompt card floats on it.
-        let open_sky = self.backdrop_on() && module == Some(Module::Conversation) && (self.show_new || self.model.open_summary().is_none());
         v_flex()
             .group(group)
             .size_full()
-            .when(!compact && !open_sky, |d| d.rounded(px(theme::R_PANEL)).border_1())
+            .when(!compact, |d| d.rounded(px(theme::R_PANEL)).border_1())
             // on felt a pane is set into the cloth: a dark rim and a hairline of light
             // under its lower edge, where the cloth turns up to meet it.
-            .when(!compact && !open_sky && !felt, |d| d.shadow_sm())
-            .when(!compact && !open_sky && felt, |d| {
+            .when(!compact && !felt, |d| d.shadow_sm())
+            .when(!compact && felt, |d| {
                 d.shadow(vec![
                     gpui_kit::BoxShadow {
                         color: gpui_kit::white().opacity(if p.dark { 0.07 } else { 0.55 }),
@@ -623,7 +615,7 @@ impl Shell {
             }))
             // solid, as apple's content is: colour comes from what's in it, and
             // glass only floats over it (the message box, sheets).
-            .when(!open_sky, |d| d.bg(p.window))
+            .bg(p.window)
             .overflow_hidden()
             .child(header)
             .child(div().flex_1().min_h_0().overflow_hidden().child(body))

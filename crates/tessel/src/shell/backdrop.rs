@@ -1,15 +1,3 @@
-//! images drawn under the window: the dithered backdrop behind the panes (a
-//! band in the colours of the project you're in), and felt, the cloth the
-//! frame is made of when the material is felt.
-//!
-//! it is drawn once, off the ui thread, at the room's real pixel size, and
-//! handed to the gpu as one image in its atlas; after that a frame costs one
-//! sprite, corners rounded by the gpu.
-//! it's drawn 1:1 because the gpu samples textures smoothly, and a scaled-up
-//! dither would blur its dots. a new one is drawn only when the room, the
-//! project or the theme changes, and only one at a time: while the window is
-//! being resized the last one stretches to fit until the next is ready.
-
 use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -26,42 +14,7 @@ pub(crate) struct State {
 
 pub(crate) type Shared = Rc<RefCell<State>>;
 
-/// the hue a project's backdrop is drawn in: its tile's.
-pub(crate) fn project_hue(name: &str) -> f32 {
-    super::sidebar::project_color(name).h
-}
-
 impl Shell {
-    /// what's behind the panes: nothing, unless the theme asks.
-    pub(crate) fn backdrop_kind(&self) -> crate::ui::Backdrop {
-        self.ui.theme.backdrop.unwrap_or_default()
-    }
-
-    /// whether there's anything behind the panes.
-    pub(crate) fn backdrop_on(&self) -> bool {
-        self.backdrop_kind() != crate::ui::Backdrop::None
-    }
-
-    /// the hue for the room: the open session's project, else the one a new session would start in.
-    fn backdrop_hue(&self) -> f32 {
-        let name = match self.model.open_summary().filter(|_| !self.show_new) {
-            Some(s) => project_name(s),
-            None => self.new_folder().as_deref().map(projects::folder_name).unwrap_or_default(),
-        };
-        if name.is_empty() { self.palette.get().accent.h } else { project_hue(&name) }
-    }
-
-    /// the backdrop as an element filling its parent.
-    pub(crate) fn backdrop_el(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let (hue, dark) = (self.backdrop_hue(), p.dark);
-        let bg = rgb8(p.window);
-        // a dot of about two points, whatever the screen, drawn 1:1 so its edges stay sharp.
-        image_el(self.backdrop.clone(), cx.entity().downgrade(), theme::R_PANEL, move |w, h, scale| {
-            Some(Key { w: (w * scale).round() as u32, h: (h * scale).round() as u32, cell: (2.0 * scale).round().max(2.0) as u32, hue, dark, bg, felt: false, field: 0, fade: false, meadow: false, frame: 0, frost: false, ox: 0, oy: 0, fw: 0, fh: 0 })
-        })
-    }
-
     pub(crate) fn mat_el(&self, radius: f32, cx: &mut Context<Self>) -> AnyElement {
         let dark = self.palette.get().dark;
         image_el(self.field_img.clone(), cx.entity().downgrade(), f32::from(theme::z(radius)), move |w, h, scale| {
