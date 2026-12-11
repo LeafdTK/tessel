@@ -23,7 +23,6 @@ Built in Rust on [gpui](https://www.gpui.rs), on top of the
 - **A shared browser.** A real WebKit page in a pane. The agent clicks around your app
   in it while you watch. Hit Pick, click something, and it's attached to your next
   message, with the source file it came from when you're on a dev build.
-- **Desktops.** Separate layouts per project. `Cmd 1`-`9` or swipe on the sidebar.
 - **Panes.** Terminal (on [Ghostty](https://ghostty.org)'s core), git graph, diffs,
   files, PR checks. Split them however you like.
 - **`Cmd K`** for everything, plus usage limits by the message box.

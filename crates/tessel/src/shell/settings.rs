@@ -55,6 +55,7 @@ impl Shell {
             .as_deref()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| crate::ui::desktop_overlay(v).ok())
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default()
     }

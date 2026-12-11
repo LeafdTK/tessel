@@ -64,9 +64,9 @@ impl Shell {
     pub(crate) fn sync_follow(&mut self) {
         let open = self.model.open.as_ref().map(|o| o.id).or(self.awaiting);
         let mut extra: Vec<SessionId> = Vec::new();
-        // what other panes show, what other desktops do, and the chats you were in
+        // what other panes show, and the chats you were in
         // lately: switching back is instant.
-        for s in self.views.values().map(|v| v.session).chain(self.stashed_sessions()).chain(self.warm.iter().copied()).chain(self.factory_follows()) {
+        for s in self.views.values().map(|v| v.session).chain(self.warm.iter().copied()).chain(self.factory_follows()) {
             if Some(s) != open && !extra.contains(&s) {
                 extra.push(s);
             }

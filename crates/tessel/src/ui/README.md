@@ -37,8 +37,6 @@ quickest way to see how the pieces fit.
 | `freestyle` | `true` turns off every guardrail below: drawn exactly as written           |
 | `transcript` | the transcript's options (`user`, `thoughts`, `tools`), wherever the layout put it |
 | `sessions` | the session list's options (`trace`)                                          |
-| `desktops` | a list of desktops, each `{"id", "name", "layout", "scope", "open"}`: its own panes (`layout`, shaped like a `panes` node's), the projects the sidebar lists on it (`scope`, empty for all), and the chat it had open. everything else (the sidebar, the theme, the options) is shared |
-| `desktop` | the id of the desktop showing (or its number, from 1) |
 | `factory` | the software factory: proving each chat's change against the repository's rules, and the proof in Checks. off unless `true` |
 
 A file with only a `"theme"` restyles the default layout. A file with `"root"` is your
@@ -147,7 +145,6 @@ as long as its `id` stays the same. ⌥⌘S toggles the drawer called `sidebar` 
 | `connection` | a line saying the daemon can't be reached; nothing while all is well                |                                                       |
 | `error`      | the last thing that went wrong (a file too big to attach, say); nothing otherwise   |                                                       |
 | `add`        | the + menu: open a project folder, open a GitHub project, quick start a new project from a template, or a recent folder |              |
-| `desktops`   | the desktops by name: click to go there, double-click to rename, + for another. a layout without one gets one beside its `settings` button |              |
 
 Buttons: `icon` is any [lucide](https://lucide.dev/icons) icon name in kebab case
 (`panel-left`, `arrow-up`, `paperclip`, `sparkles`, `square`, `layout-grid`, `git-branch`,
@@ -446,15 +443,6 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `ship.into_main` | Squash into main |  | push?: true to push main too; rebase?: true to keep every commit |
 | `browser.open` | Open the browser |  | url?: where to go (the workspace's server if not given) |
 | `browser.pick` | Point at part of the page |  |  |
-| `desktop.next` | Next desktop | ⌥ ⌘ → |  |
-| `desktop.prev` | Previous desktop | ⌥ ⌘ ← |  |
-| `desktop.new` | New desktop |  | name?; preset?: default|studio|focus|tiles|rail; copy?: true to start from the layout showing; scope?: project names its sidebar lists |
-| `desktop.close` | Close this desktop |  | desktop?: its number (from 1), name or id. its chats keep running |
-| `desktop.use` | Show a desktop |  | desktop: its number (from 1), name or id |
-| `desktop.rename` | Rename a desktop |  | name; desktop? |
-| `desktop.scope` | Pick the projects a desktop lists |  | projects: project names, or [] for all; desktop? |
-| `desktop.show` | Show a chat on a desktop |  | session: id prefix or part of its name; desktop?: number, name or id, or "new" for one of its own |
-| `desktop.list` | Every desktop |  |  |
 | `host.use` | Show this Mac |  | host: a host's id or name (Settings › Hosts), or mac. the window shows that machine's chats |
 | `host.add` | Add a dev box… |  | opens Settings › Hosts to add one (`tesselctl host add` does it without the window) |
 | `host.list` | Every host |  |  |

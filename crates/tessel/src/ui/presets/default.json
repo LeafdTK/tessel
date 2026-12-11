@@ -12,8 +12,7 @@
           {
             "type": "row", "px": 12, "py": 8, "gap": 4,
             "children": [
-              { "type": "button", "id": "settings", "action": "settings", "icon": "settings" },
-              { "type": "desktops" }
+              { "type": "button", "id": "settings", "action": "settings", "icon": "settings" }
             ]
           }
         ]

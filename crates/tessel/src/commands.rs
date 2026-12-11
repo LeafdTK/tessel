@@ -137,17 +137,6 @@ pub static COMMANDS: &[Spec] = &[
     // the browser
     c("browser.open", "Open the browser", "globe", None, "{}", "url?: where to go (the workspace's server if not given)"),
     c("browser.pick", "Point at part of the page", "mouse-pointer-click", None, "{}", ""),
-    // desktops
-    c("desktop.next", "Next desktop", "chevron-right", Some("⌥ ⌘ →"), "{}", ""),
-    c("desktop.prev", "Previous desktop", "chevron-left", Some("⌥ ⌘ ←"), "{}", ""),
-    c("desktop.new", "New desktop", "monitor", None, "{}", "name?; preset?: default|studio|focus|tiles|rail; copy?: true to start from the layout showing; scope?: project names its sidebar lists"),
-    c("desktop.new", "New desktop from this layout", "app-window-mac", None, r#"{"copy":true}"#, ""),
-    c("desktop.close", "Close this desktop", "monitor-x", None, "{}", "desktop?: its number (from 1), name or id. its chats keep running"),
-    q("desktop.use", "Show a desktop", "desktop: its number (from 1), name or id"),
-    q("desktop.rename", "Rename a desktop", "name; desktop?"),
-    q("desktop.scope", "Pick the projects a desktop lists", "projects: project names, or [] for all; desktop?"),
-    q("desktop.show", "Show a chat on a desktop", "session: id prefix or part of its name; desktop?: number, name or id, or \"new\" for one of its own"),
-    q("desktop.list", "Every desktop", ""),
     c("host.use", "Show this Mac", "laptop", None, r#"{"host":"mac"}"#, "host: a host's id or name (Settings › Hosts), or mac. the window shows that machine's chats"),
     c("host.add", "Add a dev box…", "server", None, "{}", "opens Settings › Hosts to add one (`tesselctl host add` does it without the window)"),
     q("host.list", "Every host", ""),

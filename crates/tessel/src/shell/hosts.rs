@@ -253,7 +253,6 @@ impl Shell {
         self.followed.clear();
         self.warm.clear();
         self.warming = None;
-        self.stashed.clear();
         self.scripts.clear();
         self.scripts_tried.clear();
         self.terms.clear();

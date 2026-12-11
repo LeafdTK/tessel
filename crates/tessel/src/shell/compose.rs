@@ -168,32 +168,13 @@ impl Shell {
         {
             self.ws.tab = *first;
         }
-        let scope = ui.desktops.get(ui.desktop).map(|d| d.scope.clone()).unwrap_or_default();
         self.ui = Rc::new(ui);
-        if scope != self.model.scope {
-            self.model.scope = scope;
-            self.reflow_sidebar_as(false, false);
-        }
     }
 
     /// take on a layout and redraw with it.
     pub(crate) fn use_ui(&mut self, ui: Ui, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.transcript_opts;
-        // another desktop: put this one's chats away before the layout changes under them.
-        let (was, now) = (super::desktops::desktop_key(&self.ui), super::desktops::desktop_key(&ui));
-        let switching = was != now;
-        if switching {
-            // a switch by key or command, from rest: keep a picture of what's left, for a swipe back.
-            if !self.desk.active() {
-                self.shoot_desktop(window);
-            }
-            self.leave_desktop(was, cx);
-        }
         self.adopt_ui(ui);
-        if switching {
-            self.enter_desktop(&now, cx);
-            self.slide_desktop();
-        }
         self.palette.set(theme::apply(self.forced_dark, &self.ui.theme, window, cx));
         if self.transcript_opts != before {
             // rows change height when what they show changes.
@@ -291,7 +272,7 @@ impl Shell {
             Action::Stop => self.stop_agent(cx),
             Action::Send => self.send(window, cx),
             Action::Attach => self.choose_attachments(window, cx),
-            Action::Next => self.next_attention(window, cx),
+            Action::Next => self.next_attention(cx),
             Action::Allow => self.allow_pending(cx),
             Action::Focus => self.toggle_focus_mode(cx),
             Action::Customize => {
@@ -450,27 +431,10 @@ impl Shell {
                         .on_double_click(|_, window, _| window.titlebar_double_click())
                         .on_mouse_move(self.moves_window(cx))
                 });
-                // a desktop arriving: its panes come up quickly from a little faint. the sidebar stays as it is.
-                let arriving = self.desktop_slide.value().clamp(0.0, 1.0);
-                // a swipe between desktops: the panes follow the fingers, the next desktop beside them.
-                let dx = self.desk.x.value();
-                let room = self.pane_area.get().map(|b| (f32::from(b.size.width), f32::from(b.size.height)));
-                // the panes sit inside the area's padding; the desktop coming in does too.
-                let left = s.pl.or(s.px).or(s.p).unwrap_or(0.0);
-                let peek = room.and_then(|(w, h)| self.desk_peek_el(left, top, w, h));
-                self.styled(
-                    div()
-                        .relative()
-                        .overflow_hidden()
-                        .opacity(1.0 - arriving * 0.2)
-                        .child(div().relative().size_full().left(px(dx)).child(self.panes_el(n, now, cx)).children(strip))
-                        .children(peek),
-                    s,
-                )
+                self.styled(div().relative().overflow_hidden().child(div().relative().size_full().child(self.panes_el(n, now, cx)).children(strip)), s)
                 .into_any_element()
             }
             Kind::Add => self.styled(div().flex_shrink_0().child(self.add_menu("sidebar-add", cx)), s).into_any_element(),
-            Kind::Desktops => self.styled(div().flex_1().min_w_0().child(self.desktops_el(cx)), s).into_any_element(),
             Kind::Panel => self.styled(div().size_full().child(self.panel(cx)), s).into_any_element(),
         })
     }
@@ -553,8 +517,6 @@ impl Shell {
             .h_full()
             .flex_shrink_0()
             .overflow_hidden()
-            // two fingers sideways across the sidebar: the next desktop, or the last.
-            .when(id == "sidebar", |d| d.on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| this.sidebar_swipe(ev, window, cx))))
             .child(inner);
         let grab = id.clone();
         let divider = div()

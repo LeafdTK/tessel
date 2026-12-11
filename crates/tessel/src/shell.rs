@@ -16,7 +16,6 @@ mod backdrop;
 mod browser;
 pub(crate) use browser::{floating_at, view_of};
 mod chats;
-mod desktops;
 pub(crate) mod dictate;
 mod models;
 mod looks;
@@ -259,16 +258,7 @@ pub struct Shell {
     pub(crate) new_append: Option<String>,
     /// Settings → Scripts, while it's showing.
     pub(crate) scripts_form: Option<scripts::ScriptsForm>,
-    /// what each desktop you aren't looking at had on it.
-    pub(crate) stashed: HashMap<String, desktops::Stashed>,
-    /// a desktop's panes arriving: 1 just switched, fading to 0.
-    pub(crate) desktop_slide: Spring,
-    pub(crate) desk: desktops::DeskDrag,
     pub(crate) dictation: dictate::Dictation,
-    /// a two-finger swipe across the sidebar: how far it has gone, whether it
-    /// has already switched desktops, when it last moved, and whether the
-    /// trackpad is in the middle of one.
-    pub(crate) swipe: (f32, bool, Option<Instant>, bool),
     /// the pane maximized over the others, if one is.
     pub(crate) pane_zoom: Option<String>,
     /// a pane being carried by its grip.
@@ -375,9 +365,6 @@ pub struct Shell {
     /// what a session is being renamed to, and which one.
     rename_input: Entity<InputState>,
     pub(crate) renaming: Option<SessionId>,
-    /// the name of a desktop being renamed, in place.
-    pub(crate) desktop_rename: Entity<InputState>,
-    pub(crate) renaming_desktop: Option<usize>,
 
     // the workspace panel, for the open session. what it showed for other
     // sessions is parked, so coming back finds the same file and any edits.
@@ -522,7 +509,6 @@ impl Shell {
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         let project_name = cx.new(|cx| InputState::new(window, cx).placeholder("my-project"));
         let rename_input = cx.new(|cx| InputState::new(window, cx));
-        let desktop_rename = cx.new(|cx| InputState::new(window, cx));
         let browser_url = cx.new(|cx| InputState::new(window, cx).placeholder("Search or type an address"));
         let palette_ui = palette::PaletteState::new(window, cx);
         let palette_input = palette_ui.input.clone();
@@ -641,23 +627,6 @@ impl Shell {
                         window.focus(&this.browser_focus, cx);
                     }
                 }
-            }),
-            // a desktop's new name goes in with return; clicking away leaves it as it was.
-            cx.subscribe_in(&desktop_rename, window, |this, input, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => {
-                    if let Some(at) = this.renaming_desktop.take() {
-                        let name = input.read(cx).value().trim().to_owned();
-                        if !name.is_empty() {
-                            this.run_key("desktop.rename", serde_json::json!({"name": name, "desktop": at + 1}), window, cx);
-                        }
-                        window.focus(&this.root_focus, cx);
-                    }
-                }
-                InputEvent::Blur => {
-                    this.renaming_desktop = None;
-                    cx.notify();
-                }
-                _ => {}
             }),
             cx.subscribe_in(&rename_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev
@@ -827,7 +796,6 @@ impl Shell {
             warm: Vec::new(),
             warming: None,
             awaiting: None,
-            stashed: HashMap::new(),
             scripts: HashMap::new(),
             scripts_tried: HashSet::new(),
             scripts_asked: None,
@@ -859,10 +827,7 @@ impl Shell {
             teaching: false,
             rulebook: None,
             rewound: false,
-            desktop_slide: Spring::unit(0.0),
-            desk: desktops::DeskDrag::new(),
             dictation: dictate::Dictation::new(),
-            swipe: (0.0, false, None, false),
             pane_zoom: None,
             pane_move: None,
             root_focus: cx.focus_handle(),
@@ -948,8 +913,6 @@ impl Shell {
             github_private: false,
             rename_input: rename_input.clone(),
             renaming: None,
-            desktop_rename: desktop_rename.clone(),
-            renaming_desktop: None,
             ws: Workspace::default(),
             ws_session: None,
             ws_parked: HashMap::new(),
@@ -1663,16 +1626,9 @@ impl Shell {
     }
 
     /// jump to the session that has been waiting on you longest.
-    /// the next chat that wants you, wherever it is: on the desktop that has
-    /// it, in the pane already showing it, else in the focused pane.
-    pub fn next_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn next_attention(&mut self, cx: &mut Context<Self>) {
         let current = self.model.open.as_ref().map(|o| o.id);
         let Some(next) = self.model.next_attention(current) else { return };
-        if let Some(at) = self.desktop_for(next)
-            && at != self.ui.desktop
-        {
-            self.use_desktop(at, window, cx);
-        }
         match self.views.iter().find(|(_, v)| v.session == next).map(|(pane, _)| pane.clone()) {
             Some(pane) => self.focus_chat_pane(&pane, cx),
             None => self.open(next, cx),
@@ -2064,7 +2020,7 @@ impl Shell {
                     .set(Type::Title)
                     .text_color(p.label)
                     .child(div().flex_shrink_0().max_w(px(280.)).truncate().child(title))
-                    .child(div().flex_1().min_w_0().px(px(16.)).overflow_hidden().child(self.overview_desktops(cx)))
+                    .child(div().flex_1())
                     // always a way back, not only escape.
                     .child(
                         h_flex()
@@ -2135,11 +2091,6 @@ impl Shell {
                     .bg(p.sidebar)
                     .opacity(fade)
                     .on_click(cx.listener(move |this, _, _, cx| this.close_overview(Some(sid), cx)))
-                    // carry it to a desktop at the top to show it there.
-                    .on_drag(desktops::ChatDrag(sid), {
-                        let name = SharedString::from(s.goal.clone());
-                        move |_, _, _, cx| cx.new(|_| desktops::ChatGhost(name.clone()))
-                    })
                     .child(
                         v_flex()
                             .w(px(inner_w))
@@ -2895,7 +2846,7 @@ impl Shell {
     fn animate(&mut self, cx: &App) -> bool {
         let cards_moving = self.overview_fade.is_moving() || self.cards.values().any(|c| c.iter().any(Spring::is_moving));
         let drawers_moving = self.drawers.iter().any(|d| d.w.is_moving()) || self.panes_moving();
-        let moving = drawers_moving || self.row_fx.is_moving() || self.prompt_open.is_moving() || cards_moving || self.desktop_slide.is_moving() || self.desk.x.is_moving();
+        let moving = drawers_moving || self.row_fx.is_moving() || self.prompt_open.is_moving() || cards_moving;
         if !moving {
             self.ticker.rest();
             return false;
@@ -2910,8 +2861,6 @@ impl Shell {
         still |= self.row_fx.step(dt, reduced);
         still |= self.prompt_open.step(dt, reduced);
         still |= self.overview_fade.step(dt, reduced);
-        still |= self.desktop_slide.step(dt, reduced);
-        still |= self.desk.x.step(dt, reduced);
         for card in self.cards.values_mut() {
             for spring in card.iter_mut() {
                 still |= spring.step(dt, reduced);
@@ -3017,7 +2966,6 @@ impl Shell {
         self.sync_terminals(window, cx);
         self.step_bench_term(window, cx);
         self.sync_git_message(window, cx);
-        self.sync_desk(window, cx);
         self.sync_dictation(window, cx);
         if std::mem::take(&mut self.clear_new_prompt) {
             self.new_prompt.update(cx, |s, cx| s.set_value("", window, cx));
@@ -3134,19 +3082,7 @@ impl Shell {
             .on_action(cx.listener(|this, _: &crate::NextEffort, window, cx| this.run_key("model.effort", serde_json::json!({}), window, cx)))
             .on_action(cx.listener(|this, _: &crate::ToggleFast, window, cx| this.run_key("model.fast", serde_json::json!({}), window, cx)))
             .on_action(cx.listener(|this, _: &crate::AttachFiles, window, cx| this.run_key("composer.attach", serde_json::json!({}), window, cx)))
-            .on_action(cx.listener(|this, _: &crate::NextAttention, window, cx| this.next_attention(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::NextDesktop, window, cx| this.run_key("desktop.next", serde_json::json!({}), window, cx)))
-            .on_action(cx.listener(|this, _: &crate::PrevDesktop, window, cx| this.run_key("desktop.prev", serde_json::json!({}), window, cx)))
-            .on_action(cx.listener(|this, _: &crate::NewDesktop, window, cx| this.run_key("desktop.new", serde_json::json!({}), window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop1, window, cx| this.go_desktop(1, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop2, window, cx| this.go_desktop(2, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop3, window, cx| this.go_desktop(3, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop4, window, cx| this.go_desktop(4, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop5, window, cx| this.go_desktop(5, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop6, window, cx| this.go_desktop(6, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop7, window, cx| this.go_desktop(7, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop8, window, cx| this.go_desktop(8, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::Desktop9, window, cx| this.go_desktop(9, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::NextAttention, _, cx| this.next_attention(cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 this.drag_end(cx);
                 this.tree_drag = None;

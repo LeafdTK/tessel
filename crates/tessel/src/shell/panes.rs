@@ -151,14 +151,6 @@ impl Shell {
 
     // ---- laying out ----------------------------------------------------------------
 
-    /// each open pane's rectangle in `area`, and the gaps between neighbours.
-    /// where each open pane of `tree` goes in `area`.
-    pub(crate) fn pane_rects(&self, tree: &PaneTree, area: Rect) -> Vec<(String, Rect)> {
-        let (mut out, mut gaps) = (Vec::new(), Vec::new());
-        self.layout(tree, area, &mut out, &mut gaps);
-        out
-    }
-
     fn layout(&self, tree: &PaneTree, area: Rect, out: &mut Vec<(String, Rect)>, gaps: &mut Vec<Gap>) {
         match tree {
             // a picture in picture has no place in its split: it floats (see `pip_rect`).
@@ -301,11 +293,14 @@ impl Shell {
     /// layout in use into the file first if it doesn't have one of its own.
     pub(crate) fn edit_panes(&mut self, change: impl FnOnce(&mut Value), window: &mut Window, cx: &mut Context<Self>) {
         let current = crate::ui::preset("default").and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|v| v.get("root").cloned());
-        let showing = self.ui.desktop;
         self.edit_ui(
             |f| {
-                // the desktop showing gets panes of its own the first time they're changed.
-                if let Some(layout) = Self::panes_to_edit(f, showing, current) {
+                if !f.contains_key("root") {
+                    let Some(root) = current else { return };
+                    f.insert("root".into(), root);
+                    f.remove("preset");
+                }
+                if let Some(layout) = f.get_mut("root").and_then(crate::ui::panes_layout_mut) {
                     change(layout);
                 }
             },
@@ -400,13 +395,9 @@ impl Shell {
         let tree = n.props.layout.as_deref().cloned();
         let me = cx.entity();
         let area_cell = self.pane_area.clone();
-        let shift = self.desk.shift.clone();
         // measure the room the panes have, and lay them out in it on the next frame.
         let measure = canvas(
             move |bounds, window, cx| {
-                // mid-swipe the panes are drawn moved aside; the room they have hasn't.
-                let mut bounds = bounds;
-                bounds.origin.x -= px(shift.get());
                 let old = area_cell.replace(Some(bounds));
                 if old != Some(bounds) {
                     // the room changed (the window was resized, a drawer moved):
@@ -478,12 +469,6 @@ impl Shell {
             );
         }
         layer.children(self.drop_overlay(origin)).into_any_element()
-    }
-
-    /// every pane straight to where it belongs, no animating: for a desktop arriving by swipe.
-    pub(crate) fn settle_panes(&mut self) {
-        self.pane_fx.clear();
-        self.sync_panes();
     }
 
     /// keep the panes' targets in line with the tree and the room. called at the top of a frame.

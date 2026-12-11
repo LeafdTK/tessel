@@ -14,8 +14,6 @@ pub struct Model {
     pub open: Option<Open>,
     /// chats shown in other panes: followed, but not the one you type into.
     pub others: std::collections::HashMap<SessionId, Open>,
-    /// the projects the sidebar lists, on a desktop that has picked some. empty: all.
-    pub scope: Vec<String>,
     pub connection: Connection,
     /// projects folded shut in the sidebar: their header shows, their sessions don't.
     pub collapsed: std::collections::HashSet<String>,
@@ -349,8 +347,7 @@ impl SidebarLayout {
         // a workspace is a folder, and its sessions are its tabs: one row each,
         // standing for the tab that wants you, else the one busy most recently.
         let mut stand_in: HashMap<&str, &SessionSummary> = HashMap::new();
-        // a desktop that lists some projects lists only those.
-        for s in model.sessions.iter().filter(|s| model.scope.is_empty() || model.scope.contains(&project_name(s))) {
+        for s in model.sessions.iter() {
             let keep = match stand_in.get(s.cwd.as_str()) {
                 None => true,
                 Some(cur) => {
@@ -369,7 +366,7 @@ impl SidebarLayout {
         let mut rest: Vec<&SessionSummary> = model.sessions.iter().filter(|s| shown(s)).collect();
         rest.sort_by(|a, b| project_name(a).cmp(&project_name(b)).then(b.created_ms.cmp(&a.created_ms)).then(a.id.cmp(&b.id)));
         // the projects remembered without a session in them now, in their places by name.
-        let mut empty: Vec<String> = model.projects.iter().map(|f| folder_name(f)).filter(|n| model.scope.is_empty() || model.scope.contains(n)).collect();
+        let mut empty: Vec<String> = model.projects.iter().map(|f| folder_name(f)).collect();
         empty.sort();
         empty.dedup();
         let has: std::collections::HashSet<String> = rest.iter().map(|s| project_name(s)).collect();
@@ -842,8 +839,6 @@ mod tests {
         m.set_sessions(vec![in_project(1, "/work/api", None), in_project(2, "/work/web", None)]);
         m.projects = vec!["/work/api".into(), "/work/docs".into(), "/work/web".into(), "/work/zed".into(), "/work/aaa/".into()];
         assert_eq!(shape(&SidebarLayout::build(&m)), ["[aaa]", "[api]", "1", "[docs]", "[web]", "2", "[zed]"], "the empty ones in their places by name");
-        m.scope = vec!["docs".into()];
-        assert_eq!(shape(&SidebarLayout::build(&m)), ["[docs]"], "a desktop's scope holds for them too");
     }
 
     #[test]

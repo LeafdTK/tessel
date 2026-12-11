@@ -50,10 +50,6 @@ pub struct Ui {
     /// drawn exactly as written: no scales, no contrast fixes, no warnings.
     pub freestyle: bool,
     pub factory: Option<bool>,
-    /// every desktop, in order. empty: the file is one desktop.
-    pub desktops: Vec<Desktop>,
-    /// which of them is showing (`root` is its layout).
-    pub desktop: usize,
     /// what was adjusted to fit tessel's scales, and what still reads badly.
     pub report: harmony::Report,
 }
@@ -104,29 +100,12 @@ impl Ui {
     }
 }
 
-/// one desktop: a layout of its own, the projects its sidebar lists, and the
-/// chat it had open. sessions don't belong to desktops; desktops show them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Desktop {
-    /// stable across renames: what the window remembers a desktop's state by.
-    pub id: String,
-    pub name: String,
-    /// project names the sidebar lists here. empty: every project.
-    pub scope: Vec<String>,
-    /// the chat it had open, by session id.
-    pub open: Option<String>,
-}
-
 // ---- parsing -------------------------------------------------------------------
 
 /// read a `ui.json`. errors name the place in the file and what would have been accepted.
 pub fn parse(text: &str) -> Result<Ui, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("ui.json is not valid JSON: {e}"))?;
-    let (v, desktops, desktop) = desktop_overlay(v)?;
-    let mut ui = parse_value(&v, 0)?;
-    ui.desktops = desktops;
-    ui.desktop = desktop;
-    Ok(ui)
+    parse_value(&desktop_overlay(v)?, 0)
 }
 
 /// the first `panes` node's `layout` in a layout tree.
@@ -146,7 +125,7 @@ pub fn panes_layout_mut(v: &mut Value) -> Option<&mut Value> {
 
 /// a desktop's panes, from what its entry holds: its own `layout`, or (as
 /// entries once were) a whole `root` or `preset`, of which only the panes count.
-pub fn desktop_layout(entry: &Map<String, Value>) -> Option<Value> {
+fn desktop_layout(entry: &Map<String, Value>) -> Option<Value> {
     if let Some(l) = entry.get("layout") {
         return Some(l.clone());
     }
@@ -158,52 +137,41 @@ pub fn desktop_layout(entry: &Map<String, Value>) -> Option<Value> {
     panes_layout(&root).cloned()
 }
 
-/// a file with `desktops` is read as the desktop that's showing: its panes
-/// in place of the file's, and everything else (the sidebar, the theme, the
-/// options) shared by every desktop.
-fn desktop_overlay(v: Value) -> Result<(Value, Vec<Desktop>, usize), String> {
-    let Value::Object(mut obj) = v else { return Ok((v, Vec::new(), 0)) };
+pub fn desktop_overlay(v: Value) -> Result<Value, String> {
+    let Value::Object(mut obj) = v else { return Ok(v) };
     let list = match obj.remove("desktops") {
         None => {
             obj.remove("desktop");
-            return Ok((Value::Object(obj), Vec::new(), 0));
+            return Ok(Value::Object(obj));
         }
         Some(Value::Array(list)) if !list.is_empty() => list,
         Some(_) => return Err("desktops: expected a list of desktops, like [{\"name\": \"Orchard\"}]".into()),
     };
-    let mut desktops = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
     let mut layouts = Vec::new();
     for (i, d) in list.iter().enumerate() {
         let at = format!("desktops[{i}]");
         let o = d.as_object().ok_or_else(|| format!("{at}: expected an object with a \"name\""))?;
         keys(o, &at, &["id", "name", "layout", "root", "preset", "scope", "open"])?;
-        let name = o.get("name").map(|n| text(n, &format!("{at}.name"))).transpose()?.map(str::to_owned).unwrap_or_else(|| format!("Desktop {}", i + 1));
         let id = o.get("id").map(|n| text(n, &format!("{at}.id"))).transpose()?.map(str::to_owned).unwrap_or_else(|| format!("d{}", i + 1));
-        if desktops.iter().any(|d: &Desktop| d.id == id) {
+        if ids.contains(&id) {
             return Err(format!("{at}.id: \"{id}\" is used twice"));
         }
-        let scope = match o.get("scope") {
-            None | Some(Value::Null) => Vec::new(),
-            Some(Value::Array(a)) => a.iter().map(|p| text(p, &format!("{at}.scope")).map(str::to_owned)).collect::<Result<_, _>>()?,
-            Some(_) => return Err(format!("{at}.scope: expected a list of project names, like [\"orchard\"]")),
-        };
-        let open = o.get("open").map(|n| text(n, &format!("{at}.open"))).transpose()?.map(str::to_owned);
         if let Some(p) = o.get("preset").and_then(Value::as_str)
             && preset(p).is_none()
         {
             return Err(format!("{at}.preset: there is no preset \"{p}\". presets: {}", preset_names()));
         }
         layouts.push(desktop_layout(o));
-        desktops.push(Desktop { id, name, scope, open });
+        ids.push(id);
     }
     let showing = match obj.remove("desktop") {
         None => 0,
-        Some(Value::String(id)) => desktops.iter().position(|d| d.id == id).unwrap_or(0),
-        Some(Value::Number(n)) => (n.as_u64().unwrap_or(1).max(1) as usize - 1).min(desktops.len() - 1),
+        Some(Value::String(id)) => ids.iter().position(|d| *d == id).unwrap_or(0),
+        Some(Value::Number(n)) => (n.as_u64().unwrap_or(1).max(1) as usize - 1).min(ids.len() - 1),
         Some(_) => return Err("desktop: expected a desktop's id, like \"d2\"".into()),
     };
     if let Some(layout) = layouts.swap_remove(showing) {
-        // the shared layout, written out, with this desktop's panes in it.
         let mut root = match (obj.get("root"), obj.get("preset").and_then(Value::as_str)) {
             (Some(r), _) => r.clone(),
             (None, name) => preset(name.unwrap_or("default")).and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|v| v.get("root").cloned()).unwrap_or(Value::Null),
@@ -213,7 +181,7 @@ fn desktop_overlay(v: Value) -> Result<(Value, Vec<Desktop>, usize), String> {
             obj.insert("root".into(), root);
         }
     }
-    Ok((Value::Object(obj), desktops, showing))
+    Ok(Value::Object(obj))
 }
 
 fn parse_value(v: &Value, depth: usize) -> Result<Ui, String> {
@@ -292,33 +260,10 @@ fn parse_value(v: &Value, depth: usize) -> Result<Ui, String> {
         }
     }
     let factory = factory.or(base_factory.flatten());
-    if depth == 0 {
-        place_desktops(&mut root);
-    }
-    let mut ui = Ui { root, theme, freestyle, factory, desktops: Vec::new(), desktop: 0, report: harmony::Report::default() };
+    let mut ui = Ui { root, theme, freestyle, factory, report: harmony::Report::default() };
     check(&ui)?;
     ui.report = harmony::harmonize(&mut ui);
     Ok(ui)
-}
-
-/// a layout that doesn't say where the desktops go gets them beside its
-/// settings button, so a layout made before desktops existed shows them too.
-fn place_desktops(root: &mut Node) {
-    fn has(n: &Node) -> bool {
-        n.kind == Kind::Desktops || n.children.iter().any(has)
-    }
-    fn place(n: &mut Node) -> bool {
-        if let Some(i) = n.children.iter().position(|c| c.id.as_deref() == Some("settings")) {
-            if let Ok(d) = Node::parse(&serde_json::json!({"type": "desktops"}), &format!("{}.desktops", n.path)) {
-                n.children.insert(i + 1, d);
-            }
-            return true;
-        }
-        n.children.iter_mut().any(place)
-    }
-    if !has(root) {
-        place(root);
-    }
 }
 
 fn preset_names() -> String {
@@ -714,11 +659,9 @@ pub enum Kind {
     Panes,
     /// the + menu: open a folder, clone a repository, start a project, or a recent folder.
     Add,
-    /// the desktops, by name: click one to go there, + for another.
-    Desktops,
 }
 
-pub const KINDS: [(&str, Kind); 24] = [
+pub const KINDS: [(&str, Kind); 23] = [
     ("row", Kind::Row),
     ("column", Kind::Column),
     ("drawer", Kind::Drawer),
@@ -742,7 +685,6 @@ pub const KINDS: [(&str, Kind); 24] = [
     ("panel", Kind::Panel),
     ("panes", Kind::Panes),
     ("add", Kind::Add),
-    ("desktops", Kind::Desktops),
 ];
 
 impl Kind {
@@ -819,6 +761,9 @@ impl Node {
         if let Some(c) = obj.get("children") {
             let list = c.as_array().ok_or_else(|| format!("{here}.children: expected a list of nodes"))?;
             for (i, child) in list.iter().enumerate() {
+                if child.get("type").and_then(Value::as_str) == Some("desktops") {
+                    continue;
+                }
                 children.push(Node::parse(child, &format!("{at}.children[{i}]"))?);
             }
         }
@@ -1731,38 +1676,24 @@ mod tests {
     }
 
     #[test]
-    fn a_desktop_has_its_own_layout_and_shares_the_rest() {
+    fn a_file_with_desktops_becomes_the_one_that_was_showing() {
         let file = r#"{"theme": "orchard", "root": {"type": "row", "children": [
-                {"type": "drawer", "id": "sidebar", "children": [{"type": "sessions"}]},
+                {"type": "drawer", "id": "sidebar", "children": [{"type": "sessions"}, {"type": "desktops"}]},
                 {"type": "panes", "layout": {"module": "conversation"}}]},
             "desktops": [{"name": "Main"}, {"id": "o", "name": "Orchard", "scope": ["orchard"], "layout": {"split": "row", "children": [{"module": "conversation"}, {"module": "terminal"}]}}],
             "desktop": "o"}"#;
         let ui = parse(file).unwrap();
-        assert_eq!(ui.desktop, 1);
-        assert_eq!(ui.desktops.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect::<Vec<_>>(), [("d1", "Main"), ("o", "Orchard")]);
-        assert_eq!(ui.desktops[1].scope, ["orchard"]);
-        assert_eq!(ui.theme.base, Some(Base::Orchard), "the theme is the file's, on every desktop");
+        assert_eq!(ui.theme.base, Some(Base::Orchard));
         assert_eq!(ui.panes().len(), 2, "Orchard's own panes");
         assert!(ui.find(Kind::Sessions).is_some(), "in the shared sidebar");
         let main = parse(&file.replace(r#""desktop": "o""#, r#""desktop": "d1""#)).unwrap();
         assert_eq!(main.panes().len(), 1, "Main has no panes of its own: the file's");
-        // an entry written before desktops held only panes: its panes, the sidebar still shared.
         let old = parse(&file.replace(r#""layout": {"split": "row", "children": [{"module": "conversation"}, {"module": "terminal"}]}"#, r#""preset": "tiles""#)).unwrap();
         assert!(old.panes().iter().any(|p| p.module == Some(Module::Terminal)) && old.find(Kind::Sessions).is_some());
-        assert_eq!(parse(r#"{"desktops": [{"name": "A"}, {"name": "B"}], "desktop": 2}"#).unwrap().desktop, 1, "a number counts from one");
-        assert!(parse(r#"{"desktops": [{"id": "x"}, {"id": "x"}]}"#).unwrap_err().contains("used twice"));
-        assert!(parse(r#"{"desktops": [{"name": "A", "scope": "orchard"}]}"#).unwrap_err().contains("scope"));
-        assert!(parse(r#"{}"#).unwrap().desktops.is_empty(), "no list: one desktop, as before");
-    }
-
-    #[test]
-    fn a_layout_made_before_desktops_gets_them_beside_settings() {
-        let old = parse(r#"{"root": {"type": "row", "children": [{"type": "row", "children": [{"type": "button", "id": "settings", "action": "settings", "icon": "settings"}]}]}}"#).unwrap();
-        let row = &old.root.children[0];
-        assert_eq!(row.children.iter().map(|c| c.kind).collect::<Vec<_>>(), [Kind::Button, Kind::Desktops]);
-        let placed = parse(r#"{"root": {"type": "row", "children": [{"type": "desktops"}, {"type": "button", "id": "settings", "action": "settings", "icon": "settings"}]}}"#).unwrap();
-        assert_eq!(placed.nodes().iter().filter(|n| n.kind == Kind::Desktops).count(), 1, "one placed by hand stays where it is, alone");
-        assert_eq!(Ui::default_layout().nodes().iter().filter(|n| n.kind == Kind::Desktops).count(), 1);
+        assert!(parse(r#"{"desktops": [{"name": "A"}, {"name": "B"}], "desktop": 2}"#).is_ok());
+        let flat = desktop_overlay(serde_json::from_str(file).unwrap()).unwrap();
+        assert!(flat.get("desktops").is_none() && flat.get("desktop").is_none(), "nothing of the desktops is left to write back");
+        assert_eq!(panes_layout(&flat["root"]).unwrap()["children"].as_array().unwrap().len(), 2);
     }
 
     #[test]
