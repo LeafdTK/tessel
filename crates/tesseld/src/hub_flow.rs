@@ -230,6 +230,7 @@ impl Hub {
             .values()
             .filter(|t| matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking))
             .filter(|t| !self.shooting.contains(&t.id) && !self.redo.contains(&t.id))
+            .filter(|t| !self.after_setup.values().any(|w| w.0 == t.id))
             .filter(|t| t.session.and_then(|s| self.sessions.get(&s)).is_none_or(|l| l.state.pending().is_empty()))
             .filter(|t| self.retries.get(&t.id).is_none_or(|r| r.due.is_none()))
             .filter(|t| t.state != TaskState::Landing || self.landing.as_deref() == Some(t.id.as_str()))

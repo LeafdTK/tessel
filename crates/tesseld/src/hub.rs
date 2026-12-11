@@ -244,6 +244,7 @@ pub struct Hub {
     next_ui: u64,
     settings: tessel_proto::DaemonSettings,
     terms: std::collections::BTreeMap<TermId, crate::term::Handle>,
+    after_setup: HashMap<TermId, (String, SessionId, Uuid, String, Vec<tessel_proto::Attachment>)>,
     next_term: TermId,
     /// each visual session's terminal, where its agent's Bash commands show.
     mirrors: HashMap<SessionId, TermId>,
@@ -370,6 +371,7 @@ impl Hub {
             next_ui: 1,
             settings: tessel_proto::DaemonSettings::default(),
             terms: Default::default(),
+            after_setup: HashMap::new(),
             mirrors: HashMap::new(),
             prefixed: HashSet::new(),
             mirrored: HashMap::new(),
@@ -886,22 +888,33 @@ impl Hub {
                 });
                 self.respond(client, id, result);
             }
-            HubMsg::WorktreeReady { client, id, create, result, setup } => {
+            HubMsg::WorktreeReady { client, id, mut create, result, setup } => {
                 let task = create.task.clone();
+                let held = (task.is_some() && setup.is_some()).then(|| (create.cmd_id, create.prompt.take().unwrap_or_default(), std::mem::take(&mut create.attachments)));
                 let result = result.and_then(|made| {
                     // a fork's worktree is of the parent's repository, whichever folder it was made from.
                     let repo = create.fork.as_ref().and_then(|f| f.repo.clone()).unwrap_or(made.repo);
                     let wt = WorktreeInfo { repo, branch: made.branch };
                     self.create_session(*create, made.path, Some(wt))
                 });
-                if let Some(task) = task {
-                    self.task_started(&task, &result);
+                if let Some(task) = &task {
+                    self.task_started(task, &result);
                 }
                 // the new workspace's setup runs where you can watch it: a terminal of its own.
                 if let (Ok(Response::Session { summary }), Some(cmd)) = (&result, setup) {
                     let (session, cwd) = (summary.id, summary.cwd.clone());
-                    if let Err(e) = self.open_term(Some(session), cwd, vec![cmd], 120, 32, false) {
-                        eprintln!("tesseld: couldn't start the setup script: {}", e.message);
+                    match self.open_term(Some(session), cwd, vec![cmd], 120, 32, false) {
+                        Ok(info) => {
+                            if let (Some(task), Some((cmd_id, prompt, attachments))) = (task.clone(), held) {
+                                self.after_setup.insert(info.id, (task, session, cmd_id, prompt, attachments));
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("tesseld: couldn't start the setup script: {}", e.message);
+                            if let (Some(task), Some(_)) = (task.as_deref(), held) {
+                                self.hold(task, tessel_proto::task::FailureClass::EnvBlocked, format!("its setup script couldn't start: {}", e.message));
+                            }
+                        }
                     }
                 }
                 self.respond(client, id, result);
@@ -943,6 +956,9 @@ impl Hub {
             }
             HubMsg::TermExited { term, code } => {
                 self.run_term_exited(term, code);
+                if let Some((task, session, cmd_id, prompt, attachments)) = self.after_setup.remove(&term) {
+                    self.setup_finished(&task, session, code, cmd_id, prompt, attachments);
+                }
                 if let Some(t) = self.terms.get_mut(&term) {
                     t.info.exited = Some(code);
                     if t.closing || !t.info.keep_open {
@@ -2426,7 +2442,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         Ok(Response::Ack)
     }
 
-    fn send_user(&mut self, session: SessionId, cmd_id: Uuid, text: String, attachments: Vec<Attachment>) -> Result<(), RpcError> {
+    pub(super) fn send_user(&mut self, session: SessionId, cmd_id: Uuid, text: String, attachments: Vec<Attachment>) -> Result<(), RpcError> {
         if text.trim().is_empty() && attachments.is_empty() {
             return Err(RpcError::new(ErrorCode::Invalid, "empty message"));
         }

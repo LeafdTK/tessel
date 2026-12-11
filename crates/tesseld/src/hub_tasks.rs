@@ -642,6 +642,22 @@ impl Hub {
         }
     }
 
+    pub(super) fn setup_finished(&mut self, id: &str, session: SessionId, code: i32, cmd_id: uuid::Uuid, prompt: String, attachments: Vec<tessel_proto::Attachment>) {
+        if self.tasks.get(id).is_none_or(|t| t.state != TaskState::Running || t.session != Some(session)) {
+            return;
+        }
+        if code != 0 {
+            self.hold(id, FailureClass::EnvBlocked, format!("its setup script failed (exit {code}): its terminal has what it said"));
+            self.task_saved(id);
+            return;
+        }
+        self.record(id, Kind::Started, "its setup finished: its agent starts now");
+        if let Err(e) = self.send_user(session, cmd_id, prompt, attachments) {
+            self.hold(id, FailureClass::Infra, format!("its agent couldn't be started after setup: {}", e.message));
+        }
+        self.task_saved(id);
+    }
+
     pub(super) fn task_started(&mut self, id: &str, result: &Result<Response, RpcError>) {
         match result {
             Ok(Response::Session { summary }) => {

@@ -2798,6 +2798,31 @@ async fn work_committed_after_the_proof_is_proved_again_before_it_lands() {
 }
 
 #[tokio::test]
+async fn a_task_s_agent_starts_only_once_its_setup_finished_and_a_failed_setup_holds_it() {
+    use tessel_proto::task::{FailureClass, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[scripts]\nsetup = \"sleep 1 && touch set-up\"\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
+    let t = task_until(&c, &task.id, "its workspace is made", |t| t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("Count higher")) {
+        assert!(tokio::time::Instant::now() < deadline, "the agent was never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(ws.join("set-up").exists(), "the agent heard its task before setup finished");
+
+    std::fs::write(repo.join(".tessel/settings.toml"), "[scripts]\nsetup = \"exit 3\"\n").unwrap();
+    git(&repo, &["commit", "-q", "-am", "chore: broken setup"]);
+    let Response::Task { task } = c.request(new_task(&repo, "Count lower", vec![], None)).await.unwrap() else { panic!() };
+    let held = task_until(&c, &task.id, "held", |t| t.state == TaskState::Review).await;
+    assert_eq!(held.failure, Some(FailureClass::EnvBlocked), "{:?}", held.notes);
+    assert!(held.notes.iter().any(|n| n.text.contains("setup script failed (exit 3)")), "{:?}", held.notes);
+    assert!(!d.backend.written.lock().unwrap().iter().any(|l| l.contains("Count lower")), "its agent was never told to start");
+}
+
+#[tokio::test]
 async fn the_watchdog_leaves_an_agent_alone_while_it_waits_on_a_person() {
     let d = Daemon::start(&["interrupt"]).await;
     let repo = task_repo(&d, "repo", "");
