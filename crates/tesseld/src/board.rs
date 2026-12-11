@@ -30,6 +30,7 @@ pub struct Factory {
     pub fix_rounds: u32,
     pub checkup_ready: bool,
     pub issues: Option<String>,
+    pub required_checks: Vec<String>,
 }
 
 pub fn factory(workspace: &Path, root: &Path) -> Factory {
@@ -43,6 +44,7 @@ pub fn factory(workspace: &Path, root: &Path) -> Factory {
         fix_rounds: get("fix_rounds").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 5) as u32),
         checkup_ready: get("checkup").and_then(toml::Value::as_str) != Some("draft"),
         issues: get("issues").and_then(toml::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+        required_checks: get("required_checks").and_then(toml::Value::as_array).map(|a| a.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
     }
 }
 
@@ -524,7 +526,7 @@ mod tests {
 
     #[test]
     fn a_failed_proof_goes_back_to_the_agent_a_few_times_then_to_you() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new() };
         let failed = Proof { verdict: Verdict::Failed, ..Default::default() };
         let mut t = task("a", TaskState::Proving, &[], 0);
         assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
@@ -537,7 +539,7 @@ mod tests {
 
     #[test]
     fn only_a_small_clean_proven_change_lands_by_itself_and_only_when_asked_to() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new() };
         let t = task("a", TaskState::Proving, &[], 0);
         let clean = Proof { verdict: Verdict::Proven, files: 2, ..Default::default() };
         assert_eq!(risk(&clean), Risk::Low);

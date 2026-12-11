@@ -1502,12 +1502,19 @@ Then stop."
         let first: Vec<(String, String)> = t.also.iter().filter_map(|a| Some((a.repo.clone(), a.pr.clone()?))).collect();
         tokio::spawn(async move {
             for (arepo, aurl) in &first {
-                if matches!(crate::ci::poll(std::path::Path::new(arepo), aurl).await, Ok(crate::ci::Ci::Merged(_))) {
+                if matches!(crate::ci::poll(std::path::Path::new(arepo), aurl, &[]).await, Ok(crate::ci::Ci::Merged(_))) {
                     continue;
                 }
-                if let Err(e) = crate::ci::merge(std::path::Path::new(arepo), aurl, None).await {
-                    let _ = tx.send(HubMsg::Ci { task, result: Err(format!("{aurl}: {e}")), why: String::new() });
-                    return;
+                match crate::ci::merge(std::path::Path::new(arepo), aurl, None).await {
+                    Ok(crate::ci::Ci::Merged(_)) => {}
+                    Ok(_) => {
+                        let _ = tx.send(HubMsg::Ci { task, result: Ok(crate::ci::Ci::Merging), why: String::new() });
+                        return;
+                    }
+                    Err(e) => {
+                        let _ = tx.send(HubMsg::Ci { task, result: Err(format!("{aurl}: {e}")), why: String::new() });
+                        return;
+                    }
                 }
             }
             let closes = match &issue {
@@ -1532,21 +1539,24 @@ Then stop."
             .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?, t.also.iter().filter_map(|a| Some((a.repo.clone(), a.pr.clone()?))).collect())))
             .collect();
         for (id, repo, url, also) in due {
+            let required = |r: &str| board::factory(std::path::Path::new(r), std::path::Path::new(r)).required_checks;
+            let mine = required(&repo);
+            let also: Vec<(String, String, Vec<String>)> = also.into_iter().map(|(r, u)| (required(&r), r, u)).map(|(q, r, u)| (r, u, q)).collect();
             self.ci_polled.insert(id.clone(), std::time::Instant::now());
             self.ci_busy.insert(id.clone());
             let tx = self.tx.clone();
             tokio::spawn(async move {
                 use crate::ci::Ci;
                 let repo = std::path::PathBuf::from(repo);
-                let mut result = crate::ci::poll(&repo, &url).await;
+                let mut result = crate::ci::poll(&repo, &url, &mine).await;
                 let mut why = match &result {
                     Ok(Ci::Failed(failed)) => crate::ci::why(&repo, failed).await,
                     _ => String::new(),
                 };
-                for (arepo, aurl) in also {
+                for (arepo, aurl, theirs_required) in also {
                     let arepo = std::path::PathBuf::from(arepo);
                     let folder = arepo.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                    let theirs = crate::ci::poll(&arepo, &aurl).await;
+                    let theirs = crate::ci::poll(&arepo, &aurl, &theirs_required).await;
                     result = match (result, theirs) {
                         (Err(e), _) | (_, Err(e)) => Err(e),
                         (Ok(Ci::Closed), _) | (_, Ok(Ci::Closed)) => Ok(Ci::Closed),
@@ -1561,12 +1571,17 @@ Then stop."
                             Ok(Ci::Failed(other.into_iter().map(|(n, l)| (format!("{folder}: {n}"), l)).collect()))
                         }
                         (Ok(Ci::Pending), _) | (_, Ok(Ci::Pending)) => Ok(Ci::Pending),
+                        (Ok(Ci::NoChecks), _) | (_, Ok(Ci::NoChecks)) => Ok(Ci::NoChecks),
                         (Ok(mine), _) => Ok(mine),
                     };
                 }
                 let _ = tx.send(HubMsg::Ci { task: id, result, why });
             });
         }
+    }
+
+    fn checking_ms(&self, t: &Task) -> u64 {
+        now_ms().saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms))
     }
 
     pub(super) fn task_ci(&mut self, id: String, result: Result<crate::ci::Ci, String>, why: String) {
@@ -1603,8 +1618,16 @@ Then stop."
                     self.record_fact(&id, Fact::new(Kind::Ci, format!("couldn't ask GitHub about its pull request: {e}")).failed(FailureClass::Infra));
                 }
             }
+            Ok(ci) if crate::ci::wait(&ci, self.checking_ms(&t), self.merge_asked.contains(&id)) => return,
             Ok(Ci::Pending) => return,
+            Ok(Ci::NoChecks) => self.pr_ready(&id, "its pull request is ready, but GitHub ran no checks on it: nothing tested it there"),
+            Ok(Ci::Merging) => {
+                if self.merge_asked.insert(id.clone()) {
+                    self.note(&id, "tessel", "asked GitHub to merge it: waiting for the merge to happen");
+                }
+            }
             Ok(Ci::Merged(sha)) => {
+                self.merge_asked.remove(&id);
                 let task = self.tasks.get_mut(&id).unwrap();
                 let landed = if sha.is_empty() { task.pr.clone().unwrap_or_default() } else { sha };
                 task.landed = Some(landed.clone());
@@ -1616,6 +1639,7 @@ Then stop."
                 }
             }
             Ok(Ci::Closed) => {
+                self.merge_asked.remove(&id);
                 self.note(&id, "tessel", "its pull request was closed on GitHub");
                 let _ = self.advance_fact(&id, TaskState::Dropped, Fact::new(Kind::Dropped, "its pull request was closed on GitHub").failed(FailureClass::Cancelled));
             }
@@ -1631,6 +1655,7 @@ Then stop."
                 }
             }
             Ok(Ci::Failed(failed)) => {
+                self.merge_asked.remove(&id);
                 let names: Vec<String> = failed.iter().map(|(n, _)| n.clone()).collect();
                 let ci_rounds = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with("its checks failed (")).count();
                 let sent = ci_rounds < CI_ROUNDS

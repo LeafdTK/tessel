@@ -4,6 +4,8 @@ use std::path::Path;
 pub enum Ci {
     Pending,
     Passed,
+    NoChecks,
+    Merging,
     Failed(Vec<(String, String)>),
     Merged(String),
     Closed,
@@ -20,7 +22,20 @@ async fn gh(dir: &Path, args: &[&str], secs: u64) -> Result<String, String> {
     }
 }
 
-pub fn read(v: &serde_json::Value) -> Ci {
+pub const SETTLE_MS: u64 = 90_000;
+pub const NO_CHECKS_MS: u64 = 5 * 60_000;
+
+pub fn wait(ci: &Ci, checking_ms: u64, merge_asked: bool) -> bool {
+    match ci {
+        Ci::Pending => true,
+        Ci::Passed | Ci::NoChecks if merge_asked => true,
+        Ci::Passed => checking_ms < SETTLE_MS,
+        Ci::NoChecks => checking_ms < NO_CHECKS_MS,
+        _ => false,
+    }
+}
+
+pub fn read(v: &serde_json::Value, required: &[String]) -> Ci {
     match v["state"].as_str() {
         Some("MERGED") => return Ci::Merged(v["mergeCommit"]["oid"].as_str().map(|s| s.chars().take(7).collect()).unwrap_or_default()),
         Some("CLOSED") => return Ci::Closed,
@@ -29,8 +44,10 @@ pub fn read(v: &serde_json::Value) -> Ci {
     let checks = v["statusCheckRollup"].as_array().cloned().unwrap_or_default();
     let mut failed = Vec::new();
     let mut waiting = false;
+    let mut seen = Vec::new();
     for c in &checks {
         let name = c["name"].as_str().or(c["context"].as_str()).unwrap_or("a check").to_owned();
+        seen.push(name.clone());
         let link = c["detailsUrl"].as_str().or(c["targetUrl"].as_str()).unwrap_or_default().to_owned();
         let outcome = c["conclusion"].as_str().filter(|s| !s.is_empty()).or(c["state"].as_str()).unwrap_or("").to_ascii_uppercase();
         let done = c["status"].as_str().is_none_or(|s| s.eq_ignore_ascii_case("COMPLETED")) && !outcome.is_empty();
@@ -40,19 +57,22 @@ pub fn read(v: &serde_json::Value) -> Ci {
             _ => waiting = true,
         }
     }
+    let missing = required.iter().any(|r| !seen.contains(r));
     if !failed.is_empty() {
         Ci::Failed(failed)
-    } else if waiting {
+    } else if waiting || missing {
         Ci::Pending
+    } else if checks.is_empty() {
+        Ci::NoChecks
     } else {
         Ci::Passed
     }
 }
 
-pub async fn poll(repo: &Path, url: &str) -> Result<Ci, String> {
+pub async fn poll(repo: &Path, url: &str, required: &[String]) -> Result<Ci, String> {
     let out = gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,statusCheckRollup"], 60).await?;
     let v: serde_json::Value = serde_json::from_str(&out).map_err(|e| format!("gh's answer: {e}"))?;
-    Ok(read(&v))
+    Ok(read(&v, required))
 }
 
 pub async fn open_pr(ws: &Path) -> Option<String> {
@@ -103,13 +123,14 @@ pub async fn enable_auto(repo: &Path, url: &str) -> Result<(), String> {
 pub async fn merge(repo: &Path, url: &str, closes: Option<u64>) -> Result<Ci, String> {
     let body = closes.map(|n| format!("Closes #{n}")).unwrap_or_default();
     gh(repo, &["pr", "merge", url, "--squash", "--body", &body], 120).await?;
-    for _ in 0..5 {
-        if let Ok(Ci::Merged(sha)) = poll(repo, url).await {
-            return Ok(Ci::Merged(sha));
+    for _ in 0..6 {
+        match poll(repo, url, &[]).await {
+            Ok(Ci::Merged(sha)) => return Ok(Ci::Merged(sha)),
+            Ok(Ci::Closed) => return Ok(Ci::Closed),
+            _ => tokio::time::sleep(std::time::Duration::from_secs(5)).await,
         }
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
-    Ok(Ci::Merged(String::new()))
+    Ok(Ci::Merging)
 }
 
 #[cfg(test)]
@@ -120,7 +141,8 @@ mod tests {
     #[test]
     fn a_pull_request_s_checks_read_as_waiting_passed_or_failed_with_where_to_look() {
         let pr = |checks: serde_json::Value| json!({"state": "OPEN", "statusCheckRollup": checks});
-        assert_eq!(read(&pr(json!([]))), Ci::Passed, "a repository without checks has nothing to wait for");
+        let read = |v: &serde_json::Value| read(v, &[]);
+        assert_eq!(read(&pr(json!([]))), Ci::NoChecks, "no checks isn't a pass: nothing tested it");
         assert_eq!(read(&pr(json!([{"name": "test", "status": "IN_PROGRESS", "conclusion": ""}]))), Ci::Pending);
         assert_eq!(read(&pr(json!([{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}, {"context": "vercel", "state": "SUCCESS"}]))), Ci::Passed);
         assert_eq!(
@@ -132,5 +154,30 @@ mod tests {
         assert_eq!(read(&json!({"state": "CLOSED"})), Ci::Closed);
         assert_eq!(run_id("https://github.com/o/r/actions/runs/123/job/9"), Some("123"));
         assert_eq!(run_id("https://vercel.com/x"), None);
+    }
+
+    #[test]
+    fn a_pass_is_trusted_only_once_checks_had_time_to_show_up_and_a_merge_only_once_seen() {
+        assert!(wait(&Ci::Passed, 1_000, false), "a check that finished first can't speak for ones not queued yet");
+        assert!(!wait(&Ci::Passed, SETTLE_MS, false));
+        assert!(wait(&Ci::NoChecks, SETTLE_MS, false), "CI may not have started");
+        assert!(!wait(&Ci::NoChecks, NO_CHECKS_MS, false));
+        assert!(wait(&Ci::Passed, NO_CHECKS_MS, true), "asked to merge: waits for GitHub to say it merged");
+        assert!(!wait(&Ci::Merged("abc".into()), 0, true));
+        assert!(!wait(&Ci::Failed(vec![]), 0, false), "a failure is acted on at once");
+        assert!(!wait(&Ci::Merging, 0, false));
+    }
+
+    #[test]
+    fn a_required_check_that_hasnt_shown_up_yet_is_waited_for() {
+        let pr = |checks: serde_json::Value| json!({"state": "OPEN", "statusCheckRollup": checks});
+        let required = ["test".to_owned(), "e2e".to_owned()];
+        let lint_done = pr(json!([{"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"}]));
+        assert_eq!(read(&lint_done, &required), Ci::Pending, "lint passing says nothing about tests that haven't started");
+        assert_eq!(read(&pr(json!([])), &required), Ci::Pending);
+        let all = pr(json!([{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}, {"name": "e2e", "status": "COMPLETED", "conclusion": "SUCCESS"}]));
+        assert_eq!(read(&all, &required), Ci::Passed);
+        let red = pr(json!([{"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"}]));
+        assert!(matches!(read(&red, &required), Ci::Failed(_)), "a failure counts even while a required check is still missing");
     }
 }
