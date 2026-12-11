@@ -896,7 +896,7 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
     match t.state {
         TaskState::Review if stuck(t) => ("Stuck", p.failed),
         TaskState::Landed if draft_pr(t) => ("Draft PR", p.blocked),
-        TaskState::Landed if pr_open(t) => ("PR ready", p.accent),
+        TaskState::Landed if pr_open(t) => ("Ready to merge", p.accent),
         TaskState::Running if t.building.is_some() => ("Options", p.info),
         TaskState::Running | TaskState::Planned => ("Working", p.info),
         TaskState::Proving => ("Proving", p.info),
