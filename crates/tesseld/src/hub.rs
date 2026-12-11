@@ -265,6 +265,7 @@ pub struct Hub {
     land_queue: std::collections::VecDeque<String>,
     landing: Option<String>,
     land_job: Option<tokio::task::AbortHandle>,
+    approved_now: HashSet<String>,
     landing_at: Millis,
     seen_problems: HashMap<String, String>,
     seen_heads: HashMap<String, String>,
@@ -387,6 +388,7 @@ impl Hub {
             land_queue: Default::default(),
             landing: None,
             land_job: None,
+            approved_now: HashSet::new(),
             landing_at: 0,
             seen_problems: HashMap::new(),
             seen_heads: HashMap::new(),
@@ -552,8 +554,21 @@ impl Hub {
                     Box::pin(self.run(rx)).await;
                     return;
                 }
+                self.stop_jobs();
             }
-            None => self.shutdown().await,
+            None => {
+                self.stop_jobs();
+                self.shutdown().await;
+            }
+        }
+    }
+
+    fn stop_jobs(&mut self) {
+        if let Some(job) = self.land_job.take() {
+            job.abort();
+        }
+        for job in self.proof_jobs.drain().flat_map(|(_, jobs)| jobs) {
+            job.abort();
         }
     }
 

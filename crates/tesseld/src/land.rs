@@ -64,7 +64,28 @@ async fn checked_out_in(root: &Path, branch: &str) -> Option<std::path::PathBuf>
     None
 }
 
+fn saved_ref(branch: &str) -> String {
+    format!("refs/tessel/landing/{branch}")
+}
+
+fn squashed_ref(branch: &str) -> String {
+    format!("refs/tessel/squashed/{branch}")
+}
+
 pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, cause: Option<&str>) -> Result<Landed, Stuck> {
+    let result = land_once(backend, ws, root, title, verify, mode, pr, issue, concerns, cause).await;
+    if result.is_ok()
+        && let Ok(branch) = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await
+    {
+        let _ = git(ws, &["update-ref", "-d", &saved_ref(branch.trim())]).await;
+        if !matches!(result, Ok(Landed::Merged { .. })) {
+            let _ = git(ws, &["update-ref", "-d", &squashed_ref(branch.trim())]).await;
+        }
+    }
+    result
+}
+
+async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, cause: Option<&str>) -> Result<Landed, Stuck> {
     let mode = if concerns.is_some() && mode != Land::Keep { Land::PullRequest } else { mode };
     let other = |e: String| Stuck::Other(e);
     let up = crate::ship::remote_main(root).await;
@@ -122,15 +143,30 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
     if up.is_some() && git(ws, &["rev-parse", "--verify", "--quiet", &local]).await.is_ok() {
         not.push(local);
     }
-    let mut list = vec!["rev-list", "--reverse", "--no-merges", "HEAD", "--not"];
-    list.extend(not.iter().map(String::as_str));
-    let own: Vec<String> = git(ws, &list).await.map_err(other)?.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect();
+    let own_of = |tip: &str| {
+        let mut list = vec!["rev-list".to_owned(), "--reverse".to_owned(), "--no-merges".to_owned(), tip.to_owned(), "--not".to_owned()];
+        list.extend(not.iter().cloned());
+        async move {
+            let args: Vec<&str> = list.iter().map(String::as_str).collect();
+            git(ws, &args).await.map(|out| out.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect::<Vec<String>>())
+        }
+    };
+    let saved = saved_ref(&branch);
+    let mut own = own_of("HEAD").await.map_err(other)?;
+    if own.is_empty()
+        && git(ws, &["rev-parse", "--verify", "--quiet", &saved]).await.is_ok()
+        && !own_of(&saved).await.map_err(other)?.is_empty()
+    {
+        git(ws, &["reset", "-q", "--hard", &saved]).await.map_err(other)?;
+        own = own_of("HEAD").await.map_err(other)?;
+    }
     if own.len() as u64 > MOST_OWN {
         return Err(Stuck::Blocked(format!("its branch carries {} commits that aren't on {onto}, far more than one task makes: land it by hand", own.len())));
     }
     let before = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
-    git(ws, &["reset", "-q", "--hard", &onto]).await.map_err(other)?;
-    let pinned = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?.trim().to_owned();
+    git(ws, &["update-ref", &saved, before.trim()]).await.map_err(other)?;
+    let pinned = git(ws, &["rev-parse", &onto]).await.map_err(other)?.trim().to_owned();
+    git(ws, &["reset", "-q", "--hard", &pinned]).await.map_err(other)?;
     if !own.is_empty() {
         let mut pick = vec!["cherry-pick", "--allow-empty", "--keep-redundant-commits"];
         pick.extend(own.iter().map(String::as_str));
@@ -173,6 +209,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
             };
             git(ws, &["commit", "-q", "-m", &whole]).await.map_err(other)?;
             let new = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
+            git(ws, &["update-ref", &squashed_ref(&branch), new.trim()]).await.map_err(other)?;
             if let Some((remote, _)) = &up {
                 git(ws, &["push", remote, &format!("HEAD:refs/heads/{target}")]).await.map_err(|e| Stuck::Blocked(format!("couldn't push to {remote}/{target}: {}", e.lines().last().unwrap_or(&e))))?;
                 let _ = git(ws, &["update-ref", &format!("refs/remotes/{remote}/{target}"), &new]).await;
@@ -223,20 +260,28 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
 pub async fn already(ws: &Path, root: &Path, mode: &Land, since_ms: u64) -> Option<Landed> {
     match mode {
         Land::Keep => None,
+        Land::PullRequest if since_ms == u64::MAX => None,
         Land::PullRequest => crate::ci::open_pr(ws).await.map(|url| Landed::Opened { url, said: "Its pull request was open already.".into() }),
         Land::Main | Land::Branch(_) => {
             let target = match mode {
                 Land::Branch(b) => b.clone(),
                 _ => crate::ship::main_branch(ws).await,
             };
-            if !git(ws, &["status", "--porcelain", "--untracked-files=no"]).await.ok()?.is_empty() {
-                return None;
-            }
-            let head = git(ws, &["rev-parse", "HEAD"]).await.ok()?;
             let there = match crate::ship::remote_main(root).await {
                 Some((r, _)) => format!("refs/remotes/{r}/{target}"),
                 None => format!("refs/heads/{target}"),
             };
+            let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await.ok()?;
+            if let Ok(squashed) = git(ws, &["rev-parse", "--verify", "--quiet", &squashed_ref(branch.trim())]).await
+                && git(root, &["merge-base", "--is-ancestor", squashed.trim(), &there]).await.is_ok()
+            {
+                let sha = git(ws, &["rev-parse", "--short", squashed.trim()]).await.ok()?;
+                return Some(Landed::Merged { sha, said: format!("It had landed on {target} already, before tessel restarted.") });
+            }
+            if !git(ws, &["status", "--porcelain", "--untracked-files=no"]).await.ok()?.is_empty() {
+                return None;
+            }
+            let head = git(ws, &["rev-parse", "HEAD"]).await.ok()?;
             git(root, &["merge-base", "--is-ancestor", &head, &there]).await.ok()?;
             let when: u64 = git(ws, &["log", "-1", "--format=%ct", &head]).await.ok()?.trim().parse().ok()?;
             if when * 1000 + 1000 <= since_ms {

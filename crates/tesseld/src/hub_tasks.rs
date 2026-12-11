@@ -1195,6 +1195,7 @@ Then stop."
         self.tasks.get_mut(id).unwrap().review = Some(why.clone());
         self.note(id, "tessel", format!("approved: {why}"));
         if self.advance(id, TaskState::Landing, Kind::Approved, format!("approved: {why}")).is_ok() {
+            self.approved_now.insert(id.to_owned());
             self.land_queue.push_back(id.to_owned());
         }
     }
@@ -1368,8 +1369,8 @@ Then stop."
             self.landing = Some(id.clone());
             self.landing_at = now_ms();
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
-            let yours = t.notes.last().is_some_and(|n| n.by == "you" && n.text == "land it");
-            let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| !f.is_empty() && !yours);
+            let first = self.approved_now.remove(&id);
+            let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| first && !f.is_empty());
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
@@ -1410,10 +1411,7 @@ Then stop."
                         }
                     }
                 }
-                let already = match since {
-                    Some(since) => crate::land::already(ws, &root, &mode, since).await,
-                    None => None,
-                };
+                let already = crate::land::already(ws, &root, &mode, since.unwrap_or(u64::MAX)).await;
                 let result = match already {
                     Some(done) => Ok(done),
                     None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), root_cause.as_deref()).await,
