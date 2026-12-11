@@ -106,6 +106,17 @@ pub const MOST_ROUNDS: u32 = 2;
 
 pub const SENT_BACK: &str = "sent back by the reviewer: ";
 
+pub fn keep_ends(text: &str, most: usize) -> String {
+    let n = text.chars().count();
+    if n <= most {
+        return text.to_owned();
+    }
+    let tail = most / 4;
+    let head: String = text.chars().take(most - tail).collect();
+    let end: String = text.chars().skip(n - tail).collect();
+    format!("{}\n…\n{}", head.trim_end(), end.trim_start())
+}
+
 pub fn review_rounds(t: &Task) -> u32 {
     t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with(SENT_BACK)).count() as u32
 }
@@ -609,6 +620,14 @@ mod tests {
         assert!(p.contains("read them before deciding") && p.contains("AGENTS.md"));
         assert!(p.contains("- /shots/cart.png"));
         assert!(p.find("## The bar").unwrap() < p.find("## The change").unwrap());
+    }
+
+    #[test]
+    fn a_long_last_message_keeps_its_ending_where_the_root_cause_is() {
+        let long = format!("{}\nRoot cause: the cache never expired.", "x".repeat(10_000));
+        let kept = keep_ends(&long, 6000);
+        assert!(kept.chars().count() <= 6003 && kept.ends_with("Root cause: the cache never expired."));
+        assert_eq!(keep_ends("short", 6000), "short");
     }
 
     #[test]

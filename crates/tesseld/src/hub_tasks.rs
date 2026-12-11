@@ -736,7 +736,7 @@ impl Hub {
         }
         let said = self.sessions.get(&session).and_then(|l| {
             l.state.items().iter().rev().find_map(|i| match &i.body {
-                tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(text.trim().chars().take(1500).collect::<String>()),
+                tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(board::keep_ends(text.trim(), 6000)),
                 _ => None,
             })
         });
@@ -1382,7 +1382,9 @@ Then stop."
             let root = std::path::PathBuf::from(&t.repo);
             let (pr, issue) = (t.pr.clone(), t.issue.clone());
             let concerns = drafted(&t);
-            let root_cause = t.summary.as_deref().and_then(|s| s.lines().find_map(|l| l.trim().trim_start_matches(['*', '-', ' ']).strip_prefix("Root cause:").map(|r| r.trim().to_owned()))).filter(|r| !r.is_empty());
+            let proof = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.clone());
+            let web = crate::ship::web_url(&t.repo);
+            let rounds = board::review_rounds(&t);
             let verify = crate::rules::config(&root).verify;
             let mode = t.land.as_deref().map(board::parse_land).or(board::factory(&root).land).unwrap_or_else(|| board::parse_land(&self.settings.land));
             self.landing = Some(id.clone());
@@ -1393,6 +1395,16 @@ Then stop."
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
+                let as_pr = mode == board::Land::PullRequest || (concerns.is_some() && mode != board::Land::Keep);
+                let evidence = match &web {
+                    Some(web) if as_pr => {
+                        let shots = proof.as_ref().map(|p| p.shots.clone()).unwrap_or_default();
+                        let placed = crate::evidence::publish(&root, web, &id, &shots).await;
+                        Some(crate::evidence::body(&t, proof.as_ref(), &placed, rounds))
+                    }
+                    None if as_pr => Some(crate::evidence::body(&t, proof.as_ref(), &[], rounds)),
+                    _ => None,
+                };
                 if since.is_none()
                     && let Some(proved) = proved
                     && crate::proof::change(ws).await.map(|c| c.fingerprint()).ok().as_deref() != Some(proved.as_str())
@@ -1406,7 +1418,7 @@ Then stop."
                     let aroot = std::path::PathBuf::from(&a.repo);
                     let averify = crate::rules::config(&aroot).verify;
                     let folder = aroot.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                    match crate::land::land(backend.clone(), aws, &aroot, &t.title, &averify, mode.clone(), a.pr.as_deref(), None, concerns.as_deref(), root_cause.as_deref()).await {
+                    match crate::land::land(backend.clone(), aws, &aroot, &t.title, &averify, mode.clone(), a.pr.as_deref(), None, concerns.as_deref(), evidence.as_deref()).await {
                         Ok(crate::land::Landed::Opened { url, .. }) => {
                             prs.push(url.clone());
                             let _ = tx.send(HubMsg::AlsoLanded { task: id.clone(), repo: a.repo.clone(), pr: url });
@@ -1433,7 +1445,7 @@ Then stop."
                 let already = crate::land::already(ws, &root, &mode, since.unwrap_or(u64::MAX)).await;
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), root_cause.as_deref()).await,
+                    None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref()).await,
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());

@@ -10,6 +10,7 @@ pub mod checkpoint;
 pub mod checkup;
 pub mod ci;
 pub mod egress;
+pub mod evidence;
 pub mod grades;
 pub mod keys;
 pub mod lab;

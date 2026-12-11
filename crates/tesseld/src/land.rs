@@ -72,8 +72,8 @@ fn squashed_ref(branch: &str) -> String {
     format!("refs/tessel/squashed/{branch}")
 }
 
-pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, cause: Option<&str>) -> Result<Landed, Stuck> {
-    let result = land_once(backend, ws, root, title, verify, mode, pr, issue, concerns, cause).await;
+pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>) -> Result<Landed, Stuck> {
+    let result = land_once(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence).await;
     if result.is_ok()
         && let Ok(branch) = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await
     {
@@ -85,7 +85,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
     result
 }
 
-async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, cause: Option<&str>) -> Result<Landed, Stuck> {
+async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>) -> Result<Landed, Stuck> {
     let mode = if concerns.is_some() && mode != Land::Keep { Land::PullRequest } else { mode };
     let other = |e: String| Stuck::Other(e);
     let up = crate::ship::remote_main(root).await;
@@ -244,13 +244,17 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         Land::PullRequest if let Some(url) = pr => {
             let remote = up.as_ref().map_or_else(|| "origin".to_owned(), |(r, _)| r.clone());
             git(ws, &["push", "--force-with-lease", "-u", &remote, "HEAD"]).await.map_err(other)?;
+            let body = [concerns.map(|c| format!("**Not finished:** {c}")), evidence.map(str::to_owned), closes].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+            if !body.is_empty() {
+                let _ = tokio::process::Command::new("gh").args(["pr", "edit", url, "--body", &body]).current_dir(root).stdin(std::process::Stdio::null()).output().await;
+            }
             if concerns.is_none() {
                 let _ = tokio::process::Command::new("gh").args(["pr", "ready", url]).current_dir(root).stdin(std::process::Stdio::null()).output().await;
             }
             Ok(Landed::Opened { url: url.to_owned(), said: "Pushed the fix to its pull request.".into() })
         }
         Land::PullRequest => {
-            let (said, url) = crate::ship::ship(ws, root, title, ShipStep::PullRequest { title: message, body: [cause.map(|r| format!("Root cause: {r}")), concerns.map(|c| format!("Not finished: {c}")), closes].into_iter().flatten().collect::<Vec<_>>().join("\n\n"), draft: concerns.is_some() }).await.map_err(other)?;
+            let (said, url) = crate::ship::ship(ws, root, title, ShipStep::PullRequest { title: message, body: [concerns.map(|c| format!("**Not finished:** {c}")), evidence.map(str::to_owned), closes].into_iter().flatten().collect::<Vec<_>>().join("\n\n"), draft: concerns.is_some() }).await.map_err(other)?;
             Ok(Landed::Opened { url: url.unwrap_or_default(), said })
         }
         Land::Keep => unreachable!(),
