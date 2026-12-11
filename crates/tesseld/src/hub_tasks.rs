@@ -1505,6 +1505,13 @@ Then stop."
                 let _ = self.advance_fact(&id, TaskState::Landed, Fact::new(Kind::Landed, said).extra(serde_json::json!({"branch": branch})));
             }
             Ok(Landed::Opened { url, said }) => {
+                if let Some(old) = self.tasks.get(&id).and_then(|t| t.pr.clone()).filter(|old| *old != url) {
+                    let repo = std::path::PathBuf::from(&self.tasks[&id].repo);
+                    self.note(&id, "tessel", format!("closed {old}: {url} replaces it"));
+                    tokio::spawn(async move {
+                        let _ = tokio::process::Command::new("gh").args(["pr", "close", &old]).current_dir(repo).stdin(std::process::Stdio::null()).output().await;
+                    });
+                }
                 self.tasks.get_mut(&id).unwrap().pr = Some(url.clone());
                 self.ci_polled.remove(&id);
                 self.note(&id, "tessel", format!("{said} Waiting for its checks."));
