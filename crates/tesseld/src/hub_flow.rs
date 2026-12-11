@@ -288,7 +288,7 @@ impl Hub {
                     match session.filter(|s| self.sessions.contains_key(s)) {
                         Some(s) => {
                             self.proof_floor.insert(s, now_ms());
-                            self.proving.remove(&s);
+                            self.cancel_proof(s);
                             self.record(&id, Kind::Watchdog, format!("its proof ran over {}: started it again", machine::minutes(w.proving_secs)));
                             self.start_proof(s, false, false);
                         }
@@ -306,13 +306,30 @@ impl Hub {
                     };
                     let why = format!("{what} ({})", machine::minutes(secs));
                     self.record(&id, Kind::Watchdog, format!("{why}: held it"));
+                    let mut failure = FailureClass::Timeout;
                     if state == TaskState::Landing && self.landing.as_deref() == Some(id.as_str()) {
+                        if let Some(job) = self.land_job.take() {
+                            job.abort();
+                        }
                         self.landing = None;
+                        failure = FailureClass::Infra;
+                        if let Some(ws) = session.and_then(|s| self.sessions.get(&s)).map(|l| std::path::PathBuf::from(&l.state.meta.cwd)) {
+                            tokio::spawn(async move {
+                                for op in ["cherry-pick", "rebase", "merge"] {
+                                    let _ = tokio::process::Command::new("git").arg("-C").arg(&ws).args([op, "--abort"]).output().await;
+                                }
+                            });
+                        }
+                    }
+                    if state == TaskState::Proving
+                        && let Some(s) = session
+                    {
+                        self.cancel_proof(s);
                     }
                     if state == TaskState::Checking {
                         self.ci_busy.remove(&id);
                     }
-                    self.hold(&id, FailureClass::Timeout, why);
+                    self.hold(&id, failure, why);
                     self.pump_land();
                 }
             }

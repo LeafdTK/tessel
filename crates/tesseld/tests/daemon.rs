@@ -2752,6 +2752,28 @@ async fn the_watchdog_nudges_an_agent_that_went_quiet_and_says_so() {
 }
 
 #[tokio::test]
+async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one() {
+    use tessel_proto::task::{FailureClass, TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"sleep 3\"\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Add one", vec![], None)).await.unwrap() else { panic!() };
+    let t = task_until(&c, &task.id, "nothing to land yet", |t| t.state == TaskState::Review && t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+    std::fs::write(ws.join("one.txt"), "x\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: add one"]);
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
+    task_until(&c, &task.id, "landing", |t| t.state == TaskState::Landing).await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"landing_secs": 1}}) }).await.unwrap();
+    let held = task_until(&c, &task.id, "held by the watchdog", |t| t.state == TaskState::Review).await;
+    assert_eq!(held.failure, Some(FailureClass::Infra), "{:?}", held.notes);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(git(&repo, &["rev-list", "--count", "main"]).trim(), "1", "the stopped land never finished behind the watchdog's back");
+}
+
+#[tokio::test]
 async fn the_watchdog_leaves_an_agent_alone_while_it_waits_on_a_person() {
     let d = Daemon::start(&["interrupt"]).await;
     let repo = task_repo(&d, "repo", "");

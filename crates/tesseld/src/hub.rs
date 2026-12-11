@@ -259,9 +259,11 @@ pub struct Hub {
     deleted_swept: Option<std::time::Instant>,
     runs: HashMap<SessionId, RunLive>,
     proving: HashSet<SessionId>,
+    proof_jobs: HashMap<SessionId, Vec<tokio::task::AbortHandle>>,
     tasks: std::collections::BTreeMap<String, tessel_proto::task::Task>,
     land_queue: std::collections::VecDeque<String>,
     landing: Option<String>,
+    land_job: Option<tokio::task::AbortHandle>,
     landing_at: Millis,
     seen_problems: HashMap<String, String>,
     seen_heads: HashMap<String, String>,
@@ -378,9 +380,11 @@ impl Hub {
             deleted_swept: None,
             runs: HashMap::new(),
             proving: HashSet::new(),
+            proof_jobs: HashMap::new(),
             tasks: Default::default(),
             land_queue: Default::default(),
             landing: None,
+            land_job: None,
             landing_at: 0,
             seen_problems: HashMap::new(),
             seen_heads: HashMap::new(),
@@ -2662,7 +2666,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 .unwrap_or_default(),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
-        tokio::spawn(async move {
+        let job = tokio::spawn(async move {
             if only_if_changed {
                 let same = match crate::proof::change(&ws).await {
                     Ok(c) => c.diff.trim().is_empty() || last.as_deref() == Some(c.fingerprint().as_str()),
@@ -2678,6 +2682,16 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             };
             crate::proof::prove(backend, ws, root, places, ask, room, now_ms, tell).await;
         });
+        let jobs = self.proof_jobs.entry(session).or_default();
+        jobs.retain(|j| !j.is_finished());
+        jobs.push(job.abort_handle());
+    }
+
+    pub(super) fn cancel_proof(&mut self, session: SessionId) {
+        for job in self.proof_jobs.remove(&session).unwrap_or_default() {
+            job.abort();
+        }
+        self.proving.remove(&session);
     }
 
     fn maybe_auto_prove(&mut self, session: SessionId) {

@@ -1353,7 +1353,7 @@ Then stop."
             self.landing_at = now_ms();
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
-            tokio::spawn(async move {
+            let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
                 let mut prs: Vec<String> = Vec::new();
                 for a in t.also.iter() {
@@ -1401,6 +1401,7 @@ Then stop."
                 }
                 let _ = tx.send(HubMsg::Landed { task: id, result });
             });
+            self.land_job = Some(job.abort_handle());
             return;
         }
     }
