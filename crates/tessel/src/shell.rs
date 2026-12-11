@@ -8,7 +8,7 @@
 //! motion follows two rules. only changes move, and they move from where the
 //! thing was. and nothing in a list moves while the pointer rests on it.
 
-mod compose;
+pub(crate) mod compose;
 pub(crate) mod composer;
 mod exec;
 mod mentions;
@@ -116,6 +116,10 @@ pub(crate) struct Drag {
 }
 
 pub struct Shell {
+    pub(crate) renders: u64,
+    pub(crate) render_us: u64,
+    pub(crate) transcripts: std::cell::RefCell<HashMap<(SessionId, EntityId), Entity<compose::TranscriptView>>>,
+    pub(crate) tick: Entity<compose::Tick>,
     pub(crate) model: Model,
     bridge: Bridge,
     /// the colours in use. a cell because drawing swaps it for a while: a
@@ -924,6 +928,10 @@ impl Shell {
             overview_on_launch: launch.overview,
             bench: None,
             bench_inactive_frames: 0,
+            renders: 0,
+            render_us: 0,
+            transcripts: Default::default(),
+            tick: cx.new(|_| compose::Tick),
             bench_on_launch: launch.bench_motion,
             bench_from: launch.bench_from,
             have_sessions: false,
@@ -2829,10 +2837,14 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let start = Instant::now();
         #[cfg(feature = "hot")]
-        return subsecond::call(|| self.render_shell(window, cx).into_any_element());
+        let el = subsecond::call(|| self.render_shell(window, cx).into_any_element());
         #[cfg(not(feature = "hot"))]
-        self.render_shell(window, cx).into_any_element()
+        let el = self.render_shell(window, cx).into_any_element();
+        self.render_us += start.elapsed().as_micros() as u64;
+        el
     }
 }
 
@@ -3071,6 +3083,7 @@ impl Shell {
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))
             .when(self.wf_form.is_some(), |d| d.child(self.workflow_layer(cx)))
+            .child(div().absolute().size_0().child(AnyView::from(self.tick.clone())))
             // painted last: the liquid glass under the surfaces painted this frame.
             .child(canvas(|_, _, _| {}, |_, _, window, _| crate::glass::sync(view_of(window).unwrap_or(0))).absolute().size_0())
             // TESSEL_FRAME_LOG: painted last, so it sees the whole frame's cost.
@@ -3629,7 +3642,7 @@ impl Shell {
                 let now = Instant::now();
                 if s.spun_at.is_none_or(|t| now.duration_since(t) >= SPIN_FRAME) {
                     s.spun_at = Some(now);
-                    cx.notify();
+                    s.tick.update(cx, |_, cx| cx.notify());
                 }
                 Self::spin_next(this, window);
             });

@@ -46,6 +46,16 @@ fn main() {
                 print!("{}", tessel::ui::harmony::check_text(&result));
                 std::process::exit(if result.is_ok() { 0 } else { 1 });
             }
+            "--bench-render" => match tessel::shots::bench_render() {
+                Ok(line) => {
+                    println!("{line}");
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("tessel: {e}");
+                    std::process::exit(1);
+                }
+            },
             "--shots" => {
                 let Some(dir) = args.next() else {
                     eprintln!("tessel: --shots needs a folder");

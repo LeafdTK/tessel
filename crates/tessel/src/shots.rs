@@ -398,3 +398,99 @@ mod tests {
         }
     }
 }
+
+fn long_snapshot(open: SessionSummary, n: u64) -> UiEvent {
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("b{k}").as_str()), parent: None, seq: k, order: k, created_ms: now() - 900_000 + k * 1000, body };
+    let mut items = Vec::new();
+    for k in 0..n {
+        let body = match k % 4 {
+            0 => ItemBody::User { text: format!("step {k}: make the cart handle coupons that stack with a sale price"), attachments: vec![] },
+            1 => ItemBody::Tool { tool: "Bash".into(), input: serde_json::json!({"command": format!("cargo test -q coupon_{k}")}), status: ToolStatus::Ok, output: Some("test result: ok. 12 passed".into()), started_ms: None, finished_ms: None },
+            2 => ItemBody::Tool { tool: "Edit".into(), input: serde_json::json!({"file_path": format!("src/cart/coupon_{k}.rs"), "old_string": "let base = line.price;", "new_string": "let base = line.sale.unwrap_or(line.price);"}), status: ToolStatus::Ok, output: None, started_ms: None, finished_ms: None },
+            _ => ItemBody::Text { text: format!("Round {k}: **coupons** now apply after the sale price.\n\n- percent codes take a share of the sale price\n- fixed codes never go below zero\n\n```rust\nfn apply(&self, line: &Line) -> Money {{\n    let base = line.sale.unwrap_or(line.price);\n    base * self.percent / 100\n}}\n```\n\nThe tests in `src/cart/coupon_{k}.rs` cover both."), streaming: false },
+        };
+        items.push(item(k + 1, body));
+    }
+    items.push(item(n + 1, ItemBody::Text { text: "Streaming: ".into(), streaming: true }));
+    UiEvent::Snapshot(Box::new(SessionSnapshot { summary: open, items, has_more: false, pending: vec![] }))
+}
+
+fn pct(mut v: Vec<f64>, p: f64) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[((v.len() - 1) as f64 * p).round() as usize]
+}
+
+pub fn bench_render() -> Result<String, String> {
+    let platform = gpui_kit::platform::current_platform(false);
+    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(gpui_kit::assets::AllAssets));
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::add_fonts(cx);
+        crate::bind_keys(cx);
+    });
+    let (cmd_tx, _cmds) = mpsc::unbounded_channel();
+    let (events, event_rx) = mpsc::unbounded_channel();
+    let scratch = std::env::temp_dir().join(format!("tessel-bench-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&scratch);
+    let launch = Launch { dark: Some(false), ui: Some(scratch.join("ui.json")), open: Some(sid(1).to_string()), ..Default::default() };
+    let window = cx
+        .open_offscreen_window(size(px(1440.), px(900.)), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
+        .map_err(|e| format!("opening a window: {e:#}"))?;
+    let working = std::env::var("TESSEL_BENCH_WORKING").ok().and_then(|v| v.parse::<u128>().ok()).unwrap_or(25);
+    let mut all: Vec<SessionSummary> = (1..=30u128).map(|n| chat(n, &format!("Task number {n}"), if n <= working { RunState::Working } else { RunState::Idle }, 0.1 * n as f64, None)).collect();
+    let open = all[0].clone();
+    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(DaemonSettings::default()), UiEvent::Sessions(all), long_snapshot(open, 400)] {
+        let _ = events.send(ev);
+    }
+    settle(&mut cx, &window);
+    let renders = |cx: &mut VisualTestAppContext| window.update(cx, |s, _, _| s.renders).unwrap_or(0);
+    let frame = |cx: &mut VisualTestAppContext| {
+        let start = std::time::Instant::now();
+        cx.run_until_parked();
+        let _ = cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx));
+        start.elapsed().as_secs_f64() * 1000.0
+    };
+    let transcripts = || crate::shell::compose::TRANSCRIPT_RENDERS.load(std::sync::atomic::Ordering::Relaxed);
+    let before = renders(&mut cx);
+    let render_us_before = window.update(&mut cx, |s, _, _| s.render_us).unwrap_or(0);
+    let rows_before = transcripts();
+    let mut idle_frames = Vec::new();
+    for _ in 0..120 {
+        cx.advance_clock(Duration::from_millis(16));
+        idle_frames.push(frame(&mut cx));
+    }
+    let idle = renders(&mut cx) - before;
+    let shell_ms = (window.update(&mut cx, |s, _, _| s.render_us).unwrap_or(0) - render_us_before) as f64 / 1000.0 / idle.max(1) as f64;
+    let idle_rows = transcripts() - rows_before;
+    let mut forced = Vec::new();
+    for _ in 0..40 {
+        let _ = window.update(&mut cx, |_, _, cx| cx.notify());
+        forced.push(frame(&mut cx));
+        cx.advance_clock(Duration::from_millis(16));
+    }
+    let mut streaming = Vec::new();
+    let mut offset = "Streaming: ".len() as u64;
+    for k in 0..80 {
+        let text = format!("token{k} ");
+        let _ = events.send(UiEvent::Delta { session: sid(1), item_id: ItemId::from("b401"), offset, text: text.clone() });
+        offset += text.len() as u64;
+        cx.advance_clock(Duration::from_millis(16));
+        streaming.push(frame(&mut cx));
+    }
+    let _ = window.update(&mut cx, |_, window, _| window.remove_window());
+    let _ = std::fs::remove_dir_all(&scratch);
+    Ok(format!(
+        "{{\"idle_renders_per_s\": {:.1}, \"idle_transcript_renders_per_s\": {:.1}, \"idle_frame_ms_p50\": {:.2}, \"idle_shell_render_ms\": {:.2}, \"frame_ms_p50\": {:.2}, \"frame_ms_p95\": {:.2}, \"streaming_frame_ms_p50\": {:.2}, \"streaming_frame_ms_p95\": {:.2}}}",
+        idle as f64 / (120.0 * 0.016),
+        idle_rows as f64 / (120.0 * 0.016),
+        pct(idle_frames, 0.5),
+        shell_ms,
+        pct(forced.clone(), 0.5),
+        pct(forced, 0.95),
+        pct(streaming.clone(), 0.5),
+        pct(streaming, 0.95)
+    ))
+}

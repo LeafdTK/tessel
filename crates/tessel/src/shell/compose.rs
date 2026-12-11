@@ -597,6 +597,33 @@ impl Shell {
     /// the same, with room over the first row too (`top`), for a bar floating
     /// over the list's start.
     pub(crate) fn transcript_el_for_inset(&self, scroller: Entity<MessageScrollerState>, session: SessionId, top: f32, inset: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let key = (session, scroller.entity_id());
+        let known = self.transcripts.borrow().get(&key).cloned();
+        let view = match known {
+            Some(view) => {
+                view.update(cx, |v, cx| {
+                    if v.top != top || v.inset != inset {
+                        v.top = top;
+                        v.inset = inset;
+                        cx.notify();
+                    }
+                });
+                view
+            }
+            None => {
+                let shell = cx.entity();
+                let view = cx.new(|cx| {
+                    let watch = cx.observe(&shell, |_, _, cx| cx.notify());
+                    TranscriptView { shell: shell.downgrade(), scroller, session, top, inset, _watch: watch }
+                });
+                self.transcripts.borrow_mut().insert(key, view.clone());
+                view
+            }
+        };
+        div().id(ElementId::from(SharedString::from(format!("transcript-host-{}", key.1)))).size_full().child(AnyView::from(view).cached(StyleRefinement::default().size_full()))
+    }
+
+    pub(crate) fn transcript_body(&self, this: &Entity<Self>, scroller: Entity<MessageScrollerState>, session: SessionId, top: f32, inset: f32, cx: &App) -> Stateful<Div> {
         let p = self.palette.get();
         if self.awaiting == Some(session) && self.model.open_of(session).is_none() {
             let goal = self.model.summary(session).map(|s| s.goal.clone()).unwrap_or_default();
@@ -607,7 +634,8 @@ impl Shell {
                     .child(div().set(Type::Callout).text_color(p.tertiary).child(if goal.is_empty() { "Opening…".to_owned() } else { format!("Opening {goal}…") })),
             );
         }
-        let this = cx.entity();
+        let this = this.clone();
+        let _ = cx;
         // the list's default puts 2rem under every row, which suits chat
         // bubbles and not a dense log of tool calls. rows space themselves.
         let list = MessageScroller::new("transcript", scroller, move |ix, _window, cx| this.read(cx).row_in(session, ix, &this, cx))
@@ -768,5 +796,34 @@ impl Shell {
             e = e.flex_wrap();
         }
         e
+    }
+}
+
+pub(crate) struct TranscriptView {
+    shell: WeakEntity<Shell>,
+    scroller: Entity<MessageScrollerState>,
+    session: SessionId,
+    top: f32,
+    inset: f32,
+    _watch: Subscription,
+}
+
+pub(crate) static TRANSCRIPT_RENDERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl Render for TranscriptView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        TRANSCRIPT_RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match self.shell.upgrade() {
+            Some(shell) => shell.read(cx).transcript_body(&shell, self.scroller.clone(), self.session, self.top, self.inset, cx).size_full().into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+}
+
+pub(crate) struct Tick;
+
+impl Render for Tick {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
     }
 }
