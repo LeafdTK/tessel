@@ -1779,6 +1779,8 @@ Then stop."
             test_lean: self.settings.lean_for("test"),
             focus: None,
             also: Vec::new(),
+            port: 0,
+            pages: Vec::new(),
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

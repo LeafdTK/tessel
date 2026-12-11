@@ -27,6 +27,8 @@ pub struct Config {
     pub lab_setup: Vec<String>,
     pub fail_before: bool,
     pub regenerate: Vec<String>,
+    pub serve: Option<String>,
+    pub pages: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +55,7 @@ pub fn config(root: &Path) -> Config {
             _ => None,
         }
     };
-    Config {
+    let mut cfg = Config {
         verify: list(get("verify")).unwrap_or_default(),
         model: get("model").and_then(toml::Value::as_str).unwrap_or("auto").to_owned(),
         lenses: list(get("lenses")).filter(|l| !l.is_empty()),
@@ -73,7 +75,36 @@ pub fn config(root: &Path) -> Config {
         lab_setup: list(get("lab_setup")).unwrap_or_default(),
         fail_before: get("fail_before").and_then(toml::Value::as_bool).unwrap_or(true),
         regenerate: list(get("regenerate")).unwrap_or_default(),
+        serve: get("serve").and_then(toml::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+        pages: list(get("pages")).unwrap_or_default(),
+    };
+    if let Some(serve) = cfg.serve.clone() {
+        let ready = get("ready").and_then(toml::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("/");
+        cfg.look.push(page_shots(&serve, ready, &cfg.pages));
     }
+    cfg
+}
+
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub fn page_shots(serve: &str, ready: &str, pages: &[String]) -> String {
+    let pages: Vec<String> = if pages.is_empty() { vec!["/".to_owned()] } else { pages.to_vec() };
+    let pages = pages.iter().map(|p| quoted(p)).collect::<Vec<_>>().join(" ");
+    format!(
+        "set -m; port=${{TESSEL_PORT:-4173}}; base=http://127.0.0.1:$port; log=\"$TESSEL_SHOTS/serve.log.txt\"; \
+(export PORT=$port; {serve}) > \"$log\" 2>&1 & pid=$!; \
+trap 'kill -- -$pid 2>/dev/null; kill $pid 2>/dev/null' EXIT; \
+i=0; until curl -sf -o /dev/null \"$base\"{ready}; do i=$((i+1)); if [ $i -gt 180 ] || ! kill -0 $pid 2>/dev/null; then echo \"the dev server never answered $base{ready}\"; tail -40 \"$log\"; exit 1; fi; sleep 1; done; \
+pw=\"npx -y playwright@1\"; $pw install chromium > /dev/null 2>&1; \
+for p in {pages} $TESSEL_PAGES; do \
+name=$(printf '%s' \"$p\" | tr -c 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//'); [ -z \"$name\" ] && name=home; \
+$pw screenshot --viewport-size=1440,900 --wait-for-timeout=1500 \"$base$p\" \"$TESSEL_SHOTS/$name-desktop.png\" || exit 1; \
+$pw screenshot --viewport-size=390,844 --wait-for-timeout=1500 \"$base$p\" \"$TESSEL_SHOTS/$name-mobile.png\" || exit 1; \
+done",
+        ready = quoted(ready),
+    )
 }
 
 pub fn holdouts(home: &Path, root: &Path) -> std::path::PathBuf {

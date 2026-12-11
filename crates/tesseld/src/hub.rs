@@ -2695,6 +2695,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 .find(|t| t.session == Some(session))
                 .map(|t| t.also.iter().filter_map(|a| Some((std::path::Path::new(&a.repo).file_name()?.to_string_lossy().into_owned(), std::path::PathBuf::from(a.ws.as_ref()?), std::path::PathBuf::from(&a.repo)))).collect())
                 .unwrap_or_default(),
+            port: self.ports.of(&live.state.meta.cwd),
+            pages: live.state.items().iter().rev().find_map(|i| match &i.body {
+                tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(crate::proof::pages_said(text)),
+                _ => None,
+            }).unwrap_or_default(),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         let job = tokio::spawn(async move {

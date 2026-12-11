@@ -263,6 +263,14 @@ pub fn trimmed(output: &str) -> String {
     out.trim_end().to_owned()
 }
 
+pub fn pages_said(text: &str) -> Vec<String> {
+    text.lines()
+        .rev()
+        .find_map(|l| l.trim().trim_start_matches(['*', '-', ' ']).strip_prefix("Pages:").map(str::to_owned))
+        .map(|l| l.split([',', ' ']).map(|p| p.trim().trim_matches('`')).filter(|p| p.starts_with('/') && !p.contains(['\'', '"', '$', ';', '&', '|'])).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 pub fn is_test(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
     let name = p.rsplit('/').next().unwrap_or(&p);
@@ -563,6 +571,8 @@ pub struct Places {
     pub test_lean: Option<tessel_proto::LeanSetup>,
     pub focus: Option<Vec<String>>,
     pub also: Vec<(String, PathBuf, PathBuf)>,
+    pub port: u16,
+    pub pages: Vec<String>,
 }
 
 impl Places {
@@ -600,14 +610,28 @@ pub fn looks(cfg: &crate::rules::Config, c: &Change) -> bool {
     !cfg.look.is_empty() && (cfg.look_paths.is_empty() || crate::rules::applies(&cfg.look_paths, &c.paths))
 }
 
-async fn take_shots(lab: Option<&crate::lab::Lab>, ws: &Path, look: &[String], dir: &Path) -> (Vec<PathBuf>, Vec<Verified>) {
+async fn take_shots(lab: Option<&crate::lab::Lab>, ws: &Path, look: &[String], dir: &Path, port: u16, pages: &[String]) -> (Vec<PathBuf>, Vec<Verified>) {
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::create_dir_all(dir);
     let mut failed = Vec::new();
+    let pages = pages.join(" ");
+    let port = if port == 0 { String::new() } else { port.to_string() };
     for command in look {
+        let mut env: Vec<(&str, &str)> = vec![("TESSEL_PAGES", &pages)];
+        if !port.is_empty() {
+            env.push(("TESSEL_PORT", &port));
+        }
         let v = match lab {
-            Some(l) => l.run(&format!("mkdir -p {} && {command}", crate::lab::SHOTS), &[("TESSEL_SHOTS", &l.shots_dir())]).await,
-            None => run_with(ws, command, None, &[("TESSEL_SHOTS", &dir.to_string_lossy())]).await,
+            Some(l) => {
+                let shots = l.shots_dir();
+                env.push(("TESSEL_SHOTS", &shots));
+                l.run(&format!("mkdir -p {} && {command}", crate::lab::SHOTS), &env).await
+            }
+            None => {
+                let shots = dir.to_string_lossy();
+                env.push(("TESSEL_SHOTS", &shots));
+                run_with(ws, command, None, &env).await
+            }
         };
         if !v.ok {
             failed.push(v);
@@ -632,7 +656,7 @@ pub async fn shoot(tessel_home: &Path, ws: &Path, root: &Path, dir: &Path) -> Re
         Some(name) => Some(crate::lab::Lab::open(tessel_home, name, ws, &cfg.lab_setup).await.map_err(|e| format!("the lab {name} couldn't take it: {e}"))?),
         None => None,
     };
-    let (shots, failed) = take_shots(lab.as_ref(), ws, &cfg.look, dir).await;
+    let (shots, failed) = take_shots(lab.as_ref(), ws, &cfg.look, dir, 0, &[]).await;
     if let Some(l) = &lab {
         l.close().await;
     }
@@ -924,7 +948,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         p.stage = "Taking screenshots".into();
         tell(&p);
         let failed;
-        (shots, failed) = take_shots(lab.as_ref(), &ws, &cfg.look, &dir).await;
+        (shots, failed) = take_shots(lab.as_ref(), &ws, &cfg.look, &dir, places.port, &places.pages).await;
         p.verify.extend(failed);
         p.shots = shots.iter().map(|s| s.to_string_lossy().into_owned()).collect();
         tell(&p);
@@ -1203,7 +1227,7 @@ mod tests {
 
     #[test]
     fn the_panel_grows_with_the_change_and_its_risk() {
-        let cfg = |lenses: Option<Vec<String>>| crate::rules::Config { verify: vec![], model: "auto".into(), lenses, risk: crate::rules::RISK.iter().map(|s| (*s).to_owned()).collect(), starter: true, gate: true, auto: false, look: vec![], look_paths: vec![], scenarios: crate::rules::Scenarios::Matching, testers: 3, lab: None, lab_setup: vec![], fail_before: true, regenerate: vec![] };
+        let cfg = |lenses: Option<Vec<String>>| crate::rules::Config { verify: vec![], model: "auto".into(), lenses, risk: crate::rules::RISK.iter().map(|s| (*s).to_owned()).collect(), starter: true, gate: true, auto: false, look: vec![], look_paths: vec![], scenarios: crate::rules::Scenarios::Matching, testers: 3, lab: None, lab_setup: vec![], fail_before: true, regenerate: vec![], serve: None, pages: vec![] };
         let change = |changed: usize, paths: &[&str]| Change { changed, paths: paths.iter().map(|p| (*p).to_owned()).collect(), ..Default::default() };
         let small = change(12, &["src/list.rs"]);
         assert_eq!(panel(&cfg(None), &small, false), vec![vec!["correctness".to_owned(), "scope".to_owned()]], "a small change is one reviewer");
@@ -1327,6 +1351,36 @@ mod tests {
         cfg.look = vec!["shots".into()];
         cfg.look_paths = vec!["ui/**".into()];
         assert!(!looks(&cfg, &small) && looks(&cfg, &Change { paths: vec!["ui/board.rs".into()], ..small }));
+    }
+
+    #[test]
+    fn the_pages_an_agent_names_are_read_and_nothing_else() {
+        assert_eq!(pages_said("Done.\nPages: /projects, `/settings/billing`\nRoot cause: x"), ["/projects", "/settings/billing"]);
+        assert_eq!(pages_said("Pages: /a; rm -rf /, https://evil, /b"), ["/", "/b"], "only plain paths survive, never shell");
+        assert!(pages_said("no pages").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dev_server_is_started_screenshotted_at_both_widths_and_stopped() {
+        let ws = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let shots = tempfile::tempdir().unwrap();
+        std::fs::write(ws.path().join("index.html"), "<h1>hi</h1>").unwrap();
+        let npx = bin.path().join("npx");
+        std::fs::write(&npx, "#!/bin/sh\nfor a; do last=$a; done\ncase \"$*\" in *screenshot*) curl -sf \"$(echo \"$@\" | awk '{print $(NF-1)}')\" > /dev/null && echo png > \"$last\";; esac\n").unwrap();
+        std::process::Command::new("chmod").args(["+x", &npx.to_string_lossy()]).status().unwrap();
+        let script = crate::rules::page_shots("python3 -m http.server $PORT --bind 127.0.0.1", "/", &["/".into(), "/index.html".into()]);
+        let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default());
+        let port = (40000 + std::process::id() % 2000).to_string();
+        let shots_dir = shots.path().to_string_lossy().into_owned();
+        let v = run_with(ws.path(), &script, None, &[("PATH", &path), ("TESSEL_PORT", &port), ("TESSEL_SHOTS", &shots_dir), ("TESSEL_PAGES", "/index.html?x=1")]).await;
+        assert!(v.ok, "{}", v.output);
+        let mut names: Vec<String> = collect_shots(shots.path()).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["home-desktop.png", "home-mobile.png", "index-html-desktop.png", "index-html-mobile.png", "index-html-x-1-desktop.png", "index-html-x-1-mobile.png"]);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let up = std::process::Command::new("curl").args(["-sf", &format!("http://127.0.0.1:{port}/")]).output().unwrap();
+        assert!(!up.status.success(), "the dev server was stopped after");
     }
 
     #[test]
