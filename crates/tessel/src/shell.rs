@@ -2377,6 +2377,8 @@ impl Shell {
                 // what it printed is folded, like a thought, and opens on a click.
                 let out = output.as_deref().filter(|o| !o.trim().is_empty());
                 let open = out.is_some() && self.tools_open.contains(&item.id);
+                let repaired = input.as_str().map(|partial| tessel_proto::activity::close_partial_json(partial).unwrap_or_default());
+                let input = repaired.as_ref().unwrap_or(input);
                 let row = tool_row(tool, input, *status, out, open, ran, &p);
                 let file = matches!(tool.as_str(), "Read" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit")
                     .then(|| input.get("file_path").or_else(|| input.get("notebook_path")).and_then(|v| v.as_str()).map(str::to_owned))

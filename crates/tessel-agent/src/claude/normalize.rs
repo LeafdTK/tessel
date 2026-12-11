@@ -181,7 +181,7 @@ impl ClaudeNormalizer {
                 let text = match str_at(delta, "type") {
                     Some("text_delta") => str_at(delta, "text"),
                     Some("thinking_delta") => str_at(delta, "thinking"),
-                    // tool input arrives whole in the `assistant` line.
+                    Some("input_json_delta") => str_at(delta, "partial_json"),
                     _ => None,
                 };
                 match (text, self.open.iter().find(|b| b.message == message && b.index == index)) {

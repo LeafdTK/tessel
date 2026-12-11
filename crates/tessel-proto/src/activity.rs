@@ -9,6 +9,85 @@ const MAX: usize = 80;
 /// a short description of a tool call, from whatever fields it has.
 /// works on field names, not a fixed tool list, so a tool we've never seen
 /// still gets something better than nothing.
+pub fn close_partial_json(partial: &str) -> Option<Value> {
+    let mut out = String::with_capacity(partial.len() + 16);
+    let mut stack: Vec<char> = Vec::new();
+    let (mut in_str, mut esc, mut expect_key, mut str_is_key, mut after_key) = (false, false, false, false, false);
+    for c in partial.chars() {
+        out.push(c);
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+                after_key = str_is_key;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_str = true;
+                str_is_key = stack.last() == Some(&'{') && expect_key;
+                after_key = false;
+            }
+            '{' => {
+                stack.push('{');
+                expect_key = true;
+            }
+            '[' => {
+                stack.push('[');
+                expect_key = false;
+            }
+            '}' | ']' => {
+                stack.pop();
+                expect_key = false;
+                after_key = false;
+            }
+            ':' => {
+                expect_key = false;
+                after_key = false;
+            }
+            ',' => expect_key = stack.last() == Some(&'{'),
+            _ => {}
+        }
+    }
+    if in_str {
+        if esc {
+            out.pop();
+        }
+        if let Some(at) = out.rfind("\\u").filter(|at| out.len() - at < 6) {
+            out.truncate(at);
+        }
+        out.push('"');
+        if str_is_key {
+            out.push_str(":null");
+        }
+    } else {
+        let trimmed = out.trim_end().len();
+        out.truncate(trimmed);
+        while out.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+') {
+            out.pop();
+        }
+        let trimmed = out.trim_end().len();
+        out.truncate(trimmed);
+        if out.ends_with(',') {
+            out.pop();
+        }
+        if out.ends_with(':') || (after_key && out.ends_with('"')) {
+            if !out.ends_with(':') {
+                out.push(':');
+            }
+            out.push_str("null");
+        }
+    }
+    for open in stack.iter().rev() {
+        out.push(if *open == '{' { '}' } else { ']' });
+    }
+    serde_json::from_str(&out).ok()
+}
+
 pub fn summarize_tool(tool: &str, input: &Value) -> String {
     let s = |k: &str| input.get(k).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
     let line = if let Some(path) = s("file_path").or_else(|| s("notebook_path")) {
@@ -113,5 +192,20 @@ mod tests {
     #[test]
     fn acronyms_keep_their_case() {
         assert_eq!(summarize_tool("Bash", &json!({"command": "x", "description": "URL check"})), "URL check");
+    }
+
+    #[test]
+    fn tool_input_still_being_written_reads_as_far_as_it_got() {
+        let close = |s: &str| close_partial_json(s).unwrap_or(Value::Null);
+        assert_eq!(close(r#"{"file_path": "src/a.rs", "content": "fn main() {\n    println!(\"hi"#), serde_json::json!({"file_path": "src/a.rs", "content": "fn main() {\n    println!(\"hi"}));
+        assert_eq!(close(r#"{"command": "cargo te"#), serde_json::json!({"command": "cargo te"}));
+        assert_eq!(close(r#"{"file_path": "a", "con"#), serde_json::json!({"file_path": "a", "con": null}));
+        assert_eq!(close(r#"{"file_path": "a","#), serde_json::json!({"file_path": "a"}));
+        assert_eq!(close(r#"{"file_path": "a", "limit": 12"#), serde_json::json!({"file_path": "a", "limit": null}), "a number that may still be growing isn't guessed at");
+        assert_eq!(close(r#"{"todos": [{"content": "x", "status": "pend"#), serde_json::json!({"todos": [{"content": "x", "status": "pend"}]}));
+        assert_eq!(close(r#"{"content": "a\"#), serde_json::json!({"content": "a"}), "a half escape is dropped");
+        assert_eq!(close(r#"{"content": "caf\u00"#), serde_json::json!({"content": "caf"}));
+        assert_eq!(close(""), Value::Null);
+        assert_eq!(close(r#"{"a": 1}"#), serde_json::json!({"a": 1}));
     }
 }

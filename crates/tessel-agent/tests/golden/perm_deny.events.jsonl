@@ -3,6 +3,14 @@
 {"item_id":"7db79b0e-7a8b-441e-8e6c-c8460ae6ddaf","text":"Use the Bash tool to run exactly: echo tessel-fixture > denied.txt   Then tell me in one sentence what happened.","type":"user_message"}
 {"block":{"kind":"tool","tool":"Bash"},"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","parent":null,"type":"block_started"}
 {"resets_at":1800000000,"status":"allowed","type":"rate_limit","utilization":0.1,"windows":[{"name":"seven_day","resets_at":1800000000,"status":"allowed","used":0.1}]}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":"{\"command\": \"echo tessel-","type":"delta"}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":"fixture > denied.tx","type":"delta"}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":"t","type":"delta"}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":"\", \"description\": \"Write","type":"delta"}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":" tessel-fixture text","type":"delta"}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":" into","type":"delta"}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":" denied.txt","type":"delta"}
+{"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","text":"\"}","type":"delta"}
 {"tokens":32275,"type":"context_used"}
 {"input":{"command":"echo tessel-fixture > denied.txt","description":"Write tessel-fixture text into denied.txt"},"item_id":"toolu_018kkF1BNz6k9UgUvBfDyDhr","parent":null,"tool":"Bash","type":"tool_call"}
 {"phase":"requires_action","type":"phase"}

@@ -205,6 +205,12 @@ impl Open {
                 t.push_str(text);
                 Change::Row(self.row_of[i])
             }
+            ItemBody::Tool { input, status: tessel_proto::ToolStatus::Pending, .. } if (input.is_null() && offset == 0) || input.as_str().is_some_and(|s| s.len() as u64 == offset) => {
+                let mut partial = input.as_str().unwrap_or_default().to_owned();
+                partial.push_str(text);
+                *input = serde_json::Value::String(partial);
+                Change::Row(self.row_of[i])
+            }
             _ => Change::None,
         }
     }
@@ -748,6 +754,12 @@ mod tests {
         assert_eq!(o.delta(&ItemId::from("b"), 4, "!"), Change::None, "a finished item does not grow");
         assert_eq!(o.delta(&ItemId::from("nope"), 0, "x"), Change::None);
         assert!(matches!(&o.row(0).unwrap().0.body, ItemBody::Text { text, .. } if text == "hello"));
+        let pending = Item { body: ItemBody::Tool { tool: "Bash".into(), input: serde_json::Value::Null, status: tessel_proto::ToolStatus::Pending, output: None, started_ms: None, finished_ms: None }, ..text("t", 3, 3, "", false) };
+        let mut o = open(vec![pending]);
+        assert_eq!(o.delta(&ItemId::from("t"), 0, "{\"command\": \"car"), Change::Row(0));
+        assert_eq!(o.delta(&ItemId::from("t"), 16, "go test"), Change::Row(0));
+        assert_eq!(o.delta(&ItemId::from("t"), 3, "x"), Change::None);
+        assert!(matches!(&o.row(0).unwrap().0.body, ItemBody::Tool { input, .. } if input.as_str() == Some("{\"command\": \"cargo test")));
     }
 
     #[test]

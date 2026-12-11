@@ -798,12 +798,20 @@ impl SessionState {
             }
             AgentEvent::Delta { item_id, text } => {
                 let Some(&i) = self.index.get(&item_id) else { return };
-                if let ItemBody::Text { text: t, streaming: true } | ItemBody::Thinking { text: t, streaming: true } =
-                    &mut self.items[i].body
-                {
-                    let offset = t.len() as u64;
-                    t.push_str(&text);
-                    fx.deltas.push(Delta { item_id, offset, text });
+                match &mut self.items[i].body {
+                    ItemBody::Text { text: t, streaming: true } | ItemBody::Thinking { text: t, streaming: true } => {
+                        let offset = t.len() as u64;
+                        t.push_str(&text);
+                        fx.deltas.push(Delta { item_id, offset, text });
+                    }
+                    ItemBody::Tool { input, status: ToolStatus::Pending, .. } if input.is_null() || input.is_string() => {
+                        let mut partial = input.as_str().unwrap_or_default().to_owned();
+                        let offset = partial.len() as u64;
+                        partial.push_str(&text);
+                        *input = serde_json::Value::String(partial);
+                        fx.deltas.push(Delta { item_id, offset, text });
+                    }
+                    _ => {}
                 }
             }
             AgentEvent::Text { item_id, parent, text } => {

@@ -437,7 +437,11 @@ fn streaming_text_adds_up_and_offsets_are_contiguous() {
                     assert!(!streaming);
                     assert!(t.starts_with(&text) || text.starts_with(t.as_str()), "{name}: {id}");
                 }
-                other => panic!("{name}: delta for a non-text item {other:?}"),
+                ItemBody::Tool { input, .. } => match input.as_str() {
+                    Some(partial) => assert_eq!(partial, text, "{name}: {id} still streaming holds what was streamed"),
+                    None => assert_eq!(tessel_proto::activity::close_partial_json(&text).unwrap_or_default(), *input, "{name}: {id} streamed its whole input"),
+                },
+                other => panic!("{name}: delta for an item that doesn't stream {other:?}"),
             }
         }
     }
@@ -867,4 +871,31 @@ fn a_finished_turn_leaves_what_it_took_and_the_files_it_changed() {
         vec![TurnFile { path: "README.md".into(), added: 3, removed: 3 }, TurnFile { path: "/elsewhere/notes.md".into(), added: 3, removed: 0 }],
         "edits to one file add up; paths inside the session's folder are relative; the failed edit isn't counted"
     );
+}
+
+#[test]
+fn a_tool_call_streams_its_input_as_it_is_written_then_settles_on_the_whole_of_it() {
+    use tessel_proto::agent::BlockKind;
+    let mut s = SessionState::new(meta());
+    let id = ItemId::from("toolu_1");
+    s.apply(Input::Agent(AgentEvent::BlockStarted { item_id: id.clone(), parent: None, block: BlockKind::Tool { tool: "Write".into() } }), T0);
+    let mut sent = Vec::new();
+    for (k, chunk) in [r#"{"file_path": "src/a.rs", "#, r#""content": "fn main() {\n"#, r#"    run();"#].iter().enumerate() {
+        let fx = s.apply(Input::Agent(AgentEvent::Delta { item_id: id.clone(), text: (*chunk).into() }), T0 + 10 * k as Millis);
+        sent.extend(fx.deltas.into_iter().map(|d| (d.offset, d.text)));
+    }
+    assert_eq!(sent.iter().map(|(o, _)| *o).collect::<Vec<_>>(), [0, 26, 51], "offsets let a client append without gaps");
+    let item = s.items().iter().find(|i| i.id == id).unwrap();
+    let ItemBody::Tool { input, status, .. } = &item.body else { panic!() };
+    assert_eq!(*status, ToolStatus::Pending);
+    assert_eq!(close_partial(input), serde_json::json!({"file_path": "src/a.rs", "content": "fn main() {\n    run();"}));
+    s.apply(Input::Agent(AgentEvent::ToolCall { item_id: id.clone(), parent: None, tool: "Write".into(), input: serde_json::json!({"file_path": "src/a.rs", "content": "fn main() {\n    run();\n}\n"}) }), T0 + 100);
+    let ItemBody::Tool { input, .. } = &s.items().iter().find(|i| i.id == id).unwrap().body else { panic!() };
+    assert_eq!(input["content"], "fn main() {\n    run();\n}\n", "the whole call replaces what was streamed");
+    let fx = s.apply(Input::Agent(AgentEvent::Delta { item_id: id, text: "late".into() }), T0 + 200);
+    assert!(fx.deltas.is_empty(), "a running call doesn't grow");
+}
+
+fn close_partial(input: &Value) -> Value {
+    tessel_proto::activity::close_partial_json(input.as_str().unwrap_or_default()).unwrap_or_default()
 }
