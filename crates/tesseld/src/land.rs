@@ -130,6 +130,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
     }
     let before = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
     git(ws, &["reset", "-q", "--hard", &onto]).await.map_err(other)?;
+    let pinned = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?.trim().to_owned();
     if !own.is_empty() {
         let mut pick = vec!["cherry-pick", "--allow-empty", "--keep-redundant-commits"];
         pick.extend(own.iter().map(String::as_str));
@@ -140,9 +141,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
             return Err(Stuck::Conflict(files));
         }
     }
-    if let Ok(now) = git(ws, &["rev-parse", &onto]).await {
-        let _ = git(ws, &["update-ref", &crate::worktree::base_ref(&branch), now.trim()]).await;
-    }
+    let _ = git(ws, &["update-ref", &crate::worktree::base_ref(&branch), &pinned]).await;
     for command in verify.iter().filter(|_| concerns.is_none()) {
         let v = crate::proof::run_check(ws, command, None).await;
         if !v.ok {
@@ -156,7 +155,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
     };
     match mode {
         Land::Main | Land::Branch(_) => {
-            if git(ws, &["rev-list", "--count", &format!("{onto}..HEAD")]).await.map_err(other)?.trim() == "0" {
+            if git(ws, &["rev-list", "--count", &format!("{pinned}..HEAD")]).await.map_err(other)?.trim() == "0" {
                 return Err(Stuck::Nothing);
             }
             let there = checked_out_in(root, &target).await;
@@ -167,7 +166,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
             if dirty && up.is_none() {
                 return Err(Stuck::Blocked(format!("{target} is checked out with changes of its own")));
             }
-            git(ws, &["reset", "--soft", &onto]).await.map_err(other)?;
+            git(ws, &["reset", "--soft", &pinned]).await.map_err(other)?;
             let whole = match &closes {
                 Some(c) => format!("{message}\n\n{c}"),
                 None => message.clone(),
@@ -199,8 +198,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
                     git(dir, &["merge", "--ff-only", &branch]).await.map_err(other)?;
                 }
                 None => {
-                    let old = git(ws, &["rev-parse", &format!("refs/heads/{target}")]).await.map_err(other)?;
-                    git(ws, &["update-ref", &format!("refs/heads/{target}"), &new, &old]).await.map_err(other)?;
+                    git(ws, &["update-ref", &format!("refs/heads/{target}"), new.trim(), &pinned]).await.map_err(|_| Stuck::Other(format!("{target} moved while this was checked: landing it again on top")))?;
                 }
             }
             let sha = git(ws, &["rev-parse", "--short", &format!("refs/heads/{target}")]).await.unwrap_or_default();
@@ -299,6 +297,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "moved on\n", "on top of what main got meanwhile");
         let files = sh(&root, &["show", "--name-only", "--format=", "HEAD"]);
         assert!(files.contains("c.txt") && !files.contains("pycache") && !files.contains("DS_Store"), "build litter isn't landed: {files}");
+    }
+
+    #[tokio::test]
+    async fn main_moving_while_the_checks_run_is_never_undone_by_the_landing() {
+        for checked_out in [true, false] {
+            let (_base, root, ws) = repo();
+            if !checked_out {
+                sh(&root, &["checkout", "-q", "--detach"]);
+            }
+            std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+            sh(&ws, &["commit", "-q", "-am", "fix: count to two"]);
+            let r = root.to_str().unwrap();
+            let sneak = if checked_out {
+                format!("echo meanwhile > {r}/sneak.txt && git -C {r} add sneak.txt && git -C {r} commit -qm 'feat: meanwhile'")
+            } else {
+                format!("t=$(mktemp -d)/m && git -C {r} worktree add -q $t main && echo meanwhile > $t/sneak.txt && git -C $t add sneak.txt && git -C $t commit -qm 'feat: meanwhile'")
+            };
+            let landed = land(backend(), &ws, &root, "Count to two", &[sneak], Land::Main, None, None, None, None).await;
+            assert!(landed.is_err(), "checked out: {checked_out}: {landed:?}");
+            assert_eq!(sh(&root, &["show", "main:sneak.txt"]), "meanwhile", "checked out: {checked_out}: what reached main meanwhile is still there");
+        }
     }
 
     #[tokio::test]
