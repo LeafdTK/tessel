@@ -33,6 +33,8 @@ pub struct Factory {
     pub issues: Option<String>,
     pub required_checks: Vec<String>,
     pub review_rounds: u32,
+    pub merge_auto: bool,
+    pub risky_auto: bool,
 }
 
 pub fn factory(root: &Path) -> Factory {
@@ -46,6 +48,8 @@ pub fn factory(root: &Path) -> Factory {
         fix_rounds: get("fix_rounds").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 5) as u32),
         checkup_ready: get("checkup").and_then(toml::Value::as_str) != Some("draft"),
         issues: get("issues").and_then(toml::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+        merge_auto: get("merge").and_then(toml::Value::as_str).map(str::trim) == Some("auto"),
+        risky_auto: get("risky").and_then(toml::Value::as_str).map(str::trim) == Some("auto"),
         review_rounds: get("review_rounds").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 6) as u32),
         required_checks: get("required_checks").and_then(toml::Value::as_array).map(|a| a.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
     }
@@ -105,6 +109,13 @@ pub enum Next {
 pub const MOST_ROUNDS: u32 = 2;
 
 pub const SENT_BACK: &str = "sent back by the reviewer: ";
+
+pub fn merges_itself(f: &Factory, everywhere: bool, risk: Option<Risk>) -> bool {
+    if risk == Some(Risk::High) {
+        return f.risky_auto;
+    }
+    everywhere || f.merge_auto || (f.auto_land && risk == Some(Risk::Low))
+}
 
 pub fn keep_ends(text: &str, most: usize) -> String {
     let n = text.chars().count();
@@ -591,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_failed_proof_goes_back_to_the_agent_a_few_times_then_to_you() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3 };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false };
         let failed = Proof { verdict: Verdict::Failed, ..Default::default() };
         let mut t = task("a", TaskState::Proving, &[], 0);
         assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
@@ -623,6 +634,18 @@ mod tests {
     }
 
     #[test]
+    fn you_merge_unless_the_repository_says_auto_and_risky_code_waits_unless_it_says_so_too() {
+        let mut f = Factory { model: None, land: None, auto_land: false, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false };
+        assert!(!merges_itself(&f, false, Some(Risk::Low)), "by default the pull request waits for your click");
+        f.merge_auto = true;
+        assert!(merges_itself(&f, false, Some(Risk::Medium)));
+        assert!(!merges_itself(&f, false, Some(Risk::High)), "auth, infra and migrations still wait for you");
+        assert!(!merges_itself(&f, true, Some(Risk::High)), "even when everything else merges itself");
+        f.risky_auto = true;
+        assert!(merges_itself(&f, false, Some(Risk::High)));
+    }
+
+    #[test]
     fn a_long_last_message_keeps_its_ending_where_the_root_cause_is() {
         let long = format!("{}\nRoot cause: the cache never expired.", "x".repeat(10_000));
         let kept = keep_ends(&long, 6000);
@@ -641,7 +664,7 @@ mod tests {
 
     #[test]
     fn only_a_small_clean_proven_change_lands_by_itself_and_only_when_asked_to() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3 };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false };
         let t = task("a", TaskState::Proving, &[], 0);
         let tested = vec![tessel_proto::proof::Verified { command: "cargo test".into(), ok: true, output: String::new(), ms: 1, rule: None }];
         let clean = Proof { verdict: Verdict::Proven, files: 2, verify: tested, ..Default::default() };

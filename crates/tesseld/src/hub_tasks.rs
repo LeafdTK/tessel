@@ -1664,7 +1664,7 @@ Then stop."
             Err(e) if e == "auto-merge on" => self.pr_ready(&id, "its pull request merges by itself once GitHub's review passes (auto-merge is on)"),
             Err(e) if e.starts_with("review wanted") => self.pr_ready(&id, "its pull request is ready: GitHub wants a review before it merges"),
             Err(e) if ["not mergeable", "prohibits", "review is required", "approving review"].iter().any(|w| e.contains(w)) => {
-                if self.settings.auto_merge
+                if board::merges_itself(&board::factory(std::path::Path::new(&t.repo)), self.settings.auto_merge, t.risk)
                     && let Some(url) = t.pr.clone()
                 {
                     let (tx, repo, task) = (self.tx.clone(), std::path::PathBuf::from(&t.repo), id.clone());
@@ -1715,7 +1715,7 @@ Then stop."
             Ok(Ci::Passed) if drafted(&t).is_some() => self.pr_ready(&id, "its draft pull request is ready: its checks pass, and what's still open is in its description"),
             Ok(Ci::Passed) => {
                 let f = board::factory(std::path::Path::new(&t.repo));
-                if self.settings.auto_merge || (f.auto_land && t.risk == Some(tessel_proto::task::Risk::Low)) {
+                if board::merges_itself(&f, self.settings.auto_merge, t.risk) {
                     self.note(&id, "tessel", "its checks passed: merging");
                     self.record(&id, Kind::Merging, "its checks passed: merging");
                     self.merge_pr(&id, t.pr.clone().unwrap_or_default());
