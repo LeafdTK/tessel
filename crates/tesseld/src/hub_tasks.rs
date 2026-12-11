@@ -1074,6 +1074,9 @@ Then stop."
         let Some(session) = t.session.filter(|s| self.sessions.contains_key(s)) else { return false };
         let ws = std::path::PathBuf::from(&self.sessions[&session].state.meta.cwd);
         let report = self.sessions[&session].state.proof.as_ref().map(|p| p.report()).unwrap_or_default();
+        let shots = self.sessions[&session].state.proof.as_ref().map(|p| p.shots.clone()).unwrap_or_default();
+        let bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &shots);
+        let dirs = self.shot_dirs(session, &shots);
         if t.state != TaskState::Proving && self.advance(id, TaskState::Proving, Kind::Reviewing, format!("{TIE}: {}", lower_first(why))).is_err() {
             return false;
         }
@@ -1090,9 +1093,10 @@ Then stop."
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
-            let mut job = tessel_agent::backend::Job::review(board::tiebreak_prompt(&t, &report, &diff, &autonomy, &bother, &deadlock), ws, &model);
+            let mut job = tessel_agent::backend::Job::review(board::tiebreak_prompt(&t, &report, &diff, &autonomy, &bother, &deadlock, &bar), ws, &model);
             job.system = "You settle disagreements about finished work, for a person who trusts you to. Be decisive and brief.".into();
             job.lean = lean;
+            job.dirs = dirs;
             let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
             let _ = tx.send(HubMsg::Reviewed { task, result });
         });
@@ -1122,16 +1126,28 @@ Then stop."
         self.note(id, "tessel", "in final review");
         self.record(id, Kind::Reviewing, "in final review");
         let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), proof.report(), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone());
+        let bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &proof.shots);
+        let dirs = self.shot_dirs(session, &proof.shots);
         let lean = self.settings.lean_for("review");
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
-            let mut job = tessel_agent::backend::Job::review(board::final_review_prompt(&t, &report, &diff, &autonomy, &bother), ws, &model);
-            job.system = "You decide whether finished work lands, for a person who trusts you to. Be decisive and brief.".into();
+            let mut job = tessel_agent::backend::Job::review(board::final_review_prompt(&t, &report, &diff, &autonomy, &bother, &bar), ws, &model);
+            job.system = "You decide whether finished work lands, for a person who trusts you to hold it to their bar. Be skeptical, specific and brief.".into();
             job.lean = lean;
+            job.dirs = dirs;
             let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
             let _ = tx.send(HubMsg::Reviewed { task, result });
         });
+    }
+
+    fn shot_dirs(&self, session: SessionId, shots: &[String]) -> Vec<std::path::PathBuf> {
+        let mut dirs: Vec<std::path::PathBuf> = shots.iter().filter_map(|s| std::path::Path::new(s).parent().map(std::path::Path::to_path_buf)).collect();
+        dirs.push(self.cfg.paths.home.join("shots").join(session.to_string()));
+        dirs.sort();
+        dirs.dedup();
+        dirs.retain(|d| d.is_dir());
+        dirs
     }
 
     pub(super) fn task_reviewed(&mut self, id: String, result: Result<(board::Decision, f64, tessel_proto::TurnUsage), String>) {
@@ -1140,6 +1156,7 @@ Then stop."
             return;
         }
         let f = board::factory(std::path::Path::new(&t.repo));
+        let tie = t.notes.iter().rev().find(|n| n.by == "tessel").is_some_and(|n| n.text.starts_with(TIE));
         let risky = t.risk == Some(tessel_proto::task::Risk::High);
         match result {
             Err(e) => {
@@ -1169,19 +1186,21 @@ Then stop."
                     }
                     board::Decision::Land(why) => self.approve(&id, why),
                     board::Decision::Ask { why, visual, .. } if self.mode() == "full" || (self.mode() == "ui" && !visual) => self.approve(&id, why),
-                    board::Decision::Change(why, change) if board::more_rounds(t.attempts, &f, t.review.as_deref() != Some(why.as_str())) && t.session.is_some_and(|s| self.sessions.contains_key(&s)) => {
+                    board::Decision::Change(why, change) if (board::review_rounds(&t) < f.review_rounds || tie) && t.session.is_some_and(|s| self.sessions.contains_key(&s)) => {
                         let session = t.session.unwrap();
                         let task = self.tasks.get_mut(&id).unwrap();
-                        task.attempts += 1;
                         task.review = Some(why.clone());
-                        self.note(&id, "tessel", format!("sent back by the reviewer: {why}"));
+                        if tie {
+                            task.attempts += 1;
+                        }
+                        self.note(&id, "tessel", format!("{}{why}", board::SENT_BACK));
                         if self.tell_agent(session, format!("The final review sent this back: {why}\n\nChange: {change}\n\nMake the change, commit, then stop: it's checked again.")) {
                             let _ = self.advance(&id, TaskState::Running, Kind::SentBack, format!("sent back by the reviewer: {why}"));
                         } else {
                             self.escalate(&id, Some(FailureClass::Infra), why);
                         }
                     }
-                    board::Decision::Change(why, _) => self.escalate(&id, Some(FailureClass::JudgeVeto), format!("The reviewer still wants changes after {} tries: {why}", t.attempts)),
+                    board::Decision::Change(why, _) => self.escalate(&id, Some(FailureClass::JudgeVeto), format!("The reviewer still wants changes after {}: {why}", match board::review_rounds(&t) { 1 => "1 round".to_owned(), n => format!("{n} rounds") })),
                     board::Decision::Ask { why, options, visual } => self.ask_with(&id, why, options, visual),
                 }
             }

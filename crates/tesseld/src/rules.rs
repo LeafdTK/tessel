@@ -7,7 +7,7 @@ use tessel_proto::proof::{Check, Knowledge, Rule, Rulebook, Scenario, Severity, 
 pub const RULES: &str = ".tessel/rules";
 pub const KNOWLEDGE: &str = ".tessel/knowledge";
 pub const SCENARIOS: &str = ".tessel/scenarios";
-const GUIDANCE: [&str; 4] = ["AGENTS.md", "CLAUDE.md", ".cursor/rules", ".claude/rules"];
+pub const GUIDANCE: [&str; 4] = ["AGENTS.md", "CLAUDE.md", ".cursor/rules", ".claude/rules"];
 const RULE_KEYS: [&str; 9] = ["id", "title", "paths", "check", "severity", "run", "pattern", "within", "must"];
 
 #[derive(Clone, Debug)]

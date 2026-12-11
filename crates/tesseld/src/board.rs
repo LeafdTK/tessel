@@ -32,6 +32,7 @@ pub struct Factory {
     pub checkup_ready: bool,
     pub issues: Option<String>,
     pub required_checks: Vec<String>,
+    pub review_rounds: u32,
 }
 
 pub fn factory(root: &Path) -> Factory {
@@ -45,6 +46,7 @@ pub fn factory(root: &Path) -> Factory {
         fix_rounds: get("fix_rounds").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 5) as u32),
         checkup_ready: get("checkup").and_then(toml::Value::as_str) != Some("draft"),
         issues: get("issues").and_then(toml::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+        review_rounds: get("review_rounds").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 6) as u32),
         required_checks: get("required_checks").and_then(toml::Value::as_array).map(|a| a.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
     }
 }
@@ -102,6 +104,12 @@ pub enum Next {
 
 pub const MOST_ROUNDS: u32 = 2;
 
+pub const SENT_BACK: &str = "sent back by the reviewer: ";
+
+pub fn review_rounds(t: &Task) -> u32 {
+    t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with(SENT_BACK)).count() as u32
+}
+
 pub const UNTESTED: &str = "no check command ran on it, so nothing tested it: give the repository its test commands as `verify` under [proof] in .tessel/settings.toml";
 
 pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
@@ -148,24 +156,25 @@ pub fn lean_diff(diff: &str) -> String {
     format!("{kept}\n… (the rest is cut; read the files for it)")
 }
 
-pub fn tiebreak_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str, deadlock: &str) -> String {
+pub fn tiebreak_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str, deadlock: &str, bar: &Bar) -> String {
     format!(
         "The agent and its checks went back and forth and couldn't agree: {}\n\
 You break the tie. Read the code yourself and don't take either side's word. If the objection is wrong, or doesn't matter for what was asked, land it. \
 If the agent is wrong, answer \"change\" and say exactly what to do: it gets one last round. \
 Only ask the person when the task itself is unclear or it's a product choice.\n\n{}",
         deadlock.trim(),
-        final_review_prompt(t, report, diff, autonomy, bother)
+        final_review_prompt(t, report, diff, autonomy, bother, bar)
     )
 }
 
-pub fn final_review_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str) -> String {
+pub fn final_review_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str, bar: &Bar) -> String {
     let mode = mode(autonomy, bother);
     let full = mode == "full";
     let mut p = String::from(
-        "You are the final reviewer of a change an agent made, deciding for the person who asked for it so they don't have to look. \
-Land it if it does what was asked, completely, and nothing in it is wrong or unsafe. \
-Send it back with \"change\" when something specific is wrong or missing that the agent can fix: say exactly what. ",
+        "You are the final reviewer of a change an agent made, standing in for the person who asked for it so they don't have to review it themselves. \
+Be the reviewer they would be: skeptical, specific, and on their side. Read the code yourself; the agent's account of what it did is a claim to check, not evidence. \
+Land it only if it does what was asked, completely, and clears every item of the bar below that applies. \
+Send it back with \"change\" when something specific is wrong or missing that the agent can fix: name the bar item it fails and say exactly what to do. ",
     );
     const CHOOSE: &str = "When the task leaves a product or design choice open, pick the reading that best fits the task and the product as it is, land it, and say in \"why\" which choice you made. ";
     match mode {
@@ -187,7 +196,13 @@ Set \"visual\" to true only when the choice is about how something looks or read
         );
     }
     p.push_str("You can read the repository (Read, Grep, Glob). Judge it the way the person below would: scope creep and unverified UI count against it; taste they haven't stated doesn't.\n");
-    p.push_str(&format!("\n## {}\n", STEERING.trim()));
+    let steering = if bar.steering.trim().is_empty() { STEERING } else { bar.steering.as_str() };
+    p.push_str(&format!("\n## {}\n", steering.trim()));
+    let rubric = if bar.rubric.trim().is_empty() { RUBRIC } else { bar.rubric.as_str() };
+    p.push_str(&format!("\n## The bar\n{}\n", rubric.trim()));
+    if !bar.guidance.is_empty() {
+        p.push_str(&format!("\nThe repository's own rules are in {}: read them before deciding, and hold the change to them.\n", bar.guidance.join(", ")));
+    }
     p.push_str(&format!("\n## The task\n{}\n", t.title));
     if !t.spec.trim().is_empty() {
         p.push_str(&format!("\n{}\n", t.spec.trim()));
@@ -199,6 +214,9 @@ Set \"visual\" to true only when the choice is about how something looks or read
         p.push_str(&format!("\n## What the agent says it did\n{s}\n"));
     }
     p.push_str(&format!("\n## What the checks found\n{report}\n"));
+    if !bar.shots.is_empty() {
+        p.push_str(&format!("\n## Screenshots of it running\nLook at each with Read before deciding anything about how it looks or behaves:\n{}\n", bar.shots.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n")));
+    }
     let diff: String = diff.chars().take(100_000).collect();
     p.push_str(&format!("\n## The change\n```diff\n{diff}\n```\n"));
     if full {
@@ -339,6 +357,27 @@ pub fn forget_swatch(home: &Path, id: &str) {
 
 pub const STEERING: &str = include_str!("steering.md");
 
+pub const RUBRIC: &str = include_str!("rubric.md");
+
+pub const REVIEW: &str = ".tessel/review.md";
+
+#[derive(Clone, Debug, Default)]
+pub struct Bar {
+    pub steering: String,
+    pub rubric: String,
+    pub guidance: Vec<String>,
+    pub shots: Vec<String>,
+}
+
+pub fn bar(home: &Path, root: &Path, ws: &Path, shots: &[String]) -> Bar {
+    let mut rubric = RUBRIC.trim().to_owned();
+    if let Some(own) = std::fs::read_to_string(root.join(REVIEW)).ok().filter(|s| !s.trim().is_empty()) {
+        rubric.push_str(&format!("\n\nThis repository adds:\n{}", own.trim()));
+    }
+    let guidance = crate::rules::GUIDANCE.iter().filter(|g| ws.join(g).exists()).map(|g| (*g).to_owned()).collect();
+    Bar { steering: steering(home), rubric, guidance, shots: shots.to_vec() }
+}
+
 #[derive(Clone, Debug)]
 pub struct Checked {
     pub true_: bool,
@@ -471,7 +510,7 @@ mod tests {
         assert_eq!(decided("```json\n{\"decision\": \"land\", \"why\": \"ok\"}\n```"), Ok(Decision::Land("ok".into())));
         let mut t = task("a", TaskState::Proving, &[], 0);
         t.summary = Some("Added coupons.".into());
-        let p = final_review_prompt(&t, "proven", "+x", "agent", "");
+        let p = final_review_prompt(&t, "proven", "+x", "agent", "", &Bar::default());
         assert!(p.contains("Added coupons.") && p.contains("\"decision\"") && p.contains("+x"));
         assert!(p.contains("\"ask\"") && p.contains("\"options\"") && p.contains("\"visual\""));
     }
@@ -494,7 +533,7 @@ mod tests {
     #[test]
     fn hands_off_the_reviewer_is_told_nobody_answers_and_to_choose_for_itself() {
         let t = task("a", TaskState::Proving, &[], 0);
-        let p = final_review_prompt(&t, "proven", "+x", "full", "");
+        let p = final_review_prompt(&t, "proven", "+x", "full", "", &Bar::default());
         assert!(p.contains("Nobody will answer questions") && p.contains("which choice you made"));
         assert!(!p.contains("\"options\""), "no options to offer when nobody picks");
     }
@@ -502,9 +541,9 @@ mod tests {
     #[test]
     fn the_reviewer_bothers_the_person_only_as_often_as_they_said() {
         let t = task("a", TaskState::Proving, &[], 0);
-        let ui = final_review_prompt(&t, "proven", "+x", "ui", "");
+        let ui = final_review_prompt(&t, "proven", "+x", "ui", "", &Bar::default());
         assert!(ui.contains("only for a choice about how something looks") && ui.contains("which choice you made") && ui.contains("\"options\""));
-        let custom = final_review_prompt(&t, "proven", "+x", "custom", "it changes billing.");
+        let custom = final_review_prompt(&t, "proven", "+x", "custom", "it changes billing.", &Bar::default());
         assert!(custom.contains("Ask the person only when this applies: it changes billing. Otherwise decide yourself, as nobody else will look."), "{custom}");
         assert_eq!(mode("custom", "  "), "agent", "a rule left empty is no rule");
         assert_eq!(mode("sometimes", ""), "agent");
@@ -541,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_failed_proof_goes_back_to_the_agent_a_few_times_then_to_you() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new() };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3 };
         let failed = Proof { verdict: Verdict::Failed, ..Default::default() };
         let mut t = task("a", TaskState::Proving, &[], 0);
         assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
@@ -550,6 +589,26 @@ mod tests {
         let skipped = Proof { skipped: true, ..failed.clone() };
         t.attempts = 0;
         assert!(matches!(after_proof(&t, &skipped, &f, true), Next::Review(_)), "a proof that skipped its reviewers isn't worth another round");
+    }
+
+    #[test]
+    fn the_final_reviewer_is_held_to_the_bar_the_repository_s_rules_and_what_it_looked_like() {
+        let t = task("a", TaskState::Proving, &[], 0);
+        let plain = final_review_prompt(&t, "proven", "+x", "agent", "", &Bar::default());
+        assert!(plain.contains("## The bar") && plain.contains("The real fix, not a workaround"), "the built-in bar is always there");
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".tessel")).unwrap();
+        std::fs::write(root.path().join(REVIEW), "Commit scopes come from commitlint.config.cjs.\n").unwrap();
+        std::fs::write(root.path().join("AGENTS.md"), "rules\n").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("steering.md"), "Never use polling where a watch exists.\n").unwrap();
+        let b = bar(home.path(), root.path(), root.path(), &["/shots/cart.png".to_owned()]);
+        let p = final_review_prompt(&t, "proven", "+x", "agent", "", &b);
+        assert!(p.contains("This repository adds:\nCommit scopes come from commitlint.config.cjs."));
+        assert!(p.contains("Never use polling where a watch exists.") && !p.contains(STEERING.trim()), "your own steering replaces the built-in one");
+        assert!(p.contains("read them before deciding") && p.contains("AGENTS.md"));
+        assert!(p.contains("- /shots/cart.png"));
+        assert!(p.find("## The bar").unwrap() < p.find("## The change").unwrap());
     }
 
     #[test]
@@ -563,7 +622,7 @@ mod tests {
 
     #[test]
     fn only_a_small_clean_proven_change_lands_by_itself_and_only_when_asked_to() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new() };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3 };
         let t = task("a", TaskState::Proving, &[], 0);
         let tested = vec![tessel_proto::proof::Verified { command: "cargo test".into(), ok: true, output: String::new(), ms: 1, rule: None }];
         let clean = Proof { verdict: Verdict::Proven, files: 2, verify: tested, ..Default::default() };

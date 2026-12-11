@@ -2312,7 +2312,7 @@ fn new_task(repo: &Path, title: &str, deps: Vec<String>, land: Option<&str>) -> 
 async fn hands_off_nobody_is_asked_a_question_lands_and_what_would_wait_is_set_aside() {
     use tessel_proto::task::TaskState;
     let d = Daemon::start(&["plain+"]).await;
-    let repo = task_repo(&d, "repo", "[factory]\nfix_rounds = 0\n");
+    let repo = task_repo(&d, "repo", "[factory]\nfix_rounds = 0\nreview_rounds = 0\n");
     let (c, _) = d.client().await;
     c.request(Request::SetSettings { patch: serde_json::json!({"autonomy": "full"}) }).await.unwrap();
     d.backend.reviews.lock().unwrap().extend([
@@ -2335,7 +2335,7 @@ async fn hands_off_nobody_is_asked_a_question_lands_and_what_would_wait_is_set_a
 
     let aside = task_until(&c, &lower.id, "stops and reports", |t| t.outcome.as_ref().is_some_and(|o| o.confirmed)).await;
     assert_eq!((aside.state, aside.outcome.as_ref().unwrap().kind.as_str()), (TaskState::Dropped, "no_root_cause"), "{:?}", aside.notes);
-    assert!(aside.notes.iter().any(|n| n.text == "stopped it to report what it found: the reviewer still wants changes after 0 tries: Misses zero"), "{:?}", aside.notes);
+    assert!(aside.notes.iter().any(|n| n.text == "stopped it to report what it found: the reviewer still wants changes after 1 round: Misses zero"), "{:?}", aside.notes);
     assert!(aside.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "a deadlock gets a tie-breaker first: {:?}", aside.notes);
     assert!(!aside.notes.iter().any(|n| n.text.starts_with("shipping it as a draft")), "no pull request of failed attempts");
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("You break the tie")));
