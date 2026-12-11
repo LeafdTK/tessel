@@ -1,4 +1,5 @@
 [proof]
+verify = ["cargo test -q --workspace"]
 look = ["scripts/shots.sh"]
 look_paths = ["crates/tessel/src/**"]
 
