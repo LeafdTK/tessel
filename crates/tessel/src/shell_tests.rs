@@ -2957,9 +2957,9 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     assert!(rig.exists(cx, "view-factory"), "with the factory on, the sidebar offers its view");
     rig.click(cx, "view-factory");
     assert!(rig.shell.read_with(cx, |s, _| s.factory_view), "the switch turns the factory view on");
-    assert!(rig.exists(cx, "console"), "the factory is a terminal that fills the window");
-    rig.click(cx, "console-chats");
-    assert!(!rig.exists(cx, "console"), "and the chats come back");
+    assert!(rig.exists(cx, "stage") && rig.exists(cx, "stage-rail"), "the factory takes the panes, its work in the sidebar");
+    rig.click(cx, "view-chats");
+    assert!(!rig.exists(cx, "stage"), "and the chats come back");
 }
 
 #[gpui_kit::test]
@@ -3103,33 +3103,42 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_factory_terminal_answers_the_keyboard(cx: &mut TestAppContext) {
+fn the_factory_board_lists_the_work_and_its_actions_run_from_the_palette(cx: &mut TestAppContext) {
+    use tessel_proto::task::{Task, TaskAct, TaskState};
     let a = session(1, "Fix login", RunState::Idle, None);
-    let dir = layout_dir("keys");
-    let mut rig = Rig::with_sessions_launched(cx, a, vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
-    cx.update_window(rig.window, |_, window, cx| {
-        rig.shell.update(cx, |s, cx| {
-            s.exec("app.factory", &serde_json::json!({"on": true}), window, cx).unwrap();
-            s.exec("app.view", &serde_json::json!({"view": "factory"}), window, cx).unwrap();
-        })
-    })
-    .unwrap();
+    let dir = layout_dir("factory-board");
+    let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
+    let exec = |rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
+    exec(&mut rig, cx, "app.factory", serde_json::json!({"on": true})).unwrap();
+    let t = |id: &str, state: TaskState| Task {
+        id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: vec![], parent: None, session: Some(a.id),
+        notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.0, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: (state == TaskState::Review).then(|| "Which way?".to_owned()), summary: None, changes: vec![tessel_proto::task::FileStat { path: "src/a.rs".into(), added: 3, removed: 1 }], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, created_ms: 1, updated_ms: 1,
+    };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("rev1", TaskState::Review), t("run1", TaskState::Running), t("que1", TaskState::Ready)] }) }]);
+    exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
     rig.settle(cx);
+    assert!(rig.exists(cx, "board-list") && rig.exists(cx, "board-row-rev1") && rig.exists(cx, "board-row-que1"), "every task in one table");
+    assert!(rig.exists(cx, "board-need-rev1"), "what waits on you, at the top");
+    rig.click(cx, "board-row-run1");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("run1"), "a row opens its task");
+    assert!(rig.exists(cx, "task-details-run1"));
+    rig.asked();
+    exec(&mut rig, cx, "task.act", serde_json::json!({"act": "land", "task": "rev"})).unwrap();
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::TaskAct { id, act: TaskAct::Land }, .. } if id == "rev1")), "a prefix names the task");
+    exec(&mut rig, cx, "task.act", serde_json::json!({"act": "decide", "task": "all"})).unwrap();
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::TaskAct { id, act: TaskAct::Decide }, .. } if id == "rev1")));
+    exec(&mut rig, cx, "task.change", serde_json::json!({"text": "smaller"})).unwrap();
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::TaskAct { id, act: TaskAct::Change { text } }, .. } if id == "run1" && text == "smaller")), "the task showing, when none is named");
+    assert!(exec(&mut rig, cx, "task.act", serde_json::json!({"act": "fly"})).is_err());
+    let titles = rig.shell.read_with(cx, |s, _| s.palette_items().into_iter().map(|i| i.title.to_string()).collect::<Vec<_>>());
+    assert!(titles.iter().any(|t| t == "Factory: Talk to the factory agent") && titles.iter().any(|t| t == "Drop this task") && titles.iter().any(|t| t == "Task: Task que1"), "{titles:?}");
+    exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "talk"})).unwrap();
     rig.settle(cx);
-    assert!(rig.shell.read_with(cx, |s, _| s.console_fills()));
-    let focused = cx.update_window(rig.window, |_, window, cx| rig.shell.read(cx).console_focus.is_focused(window)).unwrap();
-    assert!(focused, "the terminal has the keyboard");
-    rig.press(cx, "?");
-    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("help"), "? opens help first");
-    rig.press(cx, "escape");
-    rig.press(cx, "tab");
-    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("talk"), "tab opens the talk panel");
-    rig.press(cx, "escape");
-    rig.settle(cx);
-    rig.press(cx, "escape");
-    rig.press(cx, "?");
-    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("help"), "? opens help");
-    rig.press(cx, "escape");
-    rig.press(cx, "n");
-    assert!(rig.shell.read_with(cx, |s, _| s.console_palette), "any key starts the command line");
+    assert!(rig.exists(cx, "talk"));
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.talk_input.update(cx, |i, cx| i.set_value("what's stuck? @que1", window, cx)))).unwrap();
+    rig.asked();
+    rig.click(cx, "talk-send");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::Foreman { text, .. }, .. } if text.starts_with("what's stuck?") && text.contains("que1 (Task que1"))), "a task named with @ goes along");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
+

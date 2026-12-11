@@ -200,6 +200,22 @@ fn work_snapshot(n: u128, steps: &[(&str, &str)]) -> UiEvent {
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
 }
 
+fn talk_snapshot() -> UiEvent {
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("f{k}").as_str()), parent: None, seq: k, order: k, created_ms: now() - 90_000 + k * 1000, body };
+    let tool = |name: &str, input: serde_json::Value| ItemBody::Tool { tool: name.into(), input, status: tessel_proto::item::ToolStatus::Ok, output: None, started_ms: None, finished_ms: None };
+    let items = vec![
+        item(1, ItemBody::User { text: "What's stuck right now, and why?".into(), attachments: vec![] }),
+        item(2, tool("Bash", serde_json::json!({"command": "tesselctl task ls --json"}))),
+        item(3, ItemBody::Text { text: "Nothing is stuck. Coupons at checkout (t1a2b) waits on you: it asks whether a coupon should apply on top of a sale price. The webhook retries (t5e6f) are waiting on CI for pull request #42.".into(), streaming: false }),
+        item(4, ItemBody::User { text: "@t3c4d use the cached stock count, not a new query\n\nTasks mentioned: t3c4d (Show stock left on the product page, Running)".into(), attachments: vec![] }),
+        item(5, tool("Bash", serde_json::json!({"command": "tesselctl task change t3c4d \"use the cached stock count\""}))),
+        item(6, ItemBody::Text { text: "Told t3c4d. Its agent picks it up after the step it's on.".into(), streaming: false }),
+    ];
+    let mut summary = sessions(None).into_iter().find(|s| s.id == sid(4)).expect("a demo session");
+    summary.goal = "Factory agent".into();
+    UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
+}
+
 fn snapshot(shot: Option<&Path>) -> UiEvent {
     let item = |n: u64, body: ItemBody| Item { id: ItemId::from(format!("i{n}").as_str()), parent: None, seq: n, order: n, created_ms: now() - 200_000 + n * 1000, body };
     UiEvent::Snapshot(Box::new(SessionSnapshot {
@@ -229,10 +245,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
-    Screen { name: "board-agent", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
@@ -308,20 +324,20 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         if screen.name == "board-task" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
         }
-        if matches!(screen.name, "board-agent" | "board-palette") {
-            for (n, steps) in [(2u128, vec![("Read", "src/product/stock.rs"), ("Edit", "src/product/stock.rs"), ("Grep", "low_stock"), ("Edit", "src/product/view.rs"), ("Bash", "cargo test -q stock")]), (3u128, vec![("Read", "src/hooks/retry.rs"), ("Edit", "src/hooks/retry.rs"), ("Write", "tests/retry_test.rs"), ("Bash", "cargo test -q -p hooks")])] {
-                let _ = events.send(work_snapshot(n, &steps));
-            }
-            settle(&mut cx, &window);
-        }
-        if screen.name == "board-agent" {
-            let _ = window.update(&mut cx, |s, _, _| {
-                s.stage_pick = Some("t3c4d".into());
-                s.console_agent = Some("t3c4d".into());
+        if screen.name == "board-palette" {
+            let _ = window.update(&mut cx, |s, window, cx| {
+                s.stage_pick = Some("t1a2b".into());
+                s.open_palette(cx);
+                s.palette_ui.input.update(cx, |i, cx| i.set_value("this task", window, cx));
             });
         }
-        if screen.name == "board-palette" {
-            let _ = window.update(&mut cx, |s, window, cx| s.console_prompt("land @".into(), window, cx));
+        if screen.name == "board-talk" {
+            let _ = window.update(&mut cx, |s, _, _| {
+                s.foreman = Some(sid(4));
+                s.stage_pick = Some("talk".into());
+            });
+            settle(&mut cx, &window);
+            let _ = events.send(talk_snapshot());
         }
         if screen.name == "board-all" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("all".into()));

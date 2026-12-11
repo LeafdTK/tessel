@@ -32,7 +32,6 @@ mod stage;
 mod select;
 mod slack;
 mod live;
-mod console;
 #[cfg(test)]
 pub(crate) use board::{Split, split_for_test as board_split_for_test};
 mod keys;
@@ -262,7 +261,6 @@ pub struct Shell {
     pane_move: Option<panes::PaneMove>,
     /// the window's own focus, held when nothing inside has it, so keys always arrive.
     root_focus: FocusHandle,
-    pub(crate) console_focus: FocusHandle,
     /// window commands scripts sent, run on the next frame (they need the window).
     ui_calls: Vec<(u64, String, serde_json::Value)>,
     /// someone listens to what this window publishes.
@@ -330,17 +328,10 @@ pub struct Shell {
     pub(crate) editing_bother: bool,
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
     pub(crate) account: Option<tessel_proto::Account>,
-    pub(crate) console_input: Entity<InputState>,
     pub(crate) talk_input: Entity<InputState>,
     pub(crate) talk_focus: bool,
     pub(crate) factory_said: Option<(bool, String)>,
-    pub(crate) console_full: bool,
-    pub(crate) console_palette: bool,
-    pub(crate) console_palette_focus: bool,
-    pub(crate) console_agent: Option<String>,
-    pub(crate) console_diff: bool,
     pub(crate) foreman: Option<SessionId>,
-    pub(crate) clone_into: HashMap<String, String>,
     pub(crate) task_events: std::collections::VecDeque<tessel_proto::task::TaskEvent>,
     pub(crate) slack_channels: Option<Result<Vec<tessel_proto::SlackChannel>, String>>,
     pub(crate) slack_channel: Option<String>,
@@ -518,7 +509,6 @@ impl Shell {
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What should change?"));
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
-        let console_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tell the factory what to do, or a command: new, drop @id, slack <channel>, help"));
         let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Talk to the factory agent"));
 
         // the `/` and `@` menus get their keys before the message box does:
@@ -546,11 +536,6 @@ impl Shell {
             cx.subscribe_in(&task_title, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, secondary } = ev {
                     this.add_task(*secondary, window, cx);
-                }
-            }),
-            cx.subscribe_in(&console_input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.console_run(window, cx);
                 }
             }),
             cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -808,7 +793,6 @@ impl Shell {
             pane_zoom: None,
             pane_move: None,
             root_focus: cx.focus_handle(),
-            console_focus: cx.focus_handle(),
             ui_calls: Vec::new(),
             ui_watched: false,
             surfaces_docked: false,
@@ -846,17 +830,10 @@ impl Shell {
             editing_bother: false,
             checkup: None,
             account: None,
-            console_input,
             talk_input,
             talk_focus: false,
             factory_said: None,
-            console_full: false,
-            console_palette: false,
-            console_palette_focus: false,
-            console_agent: None,
-            console_diff: false,
             foreman: None,
-            clone_into: HashMap::new(),
             task_events: Default::default(),
             slack_channels: None,
             slack_channel: None,
@@ -1329,7 +1306,6 @@ impl Shell {
             UiEvent::Answer { tag: "stage.diff", result } => self.stage_diff_answer(result, cx),
             UiEvent::Answer { tag: "checkup", result } => self.checkup_answer(result),
             UiEvent::Answer { tag: "foreman", result } => self.foreman_answer(result),
-            UiEvent::Answer { tag: "claude.token", result } => self.claude_token_answer(result),
             UiEvent::Answer { tag: "task.events", result } => {
                 if let Ok(tessel_proto::Response::TaskEvents { events }) = result {
                     self.task_events = events.into_iter().collect();
@@ -2982,9 +2958,7 @@ impl Shell {
         if std::mem::take(&mut self.focus_overview) {
             window.focus(&self.overview_focus, cx);
         }
-        if self.console_fills() && !self.console_palette && (window.focused(cx).is_none() || self.root_focus.is_focused(window)) {
-            window.focus(&self.console_focus, cx);
-        } else if window.focused(cx).is_none() {
+        if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
         if std::mem::take(&mut self.focus_sheet) {
@@ -3093,7 +3067,6 @@ impl Shell {
             })
             .when(show_overview, |d| d.child(self.overview_layer(now, cx)))
             .when(self.palette_ui.open, |d| d.child(self.palette_layer(window, cx)))
-            .when(self.console_palette && self.console_fills(), |d| d.child(self.console_palette_layer(window, cx)))
             .when_some(self.sheet, |d, sheet| d.child(self.sheet_layer(sheet, cx)))
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))

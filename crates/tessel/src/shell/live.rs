@@ -50,10 +50,6 @@ impl Shell {
         self.steps_in(session, most, false)
     }
 
-    pub(crate) fn steps_all(&self, session: SessionId, most: usize) -> Vec<Step> {
-        self.steps_in(session, most, true)
-    }
-
     fn steps_in(&self, session: SessionId, most: usize, all: bool) -> Vec<Step> {
         let Some(items) = self.items_of(session) else { return Vec::new() };
         let mut out: Vec<Step> = Vec::new();

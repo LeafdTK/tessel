@@ -49,7 +49,7 @@ impl PaletteState {
 
 /// one row: what it says, and the command it runs.
 pub(crate) struct Item {
-    title: SharedString,
+    pub(crate) title: SharedString,
     note: Option<String>,
     icon: &'static str,
     keys: Option<&'static str>,
@@ -60,12 +60,6 @@ pub(crate) struct Item {
 
 impl Shell {
     pub fn open_palette(&mut self, cx: &mut Context<Self>) {
-        if self.console_fills() {
-            self.console_palette = true;
-            self.console_palette_focus = true;
-            cx.notify();
-            return;
-        }
         // the open session's files: asked for each time, they change.
         if let Some(session) = self.ws_session {
             self.palette_ui.files_for = Some(session);
@@ -88,7 +82,7 @@ impl Shell {
     }
 
     /// everything the palette can offer, before searching.
-    fn palette_items(&self) -> Vec<Item> {
+    pub(crate) fn palette_items(&self) -> Vec<Item> {
         let mut items: Vec<Item> = crate::commands::COMMANDS
             .iter()
             // themes come from their files (below), not the three bases.
@@ -176,7 +170,7 @@ impl Shell {
             }
             if !t.state.finished() {
                 items.push(item("Ask this task for changes".into(), note.clone(), "pencil", "task.change", json!({"task": t.id})));
-                items.push(item("Drop this task".into(), note.clone(), "trash-2", "task.act", on("drop")));
+                items.push(item("Drop this task".into(), note.clone(), "trash", "task.act", on("drop")));
             }
             if t.state == TaskState::Landed {
                 items.push(item("Clear this task".into(), note.clone(), "x", "task.act", on("clear")));

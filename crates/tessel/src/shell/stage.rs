@@ -159,7 +159,7 @@ impl Shell {
             Focus::Issues => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.issues_tab(cx)).into_any_element(),
             Focus::Rules => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.rules_tab(cx)).into_any_element(),
         };
-        div().id("stage").size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().bg(p.window).child(main).into_any_element()
+        div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().bg(p.window).child(main).into_any_element()
     }
 
     pub(crate) fn stage_el(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -612,10 +612,11 @@ impl Shell {
                 col = col.child(strip);
             }
         }
+        col = col.child(self.task_details(t));
         if let Some(d) = diff {
             col = col.child(d);
         }
-        col.child(self.task_details(t)).into_any_element()
+        col.into_any_element()
     }
 
     fn stage_checks_row(&self, t: &Task, p: &Palette) -> Option<AnyElement> {
@@ -1019,6 +1020,7 @@ impl Shell {
             .gap(theme::z(16.))
             .items_center()
             .child(div().flex_shrink_0().font_family(theme::DEFAULT_FONT).font_weight(FontWeight::BOLD).text_size(theme::z(26.)).text_color(p.label).child("All work"))
+            .child(div().flex_shrink_0().set(Type::Body).text_color(p.secondary).child(self.board_label()))
             .child(div().flex_1().min_w_0().child(badges))
             .child(
                 theme::button(&p, "board-talk", "Talk to the Factory", Some("message-square"), theme::ButtonKind::Secondary)
@@ -1189,7 +1191,6 @@ impl Shell {
                     .items_center()
                     .border_b_1()
                     .border_color(p.separator.opacity(0.6))
-                    .rounded(theme::z(theme::R_TILE))
                     .cursor_pointer()
                     .when(on, |d| d.bg(p.selection))
                     .when(!on, |d| d.hover(|d| d.bg(p.hover)))
@@ -1203,7 +1204,7 @@ impl Shell {
                             .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
                             .children(ask.map(|a| div().truncate().set(Type::Subheadline).text_color(tone).child(a))),
                     )
-                    .child(col(2).child(theme::badge(word, tone)))
+                    .child(col(2).flex().child(theme::badge(word, tone)))
                     .child(col(3).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(age(t.created_ms, now)))
                     .child(col(4).truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text))
                     .child(col(5).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.cost_text(t)))
@@ -1437,7 +1438,7 @@ impl Shell {
         }
         if let Some(pf) = &proof {
             if !pf.verify.is_empty() {
-                let mut checks = section(&p, "Checks run");
+                let mut checks = section(&p, "Checks run").pt(theme::z(8.));
                 for v in &pf.verify {
                     checks = checks.child(
                         h_flex()
@@ -1457,7 +1458,7 @@ impl Shell {
                 verdict = verdict.child(checks);
             }
             if !pf.tried.is_empty() {
-                let mut tried = section(&p, "Tried like a user");
+                let mut tried = section(&p, "Tried like a user").pt(theme::z(8.));
                 for tr in &pf.tried {
                     tried = tried.child(h_flex().gap(theme::z(10.)).items_center().child(theme::badge(if tr.ok { "Pass" } else { "Fail" }, if tr.ok { p.finished } else { p.failed })).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(tr.title.clone())));
                     if !tr.said.trim().is_empty() {
@@ -1468,7 +1469,7 @@ impl Shell {
             }
             let findings: Vec<&tessel_proto::proof::Finding> = pf.standing().filter(|f| f.severity != Severity::Note).collect();
             if !findings.is_empty() {
-                let mut list = section(&p, "Findings");
+                let mut list = section(&p, "Findings").pt(theme::z(8.));
                 for f in findings.into_iter().take(10) {
                     let at = match (&f.file, f.line) {
                         (Some(file), Some(n)) => format!("{file}:{n}"),
