@@ -338,7 +338,7 @@ impl Shell {
         // a native page can't be clipped or moved with the panes mid-swipe: it
         // steps aside, once its blur is there to stand in for it.
         let veiled = self.model.open.as_ref().and_then(|o| self.pages.get(&o.id)).is_some_and(|p| p.borrow().veil.is_some());
-        self.tour.is_some() || self.palette_ui.open || self.sheet.is_some() || self.settings_open || self.overview_shown() || (self.desk.active() && self.desk.veil_ready(veiled))
+        self.palette_ui.open || self.sheet.is_some() || self.settings_open || self.overview_shown() || (self.desk.active() && self.desk.veil_ready(veiled))
     }
 
     fn make_page(&mut self, session: SessionId, start: Option<String>) -> Result<(), String> {

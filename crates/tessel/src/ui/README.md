@@ -459,7 +459,6 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `desktop.scope` | Pick the projects a desktop lists |  | projects: project names, or [] for all; desktop? |
 | `desktop.show` | Show a chat on a desktop |  | session: id prefix or part of its name; desktop?: number, name or id, or "new" for one of its own |
 | `desktop.list` | Every desktop |  |  |
-| `app.tour` | Take the tour |  |  |
 | `host.use` | Show this Mac |  | host: a host's id or name (Settings › Hosts), or mac. the window shows that machine's chats |
 | `host.add` | Add a dev box… |  | opens Settings › Hosts to add one (`tesselctl host add` does it without the window) |
 | `host.list` | Every host |  |  |

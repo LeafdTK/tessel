@@ -28,8 +28,7 @@ Built in Rust on [gpui](https://www.gpui.rs), on top of the
   files, PR checks. Split them however you like.
 - **The notch.** On a notched MacBook, your agents live around the camera. Hover to see
   them all and approve things without switching apps.
-- **`Cmd K`** for everything, plus usage limits by the message box and a short tour on
-  first launch.
+- **`Cmd K`** for everything, plus usage limits by the message box.
 
 ![Tiles layout with a terminal and the git graph](assets/screenshots/tiles.png)
 
