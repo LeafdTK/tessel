@@ -26,13 +26,9 @@ Built in Rust on [gpui](https://www.gpui.rs), on top of the
 - **Desktops.** Separate layouts per project. `Cmd 1`-`9` or swipe on the sidebar.
 - **Panes.** Terminal (on [Ghostty](https://ghostty.org)'s core), git graph, diffs,
   files, PR checks. Split them however you like.
-- **The notch.** On a notched MacBook, your agents live around the camera. Hover to see
-  them all and approve things without switching apps.
 - **`Cmd K`** for everything, plus usage limits by the message box.
 
 ![Tiles layout with a terminal and the git graph](assets/screenshots/tiles.png)
-
-<p align="center"><img src="assets/screenshots/notch.png" width="620" alt="The notch, open"></p>
 
 ![Command palette](assets/screenshots/palette.png)
 

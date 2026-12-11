@@ -155,8 +155,6 @@ pub static COMMANDS: &[Spec] = &[
     c("host.add", "Add a dev box…", "server", None, "{}", "opens Settings › Hosts to add one (`tesselctl host add` does it without the window)"),
     q("host.list", "Every host", ""),
     q("host.bring", "Bring your Claude to a host…", "host: id or name. its sign-in, CLAUDE.md, settings, skills, git identity: picked in the setup flow"),
-    c("app.notch", "Notch: Show agents", "panel-top", None, r#"{"show":true}"#, "show: true|false. the agents at work, around the camera"),
-    c("app.notch", "Notch: Hide", "panel-top-close", None, r#"{"show":false}"#, ""),
     c("app.factory", "Software factory: On", "factory", None, r#"{"on":true}"#, "on: true|false. proving changes against the house rules"),
     c("app.factory", "Software factory: Off", "factory", None, r#"{"on":false}"#, ""),
     c("app.view", "Show the factory", "factory", None, r#"{"view":"factory"}"#, "view: chats|factory. the window shows your chats, or the factory's queue and what needs you"),

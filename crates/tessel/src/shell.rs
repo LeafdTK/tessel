@@ -1703,12 +1703,6 @@ impl Shell {
     }
 
     /// stop the open session's agent. the mac "cancel" key, ⌘-period.
-    /// stop whatever this session's agent is doing, open or not.
-    pub(crate) fn interrupt(&mut self, id: SessionId, cx: &mut Context<Self>) {
-        self.cmd(Cmd::Interrupt(id));
-        cx.notify();
-    }
-
     pub fn stop_agent(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.model.open_summary().filter(|s| s.run_state.is_busy()) {
             self.cmd(Cmd::Interrupt(s.id));
@@ -1771,14 +1765,6 @@ impl Shell {
         self.creating = Some(Instant::now());
         self.error = None;
         let _ = window;
-        cx.notify();
-    }
-
-    /// allow or refuse a session's waiting "may I?", open or not.
-    pub(crate) fn answer_in(&mut self, session: SessionId, request_id: RequestId, allow: bool, cx: &mut Context<Self>) {
-        let decision = if allow { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message: String::new() } };
-        self.answers.remove(&request_id);
-        self.cmd(Cmd::Answer { session, request_id, decision });
         cx.notify();
     }
 
@@ -3455,10 +3441,7 @@ fn mark(m: Mark) -> impl IntoElement {
 /// the report inside a subagent's hand-back, which arrives as a user message
 /// wrapped in `<agent-message>` with a preamble for the model. `None` for
 /// anything a person actually wrote.
-/// run `f` on the shell, in the window the task was started for. not
-/// `update_in`: that uses whichever window last drew while reading the shell,
-/// and the notch reads it too, so the shell's own work (its theme, its
-/// pictures, its layout) could land on the notch's little window.
+/// run `f` on the shell, in the window the task was started for.
 pub(crate) fn in_window<R>(this: &WeakEntity<Shell>, cx: &mut AsyncWindowContext, f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) -> R) -> gpui_kit::Result<R> {
     cx.update(|window, app| this.update(app, |s, cx| f(s, window, cx)))?
 }

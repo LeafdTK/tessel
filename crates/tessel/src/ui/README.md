@@ -40,7 +40,6 @@ quickest way to see how the pieces fit.
 | `desktops` | a list of desktops, each `{"id", "name", "layout", "scope", "open"}`: its own panes (`layout`, shaped like a `panes` node's), the projects the sidebar lists on it (`scope`, empty for all), and the chat it had open. everything else (the sidebar, the theme, the options) is shared |
 | `desktop` | the id of the desktop showing (or its number, from 1) |
 | `factory` | the software factory: proving each chat's change against the repository's rules, and the proof in Checks. off unless `true` |
-| `notch` | the agents drawn around the camera notch. on where there is one; `false` hides it, `true` shows it on a Mac without one, mid menu bar |
 
 A file with only a `"theme"` restyles the default layout. A file with `"root"` is your
 own layout. `transcript` and `sessions` set the
@@ -463,7 +462,6 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `host.add` | Add a dev box… |  | opens Settings › Hosts to add one (`tesselctl host add` does it without the window) |
 | `host.list` | Every host |  |  |
 | `host.bring` | Bring your Claude to a host… |  | host: id or name. its sign-in, CLAUDE.md, settings, skills, git identity: picked in the setup flow |
-| `app.notch` | Notch: Show agents |  | show: true|false. the agents at work, around the camera |
 | `app.factory` | Software factory: On |  | on: true|false. proving changes against the house rules |
 | `app.view` | Show the factory |  | view: chats|factory. the window shows your chats, or the factory's queue and what needs you |
 | `proof.run` | Prove this change |  | session? (the open one). runs the checks, rules and reviewers |

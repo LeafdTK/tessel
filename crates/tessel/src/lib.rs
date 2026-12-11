@@ -10,7 +10,6 @@ pub mod glass;
 pub mod graph;
 pub mod model;
 pub mod motion;
-pub mod notch;
 pub mod pdf;
 pub mod rich;
 pub mod shell;
@@ -284,9 +283,8 @@ pub fn run(mut launch: Launch) {
 
         let (bridge, events) = bridge::start(home.clone());
         let options = window_options(cx);
-        let (main, shell) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(bridge, events, launch, window, cx)))
+        let (_, shell) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(bridge, events, launch, window, cx)))
             .expect("failed to open the window");
-        notch::Notch::open(&shell, main, cx);
         bind_actions(shell.downgrade(), cx);
         set_menus(cx);
         cx.activate(true);

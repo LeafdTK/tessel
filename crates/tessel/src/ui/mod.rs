@@ -49,9 +49,6 @@ pub struct Ui {
     pub theme: ThemeSpec,
     /// drawn exactly as written: no scales, no contrast fixes, no warnings.
     pub freestyle: bool,
-    /// the agents at work, drawn around the camera notch. none: on where
-    /// there is a notch, off where there isn't.
-    pub notch: Option<bool>,
     pub factory: Option<bool>,
     /// every desktop, in order. empty: the file is one desktop.
     pub desktops: Vec<Desktop>,
@@ -223,7 +220,6 @@ fn parse_value(v: &Value, depth: usize) -> Result<Ui, String> {
     let obj = v.as_object().ok_or("ui.json must be an object with \"root\" and/or \"preset\"")?;
     keys(obj, "ui.json", &["$schema", "preset", "theme", "root", "freestyle", "transcript", "sessions", "notch", "factory"])?;
     let freestyle = obj.get("freestyle").map(|v| flag(v, "freestyle")).transpose()?.unwrap_or(false);
-    let notch = obj.get("notch").map(|v| flag(v, "notch")).transpose()?;
     let factory = obj.get("factory").map(|v| flag(v, "factory")).transpose()?;
     let base = match obj.get("preset") {
         None => None,
@@ -245,7 +241,6 @@ fn parse_value(v: &Value, depth: usize) -> Result<Ui, String> {
         (None, Some(b)) => b.root.clone(),
         (None, None) => return Err("a preset needs a \"root\" node".into()),
     };
-    let base_notch = base.as_ref().map(|b| b.notch);
     let base_factory = base.as_ref().map(|b| b.factory);
     let mut theme = base.map(|b| b.theme).unwrap_or_default();
     if let Some(t) = obj.get("theme") {
@@ -296,12 +291,11 @@ fn parse_value(v: &Value, depth: usize) -> Result<Ui, String> {
             return Err(format!("{key}: this layout has no \"{}\" for these options to apply to", kind.name()));
         }
     }
-    let notch = notch.or(base_notch.flatten());
     let factory = factory.or(base_factory.flatten());
     if depth == 0 {
         place_desktops(&mut root);
     }
-    let mut ui = Ui { root, theme, freestyle, notch, factory, desktops: Vec::new(), desktop: 0, report: harmony::Report::default() };
+    let mut ui = Ui { root, theme, freestyle, factory, desktops: Vec::new(), desktop: 0, report: harmony::Report::default() };
     check(&ui)?;
     ui.report = harmony::harmonize(&mut ui);
     Ok(ui)
@@ -1804,15 +1798,6 @@ mod tests {
         let placed = parse(r#"{"root": {"type": "row", "children": [{"type": "desktops"}, {"type": "button", "id": "settings", "action": "settings", "icon": "settings"}]}}"#).unwrap();
         assert_eq!(placed.nodes().iter().filter(|n| n.kind == Kind::Desktops).count(), 1, "one placed by hand stays where it is, alone");
         assert_eq!(Ui::default_layout().nodes().iter().filter(|n| n.kind == Kind::Desktops).count(), 1);
-    }
-
-    #[test]
-    fn the_notch_follows_the_screen_unless_set() {
-        assert_eq!(Ui::default_layout().notch, None, "decided by whether the screen has one");
-        assert_eq!(parse(r#"{"theme": "orchard"}"#).unwrap().notch, None);
-        assert_eq!(parse(r#"{"notch": false}"#).unwrap().notch, Some(false));
-        assert_eq!(parse(r#"{"notch": true}"#).unwrap().notch, Some(true));
-        assert!(parse(r#"{"notch": "off"}"#).unwrap_err().contains("notch"));
     }
 
     #[test]
