@@ -212,6 +212,14 @@ pub enum Decision {
     Ask { why: String, options: Vec<(String, String)>, visual: bool },
 }
 
+pub fn decided(text: &str) -> Result<Decision, String> {
+    let said = crate::proof::json_tail(text).and_then(|v| v.get("decision").and_then(serde_json::Value::as_str).map(str::trim).map(str::to_owned));
+    match said.as_deref() {
+        Some("land" | "change" | "ask") => Ok(read_decision(text)),
+        _ => Err("its answer had no decision in it".into()),
+    }
+}
+
 pub fn read_decision(text: &str) -> Decision {
     let v = crate::proof::json_tail(text).unwrap_or_default();
     let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(str::to_owned);
@@ -454,6 +462,9 @@ mod tests {
         assert_eq!(read_decision("ok\n```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```"), Decision::Land("Does what was asked.".into()));
         assert_eq!(read_decision("```json\n{\"decision\": \"change\", \"why\": \"Misses the empty cart.\", \"change\": \"Handle an empty cart.\"}\n```"), Decision::Change("Misses the empty cart.".into(), "Handle an empty cart.".into()));
         assert!(matches!(read_decision("I'm not sure"), Decision::Ask { .. }), "anything unclear goes to the person");
+        assert!(decided("I'm not sure").is_err(), "an answer with no decision is never taken as one");
+        assert!(decided("```json\n{\"decision\": \"lgtm\"}\n```").is_err());
+        assert_eq!(decided("```json\n{\"decision\": \"land\", \"why\": \"ok\"}\n```"), Ok(Decision::Land("ok".into())));
         let mut t = task("a", TaskState::Proving, &[], 0);
         t.summary = Some("Added coupons.".into());
         let p = final_review_prompt(&t, "proven", "+x", "agent", "");

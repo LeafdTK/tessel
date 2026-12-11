@@ -1074,7 +1074,7 @@ Then stop."
             let mut job = tessel_agent::backend::Job::review(board::tiebreak_prompt(&t, &report, &diff, &autonomy, &bother, &deadlock), ws, &model);
             job.system = "You settle disagreements about finished work, for a person who trusts you to. Be decisive and brief.".into();
             job.lean = lean;
-            let result = backend.job(job).await.map(|r| (board::read_decision(&r.text), r.cost_usd, r.usage)).map_err(|e| format!("{e:#}"));
+            let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
             let _ = tx.send(HubMsg::Reviewed { task, result });
         });
         true
@@ -1110,7 +1110,7 @@ Then stop."
             let mut job = tessel_agent::backend::Job::review(board::final_review_prompt(&t, &report, &diff, &autonomy, &bother), ws, &model);
             job.system = "You decide whether finished work lands, for a person who trusts you to. Be decisive and brief.".into();
             job.lean = lean;
-            let result = backend.job(job).await.map(|r| (board::read_decision(&r.text), r.cost_usd, r.usage)).map_err(|e| format!("{e:#}"));
+            let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
             let _ = tx.send(HubMsg::Reviewed { task, result });
         });
     }
