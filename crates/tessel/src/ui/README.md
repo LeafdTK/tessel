@@ -448,6 +448,9 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `host.bring` | Bring your Claude to a host… |  | host: id or name. its sign-in, CLAUDE.md, settings, skills, git identity: picked in the setup flow |
 | `app.factory` | Software factory: On |  | on: true|false. proving changes against the house rules |
 | `app.view` | Show the factory |  | view: chats|factory. the window shows your chats, or the factory's queue and what needs you |
+| `factory.show` | Show the factory's work |  | view: all, new, talk, issues, rules, or a task's id (a prefix will do) |
+| `task.act` | Act on a task |  | act: land|decide|drop|start|plan|clear; task?: its id or a prefix (all, with decide: every task waiting on you); the task showing if left out |
+| `task.change` | Ask a task for changes |  | text?: what to change (without it, the box to write it opens); task?: its id or a prefix |
 | `proof.run` | Prove this change |  | session? (the open one). runs the checks, rules and reviewers |
 | `terminal.look` | Terminal colours: Theme |  | size?: 9 to 24 points; colors?: theme|ink|paper|midnight |
 | `layout.use` | Layout: Studio |  | name: studio|focus|tiles|rail |

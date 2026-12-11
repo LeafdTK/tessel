@@ -333,7 +333,7 @@ pub struct Shell {
     pub(crate) console_input: Entity<InputState>,
     pub(crate) talk_input: Entity<InputState>,
     pub(crate) talk_focus: bool,
-    pub(crate) console_said: Option<(bool, String)>,
+    pub(crate) factory_said: Option<(bool, String)>,
     pub(crate) console_full: bool,
     pub(crate) console_palette: bool,
     pub(crate) console_palette_focus: bool,
@@ -555,7 +555,7 @@ impl Shell {
             }),
             cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
-                    this.console_talk_send(window, cx);
+                    this.talk_send(window, cx);
                 }
             }),
             cx.subscribe_in(&bother_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -849,7 +849,7 @@ impl Shell {
             console_input,
             talk_input,
             talk_focus: false,
-            console_said: None,
+            factory_said: None,
             console_full: false,
             console_palette: false,
             console_palette_focus: false,
@@ -1062,7 +1062,7 @@ impl Shell {
                 self.model.connection = Connection::Connected;
                 self.down_since = None;
                 self.cmd(Cmd::Ask { tag: "usage", req: tessel_proto::Request::Usage });
-                self.console_said = None;
+                self.factory_said = None;
                 if self.factory_on() {
                     self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 300 } });
                     self.ask_foreman(String::new());

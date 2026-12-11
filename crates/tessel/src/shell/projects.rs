@@ -296,10 +296,10 @@ impl Shell {
                         None => groups.push(tessel_proto::Group { name: group.clone(), repos: vec![dir.clone()], links: Vec::new() }),
                     }
                     self.cmd(Cmd::SetSettings(serde_json::json!({"groups": groups})));
-                    self.console_said = Some((true, format!("cloned {name} into {group}")));
+                    self.factory_said = Some((true, format!("cloned {name} into {group}")));
                 }
             }
-            ("project.clone", Err(e)) => self.console_said = Some((false, format!("couldn't clone: {e}"))),
+            ("project.clone", Err(e)) => self.factory_said = Some((false, format!("couldn't clone: {e}"))),
             _ => {}
         }
     }

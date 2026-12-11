@@ -125,6 +125,9 @@ impl Shell {
                 scope: Scope::Commands,
             });
         }
+        if self.factory_on() {
+            items.extend(self.factory_items());
+        }
         // the open session first, then the ones that need you, then the rest.
         let open = self.model.open_summary().map(|s| s.id);
         let mut sessions: Vec<&SessionSummary> = self.model.sessions.iter().collect();
@@ -139,6 +142,50 @@ impl Shell {
                 args: json!({"session": s.id.to_string()}),
                 scope: Scope::Sessions,
             });
+        }
+        items
+    }
+
+    fn factory_items(&self) -> Vec<Item> {
+        let item = |title: String, note: Option<String>, icon: &'static str, cmd: &'static str, args: Value| Item { title: title.into(), note, icon, keys: None, cmd, args, scope: Scope::Commands };
+        let mut items = vec![
+            item("Factory: All work".into(), None, "layout-grid", "factory.show", json!({"view": "all"})),
+            item("Factory: New task".into(), None, "square-pen", "factory.show", json!({"view": "new"})),
+            item("Factory: Talk to the factory agent".into(), None, "message-square", "factory.show", json!({"view": "talk"})),
+            item("Factory: Issues".into(), None, "circle-dot", "factory.show", json!({"view": "issues"})),
+            item("Factory: House rules".into(), None, "book-open", "factory.show", json!({"view": "rules"})),
+        ];
+        let tasks = self.board_tasks();
+        if tasks.iter().any(|t| t.state == tessel_proto::task::TaskState::Review) {
+            items.push(item("Let it decide everything that waits on you".into(), None, "sparkles", "task.act", json!({"task": "all", "act": "decide"})));
+        }
+        if self.factory_view
+            && let Some(t) = self.picked_task()
+        {
+            use tessel_proto::task::TaskState;
+            let note = Some(t.title.clone());
+            let on = |act: &str| json!({"task": t.id, "act": act});
+            if t.state == TaskState::Review && t.options.is_empty() && !(t.changes.is_empty() && t.shots.is_empty()) {
+                items.push(item("Land this task".into(), note.clone(), "check", "task.act", on("land")));
+            }
+            if t.state == TaskState::Review {
+                items.push(item("Let it decide".into(), note.clone(), "sparkles", "task.act", on("decide")));
+            }
+            if t.state == TaskState::Draft {
+                items.push(item("Start this task".into(), note.clone(), "play", "task.act", on("start")));
+            }
+            if !t.state.finished() {
+                items.push(item("Ask this task for changes".into(), note.clone(), "pencil", "task.change", json!({"task": t.id})));
+                items.push(item("Drop this task".into(), note.clone(), "trash-2", "task.act", on("drop")));
+            }
+            if t.state == TaskState::Landed {
+                items.push(item("Clear this task".into(), note.clone(), "x", "task.act", on("clear")));
+            }
+        }
+        let p = self.palette.get();
+        for t in tasks.into_iter().take(40) {
+            let (word, _) = super::stage::task_state(t, &p);
+            items.push(item(format!("Task: {}", t.title), Some(format!("{} · {word}", super::stage::short_id(&t.id))), "square-kanban", "factory.show", json!({"view": t.id})));
         }
         items
     }

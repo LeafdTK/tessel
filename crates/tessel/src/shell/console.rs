@@ -270,25 +270,6 @@ fn task_link(t: &Task) -> Option<(String, String)> {
 pub(crate) const MODES: [(&str, &str); 4] = [("anything", "me"), ("critical", "agent"), ("ui", "ui"), ("never", "full")];
 
 impl Shell {
-    fn task_tokens(&self, t: &Task) -> Option<u64> {
-        if let Some(u) = &t.tokens {
-            let n = u.input + u.output + u.cache_write;
-            if n > 0 {
-                return Some(n);
-            }
-        }
-        let s = t.session?;
-        let items = if let Some(o) = self.model.open.as_ref().filter(|o| o.id == s) { o.items() } else { self.model.others.get(&s)?.items() };
-        let total: u64 = items
-            .iter()
-            .filter_map(|it| match &it.body {
-                tessel_proto::item::ItemBody::Turn { usage: Some(u), .. } => Some(u.input + u.output + u.cache_write),
-                _ => None,
-            })
-            .sum();
-        (total > 0).then_some(total)
-    }
-
     pub(crate) fn console_fills(&self) -> bool {
         self.factory_view && self.factory_on()
     }
@@ -638,7 +619,7 @@ impl Shell {
                             .child(div().flex_1().min_w_0().text_color(c(0xffbf3f)).child(Input::new(&self.console_input).id("console-input").appearance(false))),
                     )
                     .child(list)
-                    .children(self.console_said.clone().filter(|(_, s)| !s.is_empty()).map(|(ok, said)| div().px(px(10.)).py(px(4.)).text_color(c(if ok { GREEN } else { RED })).child(said)))
+                    .children(self.factory_said.clone().filter(|(_, s)| !s.is_empty()).map(|(ok, said)| div().px(px(10.)).py(px(4.)).text_color(c(if ok { GREEN } else { RED })).child(said)))
                     .child(agent),
             )
             .into_any_element()
@@ -691,7 +672,7 @@ impl Shell {
                     .child(div().text_color(c(YELLOW)).font_weight(FontWeight::BOLD).child("⌘K"))
                     .child(div().flex_1().min_w_0().truncate().text_color(c(DIM)).child("Type a command or talk to the factory: any key starts here, ? for keys")),
             )
-            .children(self.console_said.clone().filter(|(_, s)| !s.is_empty() && !self.console_palette).map(|(ok, said)| div().max_w(px(360.)).truncate().text_color(c(if ok { GREEN } else { RED })).child(said)))
+            .children(self.factory_said.clone().filter(|(_, s)| !s.is_empty() && !self.console_palette).map(|(ok, said)| div().max_w(px(360.)).truncate().text_color(c(if ok { GREEN } else { RED })).child(said)))
             .child(div().text_color(c(GREY)).child(chrono::Local::now().format("%H:%M").to_string()))
             .child(
                 button("console-chats", "CHATS".into())
@@ -1617,19 +1598,6 @@ impl Shell {
         panel().size_full().child(bar("HLP  HELP".into(), String::new(), BAR_BLUE, WHITE)).child(body).into_any_element()
     }
 
-    pub(crate) fn console_talk_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.talk_input.read(cx).value().trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        let said = self.console_foreman(&text);
-        if said.0 {
-            self.talk_input.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-        self.console_said = Some(said);
-        cx.notify();
-    }
-
     fn console_talk(&self, cx: &mut Context<Self>) -> AnyElement {
         use tessel_proto::item::ItemBody;
         let mut body = v_flex().id("console-talk").flex_1().min_h_0().overflow_y_scroll().justify_end().px(px(8.)).py(px(6.)).gap(px(6.));
@@ -1726,7 +1694,7 @@ impl Shell {
                 self.console_palette = false;
             }
         }
-        self.console_said = Some(said);
+        self.factory_said = Some(said);
         cx.notify();
     }
 
@@ -2140,30 +2108,11 @@ impl Shell {
         if self.ask_foreman(text) { (true, "sent to the factory agent".into()) } else { (false, "pick a project first: project <name>".into()) }
     }
 
-    pub(crate) fn ask_foreman(&mut self, text: String) -> bool {
-        let Some(repo) = self.board_repo() else { return false };
-        self.cmd(Cmd::Ask { tag: "foreman", req: Request::Foreman { repo, text } });
-        true
-    }
-
     pub(crate) fn claude_token_answer(&mut self, result: Result<tessel_proto::Response, String>) {
-        self.console_said = Some(match result {
+        self.factory_said = Some(match result {
             Ok(_) => (true, "signed in: agents switch over when they're between turns".into()),
             Err(e) => (false, e),
         });
         self.cmd(Cmd::Ask { tag: "usage", req: Request::Usage });
-    }
-
-    pub(crate) fn foreman_answer(&mut self, result: Result<tessel_proto::Response, String>) {
-        match result {
-            Ok(tessel_proto::Response::Foreman { session }) => {
-                self.foreman = session;
-                if self.console_said.as_ref().is_some_and(|(ok, _)| !ok) {
-                    self.console_said = None;
-                }
-            }
-            Ok(_) => {}
-            Err(e) => self.console_said = Some((false, e)),
-        }
     }
 }

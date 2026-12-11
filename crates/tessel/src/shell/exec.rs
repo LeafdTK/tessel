@@ -389,6 +389,68 @@ impl Shell {
                 cx.notify();
                 done
             }
+            "factory.show" => {
+                let view = need(args, "view", cmd)?;
+                let pick = match view {
+                    "all" | "new" | "talk" | "issues" | "rules" => view.to_owned(),
+                    other => self.find_task(other).ok_or_else(|| format!("there's no task \"{other}\": give its id, or all, new, talk, issues or rules"))?,
+                };
+                if !self.factory_on() {
+                    self.exec("app.factory", &json!({"on": true}), window, cx)?;
+                }
+                self.factory_view = true;
+                match pick.as_str() {
+                    "issues" => self.ask_issues(),
+                    "rules" => self.ask_rules(),
+                    "talk" => self.talk_focus = true,
+                    _ => {}
+                }
+                self.stage_pick_now(Some(pick));
+                cx.notify();
+                done
+            }
+            "task.act" => {
+                use tessel_proto::task::{TaskAct, TaskState};
+                let word = need(args, "act", cmd)?;
+                let act = match word {
+                    "land" => TaskAct::Land,
+                    "decide" => TaskAct::Decide,
+                    "drop" => TaskAct::Drop,
+                    "start" => TaskAct::Ready,
+                    "plan" => TaskAct::Plan,
+                    "clear" => TaskAct::Clear,
+                    other => return Err(format!("act: {other} isn't land, decide, drop, start, plan or clear")),
+                };
+                let ids: Vec<String> = match arg(args, "task") {
+                    Some("all") if word == "decide" => self.board_tasks().iter().filter(|t| t.state == TaskState::Review).map(|t| t.id.clone()).collect(),
+                    Some(w) => vec![self.find_task(w).ok_or_else(|| format!("there's no task \"{w}\""))?],
+                    None => vec![self.picked_task().map(|t| t.id.clone()).ok_or("pick a task first, or give its id")?],
+                };
+                for id in &ids {
+                    self.act_task(id, act.clone(), cx);
+                }
+                if word == "drop" && ids.iter().any(|id| self.stage_pick.as_deref() == Some(id.as_str())) {
+                    self.stage_pick_now(None);
+                }
+                Ok(json!({"tasks": ids}))
+            }
+            "task.change" => {
+                let id = match arg(args, "task") {
+                    Some(w) => self.find_task(w).ok_or_else(|| format!("there's no task \"{w}\""))?,
+                    None => self.picked_task().map(|t| t.id.clone()).ok_or("pick a task first, or give its id")?,
+                };
+                match arg(args, "text").map(str::trim).filter(|t| !t.is_empty()) {
+                    Some(text) => self.act_task(&id, tessel_proto::task::TaskAct::Change { text: text.to_owned() }, cx),
+                    None => {
+                        self.factory_view = true;
+                        self.stage_pick_now(Some(id.clone()));
+                        self.changing_task = Some(id);
+                        self.task_change.update(cx, |s, cx| s.focus(window, cx));
+                    }
+                }
+                cx.notify();
+                done
+            }
             "proof.run" => {
                 let session = match args.get("session").and_then(|v| v.as_str()) {
                     Some(s) => s.parse().map_err(|_| format!("session: {s} isn't a session id"))?,
