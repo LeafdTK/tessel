@@ -2774,6 +2774,30 @@ async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one()
 }
 
 #[tokio::test]
+async fn work_committed_after_the_proof_is_proved_again_before_it_lands() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"sleep 1\"\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Add one", vec![], None)).await.unwrap() else { panic!() };
+    let t = task_until(&c, &task.id, "nothing to land yet", |t| t.state == TaskState::Review && t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+    std::fs::write(ws.join("one.txt"), "x\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: add one"]);
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
+    task_until(&c, &task.id, "being proved", |t| t.state == TaskState::Proving).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::write(ws.join("late.txt"), "unproved\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: add late"]);
+    let landed = task_until(&c, &task.id, "landed", |t| t.state == TaskState::Landed).await;
+    assert!(landed.notes.iter().any(|n| n.text.contains("changed after it was proved")), "{:?}", landed.notes);
+    assert!(git(&repo, &["show", "main:late.txt"]).contains("unproved"), "it landed only after the late work was proved too");
+}
+
+#[tokio::test]
 async fn the_watchdog_leaves_an_agent_alone_while_it_waits_on_a_person() {
     let d = Daemon::start(&["interrupt"]).await;
     let repo = task_repo(&d, "repo", "");

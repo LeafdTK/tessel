@@ -2626,7 +2626,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     // ---- state changes -----------------------------------------------------
 
-    fn start_proof(&mut self, session: SessionId, anyway: bool, only_if_changed: bool) {
+    pub(super) fn start_proof(&mut self, session: SessionId, anyway: bool, only_if_changed: bool) {
         let Some(live) = self.sessions.get(&session) else { return };
         let ws = std::path::PathBuf::from(&live.state.meta.cwd);
         let root = live.state.meta.worktree.as_ref().map_or_else(|| ws.clone(), |w| std::path::PathBuf::from(&w.repo));

@@ -1352,9 +1352,18 @@ Then stop."
             self.landing = Some(id.clone());
             self.landing_at = now_ms();
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
+            let yours = t.notes.last().is_some_and(|n| n.by == "you" && n.text == "land it");
+            let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| !f.is_empty() && !yours);
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
+                if since.is_none()
+                    && let Some(proved) = proved
+                    && crate::proof::change(ws).await.map(|c| c.fingerprint()).ok().as_deref() != Some(proved.as_str())
+                {
+                    let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Changed) });
+                    return;
+                }
                 let mut prs: Vec<String> = Vec::new();
                 for a in t.also.iter() {
                     let Some(aws) = a.ws.as_deref().map(std::path::Path::new) else { continue };
@@ -1366,7 +1375,7 @@ Then stop."
                             prs.push(url.clone());
                             let _ = tx.send(HubMsg::AlsoLanded { task: id.clone(), repo: a.repo.clone(), pr: url });
                         }
-                        Ok(_) | Err(crate::land::Stuck::Nothing) => {}
+                        Ok(_) | Err(crate::land::Stuck::Nothing | crate::land::Stuck::Changed) => {}
                         Err(crate::land::Stuck::Conflict(files)) => {
                             let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Conflict(files.into_iter().map(|f| format!("{folder}/{f}")).collect())) });
                             return;
@@ -1456,6 +1465,16 @@ Then stop."
                 self.note(&id, "tessel", format!("{said} Waiting for its checks."));
                 let _ = self.advance_fact(&id, TaskState::Checking, Fact::new(Kind::OpenedPr, format!("{said} {url}")).extra(serde_json::json!({"pr": url})));
             }
+            Err(Stuck::Changed) => {
+                let said = "it changed after it was proved: proving it again before it lands";
+                self.note(&id, "tessel", said);
+                if self.advance(&id, TaskState::Review, Kind::SentBack, said).is_ok()
+                    && self.advance(&id, TaskState::Proving, Kind::Resumed, said).is_ok()
+                    && let Some(s) = session
+                {
+                    self.start_proof(s, false, false);
+                }
+            }
             Err(stuck) => {
                 let (class, said, ask) = match stuck {
                     Stuck::Conflict(files) => (
@@ -1468,6 +1487,7 @@ Then stop."
                     ),
                     Stuck::Checks(out) => (FailureClass::VerifyFailed, "checks failed on top of main".to_owned(), Some(format!("On top of the main branch the checks fail:\n\n{out}\n\nRebase onto main, fix it, commit, then stop."))),
                     Stuck::Nothing => (FailureClass::NoDiff, "there's nothing to land".to_owned(), None),
+                    Stuck::Changed => (FailureClass::Infra, "it changed after it was proved".to_owned(), None),
                     Stuck::Blocked(e) => (FailureClass::EnvBlocked, e, None),
                     Stuck::Other(e) => (FailureClass::Infra, e, None),
                 };

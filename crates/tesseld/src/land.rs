@@ -18,6 +18,7 @@ pub enum Stuck {
     Conflict(Vec<String>),
     Checks(String),
     Nothing,
+    Changed,
     Blocked(String),
     Other(String),
 }
