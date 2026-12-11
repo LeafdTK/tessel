@@ -3,7 +3,7 @@ use super::panel::Tab;
 use crate::bridge::Cmd;
 use crate::theme::{self, Type, Typeset as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tessel_proto::proof::{Proof, Severity, Verdict};
@@ -124,7 +124,7 @@ impl Shell {
                 .pr_3()
                 .items_end()
                 .child(self.section("House Rules").flex_1())
-                .child(Button::new("rules-teach").small().ghost().label("Teach").on_click(cx.listener(|this, _, window, cx| this.teach(window, cx)))),
+                .child(super::board::small_button(&p, "rules-teach", "Teach", cx.listener(|this, _, window, cx| this.teach(window, cx)))),
         );
         let Some(book) = book else { return Some(col) };
         let own: Vec<_> = book.rules.iter().filter(|r| !r.builtin).collect();
@@ -274,14 +274,11 @@ impl Shell {
         let proving = s.proof.as_ref().is_some_and(|x| x.verdict == Verdict::Proving);
         let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
         let mut col = v_flex().child(
-            h_flex().pr_3().items_end().child(self.section("Proof").flex_1()).child(
-                Button::new("proof-run")
-                    .small()
-                    .ghost()
-                    .label(if s.proof.is_some() { "Prove Again" } else { "Prove" })
-                    .disabled(proving)
-                    .on_click(cx.listener(move |this, _, _, cx| this.prove(session, false, cx))),
-            ),
+            h_flex()
+                .pr_3()
+                .items_end()
+                .child(self.section("Proof").flex_1())
+                .when(!proving, |r| r.child(super::board::small_button(&p, "proof-run", if s.proof.is_some() { "Prove Again" } else { "Prove" }, cx.listener(move |this, _, _, cx| this.prove(session, false, cx))))),
         );
         let Some(proof) = &s.proof else { return Some(col.child(dim("Not proved yet.".into()))) };
         if proving {
@@ -414,17 +411,15 @@ impl Shell {
                             .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).child(f.title.clone()))
                             .when_some(f.rule.clone(), |d, r| d.child(div().flex_shrink_0().px(px(6.)).rounded(px(8.)).bg(p.fill).set(Type::Subheadline).text_color(p.secondary).child(r)))
                             .when(f.rule.is_none(), |d| {
-                                d.child(
-                                    Button::new(ElementId::from(SharedString::from(format!("proof-rule-{ix}"))))
-                                        .small()
-                                        .ghost()
-                                        .my(px(-5.))
-                                        .label("Make a Rule")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.rule_from(&teach, cx);
-                                        })),
-                                )
+                                d.child(div().flex_shrink_0().my(px(-4.)).child(super::board::small_button(
+                                    &p,
+                                    SharedString::from(format!("proof-rule-{ix}")),
+                                    "Make a Rule",
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.rule_from(&teach, cx);
+                                    }),
+                                )))
                             }),
                     )
                     .when_some(at, |d, at| d.child(div().pl(px(20.)).set(Type::Code).text_color(p.tertiary).truncate().child(at)))
@@ -443,7 +438,7 @@ impl Shell {
         }
         if !standing.is_empty() || proof.verify.iter().any(|v| !v.ok) {
             col = col.child(
-                h_flex().px_3().pt_2().child(Button::new("proof-send").small().outline().label("Send to the Agent").on_click(cx.listener(|this, _, _, cx| this.send_findings(cx)))),
+                h_flex().px_3().pt_2().child(super::board::small_button(&p, "proof-send", "Send to the Agent", cx.listener(|this, _, _, cx| this.send_findings(cx)))),
             );
         }
         Some(col)
