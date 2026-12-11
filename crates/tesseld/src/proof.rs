@@ -1203,7 +1203,7 @@ mod tests {
 
     #[test]
     fn the_panel_grows_with_the_change_and_its_risk() {
-        let cfg = |lenses: Option<Vec<String>>| crate::rules::Config { verify: vec![], model: "auto".into(), lenses, risk: crate::rules::RISK.iter().map(|s| (*s).to_owned()).collect(), starter: true, gate: true, auto: false, look: vec![], look_paths: vec![], scenarios: crate::rules::Scenarios::Matching, testers: 3, lab: None, lab_setup: vec![], fail_before: true };
+        let cfg = |lenses: Option<Vec<String>>| crate::rules::Config { verify: vec![], model: "auto".into(), lenses, risk: crate::rules::RISK.iter().map(|s| (*s).to_owned()).collect(), starter: true, gate: true, auto: false, look: vec![], look_paths: vec![], scenarios: crate::rules::Scenarios::Matching, testers: 3, lab: None, lab_setup: vec![], fail_before: true, regenerate: vec![] };
         let change = |changed: usize, paths: &[&str]| Change { changed, paths: paths.iter().map(|p| (*p).to_owned()).collect(), ..Default::default() };
         let small = change(12, &["src/list.rs"]);
         assert_eq!(panel(&cfg(None), &small, false), vec![vec!["correctness".to_owned(), "scope".to_owned()]], "a small change is one reviewer");

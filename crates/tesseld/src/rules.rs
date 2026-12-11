@@ -26,6 +26,7 @@ pub struct Config {
     pub lab: Option<String>,
     pub lab_setup: Vec<String>,
     pub fail_before: bool,
+    pub regenerate: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +72,7 @@ pub fn config(root: &Path) -> Config {
         lab: get("lab").and_then(toml::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
         lab_setup: list(get("lab_setup")).unwrap_or_default(),
         fail_before: get("fail_before").and_then(toml::Value::as_bool).unwrap_or(true),
+        regenerate: list(get("regenerate")).unwrap_or_default(),
     }
 }
 

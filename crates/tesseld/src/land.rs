@@ -178,6 +178,19 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         }
     }
     let _ = git(ws, &["update-ref", &crate::worktree::base_ref(&branch), &pinned]).await;
+    let regenerate = crate::rules::config(root).regenerate;
+    for command in &regenerate {
+        let v = crate::proof::run_check(ws, command, None).await;
+        if !v.ok {
+            return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
+        }
+    }
+    if !regenerate.is_empty() {
+        git(ws, &add).await.map_err(other)?;
+        if !git(ws, &["diff", "--cached", "--name-only"]).await.map_err(other)?.is_empty() {
+            git(ws, &["commit", "-q", "-m", "chore: regenerate"]).await.map_err(other)?;
+        }
+    }
     for command in verify.iter().filter(|_| concerns.is_none()) {
         let v = crate::proof::run_check(ws, command, None).await;
         if !v.ok {
@@ -346,6 +359,22 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "moved on\n", "on top of what main got meanwhile");
         let files = sh(&root, &["show", "--name-only", "--format=", "HEAD"]);
         assert!(files.contains("c.txt") && !files.contains("pycache") && !files.contains("DS_Store"), "build litter isn't landed: {files}");
+    }
+
+    #[tokio::test]
+    async fn generated_files_are_made_again_on_top_of_main_and_land_with_the_change() {
+        let (_base, root, ws) = repo();
+        std::fs::create_dir_all(root.join(".tessel")).unwrap();
+        std::fs::write(root.join(".tessel/settings.toml"), "[proof]\nregenerate = \"cat a.txt b.txt > all.txt\"\n").unwrap();
+        sh(&root, &["add", "-A"]);
+        sh(&root, &["commit", "-q", "-m", "chore: generate"]);
+        sh(&ws, &["rebase", "-q", "main"]);
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        sh(&ws, &["commit", "-q", "-am", "fix: count to two"]);
+        std::fs::write(root.join("b.txt"), "moved on\n").unwrap();
+        sh(&root, &["commit", "-q", "-am", "chore: meanwhile"]);
+        land(backend(), &ws, &root, "Count to two", &[], Land::Main, None, None, None, None).await.unwrap();
+        assert_eq!(sh(&root, &["show", "main:all.txt"]), "two\nmoved on", "made from the change on top of what main has now");
     }
 
     #[tokio::test]
