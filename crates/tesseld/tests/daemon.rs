@@ -2251,7 +2251,7 @@ async fn a_finished_task_is_landed_sent_back_or_brought_to_you_by_the_final_revi
     let repo = d.cfg.paths.home.join("repo");
     std::fs::create_dir_all(repo.join(".tessel")).unwrap();
     std::fs::write(repo.join("a.txt"), "one\n").unwrap();
-    std::fs::write(repo.join(".tessel/settings.toml"), "[proof]\nlenses = [\"correctness\"]\n").unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n").unwrap();
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
         git(&repo, args);
     }

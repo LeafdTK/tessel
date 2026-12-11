@@ -463,10 +463,10 @@ pub fn verdict_word(p: &Proof) -> String {
 pub fn verdict(p: &Proof) -> Verdict {
     if p.verify.iter().any(|v| !v.ok) || p.tried.iter().any(|t| !t.ok && !t.broken) || p.standing().any(|f| f.severity == Severity::Block) {
         Verdict::Failed
+    } else if p.skipped || p.reviewers.iter().all(|r| r.error.is_some()) {
+        Verdict::Broken
     } else if p.standing().any(|f| f.severity == Severity::Warn) || p.tried.iter().any(|t| t.broken) {
         Verdict::Concerns
-    } else if !p.reviewers.is_empty() && p.reviewers.iter().all(|r| r.error.is_some()) && p.verify.is_empty() {
-        Verdict::Broken
     } else {
         Verdict::Proven
     }
@@ -483,15 +483,12 @@ pub fn room(windows: &[tessel_proto::UsageWindow], now_secs: i64, anyway: bool) 
     Room { used, anyway }
 }
 
-pub fn model_for(cfg: &str, calls: &[Vec<String>], room: Room) -> &'static str {
-    let picked = match cfg {
+pub fn model_for(cfg: &str, room: Room) -> &'static str {
+    match cfg {
         "haiku" => "haiku",
-        "opus" => "opus",
-        "sonnet" => "sonnet",
-        _ if calls.len() == 1 && calls[0].len() <= 3 => "haiku",
+        "opus" if room.used < 0.8 || room.anyway => "opus",
         _ => "sonnet",
-    };
-    if room.used >= 0.8 && !room.anyway { "haiku" } else { picked }
+    }
 }
 
 
@@ -936,7 +933,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     };
     let chosen = if cfg.model == "auto" && !places.check_model.is_empty() { places.check_model.clone() } else { cfg.model.clone() };
     let model = match chosen.as_str() {
-        "haiku" | "sonnet" | "opus" | "auto" => model_for(&chosen, &calls, room).to_owned(),
+        "haiku" | "sonnet" | "opus" | "auto" => model_for(&chosen, room).to_owned(),
         custom => custom.to_owned(),
     };
     p.stage = match calls.len() {
@@ -1086,11 +1083,12 @@ mod tests {
     #[test]
     fn a_recheck_drops_what_it_refutes_and_the_verdict_follows() {
         let f = |sev: Severity| Finding { lens: "correctness".into(), rule: None, file: Some("a".into()), line: Some(1), severity: sev, title: "t".into(), why: String::new(), confirmed: None };
-        let mut p = Proof { findings: vec![f(Severity::Block), f(Severity::Warn)], ..Default::default() };
+        let ran = vec![Reviewer { lens: "correctness".into(), error: None, cost_usd: 0.0, ms: 1 }];
+        let mut p = Proof { findings: vec![f(Severity::Block), f(Severity::Warn)], reviewers: ran.clone(), ..Default::default() };
         assert_eq!(verdict(&p), Verdict::Failed);
         apply_recheck(&mut p.findings, "```json\n[{\"n\":0,\"real\":false},{\"n\":1,\"real\":true}]\n```");
         assert_eq!(verdict(&p), Verdict::Concerns, "the refuted block no longer counts");
-        let mut q = Proof { findings: vec![f(Severity::Block)], ..Default::default() };
+        let mut q = Proof { findings: vec![f(Severity::Block)], reviewers: ran.clone(), ..Default::default() };
         apply_recheck(&mut q.findings, "```json\n[{\"n\":0,\"real\":true,\"severity\":\"warn\"}]\n```");
         assert_eq!((q.findings[0].severity.clone(), verdict(&q)), (Severity::Warn, Verdict::Concerns), "true but smaller is lowered, not dropped");
         apply_recheck(&mut q.findings, "```json\n[{\"n\":0,\"real\":true,\"severity\":\"block\"}]\n```");
@@ -1099,6 +1097,13 @@ mod tests {
         assert_eq!(verdict(&p), Verdict::Proven);
         p.verify.push(Verified { command: "cargo test".into(), ok: false, output: String::new(), ms: 1, rule: None });
         assert_eq!(verdict(&p), Verdict::Failed, "a failing check fails it");
+        p.verify.clear();
+        p.reviewers[0].error = Some("rate limited".into());
+        assert_eq!(verdict(&p), Verdict::Broken, "nobody reviewed it, so it isn't proven");
+        p.reviewers.clear();
+        assert_eq!(verdict(&p), Verdict::Broken);
+        let skipped = Proof { reviewers: ran, skipped: true, ..Default::default() };
+        assert_eq!(verdict(&skipped), Verdict::Broken, "reviewers skipped for usage leave it unproven");
     }
 
     #[test]
@@ -1135,17 +1140,14 @@ mod tests {
 
     #[test]
     fn the_reviewer_s_model_follows_the_change_and_how_much_is_left() {
-        let one = vec![vec!["correctness".to_owned(), "scope".to_owned()]];
-        let wide = vec![vec!["correctness".to_owned(), "edge-cases".to_owned(), "security".to_owned(), "scope".to_owned()]];
-        let full: Vec<Vec<String>> = crate::rules::LENSES.iter().map(|l| vec![(*l).to_owned()]).collect();
         let free = Room::default();
-        assert_eq!(model_for("auto", &one, free), "haiku", "a small change is a small model's job");
-        assert_eq!(model_for("auto", &wide, free), "sonnet");
-        assert_eq!(model_for("auto", &full, free), "sonnet");
-        assert_eq!(model_for("opus", &one, free), "opus", "a repository that asks for one gets it");
+        assert_eq!(model_for("auto", free), "sonnet", "no change is small enough to be reviewed by the smallest model");
+        assert_eq!(model_for("opus", free), "opus", "a repository that asks for one gets it");
+        assert_eq!(model_for("haiku", free), "haiku");
         let tight = Room { used: 0.85, anyway: false };
-        assert_eq!(model_for("auto", &full, tight), "haiku", "near the limit everything is the small model");
-        assert_eq!(model_for("auto", &full, Room { anyway: true, ..tight }), "sonnet");
+        assert_eq!(model_for("opus", tight), "sonnet", "near the limit it steps down, never below sonnet");
+        assert_eq!(model_for("auto", tight), "sonnet");
+        assert_eq!(model_for("opus", Room { anyway: true, ..tight }), "opus");
         let w = |name: &str, used: f64, resets_at: Option<i64>| tessel_proto::UsageWindow { name: name.into(), used, resets_at, status: String::new() };
         assert_eq!(room(&[w("five_hour", 0.4, Some(100)), w("seven_day", 0.9, Some(50))], 60, false).used, 0.4, "a window that has started over doesn't count");
     }
@@ -1256,7 +1258,7 @@ mod tests {
         assert!(parse_tried(&sc, "```json\n{\"passed\": true, \"said\": \"ok\"}\n```", 0.0, 1).ok);
         let unsure = parse_tried(&sc, "```json\n{\"passed\": null, \"said\": \"no network\"}\n```", 0.0, 1);
         assert!(!unsure.ok && unsure.broken);
-        let p = Proof { tried: vec![unsure], ..Default::default() };
+        let p = Proof { tried: vec![unsure], reviewers: vec![Reviewer { lens: "correctness".into(), error: None, cost_usd: 0.0, ms: 1 }], ..Default::default() };
         assert_eq!(verdict(&p), Verdict::Concerns, "couldn't tell isn't a failure, but it isn't proven either");
         assert!(tester_prompt(&sc, &Ask { goal: "add coupons".into(), said: vec![] }, &Change::default()).contains("Don't edit, commit or delete"));
     }

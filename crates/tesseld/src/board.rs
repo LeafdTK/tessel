@@ -101,6 +101,8 @@ pub enum Next {
 
 pub const MOST_ROUNDS: u32 = 2;
 
+pub const UNTESTED: &str = "no check command ran on it, so nothing tested it: give the repository its test commands as `verify` under [proof] in .tessel/settings.toml";
+
 pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
     let _ = fresh;
     attempts < f.fix_rounds.min(MOST_ROUNDS)
@@ -122,6 +124,7 @@ pub fn after_proof(task: &Task, p: &Proof, f: &Factory, fresh: bool) -> Next {
         )),
         Verdict::Failed => Next::Review(Some(format!("still failing after {} fix rounds", task.attempts))),
         Verdict::Broken => Next::Review(Some(p.problem.clone().unwrap_or_else(|| "it couldn't be checked".into()))),
+        _ if p.files > 0 && !p.verify.iter().any(|v| v.ok) => Next::Review(Some(UNTESTED.into())),
         _ => Next::Land,
     }
 }
@@ -552,9 +555,12 @@ mod tests {
     fn only_a_small_clean_proven_change_lands_by_itself_and_only_when_asked_to() {
         let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new() };
         let t = task("a", TaskState::Proving, &[], 0);
-        let clean = Proof { verdict: Verdict::Proven, files: 2, ..Default::default() };
+        let tested = vec![tessel_proto::proof::Verified { command: "cargo test".into(), ok: true, output: String::new(), ms: 1, rule: None }];
+        let clean = Proof { verdict: Verdict::Proven, files: 2, verify: tested, ..Default::default() };
         assert_eq!(risk(&clean), Risk::Low);
         assert_eq!(after_proof(&t, &clean, &f, true), Next::Land, "a passing proof goes on to the final review");
+        let untested = Proof { verify: Vec::new(), ..clean.clone() };
+        assert_eq!(after_proof(&t, &untested, &f, true), Next::Review(Some(UNTESTED.into())), "reviewers alone never send a change on to land");
         let near_auth = Proof { risky: true, ..clean.clone() };
         assert_eq!(risk(&near_auth), Risk::High);
         let warned = Proof { findings: vec![Finding { lens: "scope".into(), rule: None, file: None, line: None, severity: Severity::Warn, title: "x".into(), why: String::new(), confirmed: None }], ..clean.clone() };
