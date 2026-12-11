@@ -1,0 +1,35 @@
+{
+  "theme": {
+    "appearance": "light",
+    "base": "tessel",
+    "material": "glass",
+    "backdrop": "space",
+    "features": ["tnum"]
+  },
+  "notch": true,
+  "desktop": "d1",
+  "desktops": [
+    {
+      "id": "d1",
+      "name": "Orchard",
+      "layout": {
+        "split": "row",
+        "children": [
+          { "id": "pane-2", "module": "conversation", "size": 1.37 },
+          { "id": "pane-1", "module": "kubernetes", "size": 0.63 }
+        ]
+      }
+    },
+    {
+      "id": "d2",
+      "name": "Tessel",
+      "layout": {
+        "split": "column",
+        "children": [
+          { "id": "pane-1", "module": "home" },
+          { "id": "pane-2", "module": "views" }
+        ]
+      }
+    }
+  ]
+}

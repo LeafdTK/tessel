@@ -1856,4 +1856,10 @@ mod tests {
         assert_eq!(ui.drawer_holding(Kind::Sessions).as_deref(), Some("sidebar"));
         assert_eq!(ui.drawer_holding(Kind::Transcript), None);
     }
+
+    #[test]
+    fn a_file_written_before_the_cuts_still_loads() {
+        let ui = parse(include_str!("fixtures/before-cuts.json")).expect("an old ui.json keeps its layout");
+        assert!(ui.panes().iter().any(|p| p.module == Some(Module::Conversation)), "the showing desktop's conversation survives");
+    }
 }
