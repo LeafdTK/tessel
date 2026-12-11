@@ -72,14 +72,22 @@ pub fn root_cause(said: &str) -> Option<String> {
 
 pub fn body(t: &Task, proof: Option<&Proof>, shots: &[(String, String)], rounds: u32) -> String {
     let mut out = String::new();
-    if let Some(cause) = t.summary.as_deref().and_then(root_cause) {
+    let said = t.summary.as_deref().unwrap_or_default();
+    let told: String = said.lines().filter(|l| root_cause(l).is_none() && crate::proof::pages_said(l).is_empty()).collect::<Vec<_>>().join("\n");
+    if !told.trim().is_empty() {
+        out.push_str(&format!("{}\n\n", told.trim()));
+    }
+    if let Some(cause) = root_cause(said) {
         out.push_str(&format!("**Root cause:** {cause}\n\n"));
     }
-    if let Some(s) = &t.summary {
-        let s: String = s.lines().filter(|l| root_cause(l).is_none()).collect::<Vec<_>>().join("\n");
-        if !s.trim().is_empty() {
-            out.push_str(&format!("{}\n\n", s.trim()));
+    if !shots.is_empty() {
+        out.push_str("### Screenshots\n");
+        for (name, url) in shots {
+            out.push_str(&format!("![{name}]({url})\n"));
         }
+        out.push('\n');
+    } else if !crate::proof::pages_said(said).is_empty() {
+        out.push_str("### Screenshots\nNone: this repository has no dev server set up for tessel to screenshot (`[proof] serve` and `pages` in .tessel/settings.toml).\n\n");
     }
     if let Some(p) = proof {
         if !p.verify.is_empty() || !p.tried.is_empty() {
@@ -104,13 +112,6 @@ pub fn body(t: &Task, proof: Option<&Proof>, shots: &[(String, String)], rounds:
     }
     if let Some(r) = &t.review {
         out.push_str(&format!("### Review\n{r}\n\n"));
-    }
-    if !shots.is_empty() {
-        out.push_str("### Screenshots\n");
-        for (name, url) in shots {
-            out.push_str(&format!("![{name}]({url})\n"));
-        }
-        out.push('\n');
     }
     let cost = t.proof_cost_usd + proof.map_or(0.0, |p| p.cost_usd);
     out.push_str(&format!("<sub>{} review round{} · ${cost:.2} to check</sub>", rounds, if rounds == 1 { "" } else { "s" }));
@@ -142,13 +143,24 @@ mod tests {
             ..Default::default()
         };
         let b = body(&t, Some(&proof), &[("1-status.png".into(), "https://github.com/o/r/blob/tessel-evidence/evidence/t1/1-status.png?raw=true".into())], 2);
-        assert!(b.starts_with("**Root cause:** each viewer started its own build."));
-        assert!(b.contains("Renders once per page") && !b.contains("Root cause: each"), "the cause is said once, up top");
+        assert!(b.starts_with("Renders once per page, shared by every viewer.\n\n**Root cause:** each viewer started its own build."), "what it did comes first, then why it broke: {b}");
+        assert!(!b.contains("Root cause: each"), "the cause is said once");
+        assert!(b.find("### Screenshots").unwrap() < b.find("### Checks").unwrap(), "what it looks like before how it was checked");
         assert!(b.contains("- ✅ `pnpm test` (12s)"));
         assert!(b.contains("### Still open from review\n- Renames a helper `a.ts`: not needed"));
         assert!(b.contains("### Review\nFixes the cause"));
         assert!(b.contains("![1-status.png](https://github.com/o/r/blob/tessel-evidence/evidence/t1/1-status.png?raw=true)"));
         assert!(b.ends_with("2 review rounds · $0.75 to check</sub>"));
+    }
+
+    #[test]
+    fn a_ui_change_without_screenshots_says_why_there_are_none() {
+        let mut t: Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Notes", "spec": "", "repo": "/r", "state": "landing", "created_ms": 0, "updated_ms": 0})).unwrap();
+        t.summary = Some("Deployments get editable notes.\n\nHow to try it: open a deployment's settings and type in Notes.\nPages: /projects/demo/settings".into());
+        let b = body(&t, None, &[], 0);
+        assert!(b.starts_with("Deployments get editable notes.\n\nHow to try it: open a deployment's settings and type in Notes."));
+        assert!(!b.contains("Pages:"), "the page list is for tessel, not the reader");
+        assert!(b.contains("None: this repository has no dev server set up"));
     }
 
     #[tokio::test]
