@@ -1075,7 +1075,8 @@ Then stop."
         let ws = std::path::PathBuf::from(&self.sessions[&session].state.meta.cwd);
         let report = self.sessions[&session].state.proof.as_ref().map(|p| p.report()).unwrap_or_default();
         let shots = self.sessions[&session].state.proof.as_ref().map(|p| p.shots.clone()).unwrap_or_default();
-        let bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &shots);
+        let mut bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &shots);
+        bar.trail = board::trail(self.sessions[&session].state.items(), 80);
         let dirs = self.shot_dirs(session, &shots);
         if t.state != TaskState::Proving && self.advance(id, TaskState::Proving, Kind::Reviewing, format!("{TIE}: {}", lower_first(why))).is_err() {
             return false;
@@ -1126,7 +1127,8 @@ Then stop."
         self.note(id, "tessel", "in final review");
         self.record(id, Kind::Reviewing, "in final review");
         let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), proof.report(), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone());
-        let bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &proof.shots);
+        let mut bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &proof.shots);
+        bar.trail = self.sessions.get(&session).map(|l| board::trail(l.state.items(), 80)).unwrap_or_default();
         let dirs = self.shot_dirs(session, &proof.shots);
         let lean = self.settings.lean_for("review");
         tokio::spawn(async move {

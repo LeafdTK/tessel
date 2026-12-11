@@ -236,6 +236,9 @@ Set \"visual\" to true only when the choice is about how something looks or read
         p.push_str(&format!("\n## What the agent says it did\n{s}\n"));
     }
     p.push_str(&format!("\n## What the checks found\n{report}\n"));
+    if !bar.trail.is_empty() {
+        p.push_str(&format!("\n## What the agent did, in order (its last {} steps)\nWork here that doesn't serve the task, or a long detour, is a finding: ask what it was for.\n{}\n", bar.trail.len(), bar.trail.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n")));
+    }
     if !bar.shots.is_empty() {
         p.push_str(&format!("\n## Screenshots of it running\nLook at each with Read before deciding anything about how it looks or behaves:\n{}\n", bar.shots.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n")));
     }
@@ -389,6 +392,7 @@ pub struct Bar {
     pub rubric: String,
     pub guidance: Vec<String>,
     pub shots: Vec<String>,
+    pub trail: Vec<String>,
 }
 
 pub fn bar(home: &Path, root: &Path, ws: &Path, shots: &[String]) -> Bar {
@@ -397,7 +401,36 @@ pub fn bar(home: &Path, root: &Path, ws: &Path, shots: &[String]) -> Bar {
         rubric.push_str(&format!("\n\nThis repository adds:\n{}", own.trim()));
     }
     let guidance = crate::rules::GUIDANCE.iter().filter(|g| ws.join(g).exists()).map(|g| (*g).to_owned()).collect();
-    Bar { steering: steering(home), rubric, guidance, shots: shots.to_vec() }
+    Bar { steering: steering(home), rubric, guidance, shots: shots.to_vec(), trail: Vec::new() }
+}
+
+pub fn trail(items: &[tessel_proto::Item], most: usize) -> Vec<String> {
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).map(|x| x.lines().next().unwrap_or_default().chars().take(160).collect::<String>());
+    let mut out: Vec<String> = items
+        .iter()
+        .filter_map(|i| match &i.body {
+            tessel_proto::ItemBody::Tool { tool, input, .. } => {
+                let what = match tool.as_str() {
+                    "Bash" => s(input, "command"),
+                    "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => s(input, "file_path"),
+                    "Grep" | "Glob" => s(input, "pattern"),
+                    "WebFetch" => s(input, "url"),
+                    "WebSearch" => s(input, "query"),
+                    "Task" | "Agent" => s(input, "description"),
+                    _ => None,
+                };
+                Some(match what {
+                    Some(w) => format!("{tool}: {w}"),
+                    None => tool.clone(),
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    if out.len() > most {
+        out.drain(..out.len() - most);
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -631,6 +664,11 @@ mod tests {
         assert!(p.contains("read them before deciding") && p.contains("AGENTS.md"));
         assert!(p.contains("- /shots/cart.png"));
         assert!(p.find("## The bar").unwrap() < p.find("## The change").unwrap());
+        let item = |tool: &str, input: serde_json::Value| tessel_proto::Item { id: tessel_proto::ItemId("i".into()), parent: None, seq: 1, order: 1, created_ms: 0, body: tessel_proto::ItemBody::Tool { tool: tool.into(), input, status: tessel_proto::ToolStatus::Ok, output: None, started_ms: None, finished_ms: None } };
+        let items = vec![item("Bash", serde_json::json!({"command": "curl https://example.com/relay\nmore"})), item("Edit", serde_json::json!({"file_path": "src/a.ts"})), item("TodoWrite", serde_json::json!({}))];
+        assert_eq!(trail(&items, 2), ["Edit: src/a.ts", "TodoWrite"], "the last steps, one line each");
+        let with = Bar { trail: trail(&items, 10), ..b };
+        assert!(final_review_prompt(&t, "proven", "+x", "agent", "", &with).contains("- Bash: curl https://example.com/relay\n- Edit: src/a.ts"));
     }
 
     #[test]
