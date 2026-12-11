@@ -572,7 +572,7 @@ impl Hub {
         }
         prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
-        let f = board::factory(std::path::Path::new(&repo), std::path::Path::new(&repo));
+        let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),
             cwd: repo,
@@ -604,7 +604,7 @@ impl Hub {
         }
         let Some(t) = self.tasks.get(id) else { return };
         let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), board::plan_prompt(t));
-        let f = board::factory(std::path::Path::new(&repo), std::path::Path::new(&repo));
+        let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),
             cwd: repo.clone(),
@@ -809,7 +809,7 @@ impl Hub {
         if t.state != TaskState::Proving {
             return;
         }
-        let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
+        let f = board::factory(std::path::Path::new(&t.repo));
         let unchanged = !proof.fingerprint.is_empty() && self.seen_heads.insert(id.clone(), proof.fingerprint.clone()).is_some_and(|h| h == proof.fingerprint);
         let seen = board::problems(proof);
         let fresh = self.seen_problems.get(&id).is_none_or(|s| *s != seen);
@@ -1058,7 +1058,7 @@ Then stop."
         if t.state != TaskState::Proving && self.advance(id, TaskState::Proving, Kind::Reviewing, format!("{TIE}: {}", lower_first(why))).is_err() {
             return false;
         }
-        let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
+        let f = board::factory(std::path::Path::new(&t.repo));
         if let Some(task) = self.tasks.get_mut(id) {
             task.attempts = f.fix_rounds.min(board::MOST_ROUNDS).saturating_sub(1);
             task.ask = None;
@@ -1120,7 +1120,7 @@ Then stop."
         if t.state != TaskState::Proving {
             return;
         }
-        let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
+        let f = board::factory(std::path::Path::new(&t.repo));
         let risky = t.risk == Some(tessel_proto::task::Risk::High);
         match result {
             Err(e) => {
@@ -1194,7 +1194,7 @@ Then stop."
         let place = self.task_place(id).filter(|(_, ws, _)| ws.is_dir());
         let base = place
             .as_ref()
-            .filter(|(_, ws, root)| visual && offers && !options.is_empty() && !crate::rules::config(ws, root).look.is_empty())
+            .filter(|(_, _, root)| visual && offers && !options.is_empty() && !crate::rules::config(root).look.is_empty())
             .and_then(|(_, ws, _)| board::git(ws, &["rev-parse", "HEAD"]));
         let Some(base) = base else {
             self.bring(id, Fact::new(Kind::Asked, why));
@@ -1344,8 +1344,8 @@ Then stop."
             let (pr, issue) = (t.pr.clone(), t.issue.clone());
             let concerns = drafted(&t);
             let root_cause = t.summary.as_deref().and_then(|s| s.lines().find_map(|l| l.trim().trim_start_matches(['*', '-', ' ']).strip_prefix("Root cause:").map(|r| r.trim().to_owned()))).filter(|r| !r.is_empty());
-            let verify = crate::rules::config(std::path::Path::new(&ws), &root).verify;
-            let mode = t.land.as_deref().map(board::parse_land).or(board::factory(std::path::Path::new(&ws), &root).land).unwrap_or_else(|| board::parse_land(&self.settings.land));
+            let verify = crate::rules::config(&root).verify;
+            let mode = t.land.as_deref().map(board::parse_land).or(board::factory(&root).land).unwrap_or_else(|| board::parse_land(&self.settings.land));
             self.landing = Some(id.clone());
             self.landing_at = now_ms();
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
@@ -1356,7 +1356,7 @@ Then stop."
                 for a in t.also.iter() {
                     let Some(aws) = a.ws.as_deref().map(std::path::Path::new) else { continue };
                     let aroot = std::path::PathBuf::from(&a.repo);
-                    let averify = crate::rules::config(aws, &aroot).verify;
+                    let averify = crate::rules::config(&aroot).verify;
                     let folder = aroot.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     match crate::land::land(backend.clone(), aws, &aroot, &t.title, &averify, mode.clone(), a.pr.as_deref(), None, concerns.as_deref(), root_cause.as_deref()).await {
                         Ok(crate::land::Landed::Opened { url, .. }) => {
@@ -1539,7 +1539,7 @@ Then stop."
             .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?, t.also.iter().filter_map(|a| Some((a.repo.clone(), a.pr.clone()?))).collect())))
             .collect();
         for (id, repo, url, also) in due {
-            let required = |r: &str| board::factory(std::path::Path::new(r), std::path::Path::new(r)).required_checks;
+            let required = |r: &str| board::factory(std::path::Path::new(r)).required_checks;
             let mine = required(&repo);
             let also: Vec<(String, String, Vec<String>)> = also.into_iter().map(|(r, u)| (required(&r), r, u)).map(|(q, r, u)| (r, u, q)).collect();
             self.ci_polled.insert(id.clone(), std::time::Instant::now());
@@ -1645,7 +1645,7 @@ Then stop."
             }
             Ok(Ci::Passed) if drafted(&t).is_some() => self.pr_ready(&id, "its draft pull request is ready: its checks pass, and what's still open is in its description"),
             Ok(Ci::Passed) => {
-                let f = board::factory(std::path::Path::new(&t.repo), std::path::Path::new(&t.repo));
+                let f = board::factory(std::path::Path::new(&t.repo));
                 if self.settings.auto_merge || (f.auto_land && t.risk == Some(tessel_proto::task::Risk::Low)) {
                     self.note(&id, "tessel", "its checks passed: merging");
                     self.record(&id, Kind::Merging, "its checks passed: merging");
@@ -1720,7 +1720,7 @@ Then stop."
         if let Ok(b) = serde_json::to_vec_pretty(&proof) {
             let _ = std::fs::write(self.cfg.paths.home.join("checkups").join(format!("{name}.json")), b);
         }
-        let f = board::factory(std::path::Path::new(&repo), std::path::Path::new(&repo));
+        let f = board::factory(std::path::Path::new(&repo));
         let mut filed = Vec::new();
         for fail in failures {
             let open = self.tasks.values().any(|t| t.repo == repo && !t.state.finished() && t.title == fail.title);
@@ -1794,7 +1794,7 @@ Then stop."
         roots.dedup();
         for repo in roots {
             let root = std::path::PathBuf::from(&repo);
-            let Some(label) = board::factory(&root, &root).issues else { continue };
+            let Some(label) = board::factory(&root).issues else { continue };
             let known: Vec<String> = self.tasks.values().filter_map(|t| t.issue.clone()).collect();
             let tx = self.tx.clone();
             tokio::spawn(async move {

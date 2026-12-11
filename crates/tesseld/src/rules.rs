@@ -40,8 +40,8 @@ pub const RISK: [&str; 12] = [
 
 pub const LENSES: [&str; 5] = ["correctness", "edge-cases", "security", "rules", "scope"];
 
-pub fn config(workspace: &Path, root: &Path) -> Config {
-    let (t, _) = crate::setup::merged(workspace, root);
+pub fn config(root: &Path) -> Config {
+    let (t, _) = crate::setup::merged(root, root);
     let proof = t.get("proof").and_then(toml::Value::as_table);
     let get = |k: &str| proof.and_then(|p| p.get(k));
     let list = |v: Option<&toml::Value>| -> Option<Vec<String>> {
@@ -81,7 +81,7 @@ pub fn load(workspace: &Path, root: &Path) -> Rulebook {
 }
 
 pub fn load_with(workspace: &Path, root: &Path, holdouts: Option<&Path>) -> Rulebook {
-    let cfg = config(workspace, root);
+    let cfg = config(root);
     let mut book = Rulebook { verify: cfg.verify.clone(), ..Default::default() };
     let mut rules: BTreeMap<String, Rule> = BTreeMap::new();
     let mut knowledge: BTreeMap<String, Knowledge> = BTreeMap::new();
@@ -91,10 +91,11 @@ pub fn load_with(workspace: &Path, root: &Path, holdouts: Option<&Path>) -> Rule
             rules.insert(r.id.clone(), r);
         }
     }
-    let mut dirs = vec![root];
+    let mut dirs = Vec::new();
     if workspace != root {
         dirs.push(workspace);
     }
+    dirs.push(root);
     for dir in dirs {
         for (path, text) in md_files(&dir.join(RULES)) {
             match parse_rule(&stem(&path), &rel(dir, &path), &text) {
@@ -510,6 +511,26 @@ mod tests {
         assert!(book.problems.iter().any(|p| p.contains("empty.md") && p.contains("says nothing")));
         assert!(book.problems.iter().any(|p| p.contains("\"runn\"")));
         assert_eq!(book.rules.iter().find(|r| r.id == "roomy").unwrap().check, Check::Look);
+    }
+
+    #[test]
+    fn a_workspace_can_add_rules_but_never_loosen_the_checks_it_is_judged_by() {
+        let root = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        for dir in [root.path(), ws.path()] {
+            std::fs::create_dir_all(dir.join(RULES)).unwrap();
+        }
+        std::fs::write(root.path().join(crate::setup::SHARED), "[proof]\nverify = \"cargo test\"\n").unwrap();
+        std::fs::write(ws.path().join(crate::setup::SHARED), "[proof]\nverify = \"true\"\nstarter = false\n").unwrap();
+        std::fs::write(root.path().join(RULES).join("no-unwrap.md"), "---\nseverity: block\n---\nNo unwrap in request handlers.\n").unwrap();
+        std::fs::write(ws.path().join(RULES).join("no-unwrap.md"), "---\nseverity: note\n---\nUnwrap is fine.\n").unwrap();
+        std::fs::write(ws.path().join(RULES).join("new-one.md"), "---\nseverity: warn\n---\nA rule the branch adds.\n").unwrap();
+        assert_eq!(config(root.path()).verify, ["cargo test"], "the branch's own settings don't change what it's checked with");
+        let book = load_with(ws.path(), root.path(), None);
+        let rule = |id: &str| book.rules.iter().find(|r| r.id == id).cloned();
+        assert_eq!(rule("no-unwrap").unwrap().severity, Severity::Block, "the main checkout's rule wins");
+        assert!(rule("new-one").is_some(), "a branch can add a rule");
+        assert!(book.rules.len() > 2, "starter rules stay on: the branch can't turn them off");
     }
 
     #[test]

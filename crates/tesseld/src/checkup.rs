@@ -39,7 +39,7 @@ pub async fn run(backend: Arc<dyn Backend>, root: PathBuf, places: Places, room:
         return (p, Vec::new());
     }
     p.head = git(&scratch, &["rev-parse", "HEAD"]).await.unwrap_or_default();
-    let mut cfg = crate::rules::config(&scratch, &scratch);
+    let mut cfg = crate::rules::config(&scratch);
     cfg.scenarios = crate::rules::Scenarios::Always;
     let book = crate::rules::load_with(&scratch, &scratch, places.holdouts.as_deref());
     let change = Change { head: p.head.clone(), paths: Vec::new(), ..Default::default() };

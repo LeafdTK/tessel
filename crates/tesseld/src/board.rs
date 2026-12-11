@@ -33,8 +33,8 @@ pub struct Factory {
     pub required_checks: Vec<String>,
 }
 
-pub fn factory(workspace: &Path, root: &Path) -> Factory {
-    let (t, _) = crate::setup::merged(workspace, root);
+pub fn factory(root: &Path) -> Factory {
+    let (t, _) = crate::setup::merged(root, root);
     let f = t.get("factory").and_then(toml::Value::as_table);
     let get = |k: &str| f.and_then(|f| f.get(k));
     Factory {

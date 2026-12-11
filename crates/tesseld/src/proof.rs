@@ -568,7 +568,7 @@ async fn take_shots(lab: Option<&crate::lab::Lab>, ws: &Path, look: &[String], d
 }
 
 pub async fn shoot(tessel_home: &Path, ws: &Path, root: &Path, dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let cfg = crate::rules::config(ws, root);
+    let cfg = crate::rules::config(root);
     if cfg.look.is_empty() {
         return Err("this project takes no screenshots".into());
     }
@@ -752,7 +752,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         return p;
     }
     let book: Rulebook = crate::rules::load_with(&ws, &root, places.holdouts.as_deref());
-    let cfg = crate::rules::config(&ws, &root);
+    let cfg = crate::rules::config(&root);
     p.risky = !cfg.risk.is_empty() && crate::rules::applies(&cfg.risk, &change.paths);
     let mut rules: Vec<Rule> = book.rules.into_iter().filter(|r| r.check != Check::Unknown).collect();
     if places.no_comments {
@@ -819,7 +819,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         tell(&p);
     }
     for (folder, aws, aroot) in &places.also {
-        for command in crate::rules::config(aws, aroot).verify {
+        for command in crate::rules::config(aroot).verify {
             p.stage = format!("Running {command} in {folder}");
             tell(&p);
             let mut v = run_check(aws, &command, None).await;
@@ -1235,7 +1235,7 @@ mod tests {
     fn free_scripts_always_run_and_testers_only_where_the_change_reaches() {
         let sc = |id: &str, paths: &[&str], run: Option<&str>| Scenario { id: id.into(), title: id.into(), path: String::new(), paths: paths.iter().map(|p| (*p).to_owned()).collect(), run: run.map(str::to_owned), body: "x".into(), holdout: false };
         let all = vec![sc("script", &[], Some("true")), sc("checkout", &["shop/**"], None), sc("anything", &[], None), sc("admin", &["admin/**"], None)];
-        let mut cfg = crate::rules::config(Path::new("/nowhere"), Path::new("/nowhere"));
+        let mut cfg = crate::rules::config(Path::new("/nowhere"));
         let ids = |cfg: &crate::rules::Config, c: &Change, risky: bool| pick_scenarios(cfg, &all, c, risky).into_iter().map(|s| s.id).collect::<Vec<_>>();
         let small = Change { changed: 10, paths: vec!["shop/cart.rs".into()], ..Default::default() };
         assert_eq!(ids(&cfg, &small, false), vec!["script", "checkout"]);

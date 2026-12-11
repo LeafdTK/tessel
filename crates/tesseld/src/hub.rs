@@ -1733,7 +1733,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let root = live.state.meta.worktree.as_ref().map_or_else(|| live.state.meta.cwd.clone(), |w| w.repo.clone());
                 let goal = live.state.meta.goal.clone();
                 let failed = live.state.proof.as_ref().filter(|p| !force && p.verdict == tessel_proto::proof::Verdict::Failed).map(|p| (p.fingerprint.clone(), p.blocking()));
-                let gate = crate::rules::config(std::path::Path::new(&live.state.meta.cwd), std::path::Path::new(&root)).gate;
+                let gate = crate::rules::config(std::path::Path::new(&root)).gate;
                 if force
                     && let Some(live) = self.sessions.get_mut(&session)
                     && let Some(p) = live.state.proof.as_mut().filter(|p| p.verdict == tessel_proto::proof::Verdict::Failed && !p.overridden)
@@ -2687,7 +2687,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         let ws = std::path::Path::new(&live.state.meta.cwd);
         let root = live.state.meta.worktree.as_ref().map_or_else(|| ws.to_path_buf(), |w| std::path::PathBuf::from(&w.repo));
-        if crate::rules::config(ws, &root).auto {
+        if crate::rules::config(&root).auto {
             self.start_proof(session, false, true);
         }
     }
