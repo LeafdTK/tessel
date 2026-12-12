@@ -254,6 +254,7 @@ fn profile() -> tessel_proto::profile::Profile {
     serde_json::from_value(serde_json::json!({
         "about": "I run a small platform team. We ship a hosting product on Kubernetes, hosted and self-hosted. Real fixes over workarounds; check both deploy shapes.",
         "links": [{"name": "Platform docs", "url": "https://docs.example.com", "note": "the API and the CLI"}, {"name": "Runbooks", "url": "https://github.com/acme/runbooks"}],
+        "github_askers": ["LeafdTK", "ana-dev"],
         "mcp": [{"name": "linear", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer x"}}, {"name": "docs", "command": "npx", "args": ["-y", "@acme/docs-mcp"]}]
     }))
     .unwrap_or_default()
@@ -297,6 +298,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-empty", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
+    Screen { name: "settings-you-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
@@ -362,6 +364,10 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         if screen.name == "settings-you-empty" {
             let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });
+        }
+        if screen.name == "settings-you-end" {
+            settle(&mut cx, &window);
+            let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
         }
         if screen.name == "settings-you-adding" {
             let _ = window.update(&mut cx, |s, _, _| s.settings_adding = Some("mcp"));

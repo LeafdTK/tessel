@@ -11,6 +11,8 @@ pub(crate) struct ProfileForm {
     pub mcp_name: Entity<InputState>,
     pub mcp_target: Entity<InputState>,
     pub mcp_auth: Entity<InputState>,
+    pub github_asker: Entity<InputState>,
+    pub slack_asker: Entity<InputState>,
 }
 
 impl ProfileForm {
@@ -23,6 +25,8 @@ impl ProfileForm {
             mcp_name: cx.new(|cx| InputState::new(window, cx).placeholder("linear")),
             mcp_target: cx.new(|cx| InputState::new(window, cx).placeholder("https://mcp.linear.app/mcp")),
             mcp_auth: cx.new(|cx| InputState::new(window, cx).placeholder("optional: a token, or the whole header value").masked(true)),
+            github_asker: cx.new(|cx| InputState::new(window, cx).placeholder("a GitHub login")),
+            slack_asker: cx.new(|cx| InputState::new(window, cx).placeholder("a Slack member ID, like U0123ABCD")),
         }
     }
 }
@@ -64,6 +68,32 @@ pub(crate) fn link_from(name: &str, url: &str, note: &str) -> Result<Link, Strin
         return Err("A link needs a name and where it points.".into());
     }
     Ok(Link { name: name.to_owned(), url: url.to_owned(), note: note.trim().to_owned() })
+}
+
+pub(crate) fn asker(who: &str, slack: bool) -> Result<String, String> {
+    let who = who.trim().trim_start_matches('@');
+    if who.is_empty() {
+        return Err("Type who, first.".into());
+    }
+    if slack {
+        let id = who.to_ascii_uppercase();
+        if !(id.starts_with('U') || id.starts_with('W')) || id.len() < 8 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("A Slack member ID looks like U0123ABCD: in Slack, open their profile, then More › Copy member ID.".into());
+        }
+        return Ok(id);
+    }
+    if !who.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || who.len() > 39 {
+        return Err(format!("{who} isn't a GitHub login."));
+    }
+    Ok(who.to_owned())
+}
+
+pub(crate) fn with_asker(mut p: Profile, who: String, slack: bool) -> Profile {
+    let list = if slack { &mut p.slack_askers } else { &mut p.github_askers };
+    if !list.iter().any(|a| a.eq_ignore_ascii_case(&who)) {
+        list.push(who);
+    }
+    p
 }
 
 pub(crate) fn with_server(mut p: Profile, server: McpServer) -> Profile {
@@ -142,6 +172,69 @@ impl Shell {
                 cx.notify();
             }
         }
+    }
+
+    fn add_asker(&mut self, slack: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let input = if slack { self.profile_inputs.slack_asker.clone() } else { self.profile_inputs.github_asker.clone() };
+        match asker(&input.read(cx).value(), slack) {
+            Ok(who) => {
+                input.update(cx, |s, cx| s.set_value("", window, cx));
+                self.save_profile(move |p| with_asker(p, who, slack), cx);
+            }
+            Err(e) => {
+                self.error = Some(e);
+                cx.notify();
+            }
+        }
+    }
+
+    fn askers_row(&self, slack: bool, cx: &mut Context<Self>) -> Div {
+        use super::cards::*;
+        let p = self.palette.get();
+        let Some(profile) = &self.profile else { return div() };
+        let list = if slack { &profile.slack_askers } else { &profile.github_askers };
+        let tag = if slack { "slack" } else { "github" };
+        let mut chips = h_flex().flex_wrap().gap(theme::z(6.)).flex_1().min_w_0();
+        if list.is_empty() {
+            chips = chips.child(div().set(Type::Subheadline).text_color(p.secondary).child(if slack { "Nobody yet" } else { "Only you" }));
+        }
+        for who in list {
+            let gone = who.clone();
+            chips = chips.child(
+                h_flex()
+                    .h(theme::z(26.))
+                    .pl(theme::z(10.))
+                    .pr(theme::z(2.))
+                    .gap(theme::z(2.))
+                    .rounded(theme::z(theme::by_height(26.)))
+                    .bg(p.fill)
+                    .child(div().set(Type::Subheadline).text_color(p.label).child(who.clone()))
+                    .child(icon_button(&p, format!("asker-{tag}-{who}-rm"), "x").h(theme::z(22.)).w(theme::z(22.)).on_click(cx.listener(move |this, _, _, cx| {
+                        let gone = gone.clone();
+                        this.save_profile(
+                            move |mut p| {
+                                p.github_askers.retain(|a| *a != gone);
+                                p.slack_askers.retain(|a| *a != gone);
+                                p
+                            },
+                            cx,
+                        )
+                    }))),
+            );
+        }
+        let input = if slack { &self.profile_inputs.slack_asker } else { &self.profile_inputs.github_asker };
+        v_flex()
+            .gap(theme::z(8.))
+            .py(theme::z(8.))
+            .when(slack, |d| d.border_t_1().border_color(p.separator))
+            .child(h_flex().gap(theme::z(12.)).child(div().w(theme::z(64.)).flex_shrink_0().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(if slack { "Slack" } else { "GitHub" })).child(chips))
+            .child(
+                h_flex()
+                    .gap(theme::z(8.))
+                    .pl(theme::z(76.))
+                    .child(div().flex_1().child(Input::new(input).id(SharedString::from(format!("asker-{tag}"))).small()))
+                    .child(button(&p, SharedString::from(format!("asker-{tag}-add")), "Add", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.add_asker(slack, window, cx)))),
+            )
     }
 
     pub(crate) fn profile_settings(&self, cx: &mut Context<Self>) -> Div {
@@ -290,7 +383,9 @@ impl Shell {
         }
         let claude = card(&p, "profile-claude", "From Claude Code", vec![switch.into_any_element()]).child(claude);
 
-        page.child(about).child(docs).child(tools).child(claude)
+        let askers = card(&p, "profile-askers", "Who Can Ask", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
+
+        page.child(about).child(docs).child(tools).child(claude).child(askers)
     }
 
     pub(crate) fn fill_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -310,7 +405,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{link_from, server_from, with_link, with_server};
+    use super::{asker, link_from, server_from, with_asker, with_link, with_server};
     use tessel_proto::profile::{Link, Profile};
 
     #[test]
@@ -326,6 +421,16 @@ mod tests {
         assert!(server_from("a", "npx 'open", "").is_err());
         assert!(server_from("a", "npx a", "secret").is_err(), "a header can't go to a command");
         assert!(server_from("", "https://x.dev", "").is_err());
+    }
+
+    #[test]
+    fn askers_are_github_logins_or_slack_member_ids() {
+        assert_eq!(asker(" @LeafdTK ", false).as_deref(), Ok("LeafdTK"));
+        assert!(asker("not a login", false).is_err());
+        assert_eq!(asker("u0123abcd", true).as_deref(), Ok("U0123ABCD"));
+        assert!(asker("seb", true).is_err(), "a name isn't an ID: anyone can be called seb");
+        let p = with_asker(with_asker(Profile::default(), "LeafdTK".into(), false), "leafdtk".into(), false);
+        assert_eq!(p.github_askers, vec!["LeafdTK".to_owned()], "once");
     }
 
     #[test]
