@@ -97,6 +97,7 @@ pub enum HubMsg {
     AlsoLanded { task: String, repo: String, pr: String },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Fleet(crate::workers::Heard),
+    RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
@@ -281,6 +282,8 @@ pub struct Hub {
     seen_heads: HashMap<String, String>,
     ci_polled: HashMap<String, std::time::Instant>,
     placed: HashMap<String, crate::workers::Placement>,
+    acted_ms: u64,
+    auto_decided: HashSet<String>,
     fleet: Option<mpsc::UnboundedSender<crate::workers::Cmd>>,
     ci_busy: HashSet<String>,
     merge_asked: HashSet<String>,
@@ -435,6 +438,8 @@ impl Hub {
             seen_heads: HashMap::new(),
             ci_polled: Default::default(),
             placed: Default::default(),
+            acted_ms: 0,
+            auto_decided: Default::default(),
             fleet: None,
             ci_busy: Default::default(),
             merge_asked: Default::default(),
@@ -869,6 +874,7 @@ impl Hub {
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
             HubMsg::Fleet(heard) => self.fleet_heard(heard),
+            HubMsg::RepoMade { client, id, name, result } => self.repo_made(client, id, name, result),
             HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),
             HubMsg::OutcomeChecked { task, result } => self.outcome_checked(task, result),
             HubMsg::Swatch { task, index, result } => self.swatch_shot(task, index, result),
@@ -1073,6 +1079,9 @@ impl Hub {
         let ready = self.clients.get(&client).is_some_and(|c| c.ready);
         if !ready && !matches!(req, Request::Hello { .. }) {
             return Some(Err(RpcError::new(ErrorCode::NotReady, "say hello first")));
+        }
+        if self.clients.get(&client).is_some_and(|c| c.window.is_some()) && acted(&req) {
+            self.acted_ms = now_ms();
         }
         Some(match req {
             Request::Hello { proto_major, proto_minor, .. } => {
@@ -1715,6 +1724,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TaskAct { id, act } => self.task_act(&id, act),
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
             Request::Foreman { repo, text } => self.foreman(repo, text),
+            Request::Presence => Ok(Response::Presence { here: self.here(), idle_ms: now_ms().saturating_sub(self.acted_ms) }),
+            Request::Decided { id, text } => self.decided(&id, text),
+            Request::RepoCreate { name, owner } => {
+                self.repo_create(client, id, name, owner);
+                return None;
+            }
             Request::ClaudeToken { token, name } => self.set_claude_token(token, name),
             Request::TaskEvents { since, task, limit } => {
                 self.task_events(client, id, since, task, limit);
@@ -3407,6 +3422,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     fn tick(&mut self) {
         self.tasks_tick();
+        self.decide_for_away();
         self.triggers_tick();
         let now = now_ms();
         // every half a minute, while agents run, a look at what's under them:
@@ -3623,6 +3639,13 @@ pub fn full_claude_sign_in() -> bool {
         .unwrap_or(false)
 }
 
+fn acted(req: &Request) -> bool {
+    matches!(
+        req,
+        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskEdit { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+    )
+}
+
 const SIGN_INS: [(&str, &str); 2] = [("CLAUDE_CODE_OAUTH_TOKEN", "claude-token"), ("GH_TOKEN", "gh-token")];
 
 #[path = "hub_tasks.rs"]
@@ -3633,6 +3656,9 @@ mod flow;
 
 #[path = "hub_workers.rs"]
 mod workers_state;
+
+#[path = "hub_goals.rs"]
+mod goals_state;
 
 #[path = "hub_triggers.rs"]
 mod triggers_state;

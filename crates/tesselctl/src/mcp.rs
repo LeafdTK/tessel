@@ -103,9 +103,11 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks. ops: add (title, spec, repo: another project or repository, after: ids it waits on, ready), list, show, note (text), start, land, drop, clear, tell (text: what to change), choose (index), settings (patch; none shows them). Ids work by their first characters.",
+            "description": "The board's tasks. ops: add (title, spec, repo, after: ids, ready, plan: split first), list, show, note (text), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner: new private repo). Ids by prefix.",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo"]},
+                "plan": {"type": "boolean"},
+                "owner": {"type": "string"},
                 "kind": {"type": "string"},
                 "patch": {"type": "object"},
                 "index": {"type": "integer"},
@@ -393,7 +395,8 @@ impl Server {
                         };
                         let deps = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
                         let ready = args.get("ready").and_then(Value::as_bool).unwrap_or(false);
-                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan: false, from: self.session, attachments: Vec::new(), land: None }).await? {
+                        let plan = args.get("plan").and_then(Value::as_bool).unwrap_or(false);
+                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None }).await? {
                             Response::Task { task } => format!("added {}", line(&task)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
@@ -443,6 +446,32 @@ impl Server {
                         };
                         match answer {
                             Response::Settings { settings } => serde_json::to_string_pretty(&settings)?,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
+                    "presence" => match self.ask(Request::Presence).await? {
+                        Response::Presence { here, idle_ms } => {
+                            let mins = idle_ms / 60_000;
+                            if here { format!("here (last active {mins} min ago): ask them") } else { format!("away (quiet for {mins} min): decide with what you know, and record each decision with op decide") }
+                        }
+                        other => anyhow::bail!("unexpected reply: {other:?}"),
+                    },
+                    "decide" => {
+                        let want = s("id").trim_start_matches('@').to_lowercase();
+                        let tasks = match self.ask(Request::TaskList).await? {
+                            Response::Tasks { tasks } => tasks,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        };
+                        let id = tasks.iter().find(|t| !want.is_empty() && t.id.to_lowercase().starts_with(&want)).map(|t| t.id.clone()).ok_or_else(|| anyhow::anyhow!("decide needs the id of the task it belongs to"))?;
+                        match self.ask(Request::Decided { id, text: s("text") }).await? {
+                            Response::Task { task } => format!("recorded on {}: they'll see it and can keep or change it", task.id),
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
+                    "repo" => {
+                        let owner = Some(s("owner")).filter(|o| !o.trim().is_empty());
+                        match self.ask(Request::RepoCreate { name: s("title"), owner }).await? {
+                            Response::Repo { path, url } => format!("made {url}, checked out at {path}; it's a project now: add tasks with repo set to its name"),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }

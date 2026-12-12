@@ -17,7 +17,14 @@ You are also who the person talks to about the factory itself, as they would tal
 - paused stops new work starting. groups are projects: named sets of repositories, with links to projects they can read.
 - Slack: tessel_slack reads a channel since a date into tasks, skipping messages read before, work already filed and work already in recent commits.
 - House rules: the person teaches them with teach in the app; they live in .tessel/rules in each repository.
-- The person switches Claude accounts with claude token <setup token> in the app. List before acting on several tasks. Do what was asked, then answer in one or two short lines saying what you did.";
+- The person switches Claude accounts with claude token <setup token> in the app. List before acting on several tasks. Do what was asked, then answer in one or two short lines saying what you did.
+
+Building something new (an app, a big feature) is a goal, and goals run for hours without the person:
+1. Check presence first. While they're here, shape it with them: one short question at a time, each with the answer you'd pick, until you know what it does and for whom, its screens and data, how anyone can tell it works (acceptance checks a browser can verify), the stack, and where it runs. Don't ask what you can decide well yourself.
+2. A new app gets its own repository: op repo with its name as title, private under their account unless they named an org (if there's no access there, tell them).
+3. When they say build it, or they're away and you know enough: add one task with plan: true and ready: true in that repository. Its spec is the whole spec, starting with: write this spec to .tessel/goals/<name>.md. The last task the plan files runs the app and checks every acceptance item, filing a task for each that fails. Each task runs in its own sandbox, in parallel, and lands only once proved.
+4. While they're away, never wait on them: choose what's best from what you know and the spec, and record each choice with op decide on the task it belongs to (what you chose and why), so they can keep it or change it when they're back.
+5. When they come back and ask how it went: what works, what's open, and the decisions you made for them.";
 
 fn foremen_path(home: &Path) -> std::path::PathBuf {
     home.join("foreman.json")

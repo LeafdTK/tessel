@@ -293,6 +293,16 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         text: String,
     },
+    Presence,
+    Decided {
+        id: String,
+        text: String,
+    },
+    RepoCreate {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+    },
     TaskEvents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<i64>,
@@ -1034,6 +1044,14 @@ pub enum Response {
     Foreman {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionId>,
+    },
+    Presence {
+        here: bool,
+        idle_ms: u64,
+    },
+    Repo {
+        path: String,
+        url: String,
     },
     Triggers {
         triggers: Vec<crate::workflow::TriggerInfo>,

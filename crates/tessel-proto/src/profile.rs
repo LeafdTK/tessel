@@ -17,11 +17,13 @@ pub struct Profile {
     pub slack_askers: Vec<String>,
     #[serde(default = "yes")]
     pub answer_slack: bool,
+    #[serde(default = "yes")]
+    pub decide_when_away: bool,
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true, github_askers: Vec::new(), slack_askers: Vec::new(), answer_slack: true }
+        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true, github_askers: Vec::new(), slack_askers: Vec::new(), answer_slack: true, decide_when_away: true }
     }
 }
 
