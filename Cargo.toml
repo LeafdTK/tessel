@@ -66,6 +66,16 @@ opt-level = 0
 [profile.ci.package.tessel]
 opt-level = 0
 
+[profile.app]
+inherits = "dev"
+debug = false
+
+[profile.app.package.tessel]
+opt-level = 3
+
+[profile.app.package.tessel-paint]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 4
