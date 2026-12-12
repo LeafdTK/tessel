@@ -1042,7 +1042,7 @@ Then stop."
             match o.kind.as_str() {
                 "blocked" | "partial" => {
                     if let Some(task) = self.tasks.get_mut(&id) {
-                        task.ask = Some(o.why.clone());
+                        task.ask = Some(if checked.why.trim().is_empty() { o.why.clone() } else { format!("{}\n\n{}", checked.why.trim(), o.why.trim()) });
                     }
                     let _ = self.advance(&id, TaskState::Review, Kind::Held, said);
                 }

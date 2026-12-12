@@ -463,7 +463,7 @@ Check that it's really true before the person is told; don't take its word. Read
     }
     let diff: String = diff.chars().take(60_000).collect();
     p.push_str(&format!("\n## Its change so far\n```diff\n{diff}\n```\n"));
-    p.push_str("\n## Answer\nEnd with one ```json block and nothing after it: {\"true\": true | false, \"why\": \"one plain sentence the person reads\", \"next\": \"what to try or do next, when it isn't true\"}.\n");
+    p.push_str("\n## Answer\nEnd with one ```json block and nothing after it: {\"true\": true | false, \"why\": \"one short plain sentence the person reads first: when it's true, what they need to know or do, without hashes, ids or counts\", \"next\": \"what to try or do next, when it isn't true\"}.\n");
     p
 }
 
