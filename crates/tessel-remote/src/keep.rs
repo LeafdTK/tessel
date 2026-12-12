@@ -138,18 +138,28 @@ async fn relay(acct: &Account, me: &Sandbox) -> anyhow::Result<()> {
     acct.remove(&name).await?;
     let sb = Sandbox { name: name.clone(), team: me.team.clone(), project: me.project.clone(), vcpus: 1, path: None, persistent: false };
     let session = acct.create_for(&sb, RELAY_FOR).await?;
+    let started = start_relay(acct, me, &session.id, &name).await;
+    if started.is_err() {
+        let _ = acct.remove(&name).await;
+    }
+    started
+}
+
+async fn start_relay(acct: &Account, me: &Sandbox, session: &str, name: &str) -> anyhow::Result<()> {
+    let (code, out) = acct.run(session, "mkdir", &["-p", "/tmp/relay"], &[]).await?;
+    anyhow::ensure!(code == 0, "making the relay's folder: {out}");
     let exe = std::env::current_exe()?;
     let dir = exe.parent().context("no folder")?;
     let tar = tokio::process::Command::new("tar").arg("-czf").arg("-").arg("-C").arg(dir).arg(exe.file_name().context("no name")?).output().await?;
     anyhow::ensure!(tar.status.success(), "packing tesselctl: {}", String::from_utf8_lossy(&tar.stderr));
-    acct.upload(&session.id, "/tmp/relay", tar.stdout, &mut |_| {}).await?;
+    acct.upload(session, "/tmp/relay", tar.stdout, &mut |_| {}).await?;
     let token = crate::vercel::token().context("no vercel token here")?;
     let team = acct.team().to_owned();
     let project = acct.project().to_owned();
     let home = std::env::var("TESSEL_HOME").unwrap_or_else(|_| format!("{}/.tessel", crate::vercel::THERE));
     let env = [("VERCEL_TOKEN", token.as_str()), ("VERCEL_TEAM_ID", team.as_str()), ("VERCEL_PROJECT_ID", project.as_str()), ("TESSEL_HOME", "/tmp/relay-home")];
     let bin = format!("/tmp/relay/{}", exe.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "tesselctl".into()));
-    acct.start(&session.id, &bin, &["remote", "relay", &me.name, &home, &name], &env).await
+    acct.start(session, &bin, &["remote", "relay", &me.name, &home, name], &env).await
 }
 
 pub async fn wake_hub(home: &Path, hub: &str, hub_home: &str, me: &str) -> anyhow::Result<()> {
