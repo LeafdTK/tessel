@@ -458,6 +458,8 @@ fn read_token(home: &Path, id: &str) -> anyhow::Result<String> {
 /// the sandbox user's home there.
 pub const THERE: &str = "/home/vercel-sandbox";
 
+pub const FRESH_IDENTITY: &str = "rm -f \"$HOME/.tessel/remote/host.iroh\" \"$HOME/.tessel/remote/client.iroh\" \"$HOME/.tessel/remote/authorized\" \"$HOME/.tessel/remote/ws-token\" \"$HOME/.tessel/remote/keep.pid\"";
+
 pub const STOP_KEEP: &str = "f=\"$TESSEL_HOME/remote/keep.pid\"; [ -f \"$f\" ] && kill \"$(cat \"$f\")\" 2>/dev/null; rm -f \"$f\"";
 
 pub fn service_env(home: &str, path: Option<&str>) -> Vec<(String, String)> {

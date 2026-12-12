@@ -175,7 +175,9 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true })?;
     let snapshot = acct.snapshot_of(image).await?;
     acct.remove(&name).await?;
-    acct.create_from(&name, vcpus, &snapshot).await?;
+    let fresh = acct.create_from(&name, vcpus, &snapshot).await?;
+    let (code, out) = acct.run(&fresh.id, "sh", &["-c", tessel_remote::vercel::FRESH_IDENTITY], &[]).await?;
+    anyhow::ensure!(code == 0, "giving {name} its own identity: {out}");
     let mut host = Host::sandbox(&name, vcpus);
     host.id = name.clone();
     if let Some(sb) = host.vercel.as_mut() {
