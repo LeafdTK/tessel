@@ -271,7 +271,7 @@ impl Shell {
     }
 }
 
-fn lead_of(text: &str) -> (String, String) {
+pub(crate) fn lead_of(text: &str) -> (String, String) {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "");
     if flat.chars().count() <= 110 {
         return (flat, String::new());

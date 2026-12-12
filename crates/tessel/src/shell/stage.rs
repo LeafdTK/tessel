@@ -1047,7 +1047,7 @@ fn card_head(p: &Palette, title: &str, count: Option<usize>, hot: bool) -> Div {
         .children(count.map(|n| theme::count_pill(p, n.to_string(), hot)))
 }
 
-const COLS: [(&str, Option<f32>); 8] = [("From", Some(170.)), ("Task", None), ("State", Some(112.)), ("Age", Some(52.)), ("Now", None), ("Cost", Some(76.)), ("Diff", Some(96.)), ("Link", Some(104.))];
+const COLS: [(&str, Option<f32>); 8] = [("From", Some(150.)), ("Task", None), ("State", Some(112.)), ("Age", Some(52.)), ("Now", Some(260.)), ("Cost", Some(76.)), ("Diff", Some(96.)), ("Link", Some(104.))];
 
 fn col(i: usize) -> Div {
     match COLS[i].1 {
@@ -1263,14 +1263,14 @@ impl Shell {
                     .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(h.label))
             });
             let now_text = match t.state {
-                TaskState::Review | TaskState::Draft => String::new(),
+                TaskState::Review => super::now::lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0.replace('`', ""),
+                TaskState::Draft => String::new(),
                 TaskState::Landed | TaskState::Dropped => self.outcome(t),
                 TaskState::Ready if !t.deps.is_empty() => format!("After {}", t.deps.iter().map(|d| short_id(d)).collect::<Vec<_>>().join(", ")),
                 _ => self.stage_doing(t),
             };
             let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
             let on = self.stage_pick.as_deref() == Some(t.id.as_str());
-            let ask = (t.state == TaskState::Review).then(|| needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).filter(|a| !a.is_empty());
             let title = if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) };
             let id = t.id.clone();
             let link = task_link(t).map(|(text, url)| {
@@ -1305,8 +1305,7 @@ impl Shell {
                     .child(col(0).children(from))
                     .child(
                         col(1)
-                            .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
-                            .children(ask.map(|a| div().truncate().set(Type::Subheadline).text_color(tone).child(a))),
+                            .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title)),
                     )
                     .child(col(2).flex().items_center().gap(theme::z(7.)).child(div().size(theme::z(7.)).flex_shrink_0().rounded_full().bg(quiet)).child(div().set(Type::Subheadline).text_color(if quiet == p.secondary { p.label } else { quiet }).child(word)))
                     .child(col(3).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(age(t.created_ms, now)))
