@@ -298,7 +298,6 @@ pub struct Hub {
     asked: HashMap<String, support_state::Asked>,
     asked_by: HashMap<SessionId, String>,
     heard_ts: VecDeque<String>,
-    support_spent: (u64, f64),
     egress: Option<crate::egress::Egress>,
     triggers: triggers_state::State,
     asks: HashMap<(SessionId, String), (ClientId, u64)>,
@@ -451,7 +450,6 @@ impl Hub {
             asked: HashMap::new(),
             asked_by: HashMap::new(),
             heard_ts: VecDeque::new(),
-            support_spent: (0, 0.0),
             egress: None,
             triggers: Default::default(),
             asks: HashMap::new(),
@@ -2559,6 +2557,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: true, subagents: false }),
             None => self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" })),
         };
+        if guard.is_some() && let Some(k) = self.support_kubeconfig() {
+            workspace_env.push(("KUBECONFIG".into(), k));
+        }
         if guard.is_some() && (self.cfg.tools_bin.is_none() || !self.settings.agent_tools) {
             return Err(RpcError::new(ErrorCode::Conflict, "a Slack answer needs tessel's agent tools, to keep it read-only"));
         }
@@ -2617,10 +2618,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             raw_log: Some(self.cfg.paths.raw_log(&session)),
             tools: self.cfg.tools_bin.as_ref().filter(|_| self.settings.agent_tools).map(|bin| {
                 let profile = crate::profile::load(&self.cfg.paths.home);
-                let mut own = if profile.claude_servers { self.own_fresh().or_else(|| self.own_stale()).unwrap_or_default() } else { Vec::new() };
-                if guard.is_some() {
-                    own.retain(|o| !crate::support::private_servers(&o.found.name));
-                }
+                let own = if profile.claude_servers { self.own_fresh().or_else(|| self.own_stale()).unwrap_or_default() } else { Vec::new() };
                 self.want_own();
                 tessel_agent::backend::AgentTools {
                     command: bin.clone(),
@@ -2825,6 +2823,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         if self.asked_by.contains_key(&session) {
             self.support_progress(session, was_open && ended);
+            self.support_permits(session);
         } else if was_open && ended && !self.task_turn_ended(session) {
             self.maybe_auto_prove(session);
         }

@@ -59,6 +59,7 @@ pub struct AgentTools {
 pub struct Guard {
     pub note: String,
     pub allow: Vec<String>,
+    pub ask: Vec<String>,
     pub deny: Vec<String>,
 }
 

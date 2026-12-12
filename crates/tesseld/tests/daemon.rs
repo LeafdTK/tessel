@@ -3093,3 +3093,57 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(d.cfg.paths.home.join("support.json")).unwrap()).unwrap();
     assert_eq!(kept["threads"].as_array().unwrap().len(), 1, "one thread, one conversation, kept across restarts");
 }
+
+#[tokio::test]
+async fn a_change_the_slack_agent_wants_is_put_to_the_thread_and_only_a_named_person_can_approve_it() {
+    use tesseld::support::{Ask, Heard};
+    let calls: Arc<std::sync::Mutex<Vec<(String, Vec<(String, String)>)>>> = Arc::default();
+    let seen = calls.clone();
+    let api = move |method: &str, params: &[(&str, String)]| -> Result<serde_json::Value, tesseld::slack::Fail> {
+        seen.lock().unwrap().push((method.to_owned(), params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()));
+        Ok(match method {
+            "conversations.replies" => serde_json::json!({"ok": true, "messages": [{"ts": "1.0", "user": "U07UBCSSQH3", "text": "<@U0BOT> clean up the stuck pod"}]}),
+            "users.info" => serde_json::json!({"ok": true, "user": {"profile": {"display_name": "seb"}}}),
+            "chat.startStream" => serde_json::json!({"ok": true, "ts": "9.0"}),
+            _ => serde_json::json!({"ok": true}),
+        })
+    };
+    let api: Arc<dyn tesseld::slack::Api> = Arc::new(api);
+    let d = Daemon::start_with(&["perm_allow"], move |cfg| {
+        cfg.slack = Some(api);
+        cfg.tools_bin = Some(PathBuf::from("/bin/echo"));
+    })
+    .await;
+    std::fs::write(d.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U07UBCSSQH3"]}"#).unwrap();
+    let hub = d.running.as_ref().unwrap().hub.clone();
+    let send = |h: Heard| hub.send(tesseld::hub::HubMsg::SlackHeard(Box::new(h))).unwrap();
+    send(Heard::Ask(Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U07UBCSSQH3".into(), team: "T0HC".into(), text: "clean up the stuck pod".into(), dm: false }));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let asked = loop {
+        if let Some(c) = calls.lock().unwrap().iter().find(|(m, p)| m == "chat.postMessage" && p.iter().any(|(k, _)| k == "blocks")).cloned() {
+            break c.1;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no approval was asked for");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let get = |p: &[(String, String)], k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    assert_eq!(get(&asked, "thread_ts"), "1.0");
+    assert!(get(&asked, "text").contains("echo tessel-fixture > out.txt"), "it says exactly what it wants to run");
+    let blocks: serde_json::Value = serde_json::from_str(&get(&asked, "blocks")).unwrap();
+    let value = blocks[1]["elements"][0]["value"].as_str().unwrap().to_owned();
+    assert!(!d.backend.written.lock().unwrap().iter().any(|w| w.contains("\"behavior\"")), "nothing is decided before someone presses");
+
+    send(Heard::Pressed { user: "U0STRANGER".into(), allow: true, value: value.clone(), channel: "C0OPS".into(), ts: "5.0".into() });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(calls.lock().unwrap().iter().any(|(m, p)| m == "chat.postEphemeral" && get(p, "user") == "U0STRANGER"), "someone else is told they can't");
+    assert!(!d.backend.written.lock().unwrap().iter().any(|w| w.contains("\"behavior\"")), "and their press does nothing");
+
+    send(Heard::Pressed { user: "U07UBCSSQH3".into(), allow: true, value, channel: "C0OPS".into(), ts: "5.0".into() });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !d.backend.written.lock().unwrap().iter().any(|w| w.contains("\"behavior\":\"allow\"")) {
+        assert!(tokio::time::Instant::now() < deadline, "the approval never reached the agent");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let updated = calls.lock().unwrap().iter().find(|(m, _)| m == "chat.update").cloned().expect("the question is marked answered").1;
+    assert!(get(&updated, "text").contains("<@U07UBCSSQH3> approved it."));
+}

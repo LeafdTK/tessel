@@ -237,7 +237,7 @@ impl ClaudeBackend {
         }
         let guard = opts.tools.as_ref().and_then(|t| t.guard.as_ref());
         if let Some(g) = guard {
-            settings["permissions"] = serde_json::json!({"defaultMode": "dontAsk", "allow": g.allow, "deny": g.deny});
+            settings["permissions"] = serde_json::json!({"defaultMode": "auto", "allow": g.allow, "ask": g.ask, "deny": g.deny});
         }
         args.extend(["--settings".to_owned(), settings.to_string()]);
         if let Some(l) = lean {
@@ -248,7 +248,7 @@ impl ClaudeBackend {
             args.extend(["--disallowedTools".to_owned(), super::lean::denied(l).join(",")]);
         }
         match (guard, &opts.permission_mode) {
-            (Some(_), _) => args.extend(["--permission-mode".to_owned(), "dontAsk".to_owned()]),
+            (Some(_), _) => args.extend(["--permission-mode".to_owned(), "auto".to_owned()]),
             (None, Some(mode)) => args.extend(["--permission-mode".to_owned(), mode.clone()]),
             (None, None) => {}
         }
@@ -990,16 +990,17 @@ mod tests {
     #[test]
     fn a_guarded_agent_can_only_do_what_it_is_allowed_and_is_told_its_job() {
         let user = serde_json::json!({"permissions": {"defaultMode": "bypassPermissions", "allow": ["Bash(*)"]}});
-        let guard = crate::backend::Guard { note: "You're the support agent.".into(), allow: vec!["Read".into(), "Bash(kubectl get:*)".into()], deny: vec!["Edit".into()] };
+        let guard = crate::backend::Guard { note: "You're the support agent.".into(), allow: vec!["Read".into(), "Bash(kubectl get:*)".into()], ask: vec!["Bash(kubectl delete:*)".into()], deny: vec!["Read(~/.kube/**)".into()] };
         let mut tools = tessel_agent_tools();
         tools.guard = Some(guard);
         let opts = SpawnOpts { lean: Some(tessel_proto::lean_default("plan")), permission_mode: Some("bypassPermissions".into()), tools: Some(tools), ..chat_opts() };
         let args = ClaudeBackend::args_with(&opts, &user);
-        assert_eq!(value_of(&args, "--permission-mode"), Some("dontAsk"), "anything not allowed is refused, whatever the session asked for");
+        assert_eq!(value_of(&args, "--permission-mode"), Some("auto"), "the classifier runs the everyday, whatever the session asked for");
         let settings = settings_of(&args);
         assert_eq!(settings["permissions"]["allow"], serde_json::json!(["Read", "Bash(kubectl get:*)"]), "the person's own allow-everything doesn't come along");
-        assert_eq!(settings["permissions"]["defaultMode"], "dontAsk");
-        assert_eq!(settings["permissions"]["deny"], serde_json::json!(["Edit"]));
+        assert_eq!(settings["permissions"]["defaultMode"], "auto");
+        assert_eq!(settings["permissions"]["ask"], serde_json::json!(["Bash(kubectl delete:*)"]), "what changes things always comes to a person");
+        assert_eq!(settings["permissions"]["deny"], serde_json::json!(["Read(~/.kube/**)"]));
         let note = value_of(&args, "--append-system-prompt").unwrap();
         assert!(note.starts_with("You're the support agent.") && !note.contains("background worker"), "{note}");
     }

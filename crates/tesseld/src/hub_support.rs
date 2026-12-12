@@ -6,23 +6,15 @@ pub(super) struct Asked {
     pub ask: Ask,
     pub out: Option<tokio::sync::mpsc::UnboundedSender<Op>>,
     pub since: u64,
-    pub cost_at: f64,
     pub pushed: std::time::Instant,
-    pub capped: bool,
+    pub api: Option<Arc<dyn crate::slack::Api>>,
+    pub put: HashSet<String>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Kept {
     #[serde(default)]
     threads: Vec<(Ask, SessionId)>,
-    #[serde(default)]
-    day: u64,
-    #[serde(default)]
-    spent: f64,
-}
-
-fn today() -> u64 {
-    now_ms() / 86_400_000
 }
 
 impl Hub {
@@ -32,17 +24,16 @@ impl Hub {
 
     pub(super) fn support_load(&mut self) {
         let kept: Kept = std::fs::read(self.support_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        self.support_spent = (kept.day, kept.spent);
         for (ask, session) in kept.threads {
             if self.sessions.contains_key(&session) {
                 self.asked_by.insert(session, ask.key());
-                self.asked.insert(ask.key(), Asked { session, ask, out: None, since: 0, cost_at: 0.0, pushed: std::time::Instant::now(), capped: false });
+                self.asked.insert(ask.key(), Asked { session, ask, out: None, since: 0, pushed: std::time::Instant::now(), api: None, put: HashSet::new() });
             }
         }
     }
 
     fn support_save(&self) {
-        let kept = Kept { threads: self.asked.values().map(|a| (a.ask.clone(), a.session)).collect(), day: self.support_spent.0, spent: self.support_spent.1 };
+        let kept = Kept { threads: self.asked.values().map(|a| (a.ask.clone(), a.session)).collect() };
         if let Ok(b) = serde_json::to_vec(&kept) {
             let _ = std::fs::write(self.support_file(), b);
         }
@@ -75,6 +66,7 @@ impl Hub {
                 }
                 return;
             }
+            Heard::Pressed { user, allow, value, channel, ts } => return self.support_pressed(user, allow, value, channel, ts),
             Heard::Ask(a) => a,
         };
         if self.heard_ts.contains(&ask.ts) {
@@ -89,19 +81,10 @@ impl Hub {
             eprintln!("tesseld: slack: {} isn't in Who Can Ask, so tessel didn't answer", ask.user);
             return;
         }
-        if self.support_spent.0 != today() {
-            self.support_spent = (today(), 0.0);
-        }
         let (home, stub, tx) = (self.cfg.paths.home.clone(), self.cfg.slack.clone(), self.tx.clone());
-        let over = self.support_spent.1 >= profile.slack_day_usd;
-        let day = profile.slack_day_usd;
         let known = self.asked.contains_key(&ask.key());
         tokio::spawn(async move {
             let Ok(api) = crate::slack::connect(home, stub).await else { return };
-            if over {
-                support::say(api.as_ref(), &ask, &format!("I've used today's budget for Slack questions (${day:.0}). It resets tomorrow, or raise it in tessel's settings under You.")).await;
-                return;
-            }
             let (asker, thread) = if known {
                 let names = support::names(api.as_ref(), [ask.user.clone()]).await;
                 (names.get(&ask.user).cloned().unwrap_or_else(|| "They".into()), String::new())
@@ -136,10 +119,9 @@ impl Hub {
             }
         };
         let since = self.sessions.get(&session).and_then(|l| l.state.items().iter().map(|i| i.seq).max()).unwrap_or(0);
-        let cost_at = self.sessions.get(&session).map_or(0.0, |l| l.state.cost_usd());
-        let out = Some(support::spawn(api, ask.clone(), title));
+        let out = Some(support::spawn(api.clone(), ask.clone(), title));
         self.asked_by.insert(session, key.clone());
-        self.asked.insert(key, Asked { session, ask, out, since, cost_at, pushed: std::time::Instant::now(), capped: false });
+        self.asked.insert(key, Asked { session, ask, out, since, pushed: std::time::Instant::now(), api: Some(api), put: HashSet::new() });
         self.support_save();
         if let Err(e) = self.send_user(session, Uuid::new_v4(), text, Vec::new()) {
             self.support_says(session, format!("I couldn't start: {}", e.message));
@@ -153,38 +135,88 @@ impl Hub {
         }
     }
 
+    pub(super) fn support_kubeconfig(&self) -> Option<String> {
+        let k = self.cfg.paths.home.join("support").join(".kube").join("config");
+        k.is_file().then(|| k.to_string_lossy().into_owned())
+    }
+
+    pub(super) fn support_permits(&mut self, session: SessionId) {
+        let Some(key) = self.asked_by.get(&session).cloned() else { return };
+        let pending: Vec<tessel_proto::PermissionRequest> = self.sessions.get(&session).map(|l| l.state.pending().to_vec()).unwrap_or_default();
+        for req in pending {
+            match support::judge(&req.tool, &req.input) {
+                support::Judged::Allow => self.support_answer(session, &req, tessel_proto::PermissionDecision::Allow { updated_input: None }),
+                support::Judged::Deny(message) => self.support_answer(session, &req, tessel_proto::PermissionDecision::Deny { message }),
+                support::Judged::Ask(what) => {
+                    let Some(a) = self.asked.get_mut(&key) else { continue };
+                    if !a.put.insert(req.request_id.0.clone()) {
+                        continue;
+                    }
+                    let Some(api) = a.api.clone() else {
+                        self.support_answer(session, &req, tessel_proto::PermissionDecision::Deny { message: "Nobody's there to approve it: say what you'd do in your reply instead.".into() });
+                        continue;
+                    };
+                    let ask = a.ask.clone();
+                    let value = format!("{session}|{}", req.request_id.0);
+                    tokio::spawn(async move {
+                        let names = support::names(api.as_ref(), [ask.user.clone()]).await;
+                        let who = names.get(&ask.user).cloned().unwrap_or_else(|| "Hey".into());
+                        let blocks = support::approval(&who, &what, &value);
+                        let _ = api.call("chat.postMessage", &[("channel", ask.channel.clone()), ("thread_ts", ask.thread.clone()), ("text", format!("May I {what}?")), ("blocks", blocks.to_string())]).await;
+                    });
+                }
+            }
+        }
+    }
+
+    fn support_answer(&mut self, session: SessionId, req: &tessel_proto::PermissionRequest, decision: tessel_proto::PermissionDecision) {
+        let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) else { return };
+        agent.answer(req, &decision);
+        let _ = self.apply(session, Input::Answered { request_id: req.request_id.clone(), decision });
+    }
+
+    fn support_pressed(&mut self, user: String, allow: bool, value: String, channel: String, ts: String) {
+        let profile = crate::profile::load(&self.cfg.paths.home);
+        let Some((session, request)) = value.split_once('|') else { return };
+        let Ok(session) = session.parse::<SessionId>() else { return };
+        let api = self.asked_by.get(&session).and_then(|k| self.asked.get(k)).and_then(|a| a.api.clone());
+        let Some(api) = api else { return };
+        if !support::allowed(&user, &profile.slack_askers) {
+            tokio::spawn(async move {
+                let _ = api.call("chat.postEphemeral", &[("channel", channel), ("user", user), ("text", "Only people in tessel's Who Can Ask list can approve this.".into())]).await;
+            });
+            return;
+        }
+        let req = self.sessions.get(&session).and_then(|l| l.state.pending().iter().find(|p| p.request_id.0 == request).cloned());
+        let said = match &req {
+            Some(_) if allow => format!("<@{user}> approved it."),
+            Some(_) => format!("<@{user}> denied it."),
+            None => "This was already answered.".to_owned(),
+        };
+        if let Some(req) = req {
+            let decision = if allow { tessel_proto::PermissionDecision::Allow { updated_input: None } } else { tessel_proto::PermissionDecision::Deny { message: "They denied it in Slack: don't do it, and say what you'd suggest instead.".into() } };
+            self.support_answer(session, &req, decision);
+        }
+        tokio::spawn(async move {
+            let _ = api.call("chat.update", &[("channel", channel), ("ts", ts), ("text", said.clone()), ("blocks", serde_json::json!([{"type": "section", "text": {"type": "mrkdwn", "text": said}}]).to_string())]).await;
+        });
+    }
+
     pub(super) fn support_guard(&self, session: SessionId) -> Option<tessel_agent::backend::Guard> {
-        self.asked_by.contains_key(&session).then(|| tessel_agent::backend::Guard { note: support::NOTE.to_owned(), allow: support::allow(), deny: support::deny() })
+        self.asked_by.contains_key(&session).then(|| tessel_agent::backend::Guard { note: support::NOTE.to_owned(), allow: support::allow(), ask: support::ask(), deny: support::deny() })
     }
 
     pub(super) fn support_progress(&mut self, session: SessionId, ended: bool) {
         let Some(key) = self.asked_by.get(&session).cloned() else { return };
-        let ask_cap = crate::profile::load(&self.cfg.paths.home).slack_ask_usd;
         let Some(live) = self.sessions.get(&session) else { return };
         let Some(a) = self.asked.get_mut(&key) else { return };
         let Some(out) = a.out.clone() else { return };
         let items = live.state.items();
         let steps = support::steps(items, a.since);
-        let spent = (live.state.cost_usd() - a.cost_at).max(0.0);
-        if !ended && !a.capped && spent >= ask_cap {
-            a.capped = true;
-            if let Some(agent) = &live.agent {
-                agent.interrupt();
-            }
-        }
         if ended {
-            let mut text = support::answer(items, a.since).unwrap_or_else(|| "I stopped before I had an answer.".into());
-            if a.capped {
-                text.push_str(&format!("\n\n_I stopped at the ${ask_cap:.2} limit for one question: reply to have me keep going._"));
-            }
+            let text = support::answer(items, a.since).unwrap_or_else(|| "I stopped before I had an answer.".into());
             let _ = out.send(Op::Done { text, steps });
             a.out = None;
-            a.capped = false;
-            if self.support_spent.0 != today() {
-                self.support_spent = (today(), 0.0);
-            }
-            self.support_spent.1 += spent;
-            self.support_save();
         } else if a.pushed.elapsed() >= std::time::Duration::from_millis(1500) && !steps.is_empty() {
             a.pushed = std::time::Instant::now();
             let _ = out.send(Op::Steps(steps));

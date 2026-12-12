@@ -15,23 +15,11 @@ pub struct Profile {
     pub github_askers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slack_askers: Vec<String>,
-    #[serde(default = "per_ask")]
-    pub slack_ask_usd: f64,
-    #[serde(default = "per_day")]
-    pub slack_day_usd: f64,
-}
-
-fn per_ask() -> f64 {
-    2.0
-}
-
-fn per_day() -> f64 {
-    20.0
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true, github_askers: Vec::new(), slack_askers: Vec::new(), slack_ask_usd: per_ask(), slack_day_usd: per_day() }
+        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true, github_askers: Vec::new(), slack_askers: Vec::new() }
     }
 }
 

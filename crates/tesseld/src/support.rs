@@ -25,6 +25,7 @@ impl Ask {
 pub enum Heard {
     Ask(Ask),
     Stop { channel: String, thread: String },
+    Pressed { user: String, allow: bool, value: String, channel: String, ts: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +33,7 @@ pub enum Envelope {
     Hello,
     Disconnect,
     Event { id: String, payload: Value },
+    Interactive { id: String, payload: Value },
     Other { id: Option<String> },
 }
 
@@ -42,6 +44,7 @@ pub fn envelope(text: &str) -> Option<Envelope> {
         "hello" => Envelope::Hello,
         "disconnect" => Envelope::Disconnect,
         "events_api" => Envelope::Event { id: id?, payload: v["payload"].clone() },
+        "interactive" => Envelope::Interactive { id: id?, payload: v["payload"].clone() },
         _ => Envelope::Other { id },
     })
 }
@@ -72,6 +75,28 @@ pub fn heard(payload: &Value) -> Option<Heard> {
     }
 }
 
+pub fn pressed(payload: &Value) -> Option<Heard> {
+    if payload["type"].as_str() != Some("block_actions") {
+        return None;
+    }
+    let action = payload["actions"].as_array()?.first()?;
+    let allow = match action["action_id"].as_str()? {
+        ALLOW => true,
+        DENY => false,
+        _ => return None,
+    };
+    Some(Heard::Pressed {
+        user: payload["user"]["id"].as_str()?.to_owned(),
+        allow,
+        value: action["value"].as_str()?.to_owned(),
+        channel: payload["channel"]["id"].as_str().or(payload["container"]["channel_id"].as_str())?.to_owned(),
+        ts: payload["message"]["ts"].as_str().or(payload["container"]["message_ts"].as_str())?.to_owned(),
+    })
+}
+
+pub const ALLOW: &str = "tessel_allow";
+pub const DENY: &str = "tessel_deny";
+
 pub fn clean(text: &str) -> String {
     let mut rest = text.trim();
     while let Some(after) = rest.strip_prefix("<@") {
@@ -88,11 +113,10 @@ pub fn allowed(user: &str, askers: &[String]) -> bool {
 }
 
 pub const NOTE: &str = "You're tessel's support agent: a teammate asked you something in a Slack thread, and your final message is posted there as the answer.\n\n\
-You investigate; you never change anything. No edits, no deploys, no kubectl apply, delete, scale, patch, rollout, exec or edit, no git pushes, no writes through any tool. Your tools are read-only on purpose: when one is refused, find another way to look rather than asking for it.\n\n\
-Where to look: Kubernetes with kubectl (get, describe, logs, events, top), the repositories in your added folders (read and search them; git log, show, blame and diff), GitHub with gh (view and list only), and your MCP servers for logs, metrics, docs and issues.\n\n\
-Work fast and from evidence: start at the symptom, form a hypothesis, check it against what's really there (logs, events, the code), and stop once you have the cause. Don't guess when you can look.\n\n\
-Your final message is the reply, in Slack markdown (*bold*, _italic_, `code`, ```blocks```, - lists; no # headings, no tables). Lead with the answer in one or two sentences. Then *Why*: the evidence, with short quotes of the log lines or the file and line. Then *Next*: what to do about it. Under 250 words unless they ask for more. If you couldn't tell, say what you checked and what's still unknown.\n\n\
-Never post secrets: no tokens, passwords, keys, connection strings, environment values or Kubernetes Secret contents, even if you come across them. Answer from this thread and what you can look at: don't read other Slack channels or conversations.\n\n\
+Investigate first. Reading is free: kubectl get, describe, logs, events and top; the repositories in your added folders (read and search them; git log, show, blame, diff); gh view and list; and your MCP servers for logs, metrics, monitors, docs, issues and deployments. Anything that could change something (an edit, a deploy, a restart, kubectl apply, delete, scale or rollout, a write through an MCP tool) is put to the person in the thread first, who approves or denies it. Only propose a change once you know the cause, one at a time, and say in a line what it does and why before you call the tool.\n\n\
+Work fast and from evidence: start at the symptom, form a hypothesis, check it against what's really there, and stop once you have the cause. Don't guess when you can look.\n\n\
+Your final message is the reply, in Slack markdown (*bold*, _italic_, `code`, ```blocks```, - lists; no # headings, no tables). Lead with the answer in one or two sentences. Then *Why*: the evidence, with short quotes of the log lines or the file and line. Then *Next*: what to do about it, or what you did. Under 250 words unless they ask for more. If you couldn't tell, say what you checked and what's still unknown.\n\n\
+Never post secrets: no tokens, passwords, keys, certificates, connection strings, environment values or Kubernetes Secret contents, even if you come across them. Quote only what answers the question.\n\n\
 If the fix is a change to code and they ask you to fix it, file it with tessel's task tool, giving the cause and the evidence, and say in your reply that it's filed.";
 
 pub fn prompt(asker: &str, ask: &str, thread: &str) -> String {
@@ -109,13 +133,32 @@ pub fn follow_up(asker: &str, ask: &str) -> String {
     format!("{asker} replied in the Slack thread:\n\n{}", ask.trim())
 }
 
+const READS: [&str; 52] = [
+    "kubectl get", "kubectl describe", "kubectl logs", "kubectl top", "kubectl events", "kubectl explain", "kubectl api-resources", "kubectl api-versions", "kubectl version",
+    "kubectl config get-contexts", "kubectl config current-context", "kubectl auth can-i", "kubectl rollout status", "kubectl rollout history", "kubectl cluster-info", "git log",
+    "git show", "git blame", "git diff", "git status", "git branch", "git grep", "git rev-parse", "gh pr view", "gh pr list", "gh pr checks", "gh pr diff", "gh issue view",
+    "gh issue list", "gh run view", "gh run list", "gh release list", "gh search", "rg", "grep", "ls", "wc", "jq", "date", "dig", "nslookup", "cd", "pwd", "echo", "sort",
+    "uniq", "cut", "tr", "head", "tail", "which", "true",
+];
+
+const SECRET_PATHS: [&str; 8] = ["/.kube/", "/.ssh/", "/.tessel/", "/.aws/", "/.config/gcloud/", "/.gnupg/", "/.netrc", "/.env"];
+
 pub fn allow() -> Vec<String> {
-    let mut out: Vec<String> = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "mcp__tessel__tessel_task"].into_iter().map(str::to_owned).collect();
+    let mut out: Vec<String> = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite"].into_iter().map(str::to_owned).collect();
+    out.extend(READS.iter().filter(|c| !matches!(**c, "head" | "tail" | "echo")).map(|c| format!("Bash({c}:*)")));
+    out
+}
+
+pub fn ask() -> Vec<String> {
+    let mut out: Vec<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit"].into_iter().map(str::to_owned).collect();
     for c in [
-        "kubectl get", "kubectl describe", "kubectl logs", "kubectl top", "kubectl events", "kubectl explain", "kubectl api-resources", "kubectl api-versions", "kubectl version",
-        "kubectl config get-contexts", "kubectl config current-context", "kubectl auth can-i", "kubectl rollout status", "kubectl rollout history", "git log", "git show", "git blame",
-        "git diff", "git status", "git branch", "git grep", "gh pr view", "gh pr list", "gh pr checks", "gh pr diff", "gh issue view", "gh issue list", "gh run view", "gh run list",
-        "gh release list", "gh search", "rg", "grep", "ls", "cat", "head", "tail", "wc", "find", "jq", "date", "dig", "nslookup",
+        "kubectl delete", "kubectl apply", "kubectl patch", "kubectl replace", "kubectl scale", "kubectl edit", "kubectl drain", "kubectl cordon", "kubectl uncordon", "kubectl taint",
+        "kubectl label", "kubectl annotate", "kubectl create", "kubectl expose", "kubectl set", "kubectl run", "kubectl exec", "kubectl cp", "kubectl debug", "kubectl port-forward",
+        "kubectl rollout restart", "kubectl rollout undo", "kubectl rollout pause", "kubectl rollout resume", "kubectl autoscale", "kubectl certificate", "helm", "rm", "mv", "dd",
+        "git push", "git reset", "git commit", "git rebase", "git clean", "git checkout", "git restore", "git stash", "git branch -D", "git tag", "gh pr merge", "gh pr close",
+        "gh pr create", "gh pr edit", "gh pr review", "gh pr comment", "gh issue close", "gh issue create", "gh issue edit", "gh issue delete", "gh issue comment", "gh release create",
+        "gh release delete", "gh repo delete", "gh repo edit", "gh workflow run", "gh run cancel", "gh run rerun", "gh secret", "gh variable", "gh api -X", "gh api --method", "curl -X",
+        "curl --request", "curl -d", "curl --data", "sudo", "kill", "pkill", "killall", "terraform", "tofu", "docker", "psql", "mysql", "redis-cli", "chmod", "chown", "tailscale",
     ] {
         out.push(format!("Bash({c}:*)"));
     }
@@ -123,19 +166,77 @@ pub fn allow() -> Vec<String> {
 }
 
 pub fn deny() -> Vec<String> {
-    let mut out: Vec<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"].into_iter().map(str::to_owned).collect();
-    for c in ["kubectl get secret", "kubectl get secrets", "kubectl describe secret", "kubectl describe secrets", "kubectl get -o yaml secret", "find . -delete", "find / -delete"] {
+    let mut out: Vec<String> = ["Read(~/.kube/**)", "Read(~/.ssh/**)", "Read(~/.tessel/**)", "Read(~/.aws/**)", "Read(~/.config/gcloud/**)", "Read(~/.gnupg/**)", "Read(**/.env*)"].into_iter().map(str::to_owned).collect();
+    for c in ["kubectl get secret", "kubectl get secrets", "kubectl describe secret", "kubectl describe secrets", "kubectl config view", "cat", "less", "more", "env", "printenv", "security"] {
         out.push(format!("Bash({c}:*)"));
     }
-    for t in ["tessel_slack", "tessel_terminal", "tessel_browser", "tessel_window", "tessel_layout", "tessel_surface", "tessel_workflow_save", "tessel_prove", "tessel_ask"] {
-        out.push(format!("mcp__tessel__{t}"));
-    }
+    out.push("mcp__tessel__tessel_slack".into());
     out
 }
 
-pub fn private_servers(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
-    n.contains("slack") || n.contains("gmail") || n.contains("calendar") || n.contains("granola")
+#[derive(Clone, Debug, PartialEq)]
+pub enum Judged {
+    Allow,
+    Ask(String),
+    Deny(String),
+}
+
+fn reads_secrets(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    SECRET_PATHS.iter().any(|p| t.contains(p)) || (t.contains("kubectl") && t.contains("secret")) || t.contains("--raw") || t.contains("printenv")
+}
+
+fn read_word(tool: &str) -> bool {
+    let what = tool.rsplit("__").next().unwrap_or(tool).to_ascii_lowercase();
+    ["get", "list", "search", "find", "read", "query", "describe", "analyze", "aggregate", "diagnose", "explain", "fetch", "lookup", "show", "view", "check", "validate", "count", "inspect", "status", "load"]
+        .iter()
+        .any(|w| what == *w || what.starts_with(&format!("{w}_")) || what.starts_with(&format!("{w}-")))
+}
+
+pub fn parts(command: &str) -> Vec<String> {
+    command.replace("&&", "\n").replace("||", "\n").replace(';', "\n").replace('|', "\n").lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect()
+}
+
+pub fn judge(tool: &str, input: &Value) -> Judged {
+    match tool {
+        "Read" | "Grep" | "Glob" | "LS" => {
+            let path = input["file_path"].as_str().or(input["path"].as_str()).unwrap_or_default();
+            if reads_secrets(path) { Judged::Deny("That's where credentials live: answer without them.".into()) } else { Judged::Allow }
+        }
+        "WebFetch" | "WebSearch" | "TodoWrite" | "ToolSearch" => Judged::Allow,
+        "AskUserQuestion" => Judged::Deny("Put the question in your reply: whoever asked answers it in the thread.".into()),
+        "Bash" => {
+            let command = input["command"].as_str().unwrap_or_default();
+            if reads_secrets(command) {
+                return Judged::Deny("That could print credentials: answer without them.".into());
+            }
+            let plain = !command.contains('>') && !command.contains("$(") && !command.contains('`');
+            if plain && parts(command).iter().all(|p| READS.iter().any(|r| p == r || p.starts_with(&format!("{r} ")))) {
+                Judged::Allow
+            } else {
+                Judged::Ask(format!("run `{}`", short(command, 300)))
+            }
+        }
+        "mcp__tessel__tessel_slack" => Judged::Deny("Answer from this thread, not from other channels.".into()),
+        t if t.starts_with("mcp__") => {
+            if read_word(t) { Judged::Allow } else { Judged::Ask(format!("use {} with `{}`", title(t, input), short(&input.to_string(), 300))) }
+        }
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
+            let path = input["file_path"].as_str().unwrap_or_default();
+            if reads_secrets(path) { Judged::Deny("Credentials aren't changed from Slack.".into()) } else { Judged::Ask(format!("change {path}")) }
+        }
+        t => Judged::Ask(format!("use {t} with `{}`", short(&input.to_string(), 300))),
+    }
+}
+
+pub fn approval(asker: &str, what: &str, value: &str) -> Value {
+    json!([
+        {"type": "section", "text": {"type": "mrkdwn", "text": format!("{asker}, may I {what}?")}},
+        {"type": "actions", "elements": [
+            {"type": "button", "action_id": ALLOW, "style": "primary", "text": {"type": "plain_text", "text": "Approve"}, "value": value},
+            {"type": "button", "action_id": DENY, "style": "danger", "text": {"type": "plain_text", "text": "Deny"}, "value": value}
+        ]}
+    ])
 }
 
 pub async fn names(api: &dyn Api, users: impl IntoIterator<Item = String>) -> HashMap<String, String> {
@@ -402,6 +503,12 @@ pub async fn listen(home: std::path::PathBuf, heard_tx: tokio::sync::mpsc::Unbou
                         let _ = heard_tx.send(h);
                     }
                 }
+                Some(Envelope::Interactive { id, payload }) => {
+                    let _ = ws.send(Message::text(ack(&id))).await;
+                    if let Some(h) = pressed(&payload) {
+                        let _ = heard_tx.send(h);
+                    }
+                }
                 Some(Envelope::Other { id: Some(id) }) => {
                     let _ = ws.send(Message::text(ack(&id))).await;
                 }
@@ -441,7 +548,10 @@ mod tests {
         assert_eq!(envelope(r#"{"type":"hello"}"#), Some(Envelope::Hello));
         assert_eq!(envelope(r#"{"type":"disconnect","reason":"refresh_requested"}"#), Some(Envelope::Disconnect));
         assert!(matches!(envelope(r#"{"type":"events_api","envelope_id":"e1","payload":{"event":{}}}"#), Some(Envelope::Event { id, .. }) if id == "e1"));
-        assert_eq!(envelope(r#"{"type":"interactive","envelope_id":"e2"}"#), Some(Envelope::Other { id: Some("e2".into()) }));
+        assert!(matches!(envelope(r#"{"type":"interactive","envelope_id":"e2","payload":{}}"#), Some(Envelope::Interactive { id, .. }) if id == "e2"));
+        assert_eq!(envelope(r#"{"type":"slash_commands","envelope_id":"e3"}"#), Some(Envelope::Other { id: Some("e3".into()) }));
+        let press = json!({"type": "block_actions", "user": {"id": "U07"}, "channel": {"id": "C1"}, "message": {"ts": "4.0"}, "actions": [{"action_id": ALLOW, "value": "s1:r1"}]});
+        assert_eq!(pressed(&press), Some(Heard::Pressed { user: "U07".into(), allow: true, value: "s1:r1".into(), channel: "C1".into(), ts: "4.0".into() }));
         assert_eq!(ack("e1"), r#"{"envelope_id":"e1"}"#);
     }
 
@@ -453,12 +563,29 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_may_look_but_not_touch() {
-        let (allow, deny) = (allow(), deny());
-        assert!(allow.contains(&"Bash(kubectl logs:*)".to_owned()) && allow.contains(&"Bash(gh pr view:*)".to_owned()));
-        assert!(!allow.iter().any(|a| a.contains("apply") || a.contains("delete") || a.contains("exec") || a == "Edit" || a == "Bash"));
-        assert!(deny.contains(&"Bash(kubectl get secret:*)".to_owned()) && deny.contains(&"mcp__tessel__tessel_slack".to_owned()) && deny.contains(&"mcp__tessel__tessel_terminal".to_owned()));
-        assert!(private_servers("claude.ai Slack") && private_servers("plugin:slack:slack") && !private_servers("claude.ai Datadog"));
+    fn reading_goes_through_changing_is_asked_and_credentials_stay_put() {
+        let bash = |c: &str| judge("Bash", &json!({"command": c}));
+        assert_eq!(bash("kubectl get pods -A"), Judged::Allow);
+        assert_eq!(bash("cd /r/orchard && git log --oneline -20 | head -5"), Judged::Allow);
+        assert!(matches!(bash("kubectl rollout restart deploy/api"), Judged::Ask(w) if w.contains("kubectl rollout restart")));
+        assert!(matches!(bash("kubectl delete pod x"), Judged::Ask(_)));
+        assert!(matches!(bash("ls > /tmp/x"), Judged::Ask(_)), "a redirect writes");
+        assert!(matches!(bash("kubectl get secret db -o yaml"), Judged::Deny(_)));
+        assert!(matches!(bash("kubectl config view --raw"), Judged::Deny(_)));
+        assert!(matches!(judge("Read", &json!({"file_path": "/Users/x/.kube/config"})), Judged::Deny(_)));
+        assert_eq!(judge("Read", &json!({"file_path": "/r/orchard/src/main.rs"})), Judged::Allow);
+        assert_eq!(judge("mcp__claude_ai_HC_ORCHARD__list_deployments", &json!({})), Judged::Allow);
+        assert_eq!(judge("mcp__claude_ai_Datadog__search_datadog_monitors", &json!({})), Judged::Allow);
+        assert!(matches!(judge("mcp__claude_ai_HC_ORCHARD__restart_deployment", &json!({"id": "d1"})), Judged::Ask(w) if w.contains("restart deployment")));
+        assert!(matches!(judge("mcp__claude_ai_HC_ORCHARD__delete_database", &json!({})), Judged::Ask(_)));
+        assert!(matches!(judge("Edit", &json!({"file_path": "/r/a.rs"})), Judged::Ask(_)));
+        assert!(matches!(judge("mcp__tessel__tessel_slack", &json!({})), Judged::Deny(_)));
+        assert!(allow().contains(&"Bash(kubectl logs:*)".to_owned()) && !allow().iter().any(|a| a.contains("delete") || a == "Bash(cat:*)"));
+        assert!(deny().contains(&"Read(~/.kube/**)".to_owned()) && deny().contains(&"Bash(cat:*)".to_owned()));
+        assert!(ask().contains(&"Bash(kubectl delete:*)".to_owned()) && ask().contains(&"Bash(git push:*)".to_owned()) && ask().contains(&"Edit".to_owned()));
+        assert!(!ask().iter().any(|a| a.starts_with("Bash(kubectl get") || a.starts_with("Bash(kubectl logs")), "reading never waits on anyone");
+        let blocks = approval("seb", "run `kubectl delete pod x`", "s:r");
+        assert_eq!(blocks[1]["elements"][0]["action_id"], ALLOW);
     }
 
     #[test]

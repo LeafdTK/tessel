@@ -814,7 +814,7 @@ fn pull_request() -> String {
     "pr".into()
 }
 
-pub const ROLES: [(&str, &str, &str); 7] = [
+pub const ROLES: [(&str, &str, &str); 8] = [
     ("build", "Building", "sonnet"),
     ("plan", "Planning and research", "opus"),
     ("check", "Checking changes", "auto"),
@@ -822,6 +822,7 @@ pub const ROLES: [(&str, &str, &str); 7] = [
     ("test", "Trying scenarios", "sonnet"),
     ("review", "Final review", "opus"),
     ("triage", "Reading Slack", "sonnet"),
+    ("support", "Answering in Slack", "claude-opus-5-5"),
 ];
 
 impl DaemonSettings {
