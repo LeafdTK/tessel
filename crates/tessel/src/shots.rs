@@ -255,6 +255,7 @@ fn profile() -> tessel_proto::profile::Profile {
         "about": "I run a small platform team. We ship a hosting product on Kubernetes, hosted and self-hosted. Real fixes over workarounds; check both deploy shapes.",
         "links": [{"name": "Platform docs", "url": "https://docs.example.com", "note": "the API and the CLI"}, {"name": "Runbooks", "url": "https://github.com/acme/runbooks"}],
         "github_askers": ["LeafdTK", "ana-dev"],
+        "slack_askers": ["U07UBCSSQH3"],
         "mcp": [{"name": "linear", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer x"}}, {"name": "docs", "command": "npx", "args": ["-y", "@acme/docs-mcp"]}]
     }))
     .unwrap_or_default()

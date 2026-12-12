@@ -13,6 +13,8 @@ pub(crate) struct ProfileForm {
     pub mcp_auth: Entity<InputState>,
     pub github_asker: Entity<InputState>,
     pub slack_asker: Entity<InputState>,
+    pub ask_usd: Entity<InputState>,
+    pub day_usd: Entity<InputState>,
 }
 
 impl ProfileForm {
@@ -27,6 +29,8 @@ impl ProfileForm {
             mcp_auth: cx.new(|cx| InputState::new(window, cx).placeholder("optional: a token, or the whole header value").masked(true)),
             github_asker: cx.new(|cx| InputState::new(window, cx).placeholder("a GitHub login")),
             slack_asker: cx.new(|cx| InputState::new(window, cx).placeholder("a Slack member ID, like U0123ABCD")),
+            ask_usd: cx.new(|cx| InputState::new(window, cx).placeholder("$")),
+            day_usd: cx.new(|cx| InputState::new(window, cx).placeholder("$")),
         }
     }
 }
@@ -86,6 +90,17 @@ pub(crate) fn asker(who: &str, slack: bool) -> Result<String, String> {
         return Err(format!("{who} isn't a GitHub login."));
     }
     Ok(who.to_owned())
+}
+
+pub(crate) fn dollars(typed: &str, now: f64) -> Result<f64, String> {
+    let t = typed.trim().trim_start_matches('$').trim();
+    if t.is_empty() {
+        return Ok(now);
+    }
+    match t.parse::<f64>() {
+        Ok(v) if v.is_finite() && v > 0.0 && v <= 1000.0 => Ok((v * 100.0).round() / 100.0),
+        _ => Err(format!("{typed} isn't an amount between $0.01 and $1000.")),
+    }
 }
 
 pub(crate) fn with_asker(mut p: Profile, who: String, slack: bool) -> Profile {
@@ -188,6 +203,30 @@ impl Shell {
         }
     }
 
+    fn set_caps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &self.profile else { return };
+        let f = &self.profile_inputs;
+        match (dollars(&f.ask_usd.read(cx).value(), p.slack_ask_usd), dollars(&f.day_usd.read(cx).value(), p.slack_day_usd)) {
+            (Ok(ask), Ok(day)) => {
+                for e in [f.ask_usd.clone(), f.day_usd.clone()] {
+                    e.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+                self.save_profile(
+                    move |mut p| {
+                        p.slack_ask_usd = ask;
+                        p.slack_day_usd = day;
+                        p
+                    },
+                    cx,
+                );
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                self.error = Some(e);
+                cx.notify();
+            }
+        }
+    }
+
     fn askers_row(&self, slack: bool, cx: &mut Context<Self>) -> Div {
         use super::cards::*;
         let p = self.palette.get();
@@ -235,6 +274,20 @@ impl Shell {
                     .child(div().flex_1().child(Input::new(input).id(SharedString::from(format!("asker-{tag}"))).small()))
                     .child(button(&p, SharedString::from(format!("asker-{tag}-add")), "Add", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.add_asker(slack, window, cx)))),
             )
+            .when(slack, |d| {
+                let label = |t: String| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(t);
+                d.child(
+                    h_flex()
+                        .gap(theme::z(8.))
+                        .pl(theme::z(76.))
+                        .child(label(format!("Each answer up to ${:.2}", profile.slack_ask_usd)))
+                        .child(div().w(theme::z(64.)).child(Input::new(&self.profile_inputs.ask_usd).id("cap-ask").small()))
+                        .child(label(format!("each day up to ${:.2}", profile.slack_day_usd)))
+                        .child(div().w(theme::z(64.)).child(Input::new(&self.profile_inputs.day_usd).id("cap-day").small()))
+                        .child(div().flex_1())
+                        .child(button(&p, "cap-set", "Set", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.set_caps(window, cx)))),
+                )
+            })
     }
 
     pub(crate) fn profile_settings(&self, cx: &mut Context<Self>) -> Div {
@@ -405,7 +458,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{asker, link_from, server_from, with_asker, with_link, with_server};
+    use super::{asker, dollars, link_from, server_from, with_asker, with_link, with_server};
     use tessel_proto::profile::{Link, Profile};
 
     #[test]
@@ -421,6 +474,14 @@ mod tests {
         assert!(server_from("a", "npx 'open", "").is_err());
         assert!(server_from("a", "npx a", "secret").is_err(), "a header can't go to a command");
         assert!(server_from("", "https://x.dev", "").is_err());
+    }
+
+    #[test]
+    fn a_cap_is_a_plain_amount() {
+        assert_eq!(dollars("$5", 2.0), Ok(5.0));
+        assert_eq!(dollars(" ", 2.0), Ok(2.0), "left empty, it stays");
+        assert_eq!(dollars("2.345", 2.0), Ok(2.35));
+        assert!(dollars("0", 2.0).is_err() && dollars("lots", 2.0).is_err() && dollars("5000", 2.0).is_err());
     }
 
     #[test]
