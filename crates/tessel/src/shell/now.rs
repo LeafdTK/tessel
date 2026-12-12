@@ -257,6 +257,48 @@ impl Shell {
                     .into_any_element(),
             );
         }
+        let mut decided: Vec<AnyElement> = Vec::new();
+        for t in self.tasks.iter().filter(|t| self.in_board(&t.repo) && !t.cleared) {
+            for n in t.notes.iter().filter(|n| n.by == "decided" && !self.decisions_kept.contains(&decision_key(&t.id, n.at_ms))) {
+                let key = decision_key(&t.id, n.at_ms);
+                let (keep, change) = (key.clone(), t.id.clone());
+                let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
+                decided.push(
+                    card(SharedString::from(format!("now-decided-{key}")))
+                        .child(
+                            h_flex()
+                                .gap(theme::z(8.))
+                                .items_center()
+                                .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.info))
+                                .child(div().min_w_0().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).truncate().child(t.title.clone()))
+                                .child(div().flex_1())
+                                .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(n.at_ms, now))),
+                        )
+                        .child(div().pl(theme::z(15.)).set(Type::Body).text_color(p.label).line_clamp(3).text_ellipsis().child(inline(&n.text, &p)))
+                        .child(
+                            h_flex()
+                                .pl(theme::z(15.))
+                                .pt(theme::z(4.))
+                                .gap(theme::z(8.))
+                                .items_center()
+                                .child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t))))
+                                .child(small(format!("now-change-{key}"), "Change", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| {
+                                    this.changing_task = Some(change.clone());
+                                    this.task_change.update(cx, |s, cx| s.focus(window, cx));
+                                    this.open_task(change.clone(), cx);
+                                })))
+                                .child(small(format!("now-keep-{key}"), "Keep", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.decisions_kept.insert(keep.clone());
+                                    if let Ok(b) = serde_json::to_vec(&this.decisions_kept) {
+                                        let _ = std::fs::write(kept_path(), b);
+                                    }
+                                    cx.notify();
+                                }))),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
         for s in self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)) {
             let (yes, no, open) = (s.id, s.id, s.id);
             let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
@@ -359,6 +401,9 @@ impl Shell {
         if !needs.is_empty() {
             col = col.child(head("Needs you", needs.len())).children(needs);
         }
+        if !decided.is_empty() {
+            col = col.child(head("Decided for you", decided.len())).children(decided);
+        }
         if !running.is_empty() {
             col = col.child(head("Running", running.len())).children(running);
         }
@@ -397,6 +442,18 @@ pub(crate) fn inline(text: &str, p: &Palette) -> StyledText {
         }
     }
     StyledText::new(out).with_highlights(marks)
+}
+
+fn kept_path() -> std::path::PathBuf {
+    tessel_proto::local::home().join("decisions-kept.json")
+}
+
+pub(crate) fn load_kept() -> HashSet<String> {
+    std::fs::read(kept_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub(crate) fn decision_key(task: &str, at_ms: u64) -> String {
+    format!("{task}:{at_ms}")
 }
 
 fn col_is_quiet(tasks: &[Task], sessions: &[SessionSummary]) -> bool {

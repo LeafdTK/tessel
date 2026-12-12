@@ -150,7 +150,11 @@ fn tasks(swatches: bool) -> Vec<Task> {
     vec![
         coupons,
         task("t3c4d", "Show stock left on the product page", TaskState::Running, Some(2), None, None, None, None),
-        task("t5e6f", "Retry failed webhooks with backoff", TaskState::Checking, Some(3), Some("Opened a pull request into main. Waiting for its checks."), Some(Risk::Low), None, Some("https://github.com/you/shop/pull/42")),
+        {
+            let mut t = task("t5e6f", "Retry failed webhooks with backoff", TaskState::Checking, Some(3), Some("Opened a pull request into main. Waiting for its checks."), Some(Risk::Low), None, Some("https://github.com/you/shop/pull/42"));
+            t.notes.push(TaskNote { at_ms: now() - 40 * 60_000, by: "decided".into(), text: "Retries back off from 30s, doubling, capped at `5m`, for a day: the spec didn't say, and the provider keeps an event for 24 hours.".into() });
+            t
+        },
         task("t7a8b", "Fix the cart badge count after removing an item", TaskState::Ready, None, None, None, None, None),
         task("t9c0d", "Fix how it looks: the search field clips its placeholder", TaskState::Draft, None, None, None, None, None),
         task("tab12", "Add a sitemap", TaskState::Landed, Some(4), Some("Merged into main."), Some(Risk::Low), Some("8d1f0a2"), None),
@@ -326,6 +330,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-decided", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-asked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -391,7 +396,18 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             settle(&mut cx, &window);
         }
         for ev in [
-            UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: if screen.name.ends_with("-empty") { Vec::new() } else { tasks(screen.name == "board-swatches") } }) },
+            UiEvent::Answer {
+                tag: "tasks",
+                result: Ok(Response::Tasks {
+                    tasks: if screen.name.ends_with("-empty") {
+                        Vec::new()
+                    } else if screen.name == "board-decided" {
+                        tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
+                    } else {
+                        tasks(screen.name == "board-swatches")
+                    },
+                }),
+            },
             UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
             UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
             UiEvent::Answer { tag: "keys", result: Ok(keys()) },

@@ -127,6 +127,7 @@ pub struct Shell {
     pub(crate) tick: Entity<compose::Tick>,
     pub(crate) parts: std::cell::RefCell<HashMap<&'static str, Entity<part::Part>>>,
     pub(crate) runs_w: Rc<std::cell::Cell<f32>>,
+    pub(crate) decisions_kept: HashSet<String>,
     pub(crate) model: Model,
     bridge: Bridge,
     /// the colours in use. a cell because drawing swaps it for a while: a
@@ -956,6 +957,7 @@ impl Shell {
             tick: cx.new(|_| compose::Tick),
             parts: Default::default(),
             runs_w: Rc::new(std::cell::Cell::new(f32::MAX)),
+            decisions_kept: now::load_kept(),
             bench_on_launch: launch.bench_motion,
             bench_from: launch.bench_from,
             have_sessions: false,
