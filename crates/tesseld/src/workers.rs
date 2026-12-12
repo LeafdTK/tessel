@@ -99,6 +99,9 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                                 watch(&home, &task.id, &at, &hub, &links).await;
                             }
                             Err(e) => {
+                                if let Err(r) = retire(&home, &worker_name(&id)).await {
+                                    eprintln!("tesseld: cleaning up {}: {r:#}", worker_name(&id));
+                                }
                                 let _ = hub.send(HubMsg::Fleet(Heard::Failed { task: id, why: format!("{e:#}") }));
                             }
                         }
@@ -226,39 +229,46 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim())];
     let (code, out) = acct.run(&session.id, "sh", &["-c", MAKE_WORKER], &env).await?;
     anyhow::ensure!(code == 0, "getting {name} ready: {}", out.trim().lines().last().unwrap_or("it failed"));
-    let c = tessel_remote::connect(home, &host, "tessel-hub").await?;
-    let made = c
-        .client
-        .request(Request::TaskCreate {
-            repo: task.repo.clone(),
-            title: task.title.clone(),
-            spec: task.spec.clone(),
-            deps: Vec::new(),
-            parent: None,
-            ready: true,
-            budget_usd: task.budget_usd,
-            plan: false,
-            from: None,
-            attachments: Vec::new(),
-            land: task.land.clone(),
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    match made {
-        Response::Task { task } => Ok(task.id),
-        _ => anyhow::bail!("{name} didn't take the task"),
+    let create = Request::TaskCreate {
+        repo: task.repo.clone(),
+        title: task.title.clone(),
+        spec: task.spec.clone(),
+        deps: Vec::new(),
+        parent: None,
+        ready: true,
+        budget_usd: task.budget_usd,
+        plan: false,
+        from: None,
+        attachments: Vec::new(),
+        land: task.land.clone(),
+    };
+    let mut last = String::new();
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let c = match tessel_remote::connect(home, &host, "tessel-hub").await {
+            Ok(c) => c,
+            Err(e) => {
+                last = format!("{e:#}");
+                continue;
+            }
+        };
+        match c.client.request(create.clone()).await {
+            Ok(Response::Task { task }) => return Ok(task.id),
+            Ok(other) => anyhow::bail!("{name} didn't take the task: {other:?}"),
+            Err(e) => last = e.to_string(),
+        }
     }
+    anyhow::bail!("{name} didn't take the task: {last}")
 }
 
 async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
     let mut hosts = Hosts::load(home);
-    let sb = hosts.get(worker).and_then(|h| h.vercel.clone());
-    hosts.remove(worker);
-    hosts.save(home)?;
-    if let Some(sb) = sb {
-        Account::load(home, &sb)?.remove(&sb.name).await?;
+    let sb = hosts.get(worker).and_then(|h| h.vercel.clone()).unwrap_or(Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false });
+    if hosts.remove(worker) {
+        hosts.save(home)?;
     }
-    Ok(())
+    let _ = std::fs::remove_file(home.join("remote").join(format!("{worker}.token")));
+    Account::load(home, &sb)?.remove(&sb.name).await
 }
 
 const MAKE_WORKER: &str = r#"set -e
