@@ -305,20 +305,20 @@ impl Shell {
             }))
             .test_support()
             .child(Icon::empty().path("icons/paperclip.svg").size(theme::z(16.)));
-        let pad = 20.;
+        let pad = 14.;
         let composer = v_flex()
             .w_full()
             .p(theme::z(pad))
-            .gap(theme::z(14.))
+            .gap(theme::z(10.))
             .rounded(theme::z(theme::outer(theme::by_height(CONTROL), pad)))
             .border_1()
             .border_color(p.separator)
             .when(!glass, |d| d.bg(p.raised).shadow_md())
             .when(glass, |d| d.relative().child(super::glass_spot(theme::outer(theme::by_height(CONTROL), pad))))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.board_attach_paths(paths.paths().to_vec(), cx)))
-            .child(div().w_full().min_h(theme::z(84.)).ml(theme::z(-12.)).text_size(theme::z(19.)).line_height(theme::z(27.)).child({
+            .child(div().w_full().min_h(theme::z(24.)).ml(theme::z(-12.)).text_size(theme::z(15.)).line_height(theme::z(22.)).child({
                 let me = cx.entity().downgrade();
-                gpui_kit::component::input::Textarea::new(&self.task_title).appearance(false).text_size(theme::z(19.)).line_height(theme::z(27.)).on_paste(move |item, window, cx| me.update(cx, |this, cx| this.board_paste(item, window, cx)).unwrap_or(false))
+                gpui_kit::component::input::Textarea::new(&self.task_title).appearance(false).text_size(theme::z(15.)).line_height(theme::z(22.)).on_paste(move |item, window, cx| me.update(cx, |this, cx| this.board_paste(item, window, cx)).unwrap_or(false))
             }))
             .when(has_chips, |d| d.child(chips))
             .child(

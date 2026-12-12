@@ -2911,8 +2911,11 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
         t("t4", TaskState::Dropped, &[], None),
         Task { options: vec![tessel_proto::task::TaskOption { label: "Keep it".into(), ..Default::default() }, tessel_proto::task::TaskOption { label: "Drop the flag".into(), ..Default::default() }], ..t("t5", TaskState::Review, &[], None) },
     ] }) }]);
-    assert!(rig.exists(cx, "stage-task-t1") && rig.exists(cx, "stage-task-t2") && rig.exists(cx, "stage-task-t3") && !rig.exists(cx, "stage-task-t4"), "the rail lists what needs you, what's next and the drafts; dropped ones are gone");
-    assert!(rig.exists(cx, "task-land-t1") || rig.exists(cx, "task-choose-t5-0"), "what needs you is on the stage first");
+    assert!(rig.exists(cx, "now") && rig.exists(cx, "stage-task-t1") && rig.exists(cx, "stage-task-t5") && !rig.exists(cx, "stage-task-t2") && !rig.exists(cx, "stage-task-t4"), "Now opens on what needs you; drafts and dropped ones aren't there");
+    assert!(rig.exists(cx, "task-land-t1") && rig.exists(cx, "task-choose-t5-0"), "and each can be answered from there");
+    rig.click(cx, "stage-all");
+    assert!(rig.exists(cx, "board-row-t2") && rig.exists(cx, "board-row-t3"), "every task is under Runs");
+    rig.click(cx, "stage-now");
     rig.click(cx, "stage-task-t1");
     let acted = |rig: &mut Rig| rig.asked().into_iter().find_map(|c| match c {
         Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act } } => Some((id, act)),
@@ -2925,13 +2928,14 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("keep the old shortcut", window, cx)))).unwrap();
     rig.click(cx, "task-change-send");
     assert_eq!(acted(&mut rig), Some(("t1".into(), TaskAct::Change { text: "keep the old shortcut".into() })));
-    rig.click(cx, "stage-task-t2");
+    rig.click(cx, "stage-all");
+    rig.click(cx, "board-row-t2");
     rig.click(cx, "task-ready-t2");
     assert_eq!(acted(&mut rig), Some(("t2".into(), TaskAct::Ready)));
-    rig.click(cx, "stage-task-t5");
+    rig.click(cx, "stage-now");
     rig.click(cx, "task-choose-t5-1");
-    assert_eq!(acted(&mut rig), Some(("t5".into(), TaskAct::Choose { index: 1 })), "an option is an answer");
-    rig.click(cx, "stage-new");
+    assert_eq!(acted(&mut rig), Some(("t5".into(), TaskAct::Choose { index: 1 })), "an option is an answer, from Now itself");
+    rig.click(cx, "stage-now");
 
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_title.update(cx, |i, cx| i.set_value("Add dark mode", window, cx)))).unwrap();
     rig.click(cx, "task-draft");
@@ -3051,9 +3055,11 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
     assert!(rig.exists(cx, "stage-task-big") && rig.exists(cx, "stage-task-k2"), "a task being split is at work, with its parts");
     assert_eq!(rig.shell.read_with(cx, |s, _| s.tasks.iter().filter(|x| x.parent.as_deref() == Some("big")).count()), 2);
     rig.asked();
-    rig.click(cx, "stage-task-draft");
+    rig.click(cx, "stage-all");
+    rig.click(cx, "board-row-draft");
     rig.click(cx, "task-plan-draft");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act: TaskAct::Plan } } if id == "draft")));
+    rig.click(cx, "stage-now");
     rig.click(cx, "stage-task-rev");
     rig.click(cx, "task-change-rev");
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("never log tokens", window, cx)))).unwrap();
@@ -3097,6 +3103,7 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
     let new = exec(&mut rig, cx, "pane.split", serde_json::json!({"pane": conv, "dir": "right"})).unwrap();
     exec(&mut rig, cx, "pane.show", serde_json::json!({"pane": new["pane"], "module": "board"})).unwrap();
     rig.settle(cx);
+    rig.click(cx, "stage-all");
     rig.asked();
     rig.click(cx, "board-pause");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(v) if v["paused"] == serde_json::json!(true))), "Pause asks the daemon to pause");
@@ -3122,7 +3129,12 @@ fn the_factory_board_lists_the_work_and_its_actions_run_from_the_palette(cx: &mu
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
     rig.settle(cx);
     assert!(rig.exists(cx, "board-list") && rig.exists(cx, "board-row-rev1") && rig.exists(cx, "board-row-que1"), "every task in one table");
-    assert!(rig.exists(cx, "board-need-rev1"), "what waits on you, at the top");
+    assert!(!rig.exists(cx, "board-need-rev1"), "what waits on you isn't repeated above the table");
+    exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    rig.settle(cx);
+    assert!(rig.exists(cx, "stage-task-rev1") && rig.exists(cx, "stage-task-run1") && !rig.exists(cx, "stage-task-que1"), "Now has what waits on you and what's running");
+    exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
+    rig.settle(cx);
     rig.click(cx, "board-row-run1");
     assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("run1"), "a row opens its task");
     assert!(rig.exists(cx, "task-details-run1"));

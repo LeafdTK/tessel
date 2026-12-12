@@ -37,6 +37,7 @@ pub(crate) use board::{Split, split_for_test as board_split_for_test};
 mod keys;
 mod profile;
 mod cards;
+mod now;
 mod workflows;
 mod panes;
 mod projects;

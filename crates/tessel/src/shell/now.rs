@@ -1,0 +1,248 @@
+use super::stage::{needs_split, short_id, stuck};
+use super::*;
+use gpui_kit::component::Icon;
+use tessel_proto::task::{Task, TaskState};
+use tessel_proto::{Origin, PermissionDecision, SessionSummary};
+
+pub(crate) struct Hop {
+    pub icon: &'static str,
+    pub label: String,
+}
+
+pub(crate) fn origin_hop(o: &Origin) -> Hop {
+    let icon = match o.kind.as_str() {
+        "slack" => "hash",
+        "github" => "github",
+        "agent" => "sparkles",
+        _ => "user",
+    };
+    Hop { icon, label: o.label.clone() }
+}
+
+const BUSY: [TaskState; 5] = [TaskState::Running, TaskState::Proving, TaskState::Landing, TaskState::Checking, TaskState::Planned];
+
+impl Shell {
+    pub(crate) fn here_hop(&self) -> Hop {
+        Hop { icon: if self.on_host() { "server" } else { "laptop" }, label: self.host_label() }
+    }
+
+    pub(crate) fn task_hops(&self, t: &Task) -> Vec<Hop> {
+        let mut hops = Vec::new();
+        let origin = t.session.and_then(|s| self.model.summary(s)).and_then(|s| s.origin.clone()).or_else(|| t.source.as_deref().or(t.issue.as_deref()).and_then(Origin::of_link));
+        hops.push(origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop));
+        let rounds = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with("sent back")).count();
+        hops.push(Hop { icon: "file-text", label: if rounds > 0 { format!("Task · {} rounds", rounds + 1) } else { "Task".into() } });
+        hops.push(self.here_hop());
+        match (&t.pr, &t.landed) {
+            (Some(pr), _) => hops.push(Hop { icon: "git-pull-request", label: pr.rsplit('/').next().map(|n| format!("PR #{n}")).unwrap_or_else(|| "PR".into()) }),
+            (None, Some(sha)) => hops.push(Hop { icon: "git-merge", label: format!("Landed {}", short_id(sha)) }),
+            _ => {}
+        }
+        hops
+    }
+
+    pub(crate) fn session_hops(&self, s: &SessionSummary) -> Vec<Hop> {
+        let mut hops = vec![s.origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop)];
+        hops.push(Hop { icon: "sparkles", label: if s.origin.as_ref().is_some_and(|o| o.kind == "slack") { "Answer".into() } else { "Chat".into() } });
+        hops.push(self.here_hop());
+        hops
+    }
+
+    pub(crate) fn trail(&self, hops: Vec<Hop>) -> Div {
+        let p = self.palette.get();
+        let n = hops.len();
+        let mut row = h_flex().min_w_0().items_center().gap(theme::z(4.)).set(Type::Subheadline).text_color(p.secondary);
+        for (i, h) in hops.into_iter().enumerate() {
+            row = row.child(
+                h_flex()
+                    .min_w_0()
+                    .flex_shrink(if i == 0 { 1.0 } else { 0.0 })
+                    .items_center()
+                    .gap(theme::z(5.))
+                    .child(Icon::empty().path(format!("icons/{}.svg", h.icon)).size(theme::z(12.)).text_color(p.tertiary))
+                    .child(div().min_w_0().truncate().child(h.label)),
+            );
+            if i + 1 < n {
+                row = row.child(Icon::empty().path("icons/chevron-right.svg").size(theme::z(11.)).text_color(p.quaternary));
+            }
+        }
+        row
+    }
+
+    fn now_tasks(&self, states: &[TaskState]) -> Vec<&Task> {
+        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| states.contains(&t.state) && self.in_board(&t.repo) && !t.cleared).collect();
+        v.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
+        v
+    }
+
+    fn task_session(&self, id: SessionId) -> bool {
+        self.tasks.iter().any(|t| t.session == Some(id))
+    }
+
+    fn now_answer(&mut self, session: SessionId, allow: bool, cx: &mut Context<Self>) {
+        let Some(request_id) = self.model.summary(session).and_then(|s| s.asking.clone()) else { return };
+        let decision = if allow { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message: "Denied from tessel's Now".into() } };
+        self.cmd(Cmd::Answer { session, request_id, decision });
+        cx.notify();
+    }
+
+    fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
+        self.stage_pick_now(Some(id));
+        cx.notify();
+    }
+
+    fn open_chat(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.exec("app.view", &serde_json::json!({"view": "chats"}), window, cx);
+        let _ = self.exec("session.open", &serde_json::json!({"session": id.to_string()}), window, cx);
+    }
+
+    pub(crate) fn now_el(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let now = super::now_ms();
+        let head = |text: &'static str, n: usize| {
+            h_flex()
+                .gap(theme::z(8.))
+                .items_baseline()
+                .pt(theme::z(28.))
+                .pb(theme::z(10.))
+                .child(div().set(Type::Headline).text_color(p.label).child(text))
+                .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(n.to_string()))
+        };
+        let card = |id: SharedString| v_flex().id(id).test_support().w_full().gap(theme::z(8.)).px(theme::z(16.)).py(theme::z(14.)).mb(theme::z(10.)).rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(p.raised);
+
+        let mut needs: Vec<AnyElement> = Vec::new();
+        for t in self.now_tasks(&[TaskState::Review]) {
+            let line = needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0;
+            let id = t.id.clone();
+            let mut c = card(SharedString::from(format!("now-task-{}", t.id)))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("stage-task-{}", t.id)))
+                        .test_support()
+                        .cursor_pointer()
+                        .hover(|d| d.underline())
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
+                        .set(Type::Body)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.label)
+                        .truncate()
+                        .child(t.title.clone()),
+                )
+                .child(div().set(Type::Body).text_color(if stuck(t) { p.failed } else { p.label }).child(line));
+            if let Some(answers) = self.stage_answers(t, 0, false, cx) {
+                c = c.child(div().pt(theme::z(4.)).child(answers));
+            }
+            needs.push(c.child(self.trail(self.task_hops(t))).into_any_element());
+        }
+        for s in self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)) {
+            let (yes, no, open) = (s.id, s.id, s.id);
+            let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
+            needs.push(
+                card(SharedString::from(format!("now-ask-{}", s.id)))
+                    .child(
+                        h_flex()
+                            .gap(theme::z(16.))
+                            .items_center()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(theme::z(4.))
+                                    .child(div().id(SharedString::from(format!("now-open-{}", s.id))).cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).truncate().child(s.goal.clone()))
+                                    .child(div().set(Type::Body).text_color(p.label).truncate().child(what)),
+                            )
+                            .child(theme::button(&p, SharedString::from(format!("now-deny-{}", s.id)), "Deny", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(no, false, cx))).test_support())
+                            .child(theme::button(&p, SharedString::from(format!("now-allow-{}", s.id)), "Approve", None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(yes, true, cx))).test_support()),
+                    )
+                    .child(self.trail(self.session_hops(s)))
+                    .into_any_element(),
+            );
+        }
+
+        let lane = |id: SharedString, title: String, hops: Vec<Hop>, doing: String, since: u64, mono: bool| {
+            h_flex()
+                .id(id)
+                .test_support()
+                .w_full()
+                .gap(theme::z(20.))
+                .py(theme::z(11.))
+                .px(theme::z(4.))
+                .border_t_1()
+                .border_color(p.separator)
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .child(v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title)).child(self.trail(hops)))
+                .child(
+                    h_flex()
+                        .w(theme::z(260.))
+                        .flex_shrink_0()
+                        .gap(theme::z(8.))
+                        .items_center()
+                        .child(super::status_dot(p.tertiary, true, &p))
+                        .child(div().min_w_0().truncate().set(if mono { Type::Code } else { Type::Subheadline }).text_color(p.secondary).child(doing)),
+                )
+                .child(div().w(theme::z(44.)).flex_shrink_0().flex().justify_end().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(since, now)))
+        };
+        let mut running: Vec<AnyElement> = Vec::new();
+        for t in self.now_tasks(&BUSY) {
+            let id = t.id.clone();
+            let doing = self.stage_doing(t);
+            let mono = doing.contains(' ') && doing.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
+            running.push(lane(SharedString::from(format!("stage-task-{}", t.id)), t.title.clone(), self.task_hops(t), doing, t.updated_ms, mono).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+        }
+        for s in self.model.sessions.iter().filter(|s| s.run_state == tessel_proto::RunState::Working && s.asking.is_none() && !self.task_session(s.id)) {
+            let open = s.id;
+            let doing = s.activity.clone().unwrap_or_else(|| "Working".into());
+            running.push(lane(SharedString::from(format!("now-run-{}", s.id)), s.goal.clone(), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), false).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+        }
+
+        let day = now.saturating_sub(now % 86_400_000);
+        let landed = self.tasks.iter().filter(|t| t.state == TaskState::Landed && t.updated_ms >= day).count();
+        let prs = self.tasks.iter().filter(|t| t.pr.is_some() && !t.state.finished()).count();
+        let spent: f64 = self.tasks.iter().filter(|t| t.updated_ms >= day).map(|t| self.task_cost(t).max(0.0)).sum();
+        let stat = |n: String, what: &'static str| h_flex().gap(theme::z(5.)).child(div().font_weight(FontWeight::MEDIUM).text_color(p.label).child(n)).child(div().text_color(p.secondary).child(what));
+        let foot = h_flex()
+            .w_full()
+            .gap(theme::z(18.))
+            .py(theme::z(10.))
+            .px(theme::z(4.))
+            .border_t_1()
+            .border_color(p.separator)
+            .set(Type::Subheadline)
+            .when(landed > 0, |d| d.child(stat(landed.to_string(), "landed today")))
+            .when(prs > 0, |d| d.child(stat(prs.to_string(), if prs == 1 { "PR open" } else { "PRs open" })))
+            .when(spent >= 0.005, |d| d.child(stat(format!("${spent:.2}"), "spent today")))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("now-all")
+                    .test_support()
+                    .cursor_pointer()
+                    .text_color(p.secondary)
+                    .hover(|d| d.text_color(p.label))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.stage_pick_now(Some("all".into()));
+                        cx.notify();
+                    }))
+                    .child("All runs"),
+            );
+
+        let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.task_composer(cx));
+        if !needs.is_empty() {
+            col = col.child(head("Needs you", needs.len())).children(needs);
+        }
+        if !running.is_empty() {
+            col = col.child(head("Running", running.len())).children(running);
+        }
+        if self.tasks.is_empty() && self.model.sessions.is_empty() {
+            col = col.child(div().pt(theme::z(28.)).set(Type::Body).text_color(p.secondary).child("Nothing yet. Ask above, mention @tessel in Slack, or on a GitHub issue."));
+        } else if col_is_quiet(&self.tasks, &self.model.sessions) {
+            col = col.child(div().pt(theme::z(28.)).pb(theme::z(10.)).set(Type::Body).text_color(p.secondary).child("Nothing needs you, and nothing is running."));
+        }
+        col.child(foot).into_any_element()
+    }
+}
+
+fn col_is_quiet(tasks: &[Task], sessions: &[SessionSummary]) -> bool {
+    !tasks.iter().any(|t| t.state == TaskState::Review || BUSY.contains(&t.state)) && !sessions.iter().any(|s| s.asking.is_some() || s.run_state == tessel_proto::RunState::Working)
+}
