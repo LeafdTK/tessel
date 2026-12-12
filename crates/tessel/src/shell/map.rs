@@ -53,7 +53,7 @@ impl Shell {
                 title: t.title.clone(),
                 sub: if t.state == TaskState::Review { super::stage::needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0 } else { self.stage_doing(t) },
                 needs: t.state == TaskState::Review,
-                live: busy(t.state) && t.state != TaskState::Review,
+                live: self.task_live(t),
                 origin: origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop),
                 group: group_of(origin.as_ref()),
                 place: t.session.and_then(|s| self.model.summary(s)).and_then(|s| s.worktree.as_ref().map(|w| w.branch.clone())).unwrap_or_else(|| super::projects::folder_name(&t.repo)),

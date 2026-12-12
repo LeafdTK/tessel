@@ -1,7 +1,7 @@
 use super::stage::{needs_split, short_id, stuck};
 use super::*;
 use gpui_kit::component::Icon;
-use tessel_proto::task::{Task, TaskState};
+use tessel_proto::task::{Task, TaskAct, TaskState};
 use tessel_proto::{Origin, PermissionDecision, SessionSummary};
 
 pub(crate) struct Hop {
@@ -157,6 +157,42 @@ impl Shell {
             }
             needs.push(c.child(foot).into_any_element());
         }
+        for t in self.now_tasks(&[TaskState::Planned]).into_iter().filter(|t| self.plan_stalled(t)) {
+            let id = t.id.clone();
+            let drafts: Vec<String> = self.plan_steps(t).into_iter().filter(|k| k.state == TaskState::Draft).map(|k| k.id.clone()).collect();
+            let names: Vec<String> = self.plan_steps(t).into_iter().filter(|k| k.state == TaskState::Draft).map(|k| k.title.clone()).collect();
+            let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
+            let (open, drop) = (t.id.clone(), t.id.clone());
+            needs.push(
+                card(SharedString::from(format!("now-plan-{}", t.id)))
+                    .child(
+                        h_flex()
+                            .gap(theme::z(8.))
+                            .items_center()
+                            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.blocked))
+                            .child(div().id(SharedString::from(format!("stage-task-{}", t.id))).test_support().min_w_0().cursor_pointer().hover(|d| d.underline()).on_click(cx.listener(move |this, _, _, cx| this.open_task(open.clone(), cx))).set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).truncate().child(t.title.clone()))
+                            .child(div().flex_1())
+                            .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(t.updated_ms, now))),
+                    )
+                    .child(div().pl(theme::z(15.)).set(Type::Body).text_color(p.label).child(self.doing(t)))
+                    .child(div().pl(theme::z(15.)).set(Type::Subheadline).text_color(p.secondary).line_clamp(2).text_ellipsis().child(names.join(" · ")))
+                    .child(
+                        h_flex()
+                            .pl(theme::z(15.))
+                            .pt(theme::z(4.))
+                            .gap(theme::z(8.))
+                            .items_center()
+                            .child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t))))
+                            .child(small(format!("now-plan-drop-{id}"), "Drop", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.act_task(&drop, TaskAct::Drop, cx))))
+                            .child(small(format!("now-plan-start-{id}"), "Start them", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| {
+                                for k in &drafts {
+                                    this.act_task(k, TaskAct::Ready, cx);
+                                }
+                            }))),
+                    )
+                    .into_any_element(),
+            );
+        }
         for s in self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)) {
             let (yes, no, open) = (s.id, s.id, s.id);
             let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
@@ -187,7 +223,7 @@ impl Shell {
             );
         }
 
-        let lane = |id: SharedString, title: String, hops: Vec<Hop>, doing: String, since: u64, mono: bool| {
+        let lane = |id: SharedString, title: String, hops: Vec<Hop>, doing: String, since: u64, mono: bool, live: bool| {
             h_flex()
                 .id(id)
                 .test_support()
@@ -206,22 +242,22 @@ impl Shell {
                         .flex_shrink_0()
                         .gap(theme::z(8.))
                         .items_center()
-                        .child(super::status_dot(p.tertiary, true, &p))
+                        .child(super::status_dot(p.tertiary, live, &p))
                         .child(div().min_w_0().truncate().set(if mono { Type::Code } else { Type::Subheadline }).text_color(p.secondary).child(doing)),
                 )
                 .child(div().w(theme::z(44.)).flex_shrink_0().flex().justify_end().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(since, now)))
         };
         let mut running: Vec<AnyElement> = Vec::new();
-        for t in self.now_tasks(&BUSY) {
+        for t in self.now_tasks(&BUSY).into_iter().filter(|t| !self.plan_stalled(t)) {
             let id = t.id.clone();
             let doing = self.stage_doing(t);
             let mono = doing.contains(' ') && doing.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
-            running.push(lane(SharedString::from(format!("stage-task-{}", t.id)), t.title.clone(), self.task_hops(t), doing, t.updated_ms, mono).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+            running.push(lane(SharedString::from(format!("stage-task-{}", t.id)), t.title.clone(), self.task_hops(t), doing, t.updated_ms, mono, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
         }
         for s in self.model.sessions.iter().filter(|s| s.run_state == tessel_proto::RunState::Working && s.asking.is_none() && !self.task_session(s.id)) {
             let open = s.id;
             let doing = s.activity.clone().unwrap_or_else(|| "Working".into());
-            running.push(lane(SharedString::from(format!("now-run-{}", s.id)), s.goal.clone(), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), false).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+            running.push(lane(SharedString::from(format!("now-run-{}", s.id)), s.goal.clone(), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), false, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
         }
 
         let day = now.saturating_sub(now % 86_400_000);
