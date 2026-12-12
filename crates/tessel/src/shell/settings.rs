@@ -497,6 +497,7 @@ impl Shell {
                     .when(!on, |d| d.text_color(p.secondary).hover(|d| d.bg(p.hover).text_color(p.label)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings_section = id;
+                        this.settings_adding = None;
                         this.confirm_reset = false;
                         this.settings_asks();
                         cx.notify();
@@ -528,7 +529,7 @@ impl Shell {
                     .w(px(760.))
                     .max_w(relative(0.92))
                     .h(relative(0.8))
-                    .max_h(px(600.))
+                    .max_h(px(760.))
                     .rounded(px(theme::R_PANEL))
                     .border_1()
                     .border_color(p.separator)
@@ -563,7 +564,7 @@ impl Shell {
                                 // squeeze into the window and clip instead of scrolling.
                                 .child(div().flex_shrink_0().px_1().set(Type::Headline).child(title))
                                 // a page that lays out cards of its own (hosts) gets no card around it.
-                                .child(if current == "hosts" {
+                                .child(if matches!(current, "hosts" | "you" | "keys") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     v_flex().flex_shrink_0().rounded(px(theme::R_CARD)).border_1().border_color(p.separator).bg(if crate::glass::liquid() && p.dark { p.fill } else if crate::glass::liquid() { p.raised } else { p.window }).overflow_hidden().child(div().mt(px(-1.)).child(rows)).into_any_element()

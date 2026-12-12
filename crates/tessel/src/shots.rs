@@ -225,6 +225,17 @@ fn talk_snapshot() -> UiEvent {
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
 }
 
+fn keys() -> Response {
+    use tessel_proto::keys::{KeyInfo, KeyUse};
+    let key = |name: &str, hosts: &[&str], env: Option<&str>, stored: bool, uses: u32| KeyInfo { name: name.into(), hosts: hosts.iter().map(|h| (*h).to_owned()).collect(), env: env.map(Into::into), stored, uses, ..Default::default() };
+    let used = |method: &str, host: &str, path: &str, allowed: bool| KeyUse { at_ms: now(), session: None, key: None, host: host.into(), method: method.into(), path: path.into(), allowed };
+    Response::Keys {
+        keys: vec![key("github", &["api.github.com", "uploads.github.com"], Some("GH_TOKEN"), true, 214), key("github-git", &["github.com"], None, true, 38), key("stripe", &["api.stripe.com"], Some("STRIPE_KEY"), false, 0)],
+        uses: vec![used("GET", "api.github.com", "/repos/acme/shop/pulls", true), used("POST", "api.github.com", "/repos/acme/shop/pulls", true), used("GET", "api.stripe.com", "/v1/charges", false)],
+        certificate: String::new(),
+    }
+}
+
 fn profile() -> tessel_proto::profile::Profile {
     serde_json::from_value(serde_json::json!({
         "about": "I run a small platform team. We ship a hosting product on Kubernetes, hosted and self-hosted. Real fixes over workarounds; check both deploy shapes.",
@@ -271,6 +282,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
+    Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
+    Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
     Screen { name: "board-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
 ];
@@ -327,9 +340,13 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: if screen.name.ends_with("-empty") { Vec::new() } else { tasks(screen.name == "board-swatches") } }) },
             UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
             UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile() }) },
+            UiEvent::Answer { tag: "keys", result: Ok(keys()) },
             UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
         ] {
             let _ = events.send(ev);
+        }
+        if screen.name == "settings-you-adding" {
+            let _ = window.update(&mut cx, |s, _, _| s.settings_adding = Some("mcp"));
         }
         if screen.name == "board-open" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("tab12".into()));

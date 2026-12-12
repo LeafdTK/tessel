@@ -36,6 +36,7 @@ mod live;
 pub(crate) use board::{Split, split_for_test as board_split_for_test};
 mod keys;
 mod profile;
+mod cards;
 mod workflows;
 mod panes;
 mod projects;
@@ -331,6 +332,7 @@ pub struct Shell {
     pub(crate) profile_inputs: profile::ProfileForm,
     pub(crate) profile: Option<tessel_proto::profile::Profile>,
     pub(crate) profile_fill: Option<String>,
+    pub(crate) settings_adding: Option<&'static str>,
     pub(crate) keys: Option<(Vec<tessel_proto::keys::KeyInfo>, Vec<tessel_proto::keys::KeyUse>)>,
     pub(crate) task_change: Entity<InputState>,
     pub(crate) bother_input: Entity<InputState>,
@@ -837,6 +839,7 @@ impl Shell {
             profile_inputs,
             profile: None,
             profile_fill: None,
+            settings_adding: None,
             keys: None,
             task_change,
             bother_input,

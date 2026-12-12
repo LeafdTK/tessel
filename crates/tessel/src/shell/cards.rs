@@ -1,0 +1,94 @@
+use super::*;
+use crate::theme::{ButtonKind, CONTROL_H, R_CARD, R_CONTROL};
+use gpui_kit::base::test_support::Observed;
+use gpui_kit::component::Icon;
+
+pub(crate) fn card_bg(p: &Palette) -> Hsla {
+    if crate::glass::liquid() && p.dark {
+        p.fill
+    } else if crate::glass::liquid() {
+        p.raised
+    } else {
+        p.window
+    }
+}
+
+pub(crate) fn card(p: &Palette, id: &'static str, title: &'static str, actions: Vec<AnyElement>) -> Observed<Stateful<Div>> {
+    v_flex()
+        .id(id)
+        .test_support()
+        .flex_shrink_0()
+        .rounded(theme::z(R_CARD))
+        .border_1()
+        .border_color(p.separator)
+        .bg(card_bg(p))
+        .child(
+            h_flex()
+                .min_h(theme::z(52.))
+                .px(theme::z(16.))
+                .gap(theme::z(8.))
+                .child(div().flex_1().min_w_0().set(Type::Headline).text_color(p.label).child(title))
+                .children(actions),
+        )
+}
+
+pub(crate) fn card_body() -> Div {
+    v_flex().px(theme::z(16.)).pb(theme::z(12.))
+}
+
+pub(crate) fn line(p: &Palette, id: String, first: bool) -> Observed<Stateful<Div>> {
+    h_flex().id(ElementId::from(SharedString::from(id))).test_support().min_h(theme::z(48.)).py(theme::z(8.)).gap(theme::z(12.)).when(!first, |d| d.border_t_1().border_color(p.separator))
+}
+
+pub(crate) fn line_text(p: &Palette, title: String, detail: String) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(theme::z(2.))
+        .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title))
+        .when(!detail.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(detail)))
+}
+
+pub(crate) fn button(p: &Palette, id: impl Into<SharedString>, label: &'static str, icon: Option<&str>, kind: ButtonKind) -> Observed<Stateful<Div>> {
+    theme::button(p, id, label, icon, kind).test_support()
+}
+
+pub(crate) fn icon_button(p: &Palette, id: String, icon: &str) -> Observed<Stateful<Div>> {
+    theme::button(p, id, "", Some(icon), ButtonKind::Ghost).w(theme::z(CONTROL_H)).px_0().text_color(p.secondary).test_support()
+}
+
+pub(crate) fn empty(p: &Palette, text: &'static str) -> Div {
+    div().pb(theme::z(4.)).set(Type::Subheadline).text_color(p.secondary).child(text)
+}
+
+pub(crate) fn inset(p: &Palette, id: &'static str) -> Observed<Stateful<Div>> {
+    v_flex()
+        .id(id)
+        .test_support()
+        .flex_shrink_0()
+        .mb(theme::z(8.))
+        .p(theme::z(12.))
+        .gap(theme::z(10.))
+        .rounded(theme::z(theme::nested(R_CARD, 4.)))
+        .bg(p.fill)
+}
+
+pub(crate) fn field(p: &Palette, label: &'static str, input: impl IntoElement) -> Div {
+    v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(label)).child(input)
+}
+
+pub(crate) fn badge(p: &Palette, text: &'static str) -> Div {
+    div().flex_shrink_0().px(theme::z(8.)).h(theme::z(20.)).flex().items_center().rounded(theme::z(theme::by_height(20.))).bg(p.fill).set(Type::Subheadline).text_color(p.secondary).child(text)
+}
+
+pub(crate) fn edge(p: &Palette) -> Div {
+    div().rounded(theme::z(R_CONTROL)).border_1().border_color(p.separator).bg(p.window)
+}
+
+pub(crate) fn add_button(p: &Palette, id: &'static str, label: &'static str) -> Observed<Stateful<Div>> {
+    button(p, id, label, Some("plus"), ButtonKind::Secondary)
+}
+
+pub(crate) fn row_icon(p: &Palette, icon: &'static str) -> Icon {
+    Icon::empty().path(icon).size(theme::z(16.)).text_color(p.secondary)
+}

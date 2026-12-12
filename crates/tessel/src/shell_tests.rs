@@ -2977,6 +2977,8 @@ fn keys_are_listed_added_with_a_hidden_secret_and_removed(cx: &mut TestAppContex
     let used = KeyUse { at_ms: 1, session: None, key: Some("github".into()), host: "api.github.com".into(), method: "GET".into(), path: "/user".into(), allowed: true };
     rig.feed(cx, vec![UiEvent::Answer { tag: "keys", result: Ok(Response::Keys { keys: vec![gh], uses: vec![used], certificate: String::new() }) }]);
     assert!(rig.exists(cx, "keyrow-github"));
+    assert!(!rig.exists(cx, "key-form"), "the form waits behind Add");
+    rig.click(cx, "key-new");
     let set = |rig: &mut Rig, cx: &mut TestAppContext, f: fn(&Shell) -> Entity<gpui_kit::component::input::InputState>, v: &str| {
         let v = v.to_owned();
         cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| f(s).update(cx, |i, cx| i.set_value(v, window, cx)))).unwrap();
@@ -2993,6 +2995,7 @@ fn keys_are_listed_added_with_a_hidden_secret_and_removed(cx: &mut TestAppContex
     let (key, value) = added.expect("asked to add it");
     assert_eq!((key.name.as_str(), key.hosts.as_slice(), key.env.as_deref(), value.as_deref()), ("stripe", &["api.stripe.com".to_owned()][..], Some("STRIPE_KEY"), Some("sk_live_x")));
     assert!(rig.shell.read_with(cx, |s, cx| s.key_inputs.secret.read(cx).value().is_empty()), "the secret doesn't linger in the form");
+    assert!(!rig.exists(cx, "key-form"), "and the form closes");
     rig.click(cx, "key-rm-github");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "keys", req: tessel_proto::Request::KeyRemove { name } } if name == "github")));
 }
@@ -3154,6 +3157,7 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
     rig.feed(cx, vec![UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile }) }]);
     assert!(rig.exists(cx, "profile-link-orchard-docs"));
     assert_eq!(rig.shell.read_with(cx, |s, cx| s.profile_inputs.about.read(cx).value().to_string()), "I run Orchard.", "what's saved is what's shown");
+    rig.click(cx, "mcp-new");
     rig.click(cx, "mcp-name");
     rig.typed(cx, "Linear");
     rig.click(cx, "mcp-target");

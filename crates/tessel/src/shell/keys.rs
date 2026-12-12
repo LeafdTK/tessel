@@ -13,10 +13,10 @@ pub(crate) struct KeyForm {
 impl KeyForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            name: cx.new(|cx| InputState::new(window, cx).placeholder("name, like stripe")),
+            name: cx.new(|cx| InputState::new(window, cx).placeholder("stripe")),
             host: cx.new(|cx| InputState::new(window, cx).placeholder("api.stripe.com")),
-            env: cx.new(|cx| InputState::new(window, cx).placeholder("STRIPE_KEY (optional)")),
-            secret: cx.new(|cx| InputState::new(window, cx).placeholder("the secret").masked(true)),
+            env: cx.new(|cx| InputState::new(window, cx).placeholder("optional: STRIPE_KEY")),
+            secret: cx.new(|cx| InputState::new(window, cx).placeholder("sk_live_…").masked(true)),
         }
     }
 }
@@ -44,6 +44,7 @@ impl Shell {
         for e in [f.name.clone(), f.host.clone(), f.env.clone(), f.secret.clone()] {
             e.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        self.settings_adding = None;
         cx.notify();
     }
 
@@ -62,55 +63,70 @@ impl Shell {
     }
 
     pub(crate) fn keys_settings(&self, cx: &mut Context<Self>) -> Div {
+        use super::cards::*;
         let p = self.palette.get();
-        let dim = |t: String| div().set(Type::Subheadline).text_color(p.secondary).child(t);
-        let mut col = v_flex().px_4().py_4().gap_3();
-        let Some((keys, uses)) = &self.keys else { return col.child(dim("Loading your keys…".into())) };
-        for k in keys {
-            let name = k.name.clone();
-            let detail = format!(
-                "{}{}{}",
-                k.hosts.join(", "),
-                k.env.as_deref().map(|e| format!(" · ${e}")).unwrap_or_default(),
-                if k.stored { String::new() } else { " · no secret on this machine".into() }
+        let page = v_flex().gap(theme::z(12.));
+        let Some((keys, uses)) = &self.keys else { return page.child(empty(&p, "Loading…")) };
+        let f = &self.key_inputs;
+        let adding = self.settings_adding == Some("key");
+
+        let mut body = card_body();
+        if adding {
+            body = body.child(
+                inset(&p, "key-form")
+                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Name", Input::new(&f.name).id("key-name").small())).child(field(&p, "Host", Input::new(&f.host).id("key-host").small())))
+                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Environment variable", Input::new(&f.env).id("key-env").small())).child(field(&p, "Secret", Input::new(&f.secret).id("key-secret").small())))
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(theme::z(8.))
+                            .child(button(&p, "key-cancel", "Cancel", None, theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                                this.settings_adding = None;
+                                cx.notify();
+                            })))
+                            .child(button(&p, "key-add", "Add Key", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_key(window, cx)))),
+                    ),
             );
-            col = col.child(
-                h_flex()
-                    .id(ElementId::from(SharedString::from(format!("keyrow-{name}"))))
-                    .test_support()
-                    .gap_3()
-                    .py_2()
-                    .child(Icon::empty().path("icons/key-round.svg").size(theme::z(14.)).text_color(if k.stored { p.label } else { p.tertiary }))
-                    .child(v_flex().flex_1().min_w_0().child(div().set(Type::Callout).text_color(p.label).child(name.clone())).child(dim(detail)))
-                    .when(k.uses > 0, |d| d.child(dim(format!("used {}×", k.uses))))
-                    .child(Button::new(ElementId::from(SharedString::from(format!("key-rm-{name}")))).small().ghost().icon(Icon::empty().path("icons/trash.svg")).on_click(cx.listener(move |this, _, _, cx| {
+        }
+        if keys.is_empty() && !adding {
+            body = body.child(empty(&p, "No keys yet."));
+        }
+        for (i, k) in keys.iter().enumerate() {
+            let name = k.name.clone();
+            let detail = format!("{}{}", k.hosts.join(", "), k.env.as_deref().map(|e| format!(" · ${e}")).unwrap_or_default());
+            body = body.child(
+                line(&p, format!("keyrow-{name}"), i == 0)
+                    .child(row_icon(&p, "icons/key-round.svg"))
+                    .child(line_text(&p, name.clone(), detail))
+                    .when(!k.stored, |d| d.child(badge(&p, "No secret here")))
+                    .when(k.uses > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("used {}×", k.uses))))
+                    .child(icon_button(&p, format!("key-rm-{name}"), "trash").on_click(cx.listener(move |this, _, _, cx| {
                         this.cmd(Cmd::Ask { tag: "keys", req: Request::KeyRemove { name: name.clone() } });
                         cx.notify();
                     }))),
             );
         }
-        let f = &self.key_inputs;
-        col = col
-            .child(div().pt_3().set(Type::Headline).text_color(p.label).child("Add a Key"))
-            .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&f.name).id("key-name").small())).child(div().flex_1().child(Input::new(&f.host).id("key-host").small())))
-            .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&f.env).id("key-env").small())).child(div().flex_1().child(Input::new(&f.secret).id("key-secret").small())))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(Button::new("key-add").small().primary().label("Add").on_click(cx.listener(|this, _, window, cx| this.add_key(window, cx))))
-                    .child(Button::new("key-github").small().outline().label("Use GitHub CLI Login").on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx)))),
-            );
+        let actions = vec![
+            button(&p, "key-github", "Use GitHub CLI Login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element(),
+            add_button(&p, "key-new", "Add").on_click(cx.listener(|this, _, _, cx| {
+                this.settings_adding = if this.settings_adding == Some("key") { None } else { Some("key") };
+                cx.notify();
+            })).into_any_element(),
+        ];
+        let mut page = page.child(card(&p, "keys-list", "Keys", actions).child(body));
         if !uses.is_empty() {
-            col = col.child(div().pt_3().set(Type::Headline).text_color(p.label).child("Recent Use"));
-            for u in uses.iter().take(12) {
-                col = col.child(
-                    h_flex()
-                        .gap_2()
-                        .child(div().w(px(14.)).set(Type::Callout).text_color(if u.allowed { p.secondary } else { p.failed }).child(if u.allowed { "✓" } else { "✕" }))
+            let mut recent = card_body();
+            for (i, u) in uses.iter().take(12).enumerate() {
+                recent = recent.child(
+                    line(&p, format!("key-use-{i}"), i == 0)
+                        .min_h(theme::z(32.))
+                        .py(theme::z(4.))
+                        .child(Icon::empty().path(if u.allowed { "icons/check.svg" } else { "icons/x.svg" }).size(theme::z(14.)).text_color(if u.allowed { p.secondary } else { p.failed }))
                         .child(div().flex_1().min_w_0().set(Type::Code).text_color(p.secondary).truncate().child(format!("{} {}{}", u.method, u.host, u.path))),
                 );
             }
+            page = page.child(card(&p, "keys-recent", "Recent Use", vec![]).child(recent));
         }
-        col
+        page
     }
 }

@@ -1,7 +1,5 @@
 use super::*;
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::Icon;
 use tessel_proto::profile::{Link, McpServer, Profile};
 use tessel_proto::{Request, Response};
 
@@ -19,12 +17,12 @@ impl ProfileForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             about: cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 14).placeholder("Who you are, what you run, how you like things done. Every agent reads this.")),
-            link_name: cx.new(|cx| InputState::new(window, cx).placeholder("name, like Orchard docs")),
+            link_name: cx.new(|cx| InputState::new(window, cx).placeholder("Orchard docs")),
             link_url: cx.new(|cx| InputState::new(window, cx).placeholder("https://docs.example.com")),
-            link_note: cx.new(|cx| InputState::new(window, cx).placeholder("when to read it (optional)")),
-            mcp_name: cx.new(|cx| InputState::new(window, cx).placeholder("name, like linear")),
-            mcp_target: cx.new(|cx| InputState::new(window, cx).placeholder("https://mcp.linear.app/mcp or npx -y some-server")),
-            mcp_auth: cx.new(|cx| InputState::new(window, cx).placeholder("Authorization header (optional)").masked(true)),
+            link_note: cx.new(|cx| InputState::new(window, cx).placeholder("optional, like: before touching the API")),
+            mcp_name: cx.new(|cx| InputState::new(window, cx).placeholder("linear")),
+            mcp_target: cx.new(|cx| InputState::new(window, cx).placeholder("https://mcp.linear.app/mcp")),
+            mcp_auth: cx.new(|cx| InputState::new(window, cx).placeholder("optional: a token, or the whole header value").masked(true)),
         }
     }
 }
@@ -117,6 +115,7 @@ impl Shell {
                 for e in [f.link_name.clone(), f.link_url.clone(), f.link_note.clone()] {
                     e.update(cx, |s, cx| s.set_value("", window, cx));
                 }
+                self.settings_adding = None;
                 self.save_profile(|p| with_link(p, link), cx);
             }
             Err(e) => {
@@ -134,6 +133,7 @@ impl Shell {
                 for e in [f.mcp_name.clone(), f.mcp_target.clone(), f.mcp_auth.clone()] {
                     e.update(cx, |s, cx| s.set_value("", window, cx));
                 }
+                self.settings_adding = None;
                 self.save_profile(|p| with_server(p, server), cx);
             }
             Err(e) => {
@@ -144,92 +144,101 @@ impl Shell {
     }
 
     pub(crate) fn profile_settings(&self, cx: &mut Context<Self>) -> Div {
+        use super::cards::*;
         let p = self.palette.get();
-        let dim = |t: String| div().set(Type::Subheadline).text_color(p.secondary).child(t);
-        let head = |t: &'static str| div().pt_3().set(Type::Headline).text_color(p.label).child(t);
-        let mut col = v_flex().px_4().py_4().gap_3();
-        let Some(profile) = &self.profile else { return col.child(dim("Loading…".into())) };
+        let page = v_flex().gap(theme::z(12.));
+        let Some(profile) = &self.profile else { return page.child(empty(&p, "Loading…")) };
         let f = &self.profile_inputs;
-        let typed = f.about.read(cx).value().trim().to_owned();
-        let changed = typed != profile.about.trim();
+        let changed = f.about.read(cx).value().trim() != profile.about.trim();
+        let adding = self.settings_adding;
 
-        col = col
-            .child(head("About You"))
-            .child(div().id("profile-about").rounded(px(theme::R_TILE)).border_1().border_color(p.separator).px_3().py_2().child(Textarea::new(&f.about).appearance(false)))
-            .child(h_flex().child(Button::new("profile-about-save").small().primary().label("Save").disabled(!changed).on_click(cx.listener(|this, _, _, cx| this.save_profile(|p| p, cx)))));
+        let save = button(&p, "profile-about-save", "Save", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.save_profile(|p| p, cx)));
+        let about = card(&p, "profile-about", "About You", if changed { vec![save.into_any_element()] } else { vec![] })
+            .child(card_body().child(edge(&p).px(theme::z(2.)).child(Textarea::new(&f.about).appearance(false))));
 
-        let row = |id: String, icon: &'static str, title: String, detail: String, remove: Box<dyn Fn(&mut Shell, &mut Context<Shell>)>| {
-            h_flex()
-                .id(ElementId::from(SharedString::from(id.clone())))
-                .test_support()
-                .gap_3()
-                .py_2()
-                .child(Icon::empty().path(icon).size(theme::z(14.)).text_color(p.label))
-                .child(v_flex().flex_1().min_w_0().child(div().set(Type::Callout).text_color(p.label).child(title)).child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(detail)))
-                .child(Button::new(ElementId::from(SharedString::from(format!("{id}-rm")))).small().ghost().icon(Icon::empty().path("icons/trash.svg")).on_click(cx.listener(move |this, _, _, cx| remove(this, cx))))
+        let toggle = |id: &'static str, what: &'static str, cx: &mut Context<Self>| {
+            add_button(&p, id, "Add").on_click(cx.listener(move |this, _, _, cx| {
+                this.settings_adding = if this.settings_adding == Some(what) { None } else { Some(what) };
+                cx.notify();
+            }))
+        };
+        let cancel = |id: &'static str, cx: &mut Context<Self>| {
+            button(&p, id, "Cancel", None, theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                this.settings_adding = None;
+                cx.notify();
+            }))
         };
 
-        col = col.child(head("Docs and References"));
-        if profile.links.is_empty() {
-            col = col.child(dim("Nothing yet. Agents read these before guessing how your systems work.".into()));
+        let mut docs = card_body();
+        if adding == Some("link") {
+            docs = docs.child(
+                inset(&p, "link-form")
+                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Name", Input::new(&f.link_name).id("link-name").small())).child(field(&p, "URL", Input::new(&f.link_url).id("link-url").small())))
+                    .child(field(&p, "When to read it", Input::new(&f.link_note).id("link-note").small()))
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("link-cancel", cx)).child(button(&p, "link-add", "Add Link", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx))))),
+            );
         }
-        for l in &profile.links {
+        if profile.links.is_empty() && adding != Some("link") {
+            docs = docs.child(empty(&p, "No docs yet."));
+        }
+        for (i, l) in profile.links.iter().enumerate() {
             let name = l.name.clone();
+            let id = format!("profile-link-{}", McpServer { name: name.clone(), ..Default::default() }.slug());
             let detail = if l.note.is_empty() { l.url.clone() } else { format!("{} · {}", l.url, l.note) };
-            col = col.child(row(
-                format!("profile-link-{}", McpServer { name: name.clone(), ..Default::default() }.slug()),
-                "icons/book-open.svg",
-                name.clone(),
-                detail,
-                Box::new(move |this, cx| {
-                    let name = name.clone();
-                    this.save_profile(move |mut p| {
-                        p.links.retain(|l| l.name != name);
-                        p
-                    }, cx)
-                }),
-            ));
+            docs = docs.child(
+                line(&p, id.clone(), i == 0)
+                    .child(row_icon(&p, "icons/book-open.svg"))
+                    .child(line_text(&p, name.clone(), detail))
+                    .child(icon_button(&p, format!("{id}-rm"), "trash").on_click(cx.listener(move |this, _, _, cx| {
+                        let name = name.clone();
+                        this.save_profile(
+                            move |mut p| {
+                                p.links.retain(|l| l.name != name);
+                                p
+                            },
+                            cx,
+                        )
+                    }))),
+            );
         }
-        col = col
-            .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&f.link_name).id("link-name").small())).child(div().flex_1().child(Input::new(&f.link_url).id("link-url").small())))
-            .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&f.link_note).id("link-note").small())).child(Button::new("link-add").small().outline().label("Add Link").on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx)))));
+        let docs = card(&p, "profile-docs", "Docs", vec![toggle("link-new", "link", cx).into_any_element()]).child(docs);
 
-        col = col.child(head("MCP Servers"));
-        if profile.mcp.is_empty() {
-            col = col.child(dim("Nothing yet. Every agent gets these tools, next to tessel's own.".into()));
+        let mut tools = card_body();
+        if adding == Some("mcp") {
+            tools = tools.child(
+                inset(&p, "mcp-form")
+                    .child(h_flex().gap(theme::z(8.)).child(div().w(theme::z(180.)).child(field(&p, "Name", Input::new(&f.mcp_name).id("mcp-name").small()))).child(field(&p, "URL or command", Input::new(&f.mcp_target).id("mcp-target").small())))
+                    .child(field(&p, "Authorization header", Input::new(&f.mcp_auth).id("mcp-auth").small()))
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add Server", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
+            );
         }
-        for m in &profile.mcp {
+        if profile.mcp.is_empty() && adding != Some("mcp") {
+            tools = tools.child(empty(&p, "No servers yet."));
+        }
+        for (i, m) in profile.mcp.iter().enumerate() {
             let slug = m.slug();
+            let id = format!("profile-mcp-{slug}");
             let target = if m.command.is_empty() { m.url.clone() } else { std::iter::once(m.command.clone()).chain(m.args.iter().cloned()).collect::<Vec<_>>().join(" ") };
-            let detail = if m.headers.is_empty() { target } else { format!("{target} · signed in") };
-            col = col.child(row(
-                format!("profile-mcp-{slug}"),
-                "icons/plug.svg",
-                m.name.clone(),
-                detail,
-                Box::new(move |this, cx| {
-                    let slug = slug.clone();
-                    this.save_profile(move |mut p| {
-                        p.mcp.retain(|m| m.slug() != slug);
-                        p
-                    }, cx)
-                }),
-            ));
+            tools = tools.child(
+                line(&p, id.clone(), i == 0)
+                    .child(row_icon(&p, "icons/plug.svg"))
+                    .child(line_text(&p, m.name.clone(), target))
+                    .when(!m.headers.is_empty(), |d| d.child(badge(&p, "Signed in")))
+                    .child(icon_button(&p, format!("{id}-rm"), "trash").on_click(cx.listener(move |this, _, _, cx| {
+                        let slug = slug.clone();
+                        this.save_profile(
+                            move |mut p| {
+                                p.mcp.retain(|m| m.slug() != slug);
+                                p
+                            },
+                            cx,
+                        )
+                    }))),
+            );
         }
-        col = col
-            .child(h_flex().gap_2().child(div().w(px(180.)).child(Input::new(&f.mcp_name).id("mcp-name").small())).child(div().flex_1().child(Input::new(&f.mcp_target).id("mcp-target").small())))
-            .child(h_flex().gap_2().child(div().flex_1().child(Input::new(&f.mcp_auth).id("mcp-auth").small())).child(Button::new("mcp-add").small().outline().label("Add Server").on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx)))));
+        let tools = card(&p, "profile-mcp", "MCP Servers", vec![toggle("mcp-new", "mcp", cx).into_any_element()]).child(tools);
 
-        col.child(head("Credentials")).child(
-            h_flex()
-                .gap_3()
-                .child(dim("API keys stay in the keychain and are added to requests on the way out; agents never see them.".into()))
-                .child(Button::new("profile-credentials").small().outline().label("Open Credentials").on_click(cx.listener(|this, _, _, cx| {
-                    this.settings_section = "keys";
-                    this.settings_asks();
-                    cx.notify();
-                }))),
-        )
+        page.child(about).child(docs).child(tools)
     }
 
     pub(crate) fn fill_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
