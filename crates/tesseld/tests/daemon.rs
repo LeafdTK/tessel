@@ -3020,3 +3020,76 @@ async fn asking_tessel_on_github_works_on_the_pull_request_s_branch_and_follow_u
     assert_eq!(issue.issue.as_deref(), Some("https://github.com/acme/shop/issues/9"), "an issue gets its own pull request that closes it");
     assert_eq!(issue.land, None);
 }
+
+#[tokio::test]
+async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_people_you_named() {
+    use tesseld::support::{Ask, Heard};
+    let calls: Arc<std::sync::Mutex<Vec<(String, Vec<(String, String)>)>>> = Arc::default();
+    let seen = calls.clone();
+    let api = move |method: &str, params: &[(&str, String)]| -> Result<serde_json::Value, tesseld::slack::Fail> {
+        seen.lock().unwrap().push((method.to_owned(), params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()));
+        Ok(match method {
+            "conversations.replies" => serde_json::json!({"ok": true, "messages": [
+                {"ts": "1.0", "user": "U0ANA", "text": "the api pods keep restarting since 3pm"},
+                {"ts": "2.0", "user": "U07UBCSSQH3", "text": "<@U0BOT> debug this"},
+            ]}),
+            "users.info" => serde_json::json!({"ok": true, "user": {"profile": {"display_name": if params.iter().any(|(_, v)| v == "U0ANA") { "ana" } else { "seb" }}}}),
+            "chat.startStream" => serde_json::json!({"ok": true, "ts": "9.0"}),
+            _ => serde_json::json!({"ok": true}),
+        })
+    };
+    let api: Arc<dyn tesseld::slack::Api> = Arc::new(api);
+    let d = Daemon::start_with(&["plain+"], move |cfg| {
+        cfg.slack = Some(api);
+        cfg.tools_bin = Some(PathBuf::from("/bin/echo"));
+    })
+    .await;
+    let repo = task_repo(&d, "orchard", "");
+    std::fs::write(d.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U07UBCSSQH3"]}"#).unwrap();
+    let (c, _) = d.client().await;
+    c.request(new_task(&repo, "Something to know the repo by", vec![], None)).await.unwrap();
+    let hub = d.running.as_ref().unwrap().hub.clone();
+    let ask = |user: &str, ts: &str, text: &str| Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: false };
+    let hear = |a: Ask| hub.send(tesseld::hub::HubMsg::SlackHeard(Box::new(Heard::Ask(a)))).unwrap();
+    let method_calls = |m: &str| calls.lock().unwrap().iter().filter(|(n, _)| n == m).cloned().collect::<Vec<_>>();
+    let wait_for = |m: &'static str, n: usize| {
+        let calls = calls.clone();
+        async move {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            while calls.lock().unwrap().iter().filter(|(x, _)| x == m).count() < n {
+                assert!(tokio::time::Instant::now() < deadline, "no {m} after 30s: {:?}", calls.lock().unwrap().iter().map(|c| c.0.clone()).collect::<Vec<_>>());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+
+    hear(ask("U0STRANGER", "2.5", "debug this"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(calls.lock().unwrap().is_empty(), "someone not named gets nothing, not even a read of the thread");
+
+    hear(ask("U07UBCSSQH3", "2.0", "debug this"));
+    wait_for("chat.stopStream", 1).await;
+    let started = method_calls("chat.startStream").remove(0).1;
+    let get = |p: &[(String, String)], k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    assert_eq!((get(&started, "thread_ts").as_deref(), get(&started, "recipient_user_id").as_deref(), get(&started, "recipient_team_id").as_deref()), (Some("1.0"), Some("U07UBCSSQH3"), Some("T0HC")), "in the thread, to the person who asked");
+    let stopped = method_calls("chat.stopStream").remove(0).1;
+    assert!(get(&stopped, "chunks").unwrap().contains("hi there here, ready when you are"), "the agent's answer is the reply: {stopped:?}");
+    assert_eq!(get(&stopped, "session_status").as_deref(), Some("active"));
+    let status = method_calls("agents.sessions.setStatus").remove(0).1;
+    assert_eq!(get(&status, "status").as_deref(), Some("processing"));
+
+    let spawned = d.backend.spawned.lock().unwrap().iter().find(|o| o.tools.as_ref().is_some_and(|t| t.guard.is_some())).cloned().expect("a guarded agent");
+    assert!(spawned.add_dirs.iter().any(|p| p.ends_with("orchard")), "it can read the repositories tessel knows");
+    assert!(spawned.lean.is_some(), "without the person's own CLAUDE.md, hooks or plugins");
+    let written = d.backend.written.lock().unwrap().join("\n");
+    assert!(written.contains("seb asked you in Slack") && written.contains("ana: the api pods keep restarting since 3pm"), "the thread comes along: {written}");
+
+    hear(ask("U07UBCSSQH3", "3.0", "and since when exactly?"));
+    wait_for("chat.stopStream", 2).await;
+    let written = d.backend.written.lock().unwrap().join("\n");
+    assert!(written.contains("seb replied in the Slack thread:") && written.contains("and since when exactly?"), "a reply in the thread goes to the same agent");
+    let guarded = d.backend.spawned.lock().unwrap().iter().filter(|o| o.tools.as_ref().is_some_and(|t| t.guard.is_some())).count();
+    assert!(guarded >= 1);
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(d.cfg.paths.home.join("support.json")).unwrap()).unwrap();
+    assert_eq!(kept["threads"].as_array().unwrap().len(), 1, "one thread, one conversation, kept across restarts");
+}

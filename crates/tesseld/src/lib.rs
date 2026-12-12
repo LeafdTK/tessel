@@ -24,6 +24,7 @@ pub mod orphans;
 pub mod procs;
 pub mod profile;
 pub mod mentions;
+pub mod support;
 pub mod proof;
 pub mod rules;
 pub mod projects;

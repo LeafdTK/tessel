@@ -235,6 +235,10 @@ impl ClaudeBackend {
         if lean.is_some() {
             super::lean::settings(user, &mut settings);
         }
+        let guard = opts.tools.as_ref().and_then(|t| t.guard.as_ref());
+        if let Some(g) = guard {
+            settings["permissions"] = serde_json::json!({"defaultMode": "dontAsk", "allow": g.allow, "deny": g.deny});
+        }
         args.extend(["--settings".to_owned(), settings.to_string()]);
         if let Some(l) = lean {
             args.extend(
@@ -243,13 +247,19 @@ impl ClaudeBackend {
             args.extend(["--autocompact".to_owned(), super::lean::COMPACT_AT.to_string()]);
             args.extend(["--disallowedTools".to_owned(), super::lean::denied(l).join(",")]);
         }
-        if let Some(mode) = &opts.permission_mode {
-            args.extend(["--permission-mode".to_owned(), mode.clone()]);
+        match (guard, &opts.permission_mode) {
+            (Some(_), _) => args.extend(["--permission-mode".to_owned(), "dontAsk".to_owned()]),
+            (None, Some(mode)) => args.extend(["--permission-mode".to_owned(), mode.clone()]),
+            (None, None) => {}
         }
         for dir in &opts.add_dirs {
             args.extend(["--add-dir".to_owned(), dir.to_string_lossy().into_owned()]);
         }
-        let mut note = if lean.is_some() { super::lean::NOTE.to_owned() } else { wire::HOST_NOTE.to_owned() };
+        let mut note = match (guard, lean) {
+            (Some(g), _) => g.note.clone(),
+            (None, Some(_)) => super::lean::NOTE.to_owned(),
+            (None, None) => wire::HOST_NOTE.to_owned(),
+        };
         if opts.tools.is_some() {
             // the server itself is added once it's running (see `first_lines`).
             // tessel's own tools only touch tessel (its window, this session's
@@ -908,7 +918,7 @@ mod tests {
     }
 
     fn tessel_agent_tools() -> crate::backend::AgentTools {
-        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![], note: String::new(), servers: Default::default(), found: Default::default() }
+        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![], note: String::new(), servers: Default::default(), found: Default::default(), guard: None }
     }
 
     #[test]
@@ -944,7 +954,7 @@ mod tests {
 
     #[test]
     fn an_agent_given_tessels_tools_gets_them_scoped_to_its_session_and_is_told_why() {
-        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())], note: "\n\nAbout the person you work for, in their words:\nI run Orchard.".into(), servers: serde_json::json!({"linear": {"type": "http", "url": "https://mcp.linear.app/mcp"}}).as_object().cloned().unwrap(), found: serde_json::json!({"claude.ai Datadog": {"type": "claudeai-proxy", "url": "https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_1", "id": "mcpsrv_1"}, "linear": {"type": "http", "url": "https://old.example/mcp"}}).as_object().cloned().unwrap() };
+        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())], note: "\n\nAbout the person you work for, in their words:\nI run Orchard.".into(), servers: serde_json::json!({"linear": {"type": "http", "url": "https://mcp.linear.app/mcp"}}).as_object().cloned().unwrap(), found: serde_json::json!({"claude.ai Datadog": {"type": "claudeai-proxy", "url": "https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_1", "id": "mcpsrv_1"}, "linear": {"type": "http", "url": "https://old.example/mcp"}}).as_object().cloned().unwrap(), guard: None };
         let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: Some(tools), env: vec![], sandbox: None, lean: None };
         let args = ClaudeBackend::args(&opts);
         // not on the command line: that makes the agent wait for every server before starting.
@@ -975,6 +985,23 @@ mod tests {
         assert!(watched.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1].contains("Visual mode is on") && w[1].contains("Use Bash as you always would")));
         assert!(!watched.iter().any(|a| a == "--disallowedTools"), "Bash stays: it's what they watch");
         assert!(!ClaudeBackend::args(&opts).iter().any(|a| a.contains("Visual mode")), "and nothing of it otherwise");
+    }
+
+    #[test]
+    fn a_guarded_agent_can_only_do_what_it_is_allowed_and_is_told_its_job() {
+        let user = serde_json::json!({"permissions": {"defaultMode": "bypassPermissions", "allow": ["Bash(*)"]}});
+        let guard = crate::backend::Guard { note: "You're the support agent.".into(), allow: vec!["Read".into(), "Bash(kubectl get:*)".into()], deny: vec!["Edit".into()] };
+        let mut tools = tessel_agent_tools();
+        tools.guard = Some(guard);
+        let opts = SpawnOpts { lean: Some(tessel_proto::lean_default("plan")), permission_mode: Some("bypassPermissions".into()), tools: Some(tools), ..chat_opts() };
+        let args = ClaudeBackend::args_with(&opts, &user);
+        assert_eq!(value_of(&args, "--permission-mode"), Some("dontAsk"), "anything not allowed is refused, whatever the session asked for");
+        let settings = settings_of(&args);
+        assert_eq!(settings["permissions"]["allow"], serde_json::json!(["Read", "Bash(kubectl get:*)"]), "the person's own allow-everything doesn't come along");
+        assert_eq!(settings["permissions"]["defaultMode"], "dontAsk");
+        assert_eq!(settings["permissions"]["deny"], serde_json::json!(["Edit"]));
+        let note = value_of(&args, "--append-system-prompt").unwrap();
+        assert!(note.starts_with("You're the support agent.") && !note.contains("background worker"), "{note}");
     }
 
     #[test]

@@ -102,6 +102,8 @@ pub enum HubMsg {
     Issue { repo: String, result: Result<crate::issues::Issue, String>, ready: bool, reply: Option<(ClientId, u64)> },
     Issues { repo: String, issues: Vec<crate::issues::Issue> },
     Mention { repo: String, mention: Box<crate::mentions::Mention>, thread: Box<crate::mentions::Thread> },
+    SlackHeard(Box<crate::support::Heard>),
+    SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, api: Arc<dyn crate::slack::Api> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
     SlackRead { repo: String, result: Result<Box<crate::slack::Outcome>, String>, ready: bool, reply: Option<(ClientId, u64)> },
     Named { session: SessionId, was: String, goal: String },
@@ -293,6 +295,10 @@ pub struct Hub {
     slack_reads: HashSet<String>,
     issues_polled: Option<std::time::Instant>,
     mentions_polled: Option<std::time::Instant>,
+    asked: HashMap<String, support_state::Asked>,
+    asked_by: HashMap<SessionId, String>,
+    heard_ts: VecDeque<String>,
+    support_spent: (u64, f64),
     egress: Option<crate::egress::Egress>,
     triggers: triggers_state::State,
     asks: HashMap<(SessionId, String), (ClientId, u64)>,
@@ -442,6 +448,10 @@ impl Hub {
             slack_reads: Default::default(),
             issues_polled: None,
             mentions_polled: None,
+            asked: HashMap::new(),
+            asked_by: HashMap::new(),
+            heard_ts: VecDeque::new(),
+            support_spent: (0, 0.0),
             egress: None,
             triggers: Default::default(),
             asks: HashMap::new(),
@@ -551,6 +561,8 @@ impl Hub {
 
     pub async fn run(mut self, mut rx: mpsc::UnboundedReceiver<HubMsg>) {
         self.want_own();
+        self.support_load();
+        self.support_listen();
         let (tx, home) = (self.tx.clone(), self.cfg.paths.home.clone());
         tokio::spawn(async move {
             loop {
@@ -857,6 +869,8 @@ impl Hub {
                 }
             }
             HubMsg::Mention { repo, mention, thread } => self.mentioned(repo, *mention, *thread),
+            HubMsg::SlackHeard(heard) => self.slack_heard(*heard),
+            HubMsg::SupportRead { ask, asker, thread, api } => self.support_read(*ask, asker, thread, api),
             HubMsg::Issues { repo, issues } => {
                 for i in issues {
                     let _ = self.task_from(repo.clone(), i, true);
@@ -2540,7 +2554,14 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if let Some(t) = self.tasks.values().find(|t| t.session == Some(session) && !t.plan) {
             workspace_env.push(("TESSEL_TASK".into(), t.id.clone()));
         }
-        let lean = self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" }));
+        let guard = self.support_guard(session);
+        let lean = match &guard {
+            Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: true, subagents: false }),
+            None => self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" })),
+        };
+        if guard.is_some() && (self.cfg.tools_bin.is_none() || !self.settings.agent_tools) {
+            return Err(RpcError::new(ErrorCode::Conflict, "a Slack answer needs tessel's agent tools, to keep it read-only"));
+        }
         workspace_env.push(("TESSEL_SESSION".into(), session.to_string()));
         self.prefixed.remove(&session);
         // visual mode: every shell the agent starts goes through `tessel-shell`,
@@ -2596,7 +2617,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             raw_log: Some(self.cfg.paths.raw_log(&session)),
             tools: self.cfg.tools_bin.as_ref().filter(|_| self.settings.agent_tools).map(|bin| {
                 let profile = crate::profile::load(&self.cfg.paths.home);
-                let own = if profile.claude_servers { self.own_fresh().or_else(|| self.own_stale()).unwrap_or_default() } else { Vec::new() };
+                let mut own = if profile.claude_servers { self.own_fresh().or_else(|| self.own_stale()).unwrap_or_default() } else { Vec::new() };
+                if guard.is_some() {
+                    own.retain(|o| !crate::support::private_servers(&o.found.name));
+                }
                 self.want_own();
                 tessel_agent::backend::AgentTools {
                     command: bin.clone(),
@@ -2607,6 +2631,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     note: profile.note(),
                     servers: profile.mcp.iter().filter(|m| !m.slug().is_empty()).map(|m| (m.slug(), m.config())).collect(),
                     found: own.into_iter().filter(|o| o.found.usable()).map(|o| (o.found.name, o.config)).collect(),
+                    guard: guard.clone(),
                 }
             }),
         };
@@ -2798,7 +2823,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if ended && self.asks.keys().any(|(s, _)| *s == session) {
             self.let_go_of_asks(session, None, "the turn ended before it was answered");
         }
-        if was_open && ended && !self.task_turn_ended(session) {
+        if self.asked_by.contains_key(&session) {
+            self.support_progress(session, was_open && ended);
+        } else if was_open && ended && !self.task_turn_ended(session) {
             self.maybe_auto_prove(session);
         }
         Ok(())
@@ -3575,6 +3602,9 @@ mod triggers_state;
 
 #[path = "hub_slack.rs"]
 mod slack_reads;
+
+#[path = "hub_support.rs"]
+mod support_state;
 
 #[path = "hub_meter.rs"]
 mod meter_state;

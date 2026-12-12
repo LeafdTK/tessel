@@ -1907,7 +1907,7 @@ Then stop."
         }
     }
 
-    fn known_roots(&self) -> Vec<String> {
+    pub(super) fn known_roots(&self) -> Vec<String> {
         let mut roots: Vec<String> = self.tasks.values().map(|t| t.repo.clone()).collect();
         roots.extend(self.sessions.values().filter_map(|l| l.state.meta.worktree.as_ref().map(|w| w.repo.clone())));
         roots.sort();

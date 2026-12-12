@@ -52,6 +52,14 @@ pub struct AgentTools {
     pub note: String,
     pub servers: serde_json::Map<String, serde_json::Value>,
     pub found: serde_json::Map<String, serde_json::Value>,
+    pub guard: Option<Guard>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Guard {
+    pub note: String,
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

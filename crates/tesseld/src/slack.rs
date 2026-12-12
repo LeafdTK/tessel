@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,7 +63,7 @@ pub fn check(v: Value) -> Result<Value, Fail> {
     }))
 }
 
-type Sender = hyper::client::conn::http1::SendRequest<Empty<Bytes>>;
+type Sender = hyper::client::conn::http1::SendRequest<Full<Bytes>>;
 
 pub struct Web {
     token: String,
@@ -72,26 +72,30 @@ pub struct Web {
     team: tokio::sync::OnceCell<Option<String>>,
 }
 
+pub fn tls() -> Result<Arc<rustls::ClientConfig>, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if on_a_box() {
+        for cert in rustls_native_certs::load_native_certs().certs {
+            let _ = roots.add(cert);
+        }
+    }
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(tls))
+}
+
 const NEEDS_TEAM: [&str; 3] = ["conversations.list", "users.conversations", "users.list"];
 
 const HOST: &str = "slack.com";
 
 impl Web {
     pub fn new(token: String) -> Result<Self, String> {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        if on_a_box() {
-            for cert in rustls_native_certs::load_native_certs().certs {
-                let _ = roots.add(cert);
-            }
-        }
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| e.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-        Ok(Self { token, tls: Arc::new(tls), sender: tokio::sync::Mutex::new(None), team: tokio::sync::OnceCell::new() })
+        Ok(Self { token, tls: tls()?, sender: tokio::sync::Mutex::new(None), team: tokio::sync::OnceCell::new() })
     }
 
     async fn connect(&self) -> std::io::Result<Sender> {
@@ -103,18 +107,19 @@ impl Web {
         Ok(s)
     }
 
-    async fn get(&self, path: &str) -> Result<(u16, Option<u64>, Bytes), String> {
+    async fn post(&self, path: &str, form: String) -> Result<(u16, Option<u64>, Bytes), String> {
         let mut last = String::new();
         for _ in 0..2 {
             let mut guard = self.sender.lock().await;
             if guard.as_ref().is_none_or(|s| s.is_closed()) {
                 *guard = Some(self.connect().await.map_err(|e| e.to_string())?);
             }
-            let req = hyper::Request::get(path)
+            let req = hyper::Request::post(path)
                 .header(hyper::header::HOST, HOST)
                 .header(hyper::header::AUTHORIZATION, format!("Bearer {}", self.token))
                 .header(hyper::header::USER_AGENT, "tessel")
-                .body(Empty::<Bytes>::new())
+                .header(hyper::header::CONTENT_TYPE, "application/x-www-form-urlencoded; charset=utf-8")
+                .body(Full::new(Bytes::from(form.clone())))
                 .map_err(|e| e.to_string())?;
             let sent = guard.as_mut().expect("just made").send_request(req).await;
             match sent {
@@ -150,9 +155,9 @@ impl Web {
     }
 
     async fn raw(&self, method: &str, params: &[(&str, String)]) -> Result<Value, Fail> {
-        let path = format!("/api/{method}?{}", query(params));
+        let path = format!("/api/{method}");
         for _ in 0..4 {
-            let (status, retry, body) = self.get(&path).await.map_err(|e| Fail::Other(format!("Couldn't reach Slack: {e}")))?;
+            let (status, retry, body) = self.post(&path, query(params)).await.map_err(|e| Fail::Other(format!("Couldn't reach Slack: {e}")))?;
             if status == 429 {
                 tokio::time::sleep(std::time::Duration::from_secs(retry.unwrap_or(5).clamp(1, 30))).await;
                 continue;
@@ -175,9 +180,9 @@ impl Api for Web {
                 with.push(("team_id", team));
                 return self.raw(method, &with).await;
             }
-            let path = format!("/api/{method}?{}", query(params));
+            let path = format!("/api/{method}");
             for _ in 0..4 {
-                let (status, retry, body) = self.get(&path).await.map_err(|e| Fail::Other(format!("Couldn't reach Slack: {e}")))?;
+                let (status, retry, body) = self.post(&path, query(params)).await.map_err(|e| Fail::Other(format!("Couldn't reach Slack: {e}")))?;
                 if status == 429 {
                     tokio::time::sleep(std::time::Duration::from_secs(retry.unwrap_or(5).clamp(1, 30))).await;
                     continue;
