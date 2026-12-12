@@ -1,0 +1,107 @@
+# tessel in the cloud
+
+The app on your Mac is a control plane. Everything that does work runs in
+Vercel sandboxes, so closing the laptop changes nothing: tasks keep
+running, Slack and GitHub keep being answered, and long builds keep going.
+
+## What we know about Vercel Sandbox (checked 2026-12-12)
+
+- A session runs up to 24 hours on Pro and Enterprise. A persistent
+  sandbox resumes from its snapshot with a fresh session, so its lifetime
+  has no limit.
+- Our project accepted a 24-hour timeout, and orcharddev runs 16 vCPUs,
+  which only Enterprise allows (Pro stops at 8).
+- Memory is billed for every running minute at $0.0212 per GB-hour; CPU
+  only while it's busy, at $0.128 per hour. A stopped sandbox costs only
+  its snapshot, $0.08 per GB-month.
+- Our token is scoped to the `orchard-sandbox` project: it can create,
+  wake, extend, stop and delete sandboxes there, and nothing else.
+
+What that costs, always on (memory only, 30 days):
+
+| size | memory | per month |
+|---|---|---|
+| 1 vCPU | 2 GB | ~$31 |
+| 2 vCPU | 4 GB | ~$61 |
+| 16 vCPU (orcharddev today) | 32 GB | ~$490 |
+
+So the box that is always on is small, and the big ones exist only while
+work runs.
+
+## Shape
+
+```
+Mac app (control plane UI)          Slack, GitHub
+        |  websocket                      |
+        v                                 v
+   hub sandbox  -- always on, small (1-2 vCPU)
+     tesseld: tasks, goals, decisions, schedules, Slack and GitHub
+     listeners, the factory agent, the scheduler
+        |  creates, drives, deletes
+        v
+   worker sandboxes  -- one per running task, sized to it
+     tesseld + claude in a checkout of the repo; proofs, screenshots,
+     the dev server; deleted (or stopped) when the task lands
+```
+
+- **Hub.** One persistent sandbox that never needs the Mac. It keeps its
+  own session alive (it holds the Vercel token), and is restarted by a
+  supervisor loop inside it if tesseld exits.
+- **Rollover.** At the 24-hour limit the session ends. Before it does,
+  the hub starts a tiny relay sandbox that waits for the hub to stop,
+  resumes it from its snapshot, starts its service, and deletes itself.
+- **Workers.** The hub's scheduler places each task in its own worker,
+  started from a per-repo snapshot that already has the checkout,
+  dependencies, the claude sign-in, gh and tailscale. The hub drives a
+  worker's tesseld over the same remote protocol the Mac uses for hosts
+  today, so tasks, sessions and events look the same wherever they run.
+- **The app.** Connects to the hub by default. Now, Runs and Map show the
+  hub's world. The Mac's own daemon is optional: local chats still work.
+
+## Goals: "build me an app"
+
+1. **Shape it together.** On Now you talk to the factory agent. It asks
+   one question at a time and writes a spec into the repo
+   (`.tessel/goals/<name>.md`): what it does, screens, data, how we check
+   it works (acceptance criteria written as things a browser can verify),
+   stack, where it deploys.
+2. **Build it.** "Build it" turns the spec into milestones and tasks.
+   Workers run them in parallel; each lands only through tests,
+   screenshots and the review rubric.
+3. **Check against the spec.** After each milestone an acceptance run
+   drives the real app in a browser against the spec and files tasks for
+   what doesn't match.
+4. **Questions.** While you're here (the app is open and you've used it
+   recently) the agent asks. While you're away it picks the best answer
+   from what it knows, writes it down as a decision, and keeps going.
+   Only a true blocker (a credential it can't get) waits, and it works on
+   something else meanwhile.
+5. **Coming back.** Now shows what works (screenshots and a live preview
+   link), each decision it made for you with keep or change, open
+   questions, and what it spent.
+
+## Decisions taken without you
+
+Recorded the same way the agent will record its own: what was chosen, why,
+and how to change it.
+
+- **A new app gets its own private repo under your GitHub account.** It
+  can also build inside an existing repo when you name one. Change it: say
+  which org or repo to use.
+- **The hub is small (2 vCPU) and the work moves to workers.** orcharddev
+  keeps its disk and becomes the first worker image for orchard work
+  instead of running 24/7 at 16 vCPU. Change it: keep orcharddev as the
+  hub and accept ~$490/month.
+- **Rollover by relay sandbox, not a Vercel cron function.** It needs no
+  deploy permission beyond what the token has. A cron keeper (once a
+  minute) is the fallback if the relay ever misses.
+
+## Order of work
+
+1. Always-on hub: self-extending session, supervisor, relay rollover,
+   the Vercel token and the other secrets moved onto it, the app pointed
+   at it by default.
+2. Workers: per-repo snapshot images, the scheduler placing tasks in
+   workers and deleting them after, costs per task.
+3. Goals: spec conversation, milestones, acceptance runs, the decisions
+   list, presence-aware questions, the "while you were away" summary.
