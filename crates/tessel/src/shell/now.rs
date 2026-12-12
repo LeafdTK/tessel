@@ -28,8 +28,17 @@ impl Shell {
 
     pub(crate) fn task_hops(&self, t: &Task) -> Vec<Hop> {
         let mut hops = Vec::new();
-        let origin = t.session.and_then(|s| self.model.summary(s)).and_then(|s| s.origin.clone()).or_else(|| t.source.as_deref().or(t.issue.as_deref()).and_then(Origin::of_link));
+        let filer = t.filed_by.and_then(|f| self.model.summary(f));
+        let origin = t
+            .session
+            .and_then(|s| self.model.summary(s))
+            .and_then(|s| s.origin.clone())
+            .or_else(|| filer.and_then(|f| f.origin.clone()))
+            .or_else(|| t.source.as_deref().or(t.issue.as_deref()).and_then(Origin::of_link));
         hops.push(origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop));
+        if filer.is_some() {
+            hops.push(Hop { icon: "sparkles", label: "Answer".into() });
+        }
         let rounds = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with("sent back")).count();
         hops.push(Hop { icon: "file-text", label: if rounds > 0 { format!("Task · {} rounds", rounds + 1) } else { "Task".into() } });
         hops.push(self.here_hop());

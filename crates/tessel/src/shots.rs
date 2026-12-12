@@ -155,7 +155,15 @@ fn tasks(swatches: bool) -> Vec<Task> {
         task("t9c0d", "Fix how it looks: the search field clips its placeholder", TaskState::Draft, None, None, None, None, None),
         task("tab12", "Add a sitemap", TaskState::Landed, Some(4), Some("Merged into main."), Some(Risk::Low), Some("8d1f0a2"), None),
         blocked(),
+        filed(),
     ]
+}
+
+fn filed() -> Task {
+    let mut t = task("tf1d2", "Release msw-data when a resize finishes", TaskState::Running, None, None, None, None, None);
+    t.source = Some(INFRA.into());
+    t.filed_by = Some(sid(6));
+    t
 }
 
 fn blocked() -> Task {
@@ -191,7 +199,18 @@ fn sessions(shot: Option<&Path>) -> Vec<SessionSummary> {
         chat(2, "Show stock left on the product page", RunState::Working, 0.31, None),
         chat(3, "Retry failed webhooks with backoff", RunState::Idle, 0.44, None),
         chat(4, "Add a sitemap", RunState::Idle, 0.12, None),
+        slack_answer(),
     ]
+}
+
+const INFRA: &str = "https://hackclub.slack.com/archives/C0INFRA/p1765500000";
+
+fn slack_answer() -> SessionSummary {
+    let mut s = chat(6, "Debug: PVC alert on msw", RunState::Working, 0.21, None);
+    s.origin = Some(tessel_proto::Origin { kind: "slack".into(), label: "#infra".into(), link: Some(INFRA.into()) });
+    s.activity = Some("kubectl rollout restart deploy/msw-api -n msw".into());
+    s.asking = Some(tessel_proto::RequestId("r1".into()));
+    s
 }
 
 fn work_snapshot(n: u128, steps: &[(&str, &str)]) -> UiEvent {
@@ -292,6 +311,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -406,6 +426,9 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             });
             settle(&mut cx, &window);
             let _ = events.send(talk_snapshot());
+        }
+        if screen.name == "board-map" {
+            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("map".into()));
         }
         if screen.name == "board-all" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("all".into()));

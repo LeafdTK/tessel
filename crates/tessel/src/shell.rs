@@ -38,6 +38,7 @@ mod keys;
 mod profile;
 mod cards;
 mod now;
+mod map;
 mod workflows;
 mod panes;
 mod projects;
@@ -335,6 +336,7 @@ pub struct Shell {
     pub(crate) profile_fill: Option<String>,
     pub(crate) profile_found: Option<Vec<tessel_proto::profile::FoundServer>>,
     pub(crate) settings_adding: Option<&'static str>,
+    pub(crate) map_pick: Option<String>,
     pub(crate) keys: Option<(Vec<tessel_proto::keys::KeyInfo>, Vec<tessel_proto::keys::KeyUse>)>,
     pub(crate) task_change: Entity<InputState>,
     pub(crate) bother_input: Entity<InputState>,
@@ -843,6 +845,7 @@ impl Shell {
             profile_fill: None,
             profile_found: None,
             settings_adding: None,
+            map_pick: None,
             keys: None,
             task_change,
             bother_input,

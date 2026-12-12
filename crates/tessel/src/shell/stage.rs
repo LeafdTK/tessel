@@ -13,6 +13,7 @@ const BOTHER: [(&str, &str); 5] = [("me", "Bother me for anything"), ("agent", "
 
 pub(crate) enum Focus<'a> {
     Now,
+    Map,
     Task(&'a Task),
     All,
     New,
@@ -35,6 +36,7 @@ impl Shell {
     pub(crate) fn stage_focus(&self) -> Focus<'_> {
         match self.stage_pick.as_deref() {
             Some("now") => return Focus::Now,
+            Some("map") => return Focus::Map,
             Some("new") => return Focus::New,
             Some("all") => return Focus::All,
             Some("issues") => return Focus::Issues,
@@ -149,6 +151,7 @@ impl Shell {
         let main = match self.stage_focus() {
             Focus::Talk => return self.talk_el(cx),
             Focus::Now => self.now_el(cx),
+            Focus::Map => return div().id("stage").test_support().size_full().bg(p.window).child(self.map_el(cx)).into_any_element(),
             Focus::Task(t) => self.stage_task(t, cx),
             Focus::All => self.board_list(cx),
             Focus::New => v_flex().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(48.)).pt(theme::z(56.)).pb(theme::z(48.)).gap(theme::z(36.)).child(self.task_composer(cx)).children(self.task_starts(cx)).into_any_element(),
@@ -198,6 +201,7 @@ impl Shell {
         let p = self.palette.get();
         let focus_id = match self.stage_focus() {
             Focus::Now => "now".into(),
+            Focus::Map => "map".into(),
             Focus::Task(t) => t.id.clone(),
             Focus::All => "all".into(),
             Focus::New => "new".into(),
@@ -232,6 +236,7 @@ impl Shell {
             .child(div().mx(theme::z(theme::SIDE_INSET)).mb(theme::z(6.)).child(self.host_picker(cx)))
             .child(nav_row("stage-now", "clock", "Now".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
             .child(nav_row("stage-all", "list", "Runs".into(), focus_id == "all").on_click(pick("all", cx)).test_support())
+            .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support())
             .child(nav_row("stage-talk", "message-square", "Talk to the factory".into(), focus_id == "talk").on_click(pick("talk", cx)).test_support())
             .child(nav_row("board-tab-issues", "circle-dot", "Issues".into(), focus_id == "issues").when(issues > 0, |d| d.child(theme::count_pill(&p, issues.to_string(), false))).on_click(pick("issues", cx)).test_support())
             .child(nav_row("board-tab-rules", "book-open", "Rules".into(), focus_id == "rules").on_click(pick("rules", cx)).test_support())
