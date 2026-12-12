@@ -17,6 +17,7 @@ tessel-proto.workspace = true
 tessel-agent.workspace = true
 tessel-term.workspace = true
 tessel-remote = { path = "../tessel-remote" }
+tessel-client = { path = "../tessel-client" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -46,4 +47,3 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 [dev-dependencies]
 base64 = "0.22"
 tempfile = "3"
-tessel-client = { path = "../tessel-client" }

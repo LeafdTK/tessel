@@ -40,7 +40,7 @@ impl Hub {
     }
 
     pub(super) fn support_listen(&self) {
-        if self.cfg.slack.is_some() {
+        if self.cfg.slack.is_some() || crate::workers::is_worker(&self.cfg.paths.home) {
             return;
         }
         let (heard_tx, mut heard_rx) = tokio::sync::mpsc::unbounded_channel();

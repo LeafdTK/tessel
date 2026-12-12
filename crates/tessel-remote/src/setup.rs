@@ -184,6 +184,9 @@ pub fn binaries(os: &str, arch: &str) -> anyhow::Result<[PathBuf; 2]> {
         anyhow::ensure!(arch == std::env::consts::ARCH, "this mac's tessel is for {}; the host is {arch}", std::env::consts::ARCH);
         dirs.push(here.clone());
     } else {
+        if cfg!(target_os = "linux") && arch == std::env::consts::ARCH {
+            dirs.push(here.clone());
+        }
         if let Some(d) = std::env::var_os("TESSEL_LINUX_BINS") {
             dirs.push(PathBuf::from(d).join(arch));
         }

@@ -261,6 +261,31 @@ impl Account {
         }
     }
 
+    pub async fn snapshot_of(&self, name: &str) -> anyhow::Result<String> {
+        let v = self.api("GET", &format!("/v2/sandboxes/{name}?projectId={}", self.project), None).await?;
+        v["sandbox"]["currentSnapshotId"].as_str().map(str::to_owned).with_context(|| format!("{name} has no snapshot yet (stop it once so vercel takes one)"))
+    }
+
+    pub async fn create_from(&self, name: &str, vcpus: u32, snapshot: &str) -> anyhow::Result<Session> {
+        let v = self
+            .api(
+                "POST",
+                "/v2/sandboxes",
+                Some(json!({
+                    "name": name,
+                    "projectId": self.project,
+                    "ports": [crate::ws::PORT],
+                    "timeout": LEASE.as_millis() as u64,
+                    "runtime": "node24",
+                    "resources": {"vcpus": vcpus, "memory": vcpus * 2048},
+                    "persistent": false,
+                    "source": {"type": "snapshot", "snapshotId": snapshot},
+                })),
+            )
+            .await?;
+        session_of(&v)
+    }
+
     pub async fn create_for(&self, sb: &Sandbox, timeout: Duration) -> anyhow::Result<Session> {
         let v = self
             .api(

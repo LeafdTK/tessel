@@ -42,6 +42,7 @@ pub mod views;
 pub mod workspace;
 pub mod workflow;
 pub mod worktree;
+pub mod workers;
 
 use anyhow::Context;
 use tessel_agent::Backend;

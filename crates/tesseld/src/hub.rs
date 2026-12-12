@@ -96,6 +96,7 @@ pub enum HubMsg {
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     AlsoLanded { task: String, repo: String, pr: String },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
+    Fleet(crate::workers::Heard),
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
@@ -279,6 +280,8 @@ pub struct Hub {
     seen_problems: HashMap<String, String>,
     seen_heads: HashMap<String, String>,
     ci_polled: HashMap<String, std::time::Instant>,
+    placed: HashMap<String, crate::workers::Placement>,
+    fleet: Option<mpsc::UnboundedSender<crate::workers::Cmd>>,
     ci_busy: HashSet<String>,
     merge_asked: HashSet<String>,
     next_event: i64,
@@ -431,6 +434,8 @@ impl Hub {
             seen_problems: HashMap::new(),
             seen_heads: HashMap::new(),
             ci_polled: Default::default(),
+            placed: Default::default(),
+            fleet: None,
             ci_busy: Default::default(),
             merge_asked: Default::default(),
             next_event: 0,
@@ -554,6 +559,12 @@ impl Hub {
                 let _ = hub.tx.send(HubMsg::RunResume { run: id });
             }
         }
+        hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
+        let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
+        for (task, at) in hub.placed.clone() {
+            let _ = fleet.send(crate::workers::Cmd::Watch { task, at });
+        }
+        hub.fleet = Some(fleet);
         Ok(hub)
     }
 
@@ -857,6 +868,7 @@ impl Hub {
                 self.task_saved(&task);
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
+            HubMsg::Fleet(heard) => self.fleet_heard(heard),
             HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),
             HubMsg::OutcomeChecked { task, result } => self.outcome_checked(task, result),
             HubMsg::Swatch { task, index, result } => self.swatch_shot(task, index, result),
@@ -3618,6 +3630,9 @@ mod tasks;
 
 #[path = "hub_flow.rs"]
 mod flow;
+
+#[path = "hub_workers.rs"]
+mod workers_state;
 
 #[path = "hub_triggers.rs"]
 mod triggers_state;

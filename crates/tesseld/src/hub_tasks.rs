@@ -6,6 +6,7 @@ use tessel_proto::task::{FailureClass, Task, TaskAct, TaskEventKind as Kind, Tas
 const NOBODY: ClientId = ClientId::MAX;
 
 pub const DEFAULT_PARALLEL: u32 = 3;
+pub const WORKER_PARALLEL: u32 = 8;
 
 pub(super) const PAUSED: &str = "paused";
 
@@ -273,6 +274,9 @@ impl Hub {
 
     pub(super) fn task_act(&mut self, id: &str, act: TaskAct) -> Result<Response, RpcError> {
         let Some(t) = self.tasks.get(id).cloned() else { return Err(RpcError::new(ErrorCode::NotFound, format!("there's no task {id}"))) };
+        if let Some(r) = self.placed_act(id, &act) {
+            return r;
+        }
         let refuse = |why: &str| Err(RpcError::new(ErrorCode::Conflict, format!("{id} is {:?}: {why}", t.state).to_lowercase()));
         let moved = |r: Result<(), super::flow::Illegal>| r.map_err(|e| RpcError::new(ErrorCode::Conflict, format!("{id} can't go from {} to {}", e.from.word(), e.to.word())));
         match act {
@@ -564,13 +568,17 @@ impl Hub {
         if self.settings.paused {
             return;
         }
-        let parallel = self.settings.parallel.unwrap_or(DEFAULT_PARALLEL) as usize;
+        let pooled = crate::workers::config(&self.cfg.paths.home).is_some() && !crate::workers::is_worker(&self.cfg.paths.home);
+        let parallel = self.settings.parallel.unwrap_or(if pooled { WORKER_PARALLEL } else { DEFAULT_PARALLEL }) as usize;
         let mut active = self.tasks.values().filter(|t| t.state.active()).count();
         for id in board::ready(&self.tasks) {
             if active >= parallel {
                 break;
             }
-            self.start_task(&id);
+            match self.tasks.get(&id).and_then(|t| self.worker_for(t)) {
+                Some((image, vcpus)) => self.place(&id, image, vcpus),
+                None => self.start_task(&id),
+            }
             active += 1;
         }
     }
@@ -1988,6 +1996,9 @@ Then stop."
     }
 
     fn poll_mentions(&mut self) {
+        if crate::workers::is_worker(&self.cfg.paths.home) {
+            return;
+        }
         if self.settings.paused || self.mentions_polled.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
             return;
         }
