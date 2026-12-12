@@ -907,7 +907,7 @@ impl Hub {
                 "Stop changing code: after these attempts it still doesn't pass ({why}). Don't add more commits. Report what you found with tessel_task op outcome:\n\
 - kind no_root_cause if you never found the cause: what you suspect, the evidence for and against, and what you would measure next.\n\
 - kind partial if part of it is done and works on its own: what's done and what's left. Revert anything else first.\n\
-- kind blocked if something only the person can give is missing: exactly what.\n\
+- kind blocked if something only the person can give is missing: start with one line `Needed: ` saying exactly what to give you, then what you found.\n\
 - kind cant_reproduce or already_done if one of those is what you found.\n\
 Then stop."
             ),
