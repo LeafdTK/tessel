@@ -2221,7 +2221,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     /// daemon started): for every agent and terminal it starts.
     fn sign_in_env(&self) -> Vec<(String, String)> {
         let mut env = Vec::new();
+        let signed_in = full_claude_sign_in();
         for (name, file) in SIGN_INS {
+            if signed_in && name == "CLAUDE_CODE_OAUTH_TOKEN" {
+                continue;
+            }
             if let Ok(t) = std::fs::read_to_string(self.cfg.paths.home.join("remote").join(file))
                 && !t.trim().is_empty()
             {
@@ -3589,6 +3593,16 @@ fn not_found_item(item: &tessel_proto::ItemId) -> RpcError {
 
 /// the settings file, or the defaults when there is none or it can't be read.
 /// the sign-ins a mac can bring: the variable each sets, and the file under `remote/` it's kept in.
+pub fn full_claude_sign_in() -> bool {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude")));
+    let Some(file) = dir.map(|d| d.join(".credentials.json")) else { return false };
+    std::fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v["claudeAiOauth"]["scopes"].as_array().map(|s| s.iter().any(|x| x.as_str() == Some("user:mcp_servers"))))
+        .unwrap_or(false)
+}
+
 const SIGN_INS: [(&str, &str); 2] = [("CLAUDE_CODE_OAUTH_TOKEN", "claude-token"), ("GH_TOKEN", "gh-token")];
 
 #[path = "hub_tasks.rs"]
