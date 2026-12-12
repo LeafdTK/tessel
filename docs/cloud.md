@@ -80,21 +80,34 @@ Mac app (control plane UI)          Slack, GitHub
    link), each decision it made for you with keep or change, open
    questions, and what it spent.
 
-## Decisions taken without you
+## Decisions
 
-Recorded the same way the agent will record its own: what was chosen, why,
-and how to change it.
+Answered by seb on 2026-12-12:
 
-- **A new app gets its own private repo under your GitHub account.** It
-  can also build inside an existing repo when you name one. Change it: say
-  which org or repo to use.
-- **The hub is small (2 vCPU) and the work moves to workers.** orcharddev
-  keeps its disk and becomes the first worker image for orchard work
-  instead of running 24/7 at 16 vCPU. Change it: keep orcharddev as the
-  hub and accept ~$490/month.
-- **Rollover by relay sandbox, not a Vercel cron function.** It needs no
-  deploy permission beyond what the token has. A cron keeper (once a
-  minute) is the fallback if the relay ever misses.
+- **The hub is a new small sandbox** (`tessel-hub`, 2 vCPU). orcharddev
+  stops when idle and becomes the first worker image for orchard work.
+- **A new app gets a private repo under seb's GitHub account**, unless he
+  names an org or repo; then it goes there, refusing only when tessel has
+  no access.
+- **Rollover by relay sandbox.**
+
+## Running now
+
+- `tessel-hub` was forked from orcharddev's disk (task history, Slack and
+  support setup, the claude sign-in, gh, kube, tailscale) and runs
+  `tesselctl remote keep`: it restarts its service when it dies, keeps
+  its daemon up, pushes its own session out 40 minutes ahead, and 25
+  minutes before Vercel's 24-hour limit starts `tessel-hub-relay`, stops
+  itself, and is resumed by the relay (about 15 seconds down), which then
+  deletes itself. Tested end to end on a throwaway box.
+- Slack keys reach it through the sandbox firewall (`tesselctl host keys
+  tessel-hub`); the secrets never enter it.
+- orcharddev's control-plane files were moved to
+  `~/.tessel/moved-to-hub/` there (task database, Slack threads, GitHub
+  mention state, its claude sign-in) and its Slack listening is off, so
+  nothing is answered or acted on twice.
+- `tesselctl host keep NAME on|off` makes any sandbox host run without
+  the Mac; `tesselctl remote handoff` on a kept box rolls it over now.
 
 ## Order of work
 
