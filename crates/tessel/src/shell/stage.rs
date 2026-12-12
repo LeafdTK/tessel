@@ -161,6 +161,10 @@ impl Shell {
         div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().bg(p.window).child(main).into_any_element()
     }
 
+    pub(crate) fn stage_cached(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.part("stage", cx, |s, cx| s.stage_main(cx))
+    }
+
     pub(crate) fn stage_el(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         h_flex()
@@ -168,7 +172,7 @@ impl Shell {
             .size_full()
             .items_start()
             .child(div().w(theme::z(RAIL)).flex_shrink_0().h_full().border_r_1().border_color(p.separator).child(self.stage_rail_body(cx)))
-            .child(div().flex_1().min_w_0().h_full().child(self.stage_main(cx)))
+            .child(div().flex_1().min_w_0().h_full().child(self.stage_cached(cx)))
             .into_any_element()
     }
 
@@ -1022,7 +1026,8 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
         TaskState::Landed if draft_pr(t) => ("Draft PR", p.blocked),
         TaskState::Landed if pr_open(t) => ("Ready to merge", p.accent),
         TaskState::Running if t.building.is_some() => ("Options", p.info),
-        TaskState::Running | TaskState::Planned => ("Working", p.info),
+        TaskState::Running => ("Working", p.info),
+        TaskState::Planned => ("Planned", p.info),
         TaskState::Proving => ("Proving", p.info),
         TaskState::Landing => ("Landing", p.info),
         TaskState::Checking => ("CI", p.info),
@@ -1047,12 +1052,16 @@ fn card_head(p: &Palette, title: &str, count: Option<usize>, hot: bool) -> Div {
         .children(count.map(|n| theme::count_pill(p, n.to_string(), hot)))
 }
 
-const COLS: [(&str, Option<f32>); 8] = [("From", Some(150.)), ("Task", None), ("State", Some(112.)), ("Age", Some(52.)), ("Now", Some(260.)), ("Cost", Some(76.)), ("Diff", Some(96.)), ("Link", Some(104.))];
+const COLS: [(&str, Option<f32>); 8] = [("From", Some(150.)), ("Task", None), ("State", Some(124.)), ("Age", Some(52.)), ("Now", None), ("Cost", Some(76.)), ("Diff", Some(96.)), ("Link", Some(104.))];
 
 fn col(i: usize) -> Div {
     match COLS[i].1 {
         Some(w) => div().w(theme::z(w)).flex_shrink_0().px(theme::z(8.)),
-        None => div().flex_1().min_w_0().px(theme::z(8.)),
+        None => {
+            let mut d = div().flex_1().min_w(theme::z(if COLS[i].0 == "Task" { 180. } else { 120. })).px(theme::z(8.));
+            d.style().flex_grow = Some(if COLS[i].0 == "Task" { 2. } else { 1. });
+            d
+        }
     }
 }
 
@@ -1246,9 +1255,16 @@ impl Shell {
 
     fn board_table(&self, tasks: &[&Task], now: u64, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
+        let w = self.runs_w.get();
+        let wide = |v: f32| w >= f32::from(theme::z(v));
+        let show = [true, true, true, true, wide(640.), wide(1060.), wide(940.), true];
+        let narrow_from = !wide(880.);
+        let cell = |i: usize| if i == 0 && narrow_from { div().w(theme::z(36.)).flex_shrink_0().px(theme::z(8.)) } else { col(i) };
         let mut head = h_flex().w_full().h(theme::z(34.)).px(theme::z(8.)).items_center().border_b_1().border_color(p.separator).set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.tertiary);
         for (i, (name, _)) in COLS.iter().enumerate() {
-            head = head.child(col(i).truncate().child(*name));
+            if show[i] {
+                head = head.child(cell(i).truncate().child(if i == 0 && narrow_from { "" } else { *name }));
+            }
         }
         let mut rows = v_flex().w_full();
         for t in tasks {
@@ -1260,7 +1276,7 @@ impl Shell {
                     .gap(theme::z(6.))
                     .items_center()
                     .child(Icon::empty().path(format!("icons/{}.svg", h.icon)).size(theme::z(13.)).text_color(p.tertiary))
-                    .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(h.label))
+                    .when(!narrow_from, |d| d.child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(h.label)))
             });
             let now_text = match t.state {
                 TaskState::Review => super::now::lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0.replace('`', ""),
@@ -1302,16 +1318,16 @@ impl Shell {
                         this.stage_pick_now(Some(id.clone()));
                         cx.notify();
                     }))
-                    .child(col(0).children(from))
+                    .child(cell(0).children(from))
                     .child(
                         col(1)
                             .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title)),
                     )
-                    .child(col(2).flex().items_center().gap(theme::z(7.)).child(div().size(theme::z(7.)).flex_shrink_0().rounded_full().bg(quiet)).child(div().set(Type::Subheadline).text_color(if quiet == p.secondary { p.label } else { quiet }).child(word)))
+                    .child(col(2).flex().items_center().gap(theme::z(7.)).child(div().size(theme::z(7.)).flex_shrink_0().rounded_full().bg(quiet)).child(div().truncate().set(Type::Subheadline).text_color(if quiet == p.secondary { p.label } else { quiet }).child(word)))
                     .child(col(3).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(age(t.created_ms, now)))
-                    .child(col(4).truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text))
-                    .child(col(5).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.cost_text(t)))
-                    .child(
+                    .when(show[4], |d| d.child(col(4).truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text)))
+                    .when(show[5], |d| d.child(col(5).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.cost_text(t))))
+                    .when(show[6], |d| d.child(
                         col(6)
                             .child(
                                 h_flex()
@@ -1321,14 +1337,29 @@ impl Shell {
                                     .when(added + removed > 0, |d| d.child(div().text_color(p.secondary).child(format!("+{added}"))).child(div().text_color(p.secondary).child(format!("−{removed}"))))
                                     .when(added + removed == 0, |d| d.child(div().text_color(p.quaternary).child("–"))),
                             ),
-                    )
+                    ))
                     .child(col(7).children(link)),
             );
         }
         if tasks.is_empty() {
             rows = rows.child(div().w_full().py(theme::z(32.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child("No tasks yet. Start one with New Task, or ask the factory."));
         }
-        card(&p).w_full().p(theme::z(10.)).gap(theme::z(0.)).child(head).child(rows)
+        let seen = self.runs_w.clone();
+        let measure = canvas(
+            move |b, window, _| {
+                let w = f32::from(b.size.width);
+                if (seen.get() - w).abs() > 1.0 {
+                    seen.set(w);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        card(&p).relative().w_full().p(theme::z(10.)).gap(theme::z(0.)).child(measure).child(head).child(rows)
     }
 
     fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {

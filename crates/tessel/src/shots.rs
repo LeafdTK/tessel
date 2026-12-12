@@ -303,6 +303,11 @@ fn snapshot(shot: Option<&Path>) -> UiEvent {
     }))
 }
 
+fn shot_size() -> gpui_kit::Size<gpui_kit::Pixels> {
+    let (w, h) = std::env::var("TESSEL_SHOTS_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))).unwrap_or((1440., 900.));
+    size(px(w), px(h))
+}
+
 struct Screen {
     name: &'static str,
     launch: fn() -> Launch,
@@ -370,7 +375,7 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         let _ = std::fs::create_dir_all(&scratch);
         let launch = Launch { dark: Some(dark), ui: Some(scratch.join("ui.json")), ..(screen.launch)() };
         let window = cx
-            .open_offscreen_window(size(px(1440.), px(900.)), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
+            .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
             .map_err(|e| format!("opening a window: {e:#}"))?;
         let _ = window.update(&mut cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
         let shot = saved.first().map(PathBuf::as_path);
@@ -573,6 +578,8 @@ pub fn bench_render() -> Result<String, String> {
     let before = renders(&mut cx);
     let render_us_before = window.update(&mut cx, |s, _, _| s.render_us).unwrap_or(0);
     let rows_before = transcripts();
+    let stages = || crate::shell::part::RENDERS.load(std::sync::atomic::Ordering::Relaxed);
+    let stage_before = stages();
     let mut idle_frames = Vec::new();
     for _ in 0..120 {
         cx.advance_clock(Duration::from_millis(16));
@@ -581,12 +588,15 @@ pub fn bench_render() -> Result<String, String> {
     let idle = renders(&mut cx) - before;
     let shell_ms = (window.update(&mut cx, |s, _, _| s.render_us).unwrap_or(0) - render_us_before) as f64 / 1000.0 / idle.max(1) as f64;
     let idle_rows = transcripts() - rows_before;
+    let idle_stage = stages() - stage_before;
     let mut forced = Vec::new();
+    let forced_before = stages();
     for _ in 0..40 {
         let _ = window.update(&mut cx, |_, _, cx| cx.notify());
         forced.push(frame(&mut cx));
         cx.advance_clock(Duration::from_millis(16));
     }
+    let forced_stage = stages() - forced_before;
     let mut streaming = Vec::new();
     let mut offset = "Streaming: ".len() as u64;
     for k in 0..80 {
@@ -599,8 +609,10 @@ pub fn bench_render() -> Result<String, String> {
     let _ = window.update(&mut cx, |_, window, _| window.remove_window());
     let _ = std::fs::remove_dir_all(&scratch);
     Ok(format!(
-        "{{\"idle_renders_per_s\": {:.1}, \"idle_transcript_renders_per_s\": {:.1}, \"idle_frame_ms_p50\": {:.2}, \"idle_shell_render_ms\": {:.2}, \"frame_ms_p50\": {:.2}, \"frame_ms_p95\": {:.2}, \"streaming_frame_ms_p50\": {:.2}, \"streaming_frame_ms_p95\": {:.2}}}",
+        "{{\"idle_renders_per_s\": {:.1}, \"idle_part_renders_per_s\": {:.1}, \"part_renders_per_forced_frame\": {:.2}, \"idle_transcript_renders_per_s\": {:.1}, \"idle_frame_ms_p50\": {:.2}, \"idle_shell_render_ms\": {:.2}, \"frame_ms_p50\": {:.2}, \"frame_ms_p95\": {:.2}, \"streaming_frame_ms_p50\": {:.2}, \"streaming_frame_ms_p95\": {:.2}}}",
         idle as f64 / (120.0 * 0.016),
+        idle_stage as f64 / (120.0 * 0.016),
+        forced_stage as f64 / 40.0,
         idle_rows as f64 / (120.0 * 0.016),
         pct(idle_frames, 0.5),
         shell_ms,
