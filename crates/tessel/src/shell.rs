@@ -29,6 +29,7 @@ mod panel;
 mod proof;
 mod board;
 mod stage;
+pub(crate) mod part;
 mod select;
 mod slack;
 mod live;
@@ -124,6 +125,8 @@ pub struct Shell {
     pub(crate) render_us: u64,
     pub(crate) transcripts: std::cell::RefCell<HashMap<(SessionId, EntityId), Entity<compose::TranscriptView>>>,
     pub(crate) tick: Entity<compose::Tick>,
+    pub(crate) parts: std::cell::RefCell<HashMap<&'static str, Entity<part::Part>>>,
+    pub(crate) runs_w: Rc<std::cell::Cell<f32>>,
     pub(crate) model: Model,
     bridge: Bridge,
     /// the colours in use. a cell because drawing swaps it for a while: a
@@ -951,6 +954,8 @@ impl Shell {
             render_us: 0,
             transcripts: Default::default(),
             tick: cx.new(|_| compose::Tick),
+            parts: Default::default(),
+            runs_w: Rc::new(std::cell::Cell::new(f32::MAX)),
             bench_on_launch: launch.bench_motion,
             bench_from: launch.bench_from,
             have_sessions: false,
@@ -3276,30 +3281,7 @@ pub(crate) fn status_dot(core: Hsla, live: bool, p: &Palette) -> Div {
     let track = p.label.opacity(0.14);
     let mut dot = div().relative().size(px(8.)).flex_shrink_0().child(div().size_full().rounded_full().bg(core));
     if live {
-        let ring = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let c = bounds.center();
-                let r = f32::from(bounds.size.width) / 2.0 - 1.2;
-                let arc = |from: f32, len: f32| {
-                    let mut b = PathBuilder::stroke(px(2.1));
-                    let n = 14;
-                    for i in 0..=n {
-                        let t = from + len * i as f32 / n as f32;
-                        let at = point(c.x + px(r * t.cos()), c.y + px(r * t.sin()));
-                        if i == 0 { b.move_to(at) } else { b.line_to(at) }
-                    }
-                    b.build().ok()
-                };
-                if let Some(path) = arc(0.0, std::f32::consts::TAU) {
-                    window.paint_path(path, track);
-                }
-                let turn = (now_ms() % ORBIT_MS) as f32 / ORBIT_MS as f32;
-                if let Some(path) = arc(turn * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2, std::f32::consts::TAU * 0.22) {
-                    window.paint_path(path, core);
-                }
-            },
-        )
+        let ring = held_canvas(Held::Ring { core, track })
         .absolute()
         .left(px(-5.))
         .top(px(-5.))
@@ -3309,7 +3291,84 @@ pub(crate) fn status_dot(core: Hsla, live: bool, p: &Palette) -> Div {
     dot
 }
 
+fn paint_ring(bounds: Bounds<Pixels>, core: Hsla, track: Hsla, window: &mut Window) {
+    let c = bounds.center();
+    let r = f32::from(bounds.size.width) / 2.0 - 1.2;
+    let arc = |from: f32, len: f32| {
+        let mut b = PathBuilder::stroke(px(2.1));
+        let n = 14;
+        for i in 0..=n {
+            let t = from + len * i as f32 / n as f32;
+            let at = point(c.x + px(r * t.cos()), c.y + px(r * t.sin()));
+            if i == 0 { b.move_to(at) } else { b.line_to(at) }
+        }
+        b.build().ok()
+    };
+    if let Some(path) = arc(0.0, std::f32::consts::TAU) {
+        window.paint_path(path, track);
+    }
+    let turn = (now_ms() % ORBIT_MS) as f32 / ORBIT_MS as f32;
+    if let Some(path) = arc(turn * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2, std::f32::consts::TAU * 0.22) {
+        window.paint_path(path, core);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Held {
+    Ring { core: Hsla, track: Hsla },
+    Pulse { core: Hsla },
+}
+
+fn paint_held(h: Held, bounds: Bounds<Pixels>, window: &mut Window) {
+    match h {
+        Held::Ring { core, track } => paint_ring(bounds, core, track, window),
+        Held::Pulse { core } => {
+            let alpha = 0.45 + 0.55 * ((now_ms() % 1400) as f32 / 1400.0 * std::f32::consts::PI).sin();
+            window.paint_quad(fill(bounds, core.opacity(alpha)).corner_radii(bounds.size.width / 2.));
+        }
+    }
+}
+
+fn held_canvas(h: Held) -> Canvas<()> {
+    let part = HOLDING.with(|k| k.get());
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| match part {
+            Some(key) => {
+                let mask = window.content_mask();
+                HELD.with(|r| r.borrow_mut().entry(key).or_default().push((h, bounds, mask)));
+            }
+            None => paint_held(h, bounds, window),
+        },
+    )
+}
+
+pub(crate) fn hold(key: Option<&'static str>) {
+    if let Some(k) = key {
+        HELD.with(|r| r.borrow_mut().entry(k).or_default().clear());
+    }
+    HOLDING.with(|h| h.set(key));
+}
+
+pub(crate) fn held(key: &'static str) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let marks = HELD.with(|r| r.borrow().get(key).cloned().unwrap_or_default());
+            for (h, bounds, mask) in marks {
+                window.with_content_mask(Some(mask), |window| paint_held(h, bounds, window));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 thread_local! {
+    static HOLDING: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    static HELD: std::cell::RefCell<HashMap<&'static str, Vec<(Held, Bounds<Pixels>, ContentMask<Pixels>)>>> = std::cell::RefCell::new(HashMap::default());
     /// when the frame being drawn started building, for TESSEL_FRAME_LOG.
     static FRAME_START: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
     /// the palette marks are drawn in, set as each frame starts.
@@ -3324,8 +3383,10 @@ fn mark_small(m: Mark, p: &Palette) -> Div {
         Mark::Ring(_) => (p.tertiary.opacity(0.55), false),
         Mark::Dot(c) | Mark::Diamond(c) | Mark::Check(c) | Mark::Cross(c) => (c, false),
     };
-    let alpha = if live { 0.45 + 0.55 * ((now_ms() % 1400) as f32 / 1400.0 * std::f32::consts::PI).sin() } else { 1.0 };
-    div().size(px(6.)).rounded_full().bg(core.opacity(alpha))
+    if live {
+        return div().relative().size(px(6.)).child(held_canvas(Held::Pulse { core }).absolute().size_full());
+    }
+    div().size(px(6.)).rounded_full().bg(core)
 }
 
 /// draw a mark in a fixed 14pt box so rows line up whatever the shape.

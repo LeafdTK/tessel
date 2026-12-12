@@ -387,7 +387,13 @@ impl Shell {
                 self.styled(div().px_4().py_1().set(Type::Callout).text_color(p.failed).child(err), s).into_any_element()
             }
             Kind::Sessions => {
-                let body = if self.factory_view && self.factory_on() { self.stage_rail_body(cx) } else { self.sessions_list(now, cx).into_any_element() };
+                let body = if self.factory_view && self.factory_on() {
+                    self.stage_rail_body(cx)
+                } else if self.glow_on() {
+                    self.sessions_list(now, cx).into_any_element()
+                } else {
+                    self.part("sessions", cx, |s, cx| s.sessions_list(now_ms(), cx).into_any_element())
+                };
                 let col = v_flex().size_full().min_h_0().when(self.factory_on(), |d| d.child(self.view_switch(cx))).child(div().flex_1().min_h_0().child(body));
                 self.styled(col, s).into_any_element()
             }
@@ -411,7 +417,7 @@ impl Shell {
                             .bg(p.window)
                             .shadow_sm()
                             .overflow_hidden()
-                            .child(self.stage_main(cx)),
+                            .child(self.stage_cached(cx)),
                     ),
                     s,
                 )
@@ -430,7 +436,9 @@ impl Shell {
                         .on_double_click(|_, window, _| window.titlebar_double_click())
                         .on_mouse_move(self.moves_window(cx))
                 });
-                self.styled(div().relative().overflow_hidden().child(div().relative().size_full().child(self.panes_el(n, now, cx)).children(strip)), s)
+                let node = n.clone();
+                let panes = if self.glow_on() { self.panes_el(n, now, cx) } else { self.part("panes", cx, move |s, cx| s.panes_el(&node, now_ms(), cx)) };
+                self.styled(div().relative().overflow_hidden().child(div().relative().size_full().child(panes).children(strip)), s)
                 .into_any_element()
             }
             Kind::Add => self.styled(div().flex_shrink_0().child(self.add_menu("sidebar-add", cx)), s).into_any_element(),
