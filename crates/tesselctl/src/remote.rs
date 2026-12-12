@@ -28,6 +28,17 @@ pub async fn remote(home: &Path, args: &mut Args) -> anyhow::Result<()> {
             });
             tessel_remote::ws::serve(home, port).await
         }
+        "keep" => {
+            let port = args.opt("--port")?.map(|p| p.parse()).transpose()?.unwrap_or(tessel_remote::ws::PORT);
+            tessel_remote::keep::keep(home, port).await
+        }
+        "handoff" => tessel_remote::keep::handoff(home).await,
+        "relay" => {
+            let hub = args.next("the hub's sandbox")?;
+            let hub_home = args.next("the hub's tessel folder")?;
+            let me = args.next("this relay's sandbox")?;
+            tessel_remote::keep::wake_hub(home, &hub, &hub_home, &me).await
+        }
         "bring" => {
             // what a mac brought (its claude, git identity, sign-ins), put in place here.
             let from = args.next("the folder it was unpacked in")?;
@@ -235,6 +246,23 @@ pub async fn host(home: &Path, args: &mut Args, json: bool) -> anyhow::Result<()
             let (code, out) = tessel_remote::vercel::run_there(home, &host, &rest.join(" ")).await?;
             print!("{out}");
             std::process::exit(code.clamp(0, 255) as i32);
+        }
+        "keep" => {
+            let which = args.next("which host")?;
+            let on = match args.next("on or off")?.as_str() {
+                "on" => true,
+                "off" => false,
+                other => bail!("on or off, not {other}"),
+            };
+            let host = hosts.find(&which).with_context(|| format!("no host {which}"))?.clone();
+            tessel_remote::vercel::always_on(home, &host, on, &mut |s| match s {
+                Said::Step(s) => println!("· {s}"),
+                Said::Note(s) => println!("  {s}"),
+                _ => {}
+            })
+            .await?;
+            println!("{} {}", host.name, if on { "keeps running with this Mac closed, and comes back by itself after vercel's daily limit" } else { "stops once nothing uses it" });
+            Ok(())
         }
         "tailscale" => {
             let which = args.next("which host")?;

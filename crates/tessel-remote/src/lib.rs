@@ -12,6 +12,7 @@ pub mod claude_login;
 pub mod forward;
 pub mod hosts;
 pub mod identity;
+pub mod keep;
 pub mod link;
 pub mod net;
 pub mod p2p;

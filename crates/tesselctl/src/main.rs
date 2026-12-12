@@ -164,6 +164,8 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             shown, stops by itself after, and keeps its disk
                                             (--fresh: it starts clean each time)
   tesselctl host stop HOST                  stop a sandbox now
+  tesselctl host keep HOST on|off           a sandbox that runs with this mac closed (and
+                                            comes back by itself after vercel's daily limit)
   tesselctl host ping HOST                  how fast it is: connecting, the path, round trips
   tesselctl host bring HOST [--what a,b,…] [--sign-in | --claude-token TOKEN|-]
                                             bring your claude there: claude-md, settings, skills,

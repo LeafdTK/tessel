@@ -58,7 +58,7 @@ pub fn path(home: &Path) -> PathBuf {
     home.join("remote.json")
 }
 
-const ENV: &str = "TESSEL_NET";
+pub const ENV: &str = "TESSEL_NET";
 
 impl Net {
     pub fn load(home: &Path) -> Self {

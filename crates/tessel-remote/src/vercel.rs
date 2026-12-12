@@ -62,10 +62,26 @@ pub struct Account {
     project: String,
 }
 
-#[derive(serde::Deserialize, Default)]
-struct Saved {
-    team: Option<String>,
-    project: Option<String>,
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+pub struct Saved {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub me: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_on: bool,
+}
+
+impl Saved {
+    pub fn load(home: &Path) -> Saved {
+        std::fs::read(config(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+}
+
+pub fn token_file(home: &Path) -> PathBuf {
+    home.join("secrets").join("vercel")
 }
 
 /// `~/.tessel/vercel.json`: the team and project sandboxes are made in.
@@ -79,6 +95,10 @@ pub fn token() -> Option<String> {
         && !t.trim().is_empty()
     {
         return Some(t.trim().to_owned());
+    }
+    let home = std::env::var_os("TESSEL_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".tessel")));
+    if let Some(t) = home.and_then(|h| std::fs::read_to_string(token_file(&h)).ok()).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+        return Some(t);
     }
     let out = std::process::Command::new("security").args(["find-generic-password", "-s", "tessel", "-a", "vercel", "-w"]).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()).filter(|t| !t.is_empty())
@@ -97,7 +117,7 @@ pub fn save_token(token: &str) -> anyhow::Result<()> {
 impl Account {
     pub fn load(home: &Path, sandbox: &Sandbox) -> anyhow::Result<Account> {
         let token = token().context("no vercel token: `tesselctl secret vercel`, or paste one in Settings › Hosts")?;
-        let saved: Saved = std::fs::read(config(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let saved = Saved::load(home);
         let team = sandbox.team.clone().or(saved.team).or_else(|| std::env::var("VERCEL_TEAM_ID").ok()).context("which vercel team? (team in ~/.tessel/vercel.json)")?;
         let project = sandbox.project.clone().or(saved.project).or_else(|| std::env::var("VERCEL_PROJECT_ID").ok()).context("which vercel project? (project in ~/.tessel/vercel.json)")?;
         Ok(Account { token, team, project })
@@ -177,6 +197,14 @@ fn rand_u64() -> u64 {
 }
 
 /// a running session of a sandbox, as the api says.
+#[derive(Clone, Debug, Default)]
+pub struct Now {
+    pub session: String,
+    pub status: String,
+    pub started_ms: u64,
+    pub timeout_ms: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Session {
     pub id: String,
@@ -202,6 +230,53 @@ impl Account {
             Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.code == 404) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    pub fn team(&self) -> &str {
+        &self.team
+    }
+
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
+    pub async fn now(&self, name: &str) -> anyhow::Result<Option<Now>> {
+        match self.api("GET", &format!("/v2/sandboxes/{name}?projectId={}", self.project), None).await {
+            Ok(v) => Ok(Some(Now {
+                session: v["session"]["id"].as_str().unwrap_or_default().to_owned(),
+                status: v["sandbox"]["status"].as_str().or(v["session"]["status"].as_str()).unwrap_or_default().to_owned(),
+                started_ms: v["session"]["startedAt"].as_u64().unwrap_or(0),
+                timeout_ms: v["session"]["timeout"].as_u64().unwrap_or(0),
+            })),
+            Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.code == 404) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn remove(&self, name: &str) -> anyhow::Result<()> {
+        match self.api("DELETE", &format!("/v2/sandboxes/{name}?projectId={}&deleteOrphanSnapshots=true", self.project), None).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.downcast_ref::<ApiError>().is_some_and(|a| a.code == 404) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn create_for(&self, sb: &Sandbox, timeout: Duration) -> anyhow::Result<Session> {
+        let v = self
+            .api(
+                "POST",
+                "/v2/sandboxes",
+                Some(json!({
+                    "name": sb.name,
+                    "projectId": self.project,
+                    "timeout": timeout.as_millis() as u64,
+                    "runtime": "node24",
+                    "resources": {"vcpus": sb.vcpus, "memory": sb.vcpus * 2048},
+                    "persistent": sb.persistent,
+                })),
+            )
+            .await?;
+        session_of(&v)
     }
 
     /// a new sandbox, its websocket port open to the world (behind the token).
@@ -356,9 +431,11 @@ fn read_token(home: &Path, id: &str) -> anyhow::Result<String> {
 }
 
 /// the sandbox user's home there.
-const THERE: &str = "/home/vercel-sandbox";
+pub const THERE: &str = "/home/vercel-sandbox";
 
-fn service_env(home: &str, path: Option<&str>) -> Vec<(String, String)> {
+pub const STOP_KEEP: &str = "f=\"$TESSEL_HOME/remote/keep.pid\"; [ -f \"$f\" ] && kill \"$(cat \"$f\")\" 2>/dev/null; rm -f \"$f\"";
+
+pub fn service_env(home: &str, path: Option<&str>) -> Vec<(String, String)> {
     let theirs = path.unwrap_or("/vercel/runtimes/node24/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin");
     vec![
         ("TESSEL_HOME".into(), format!("{home}/.tessel")),
@@ -371,7 +448,7 @@ async fn start_service(acct: &Account, session: &str, home: &str, path: Option<&
     let mut env = service_env(home, path);
     env.push(net.to_env());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    acct.start(session, &format!("{home}/.tessel/bin/tesselctl"), &["remote", "serve-ws", "--port", &crate::ws::PORT.to_string()], &env).await
+    acct.start(session, &format!("{home}/.tessel/bin/tesselctl"), &["remote", "keep", "--port", &crate::ws::PORT.to_string()], &env).await
 }
 
 /// stops pushing a sandbox's timeout out once nothing holds it.
@@ -667,6 +744,34 @@ pub async fn run_there(home: &Path, host: &Host, script: &str) -> anyhow::Result
     acct.run(&session.id, "sh", &["-c", script], &env).await
 }
 
+pub async fn always_on(home: &Path, host: &Host, on: bool, say: &mut (dyn FnMut(Said) + Send)) -> anyhow::Result<()> {
+    let sb = host.vercel.clone().context("it isn't a vercel sandbox")?;
+    let acct = Account::load(home, &sb)?;
+    let session = match acct.wake(&sb).await? {
+        Some(s) => s,
+        None => bail!("there's no sandbox {} any more (set it up again)", sb.name),
+    };
+    let there = host.home.clone().unwrap_or_else(|| THERE.to_owned());
+    let saved = Saved { team: Some(acct.team.clone()), project: Some(acct.project.clone()), me: Some(sb.name.clone()), always_on: on };
+    let token = if on { acct.token.clone() } else { String::new() };
+    let mut env = service_env(&there, sb.path.as_deref());
+    env.push(("SAVED".into(), serde_json::to_string(&saved)?));
+    env.push(("VTOKEN".into(), token));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    say(Said::Step(if on { "Keeping it running without this Mac" } else { "Letting it stop when nothing uses it" }.into()));
+    let script = "umask 077; mkdir -p \"$TESSEL_HOME/secrets\" && printf %s \"$SAVED\" > \"$TESSEL_HOME/vercel.json\" && if [ -n \"$VTOKEN\" ]; then printf %s \"$VTOKEN\" > \"$TESSEL_HOME/secrets/vercel\"; else rm -f \"$TESSEL_HOME/secrets/vercel\"; fi";
+    let (code, out) = acct.run(&session.id, "sh", &["-c", script], &env).await?;
+    anyhow::ensure!(code == 0, "writing its settings: {out}");
+    say(Said::Step("Restarting its keeper".into()));
+    let (code, out) = acct.run(&session.id, "sh", &["-c", &format!("{STOP_KEEP}; pkill -f 'tesselctl remote serve-ws'; true")], &env).await?;
+    anyhow::ensure!(code == 0, "stopping its keeper: {out}");
+    start_service(&acct, &session.id, &there, sb.path.as_deref(), &crate::net::Net::load(home)).await?;
+    if on {
+        acct.extend(&session.id, Duration::from_secs(40 * 60)).await?;
+    }
+    Ok(())
+}
+
 pub async fn tailnet(home: &Path, host: &Host, authkey: &str, kubeconfig: Option<&str>, say: &mut (dyn FnMut(Said) + Send)) -> anyhow::Result<String> {
     let sb = host.vercel.clone().context("it isn't a vercel sandbox")?;
     let acct = Account::load(home, &sb)?;
@@ -800,7 +905,7 @@ pub async fn setup(home: &Path, host: &mut Host, opts: &Options, say: &mut (dyn 
     let env = service_env(&there, sb.path.as_deref());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let restart = "if [ -S \"$TESSEL_HOME/tesseld.sock\" ]; then tesselctl daemon restart --now 2>&1; else echo fresh; fi; true";
-    let first = acct.run(&session.id, "sh", &["-c", &format!("pkill -f 'tesselctl remote serve-ws'; {restart}")], &env).await.map(|(_, out)| out).unwrap_or_default();
+    let first = acct.run(&session.id, "sh", &["-c", &format!("{STOP_KEEP}; pkill -f 'tesselctl remote serve-ws'; {restart}")], &env).await.map(|(_, out)| out).unwrap_or_default();
     start_service(&acct, &session.id, &there, sb.path.as_deref(), &net).await?;
     if !first.contains("took over") && !first.contains("fresh") {
         tokio::time::sleep(Duration::from_secs(2)).await;
