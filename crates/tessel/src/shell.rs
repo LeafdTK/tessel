@@ -528,7 +528,7 @@ impl Shell {
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What should change?"));
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
-        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Talk to the factory agent"));
+        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask tessel to build, fix or find something"));
 
         // the `/` and `@` menus get their keys before the message box does:
         // here bindings (return sends, arrows move) run ahead of key listeners.

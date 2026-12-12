@@ -2935,7 +2935,8 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     rig.click(cx, "stage-now");
     rig.click(cx, "task-choose-t5-1");
     assert_eq!(acted(&mut rig), Some(("t5".into(), TaskAct::Choose { index: 1 })), "an option is an answer, from Now itself");
-    rig.click(cx, "stage-now");
+    rig.click(cx, "stage-all");
+    rig.click(cx, "runs-new");
 
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_title.update(cx, |i, cx| i.set_value("Add dark mode", window, cx)))).unwrap();
     rig.click(cx, "task-draft");

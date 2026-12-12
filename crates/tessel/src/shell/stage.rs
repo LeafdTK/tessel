@@ -241,7 +241,6 @@ impl Shell {
             .child(nav_row("stage-now", "clock", "Now".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
             .child(nav_row("stage-all", "list", "Runs".into(), focus_id == "all").on_click(pick("all", cx)).test_support())
             .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support())
-            .child(nav_row("stage-talk", "message-square", "Talk to the factory".into(), focus_id == "talk").on_click(pick("talk", cx)).test_support())
             .child(nav_row("board-tab-issues", "circle-dot", "Issues".into(), focus_id == "issues").when(issues > 0, |d| d.child(theme::count_pill(&p, issues.to_string(), false))).on_click(pick("issues", cx)).test_support())
             .child(nav_row("board-tab-rules", "book-open", "Rules".into(), focus_id == "rules").on_click(pick("rules", cx)).test_support())
             ;
@@ -1052,6 +1051,12 @@ fn card_head(p: &Palette, title: &str, count: Option<usize>, hot: bool) -> Div {
         .children(count.map(|n| theme::count_pill(p, n.to_string(), hot)))
 }
 
+pub(crate) fn foreman_plain(text: &str) -> String {
+    let text = if text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
+    let text = text.split("\n\nTasks mentioned:").next().unwrap_or(text);
+    text.split("\n\nThe task selected on screen").next().unwrap_or(text).trim().to_owned()
+}
+
 const COLS: [(&str, Option<f32>); 8] = [("From", Some(150.)), ("Task", None), ("State", Some(124.)), ("Age", Some(52.)), ("Now", None), ("Cost", Some(76.)), ("Diff", Some(96.)), ("Link", Some(104.))];
 
 fn col(i: usize) -> Div {
@@ -1131,15 +1136,26 @@ impl Shell {
         let now = super::now_ms();
         let tasks = self.board_tasks();
         let paused = self.factory_paused();
+        let roomy = self.runs_w.get() >= f32::from(theme::z(560.));
         let head = h_flex()
             .w_full()
             .gap(theme::z(12.))
             .items_center()
             .child(div().flex_shrink_0().set(Type::Title).text_color(p.label).child("Runs"))
-            .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(self.board_label()))
+            .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(self.board_label()))
             .child(div().flex_1())
             .child(
-                theme::button(&p, "board-pause", if paused { "Resume" } else { "Pause" }, Some(if paused { "play" } else { "pause" }), theme::ButtonKind::Secondary)
+                theme::button(&p, "runs-new", if roomy { "New Task" } else { "" }, Some("plus"), theme::ButtonKind::Secondary)
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.stage_pick_now(Some("new".into()));
+                        cx.notify();
+                    }))
+                    .test_support(),
+            )
+            .child(
+                theme::button(&p, "board-pause", if !roomy { "" } else if paused { "Resume" } else { "Pause" }, Some(if paused { "play" } else { "pause" }), theme::ButtonKind::Secondary)
+                    .flex_shrink_0()
                     .on_click(cx.listener(move |this, _, window, cx| this.set_paused(!paused, window, cx)))
                     .test_support(),
             );
@@ -1366,11 +1382,7 @@ impl Shell {
         use tessel_proto::item::ItemBody;
         let p = self.palette.get();
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
-        let plain = |text: &str| -> String {
-            let text = if text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
-            let text = text.split("\n\nTasks mentioned:").next().unwrap_or(text);
-            text.split("\n\nThe task selected on screen").next().unwrap_or(text).trim().to_owned()
-        };
+        let plain = foreman_plain;
         let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
         let mut log = v_flex().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(40.)).py(theme::z(20.)).gap(theme::z(16.));
         if items.is_empty() {
@@ -1401,23 +1413,19 @@ impl Shell {
             }
         }
         let head = h_flex()
-            .flex_shrink_0()
             .w_full()
+            .max_w(theme::z(820.))
+            .mx_auto()
+            .h_full()
             .px(theme::z(40.))
-            .pt(theme::z(28.))
-            .pb(theme::z(12.))
             .gap(theme::z(12.))
             .items_center()
-            .border_b_1()
-            .border_color(p.separator)
-            .child(div().flex_shrink_0().font_family(theme::DEFAULT_FONT).font_weight(FontWeight::BOLD).text_size(theme::z(26.)).text_color(p.label).child("Factory agent"))
+            .child(div().flex_shrink_0().set(Type::Title).text_color(p.label).child("Conversation"))
             .when(busy, |d| d.child(theme::badge("Working", p.info)))
             .child(div().flex_1())
             .children(self.factory_said.clone().filter(|(_, s)| !s.is_empty()).map(|(ok, said)| div().max_w(theme::z(420.)).truncate().set(Type::Subheadline).text_color(if ok { p.secondary } else { p.failed }).child(said)));
         let field = h_flex()
             .w_full()
-            .max_w(theme::z(820.))
-            .mx_auto()
             .h(theme::z(44.))
             .pl(theme::z(16.))
             .pr(theme::z(6.))
@@ -1441,9 +1449,9 @@ impl Shell {
             .size_full()
             .min_w_0()
             .bg(p.window)
-            .child(head)
+            .child(div().flex_shrink_0().w_full().h(theme::z(72.)).border_b_1().border_color(p.separator).child(head))
             .child(div().id("talk-log").flex_1().min_h_0().flex().flex_col().justify_end().overflow_y_scroll().child(log))
-            .child(div().flex_shrink_0().w_full().px(theme::z(40.)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
+            .child(div().flex_shrink_0().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(40.)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.talk_focus = true;
                 cx.notify();

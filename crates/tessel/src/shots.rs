@@ -326,6 +326,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-asked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-blocked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -432,10 +433,13 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
                 s.palette_ui.input.update(cx, |i, cx| i.set_value("this task", window, cx));
             });
         }
-        if screen.name == "board-talk" {
+        if screen.name == "board-talk" || screen.name == "board-asked" {
+            let talk = screen.name == "board-talk";
             let _ = window.update(&mut cx, |s, _, _| {
                 s.foreman = Some(sid(4));
-                s.stage_pick = Some("talk".into());
+                if talk {
+                    s.stage_pick = Some("talk".into());
+                }
             });
             settle(&mut cx, &window);
             let _ = events.send(talk_snapshot());

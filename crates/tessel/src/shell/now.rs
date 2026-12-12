@@ -105,6 +105,70 @@ impl Shell {
         let _ = self.exec("session.open", &serde_json::json!({"session": id.to_string()}), window, cx);
     }
 
+    fn ask_el(&self, cx: &mut Context<Self>) -> AnyElement {
+        use tessel_proto::item::ItemBody;
+        let p = self.palette.get();
+        let field = h_flex()
+            .w_full()
+            .h(theme::z(48.))
+            .pl(theme::z(18.))
+            .pr(theme::z(7.))
+            .gap(theme::z(8.))
+            .items_center()
+            .rounded(theme::z(theme::by_height(48.)))
+            .border_1()
+            .border_color(p.separator)
+            .bg(p.raised)
+            .shadow_sm()
+            .child(div().flex_1().min_w_0().text_size(theme::z(15.)).child(Input::new(&self.talk_input).id("talk-input").appearance(false)))
+            .child(theme::button(&p, "talk-send", "Send", Some("arrow-up"), theme::ButtonKind::Primary).h(theme::z(34.)).rounded(theme::z(17.)).on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx))).test_support());
+        let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
+        let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
+        let asked = items.iter().rposition(|it| matches!(it.body, ItemBody::User { .. }));
+        let mut col = v_flex().w_full().gap(theme::z(12.)).child(field);
+        if let Some(at) = asked {
+            let question = match &items[at].body {
+                ItemBody::User { text, .. } => super::stage::foreman_plain(text),
+                _ => String::new(),
+            };
+            let reply = items[at + 1..].iter().rev().find_map(|it| match &it.body {
+                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => Some(text.trim().to_owned()),
+                _ => None,
+            });
+            let mut ex = v_flex()
+                .id("now-exchange")
+                .test_support()
+                .w_full()
+                .px(theme::z(18.))
+                .py(theme::z(14.))
+                .gap(theme::z(8.))
+                .rounded(theme::z(theme::R_CARD))
+                .bg(p.fill)
+                .child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(question));
+            ex = match reply {
+                Some(r) => ex.child(div().set(Type::Body).text_color(p.label).line_clamp(6).text_ellipsis().child(inline(&r, &p))),
+                None if busy => ex.child(h_flex().gap(theme::z(8.)).items_center().child(super::status_dot(p.tertiary, true, &p)).child(div().set(Type::Body).text_color(p.secondary).child("Working on it"))),
+                None => ex,
+            };
+            ex = ex.child(
+                div()
+                    .id("now-conversation")
+                    .test_support()
+                    .cursor_pointer()
+                    .set(Type::Subheadline)
+                    .text_color(p.secondary)
+                    .hover(|d| d.text_color(p.label))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.stage_pick_now(Some("talk".into()));
+                        cx.notify();
+                    }))
+                    .child("Open conversation"),
+            );
+            col = col.child(ex);
+        }
+        col.into_any_element()
+    }
+
     pub(crate) fn now_el(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let now = super::now_ms();
@@ -291,7 +355,7 @@ impl Shell {
                     .child("All runs"),
             );
 
-        let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.task_composer(cx));
+        let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.ask_el(cx));
         if !needs.is_empty() {
             col = col.child(head("Needs you", needs.len())).children(needs);
         }
