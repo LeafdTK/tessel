@@ -545,6 +545,23 @@ pub fn bench_render() -> Result<String, String> {
         let _ = events.send(ev);
     }
     settle(&mut cx, &window);
+    if std::env::var("TESSEL_BENCH_VIEW").is_ok_and(|v| v == "factory") {
+        for (cmd, args) in [("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] {
+            let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+            let _ = window.update(&mut cx, |s, window, cx| s.exec(cmd, &args, window, cx));
+            settle(&mut cx, &window);
+        }
+        let many: Vec<Task> = (0..6)
+            .flat_map(|n| {
+                tasks(false).into_iter().map(move |mut t| {
+                    t.id = format!("{}{n}", t.id);
+                    t
+                })
+            })
+            .collect();
+        let _ = events.send(UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: many }) });
+        settle(&mut cx, &window);
+    }
     let renders = |cx: &mut VisualTestAppContext| window.update(cx, |s, _, _| s.renders).unwrap_or(0);
     let frame = |cx: &mut VisualTestAppContext| {
         let start = std::time::Instant::now();
