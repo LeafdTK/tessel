@@ -4,3 +4,9 @@
 - The factory fails closed: anything it can't confirm (checks, merges, reviews, proofs) is waiting or held, never done. A restart at any point neither loses work nor does it twice.
 - Factory and daemon behaviour is tested end to end in tests/daemon.rs through a real socket; UI changes add or update a screen in shots.rs and were looked at offscreen.
 - UI is built from theme.rs components and palette roles: no hard-coded colours, no one-off buttons, no AI tells in copy (question titles, explanatory subtext, filler).
+- UI was looked at in shots at two sizes, the default and `TESSEL_SHOTS_SIZE=1100x800`, with realistic data: long titles, long agent messages, many tasks. Nothing overflows, clips or collapses; when space runs out, low-priority columns and labels go first and the title never does.
+- No wall of text: in a card or a list, agent text is a short lead plus at most two quiet lines, clamped with an ellipsis; `code` reads as code; a state's colour is a dot or a word, never a whole paragraph.
+- Alignment is exact: a title sits in the vertical middle of its bar, and a view's header, content and input share one column edge at every width.
+- State tells the truth: nothing says Working or shows a live ring unless something under it is actually running; anything waiting on a person is in Needs you with the action that unblocks it; state follows its source of truth (a pull request merged or closed on GitHub shows as that).
+- Motion runs at display rate without rebuilding the window: animated marks are held marks painted over a cached part, and the bench (`TESSEL_BENCH_VIEW=factory tessel --bench-render`) is run before and after a change to a view.
+- One place per job: no two inputs or screens that do the same thing; buttons have short labels.
