@@ -236,6 +236,20 @@ fn keys() -> Response {
     }
 }
 
+fn found() -> Vec<tessel_proto::profile::FoundServer> {
+    let f = |name: &str, transport: &str, scope: &str, status: &str| tessel_proto::profile::FoundServer { name: name.into(), transport: transport.into(), scope: scope.into(), status: status.into() };
+    vec![
+        f("claude.ai Slack", "claudeai-proxy", "claudeai", "connected"),
+        f("claude.ai Datadog", "claudeai-proxy", "claudeai", "connected"),
+        f("claude.ai Linear", "claudeai-proxy", "claudeai", "needs-auth"),
+        f("claude.ai Google Drive", "claudeai-proxy", "claudeai", "connected"),
+        f("posthog", "stdio", "user", "pending"),
+        f("design-system", "stdio", "user", "connected"),
+        f("clickhouse", "stdio", "user", "failed"),
+        f("plugin:figma:figma", "http", "dynamic", "needs-auth"),
+    ]
+}
+
 fn profile() -> tessel_proto::profile::Profile {
     serde_json::from_value(serde_json::json!({
         "about": "I run a small platform team. We ship a hosting product on Kubernetes, hosted and self-hosted. Real fixes over workarounds; check both deploy shapes.",
@@ -282,6 +296,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
+    Screen { name: "settings-you-empty", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
@@ -339,11 +354,14 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         for ev in [
             UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: if screen.name.ends_with("-empty") { Vec::new() } else { tasks(screen.name == "board-swatches") } }) },
             UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
-            UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile() }) },
+            UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
             UiEvent::Answer { tag: "keys", result: Ok(keys()) },
             UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
         ] {
             let _ = events.send(ev);
+        }
+        if screen.name == "settings-you-empty" {
+            let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });
         }
         if screen.name == "settings-you-adding" {
             let _ = window.update(&mut cx, |s, _, _| s.settings_adding = Some("mcp"));

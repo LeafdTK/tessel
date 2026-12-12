@@ -3154,9 +3154,18 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
     rig.settle(cx);
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "profile", req: tessel_proto::Request::Profile })), "opening the page reads the profile");
     let profile: tessel_proto::profile::Profile = serde_json::from_value(serde_json::json!({"about": "I run Orchard.", "links": [{"name": "Orchard docs", "url": "https://docs.orchard.dev"}], "mcp": []})).unwrap();
-    rig.feed(cx, vec![UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile }) }]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile, found: vec![] }) }]);
     assert!(rig.exists(cx, "profile-link-orchard-docs"));
     assert_eq!(rig.shell.read_with(cx, |s, cx| s.profile_inputs.about.read(cx).value().to_string()), "I run Orchard.", "what's saved is what's shown");
+    let newer: tessel_proto::profile::Profile = serde_json::from_value(serde_json::json!({"about": "I run Orchard and kubeops.", "links": [{"name": "Orchard docs", "url": "https://docs.orchard.dev"}]})).unwrap();
+    let newest: tessel_proto::profile::Profile = serde_json::from_value(serde_json::json!({"about": "I run Orchard, kubeops and tessel.", "links": [{"name": "Orchard docs", "url": "https://docs.orchard.dev"}]})).unwrap();
+    rig.shell.update(cx, |s, cx| {
+        s.profile_answer(Ok(Response::Profile { profile: newer, found: vec![] }), cx);
+        s.profile_answer(Ok(Response::Profile { profile: newest, found: vec![] }), cx);
+    });
+    rig.settle(cx);
+    assert_eq!(rig.shell.read_with(cx, |s, cx| s.profile_inputs.about.read(cx).value().to_string()), "I run Orchard, kubeops and tessel.", "two answers before a frame: the last one shows");
+    assert!(!rig.exists(cx, "profile-about-save"), "and nothing reads as unsaved");
     rig.click(cx, "mcp-new");
     rig.click(cx, "mcp-name");
     rig.typed(cx, "Linear");
@@ -3165,7 +3174,7 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
     rig.click(cx, "mcp-add");
     match rig.asked().as_slice() {
         [Cmd::Ask { tag: "profile", req: tessel_proto::Request::ProfileSet { profile } }] => {
-            assert_eq!(profile.about, "I run Orchard.", "the rest of the profile is kept");
+            assert_eq!(profile.about, "I run Orchard, kubeops and tessel.", "the rest of the profile is kept");
             assert_eq!(profile.links.len(), 1);
             assert_eq!(profile.mcp.iter().map(|m| (m.slug(), m.url.as_str())).collect::<Vec<_>>(), [("linear".to_owned(), "https://mcp.linear.app/mcp")]);
         }

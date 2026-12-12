@@ -86,8 +86,9 @@ pub(crate) fn with_link(mut p: Profile, link: Link) -> Profile {
 impl Shell {
     pub(crate) fn profile_answer(&mut self, result: Result<Response, String>, cx: &mut Context<Self>) {
         match result {
-            Ok(Response::Profile { profile }) => {
-                let typed = self.profile_inputs.about.read(cx).value().trim().to_owned();
+            Ok(Response::Profile { profile, found }) => {
+                self.profile_found = Some(found);
+                let typed = self.profile_fill.clone().unwrap_or_else(|| self.profile_inputs.about.read(cx).value().to_string()).trim().to_owned();
                 let shown = self.profile.as_ref().map(|p| p.about.trim().to_owned()).unwrap_or_default();
                 if typed == shown {
                     self.profile_fill = Some(profile.about.clone());
@@ -238,7 +239,58 @@ impl Shell {
         }
         let tools = card(&p, "profile-mcp", "MCP Servers", vec![toggle("mcp-new", "mcp", cx).into_any_element()]).child(tools);
 
-        page.child(about).child(docs).child(tools)
+        let on = profile.claude_servers;
+        let switch = gpui_kit::component::switch::Switch::new("profile-claude-servers").checked(on).on_click(cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            this.save_profile(
+                move |mut p| {
+                    p.claude_servers = on;
+                    p
+                },
+                cx,
+            )
+        }));
+        let mut claude = card_body();
+        match &self.profile_found {
+            None => claude = claude.child(empty(&p, "Asking Claude Code…")),
+            Some(found) if found.is_empty() => claude = claude.child(empty(&p, "Claude Code has none set up.")),
+            Some(found) => {
+                let mut pills = h_flex().flex_wrap().gap(theme::z(6.));
+                for (i, f) in found.iter().enumerate() {
+                    let dot = match f.status.as_str() {
+                        "connected" => p.finished,
+                        "failed" => p.failed,
+                        "needs-auth" => p.blocked,
+                        _ => p.tertiary,
+                    };
+                    let name = match f.name.strip_prefix("claude.ai ") {
+                        Some(n) => n.to_owned(),
+                        None if f.name.starts_with("plugin:") => f.name.rsplit(':').next().unwrap_or(&f.name).to_owned(),
+                        None => f.name.clone(),
+                    };
+                    pills = pills.child(
+                        h_flex()
+                            .id(ElementId::from(SharedString::from(format!("claude-server-{i}"))))
+                            .h(theme::z(26.))
+                            .px(theme::z(10.))
+                            .gap(theme::z(6.))
+                            .rounded(theme::z(theme::by_height(26.)))
+                            .bg(p.fill)
+                            .when(!on || !f.usable(), |d| d.opacity(0.5))
+                            .child(div().size(theme::z(6.)).rounded_full().bg(dot))
+                            .child(div().set(Type::Subheadline).text_color(p.label).child(name)),
+                    );
+                }
+                claude = claude.child(pills);
+                let signin = found.iter().filter(|f| f.status == "needs-auth").count();
+                if signin > 0 {
+                    claude = claude.child(div().pt(theme::z(10.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{signin} need signing in: run /mcp in Claude Code.")));
+                }
+            }
+        }
+        let claude = card(&p, "profile-claude", "From Claude Code", vec![switch.into_any_element()]).child(claude);
+
+        page.child(about).child(docs).child(tools).child(claude)
     }
 
     pub(crate) fn fill_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
