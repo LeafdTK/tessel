@@ -646,6 +646,7 @@ mod tests {
             trace: vec![],
             asking: None,
             run: None,
+            origin: None,
             proof: None,
             last_seq: 1,
             created_ms: n as u64,

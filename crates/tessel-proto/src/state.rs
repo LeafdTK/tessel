@@ -63,6 +63,30 @@ pub const TRACE_BUCKETS: usize = 30;
 /// ...each this long: a minute in all.
 pub const TRACE_BUCKET_MS: Millis = 2_000;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub kind: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+impl Origin {
+    pub fn of_link(url: &str) -> Option<Origin> {
+        let url = url.trim();
+        if let Some(rest) = url.strip_prefix("https://github.com/") {
+            let parts: Vec<&str> = rest.split(['/', '#', '?']).collect();
+            let (owner, repo, kind, n) = (parts.first()?, parts.get(1)?, parts.get(2).copied().unwrap_or_default(), parts.get(3).copied().unwrap_or_default());
+            let label = if matches!(kind, "issues" | "pull") && !n.is_empty() { format!("{repo}#{n}") } else { format!("{owner}/{repo}") };
+            return Some(Origin { kind: "github".into(), label, link: Some(url.to_owned()) });
+        }
+        if url.contains(".slack.com/archives/") {
+            return Some(Origin { kind: "slack".into(), label: "Slack thread".into(), link: Some(url.to_owned()) });
+        }
+        None
+    }
+}
+
 /// everything the sidebar needs about one session. cheap, sent for all sessions.
 ///
 /// note the shape: independent optional attributes. there is no session kind.
@@ -137,6 +161,8 @@ pub struct SessionSummary {
     pub asking: Option<crate::RequestId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<crate::Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<crate::proof::Proof>,
     pub last_seq: Seq,

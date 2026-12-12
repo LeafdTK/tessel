@@ -3035,6 +3035,8 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
             ]}),
             "users.info" => serde_json::json!({"ok": true, "user": {"profile": {"display_name": if params.iter().any(|(_, v)| v == "U0ANA") { "ana" } else { "seb" }}}}),
             "chat.startStream" => serde_json::json!({"ok": true, "ts": "9.0"}),
+            "conversations.info" => serde_json::json!({"ok": true, "channel": {"name": "ops"}}),
+            "chat.getPermalink" => serde_json::json!({"ok": true, "permalink": "https://hackclub.slack.com/archives/C0OPS/p1000"}),
             _ => serde_json::json!({"ok": true}),
         })
     };
@@ -3049,7 +3051,7 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     let (c, _) = d.client().await;
     c.request(new_task(&repo, "Something to know the repo by", vec![], None)).await.unwrap();
     let hub = d.running.as_ref().unwrap().hub.clone();
-    let ask = |user: &str, ts: &str, text: &str| Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: false };
+    let ask = |user: &str, ts: &str, text: &str| Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: false, place: String::new(), link: String::new() };
     let hear = |a: Ask| hub.send(tesseld::hub::HubMsg::SlackHeard(Box::new(Heard::Ask(a)))).unwrap();
     let method_calls = |m: &str| calls.lock().unwrap().iter().filter(|(n, _)| n == m).cloned().collect::<Vec<_>>();
     let wait_for = |m: &'static str, n: usize| {
@@ -3092,6 +3094,28 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     assert!(guarded >= 1);
     let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(d.cfg.paths.home.join("support.json")).unwrap()).unwrap();
     assert_eq!(kept["threads"].as_array().unwrap().len(), 1, "one thread, one conversation, kept across restarts");
+
+    let answerer = list(&c).await.into_iter().find(|s| s.origin.as_ref().is_some_and(|o| o.kind == "slack")).expect("the Slack answer says where it was asked");
+    let origin = answerer.origin.clone().unwrap();
+    assert_eq!((origin.label.as_str(), origin.link.as_deref()), ("#ops", Some("https://hackclub.slack.com/archives/C0OPS/p1000")));
+    let Response::Task { task } = c
+        .request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Release the stuck volume".into(), spec: "restart it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(answerer.id), attachments: vec![], land: None })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(task.filed_by, Some(answerer.id), "a task knows which agent filed it");
+    assert!(task.notes.iter().any(|n| n.text == "asked for in #ops"));
+    let before = method_calls("chat.postMessage").len();
+    c.request(Request::TaskAct { id: task.id.clone(), act: tessel_proto::task::TaskAct::Drop }).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while method_calls("chat.postMessage").len() == before {
+        assert!(tokio::time::Instant::now() < deadline, "the thread never heard back");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let told = method_calls("chat.postMessage").pop().unwrap().1;
+    assert_eq!(get(&told, "thread_ts").as_deref(), Some("1.0"), "what happened to it goes back to the thread that asked");
 }
 
 #[tokio::test]
@@ -3117,7 +3141,7 @@ async fn a_change_the_slack_agent_wants_is_put_to_the_thread_and_only_a_named_pe
     std::fs::write(d.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U07UBCSSQH3"]}"#).unwrap();
     let hub = d.running.as_ref().unwrap().hub.clone();
     let send = |h: Heard| hub.send(tesseld::hub::HubMsg::SlackHeard(Box::new(h))).unwrap();
-    send(Heard::Ask(Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U07UBCSSQH3".into(), team: "T0HC".into(), text: "clean up the stuck pod".into(), dm: false }));
+    send(Heard::Ask(Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U07UBCSSQH3".into(), team: "T0HC".into(), text: "clean up the stuck pod".into(), dm: false, place: String::new(), link: String::new() }));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let asked = loop {
         if let Some(c) = calls.lock().unwrap().iter().find(|(m, p)| m == "chat.postMessage" && p.iter().any(|(k, _)| k == "blocks")).cloned() {

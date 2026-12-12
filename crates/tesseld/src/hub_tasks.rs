@@ -93,7 +93,17 @@ impl Hub {
     pub(super) fn task_create_from(&mut self, repo: String, title: String, spec: String, deps: Vec<String>, parent: Option<String>, ready: bool, budget_usd: Option<f64>, plan: bool, from: Option<SessionId>) -> Result<Response, RpcError> {
         let planner = from.and_then(|s| self.tasks.values().find(|t| t.plan && t.session == Some(s) && matches!(t.state, TaskState::Running | TaskState::Review | TaskState::Planned)).cloned());
         let Some(p) = planner else {
-            return self.task_create(repo, title, spec, deps, parent, ready, budget_usd, plan);
+            let made = self.task_create(repo, title, spec, deps, parent, ready, budget_usd, plan)?;
+            let Response::Task { task } = made else { return Ok(made) };
+            let Some(by) = from.filter(|s| self.sessions.contains_key(s)) else { return Ok(Response::Task { task }) };
+            if let Some(t) = self.tasks.get_mut(&task.id) {
+                t.filed_by = Some(by);
+            }
+            if let Some(o) = self.origin_of(by).filter(|o| o.kind == "slack") {
+                self.note(&task.id, "tessel", format!("asked for in {}", o.label));
+            }
+            self.task_saved(&task.id);
+            return Ok(Response::Task { task: self.tasks[&task.id].clone() });
         };
         let r = self.task_create(p.repo.clone(), title, spec, deps, Some(p.id.clone()), true, budget_usd, false)?;
         if let Response::Task { task } = &r {
@@ -161,6 +171,7 @@ impl Hub {
             options: Vec::new(),
             building: None,
             source: None,
+            filed_by: None,
             link: None,
             failure: None,
             tokens: None,
@@ -474,6 +485,11 @@ impl Hub {
 
     fn drop_task(&mut self, id: &str, fact: Fact) {
         let Some(t) = self.tasks.get(id).cloned() else { return };
+        if !t.state.finished() {
+            let why = format!("Dropped “{}”: {}", t.title, fact.text().trim_end_matches('.'));
+            self.github_says(id, why.clone());
+            self.slack_says(id, why);
+        }
         self.stop_swatches(id);
         if let Some(s) = t.session
             && let Some(live) = self.sessions.get_mut(&s)
@@ -1060,6 +1076,7 @@ Then stop."
 
     fn report_back(&mut self, id: &str, text: &str) {
         self.github_says(id, text.to_owned());
+        self.slack_says(id, text.to_owned());
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let all: HashMap<String, SessionId> = std::fs::read(self.cfg.paths.home.join("foreman.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.iter().any(|r| *r == t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
@@ -1518,6 +1535,7 @@ Then stop."
                 if let Some(link) = self.tasks.get(&id).and_then(|t| t.link.clone()) {
                     let what = self.tasks.get(&id).and_then(|t| t.summary.clone()).map(|s| crate::mentions::lead(&s)).unwrap_or_default();
                     self.github_says(&id, format!("Pushed [{}]({link}). {what}", &sha[..sha.len().min(7)]));
+                    self.slack_says(&id, format!("Pushed <{link}|{}>. {what}", &sha[..sha.len().min(7)]));
                 }
                 self.grade_landed(&id);
             }
@@ -1539,6 +1557,8 @@ Then stop."
                 self.tasks.get_mut(&id).unwrap().pr = Some(url.clone());
                 self.ci_polled.remove(&id);
                 self.github_says(&id, format!("Opened {url}"));
+                let title = self.tasks.get(&id).map(|t| t.title.clone()).unwrap_or_default();
+                self.slack_says(&id, format!("Opened <{url}|a pull request> for {title}. It's tested and waiting for your review."));
                 self.note(&id, "tessel", format!("{said} Waiting for its checks."));
                 let _ = self.advance_fact(&id, TaskState::Checking, Fact::new(Kind::OpenedPr, format!("{said} {url}")).extra(serde_json::json!({"pr": url})));
             }

@@ -948,7 +948,7 @@ impl Hub {
                     {
                         eprintln!("tesseld: couldn't start the setup script: {}", e.message);
                     }
-                    Response::Session { summary: self.sessions[&session].state.summary(now) }
+                    Response::Session { summary: self.stamp(self.sessions[&session].state.summary(now)) }
                 });
                 self.respond(client, id, result);
             }
@@ -1360,7 +1360,11 @@ impl Hub {
                     None => None,
                     Some(s) => match self.sessions.get(&s) {
                         None => return Some(Err(not_found(s))),
-                        Some(live) => Some(live.state.snapshot(tail as usize, now)),
+                        Some(live) => Some({
+                            let mut snap = live.state.snapshot(tail as usize, now);
+                            snap.summary = self.stamp(snap.summary);
+                            snap
+                        }),
                     },
                 };
                 if let Some(c) = self.clients.get_mut(&client) {
@@ -1383,7 +1387,9 @@ impl Hub {
                         None => missing.push(s),
                         Some(live) => {
                             if !before.contains(&s) {
-                                snapshots.push(live.state.snapshot(tail as usize, now));
+                                let mut snap = live.state.snapshot(tail as usize, now);
+                                snap.summary = self.stamp(snap.summary);
+                                snapshots.push(snap);
                             }
                             follow.push(s);
                         }
@@ -2478,7 +2484,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 eprintln!("tesseld: first message for {id}: {e}");
             }
         }
-        let summary = self.sessions[&id].state.summary(now_ms());
+        let summary = self.stamp(self.sessions[&id].state.summary(now_ms()));
         let response = Response::Session { summary };
         self.remember(c.cmd_id, response.clone());
         Ok(response)
@@ -2865,8 +2871,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     /// tell subscribers about a session's summary, but only if it changed.
     fn publish_summary(&mut self, session: SessionId, now: Millis) {
+        let origin = self.origin_of(session);
         let Some(live) = self.sessions.get_mut(&session) else { return };
-        let summary = live.state.summary(now);
+        let mut summary = live.state.summary(now);
+        summary.origin = origin;
         if live.last_summary.as_ref() == Some(&summary) {
             return;
         }
@@ -3072,7 +3080,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         };
         self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None });
         self.start_step(head);
-        Ok(Response::Session { summary: self.sessions[&head].state.summary(now_ms()) })
+        Ok(Response::Session { summary: self.stamp(self.sessions[&head].state.summary(now_ms())) })
     }
 
     fn start_step(&mut self, run_id: SessionId) {
@@ -3380,7 +3388,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     fn summaries(&self) -> Vec<SessionSummary> {
         let now = now_ms();
-        let mut all: Vec<_> = self.sessions.values().map(|l| l.state.summary(now)).collect();
+        let mut all: Vec<_> = self.sessions.values().map(|l| self.stamp(l.state.summary(now))).collect();
         all.sort_by_key(|s| (s.created_ms, s.id));
         all
     }

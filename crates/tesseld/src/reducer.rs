@@ -509,6 +509,7 @@ impl SessionState {
             trace: self.trace(now),
             asking: self.pending.iter().find(|p| !p.is_question && p.plan.is_none()).map(|p| p.request_id.clone()),
             run: self.run.clone(),
+            origin: None,
             proof: self.proof.clone(),
             last_seq: self.seq,
             created_ms: self.meta.created_ms,

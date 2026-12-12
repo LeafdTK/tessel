@@ -85,6 +85,10 @@ impl Hub {
         let known = self.asked.contains_key(&ask.key());
         tokio::spawn(async move {
             let Ok(api) = crate::slack::connect(home, stub).await else { return };
+            let mut ask = ask;
+            if !known {
+                support::place(api.as_ref(), &mut ask).await;
+            }
             let (asker, thread) = if known {
                 let names = support::names(api.as_ref(), [ask.user.clone()]).await;
                 (names.get(&ask.user).cloned().unwrap_or_else(|| "They".into()), String::new())
@@ -101,8 +105,16 @@ impl Hub {
         });
     }
 
-    pub(super) fn support_read(&mut self, ask: Ask, asker: String, thread: String, api: Arc<dyn crate::slack::Api>) {
+    pub(super) fn support_read(&mut self, mut ask: Ask, asker: String, thread: String, api: Arc<dyn crate::slack::Api>) {
         let key = ask.key();
+        if let Some(before) = self.asked.get(&key) {
+            if ask.place.is_empty() {
+                ask.place = before.ask.place.clone();
+            }
+            if ask.link.is_empty() {
+                ask.link = before.ask.link.clone();
+            }
+        }
         let title = format!("Slack: {}", crate::activity::truncate(if ask.text.trim().is_empty() { "debug this" } else { ask.text.trim() }));
         let existing = self.asked.get(&key).map(|a| a.session).filter(|s| self.sessions.contains_key(s));
         let (session, text) = match existing {
@@ -199,6 +211,43 @@ impl Hub {
         }
         tokio::spawn(async move {
             let _ = api.call("chat.update", &[("channel", channel), ("ts", ts), ("text", said.clone()), ("blocks", serde_json::json!([{"type": "section", "text": {"type": "mrkdwn", "text": said}}]).to_string())]).await;
+        });
+    }
+
+    pub(super) fn origin_of(&self, session: SessionId) -> Option<tessel_proto::Origin> {
+        if let Some(a) = self.asked_by.get(&session).and_then(|k| self.asked.get(k)) {
+            let label = if a.ask.place.is_empty() { (if a.ask.dm { "Slack DM" } else { "Slack thread" }).to_owned() } else { a.ask.place.clone() };
+            return Some(tessel_proto::Origin { kind: "slack".into(), label, link: (!a.ask.link.is_empty()).then(|| a.ask.link.clone()) });
+        }
+        if let Some(t) = self.tasks.values().find(|t| t.session == Some(session)) {
+            if let Some(o) = t.source.as_deref().or(t.issue.as_deref()).and_then(tessel_proto::Origin::of_link) {
+                return Some(o);
+            }
+            if let Some(by) = t.filed_by {
+                if let Some(o) = self.origin_of(by) {
+                    return Some(o);
+                }
+                let label = self.sessions.get(&by).map(|l| l.state.meta.goal.clone()).unwrap_or_else(|| "an agent".into());
+                return Some(tessel_proto::Origin { kind: "agent".into(), label, link: None });
+            }
+            return Some(tessel_proto::Origin { kind: "you".into(), label: "You".into(), link: None });
+        }
+        self.sessions.get(&session).and_then(|l| l.state.meta.parent).map(|p| tessel_proto::Origin { kind: "agent".into(), label: self.sessions.get(&p).map(|l| l.state.meta.goal.clone()).unwrap_or_default(), link: None })
+    }
+
+    pub(super) fn stamp(&self, mut s: SessionSummary) -> SessionSummary {
+        s.origin = self.origin_of(s.id);
+        s
+    }
+
+    pub(super) fn slack_says(&self, id: &str, text: String) {
+        let Some(t) = self.tasks.get(id) else { return };
+        let Some(ask) = t.filed_by.and_then(|s| self.asked_by.get(&s)).and_then(|k| self.asked.get(k)).map(|a| a.ask.clone()) else { return };
+        let (home, stub) = (self.cfg.paths.home.clone(), self.cfg.slack.clone());
+        tokio::spawn(async move {
+            if let Ok(api) = crate::slack::connect(home, stub).await {
+                support::say(api.as_ref(), &ask, &text).await;
+            }
         });
     }
 

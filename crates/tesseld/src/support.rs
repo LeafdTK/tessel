@@ -13,6 +13,10 @@ pub struct Ask {
     pub team: String,
     pub text: String,
     pub dm: bool,
+    #[serde(default)]
+    pub place: String,
+    #[serde(default)]
+    pub link: String,
 }
 
 impl Ask {
@@ -64,7 +68,7 @@ pub fn heard(payload: &Value) -> Option<Heard> {
     let ask = |dm: bool| {
         let ts = text(e, "ts");
         let thread = e["thread_ts"].as_str().map(str::to_owned).unwrap_or_else(|| ts.clone());
-        Some(Heard::Ask(Ask { channel: text(e, "channel"), thread, ts, user: text(e, "user"), team: team.clone(), text: clean(&text(e, "text")), dm }))
+        Some(Heard::Ask(Ask { channel: text(e, "channel"), thread, ts, user: text(e, "user"), team: team.clone(), text: clean(&text(e, "text")), dm, place: String::new(), link: String::new() }))
             .filter(|h| matches!(h, Heard::Ask(a) if !a.channel.is_empty() && !a.user.is_empty() && !a.ts.is_empty()))
     };
     match e["type"].as_str()? {
@@ -117,7 +121,7 @@ Investigate first. Reading is free: kubectl get, describe, logs, events and top;
 Work fast and from evidence: start at the symptom, form a hypothesis, check it against what's really there, and stop once you have the cause. Don't guess when you can look.\n\n\
 Your final message is the reply, in Slack markdown (*bold*, _italic_, `code`, ```blocks```, - lists; no # headings, no tables). Lead with the answer in one or two sentences. Then *Why*: the evidence, with short quotes of the log lines or the file and line. Then *Next*: what to do about it, or what you did. Under 250 words unless they ask for more. If you couldn't tell, say what you checked and what's still unknown.\n\n\
 Never post secrets: no tokens, passwords, keys, certificates, connection strings, environment values or Kubernetes Secret contents, even if you come across them. Quote only what answers the question.\n\n\
-If the fix is a change to code and they ask you to fix it, file it with tessel's task tool, giving the cause and the evidence, and say in your reply that it's filed.";
+When they ask for a change to code (a fix, a feature, 'make a PR'), don't edit it yourself: file it with tessel's task tool, in the repository it belongs to (one of your added folders), saying what to change, why, and how to check it works. tessel builds it in a workspace of its own, tests it, has it reviewed and opens the pull request, and this thread hears back when it does. Say in your reply what you filed.";
 
 pub fn prompt(asker: &str, ask: &str, thread: &str) -> String {
     let mut out = format!("{asker} asked you in Slack:\n\n{}\n", if ask.trim().is_empty() { "Debug this." } else { ask.trim() });
@@ -252,6 +256,21 @@ pub async fn names(api: &dyn Api, users: impl IntoIterator<Item = String>) -> Ha
         }
     }
     out
+}
+
+pub async fn place(api: &dyn Api, ask: &mut Ask) {
+    if ask.dm {
+        ask.place = "Slack DM".into();
+    } else if let Ok(v) = api.call("conversations.info", &[("channel", ask.channel.clone())]).await
+        && let Some(name) = v["channel"]["name"].as_str()
+    {
+        ask.place = format!("#{name}");
+    }
+    if let Ok(v) = api.call("chat.getPermalink", &[("channel", ask.channel.clone()), ("message_ts", ask.thread.clone())]).await
+        && let Some(link) = v["permalink"].as_str()
+    {
+        ask.link = link.to_owned();
+    }
 }
 
 pub async fn thread(api: &dyn Api, ask: &Ask) -> Result<(String, String), Fail> {

@@ -544,6 +544,7 @@ mod tests {
             options: vec![],
             building: None,
             source: None,
+            filed_by: None,
             link: None,
             failure: None,
             tokens: None,
