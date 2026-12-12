@@ -75,6 +75,7 @@ pub enum Heard {
     Failed { task: String, why: String },
     Mirrored { task: String, remote: Box<Task> },
     ActFailed { task: String, why: String },
+    Gone { task: String },
 }
 
 type Links = Arc<Mutex<HashMap<String, Arc<Client>>>>;
@@ -142,9 +143,17 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
 }
 
 async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSender<HubMsg>, links: &Links) {
+    let mut misses = 0;
     loop {
         let host = Hosts::load(home).get(&at.worker).cloned();
-        let Some(host) = host else { return };
+        let Some(host) = host else {
+            let _ = hub.send(HubMsg::Fleet(Heard::Gone { task: task.to_owned() }));
+            return;
+        };
+        if misses >= 3 && !exists(home, &host).await {
+            let _ = hub.send(HubMsg::Fleet(Heard::Gone { task: task.to_owned() }));
+            return;
+        }
         match tessel_remote::connect(home, &host, "tessel-hub").await {
             Ok(mut c) => {
                 let client = Arc::new(c.client);
@@ -164,9 +173,20 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                 links.lock().unwrap().remove(&at.worker);
                 drop(c.link);
             }
-            Err(e) => eprintln!("tesseld: reaching {}: {e:#}", at.worker),
+            Err(e) => {
+                misses += 1;
+                eprintln!("tesseld: reaching {}: {e:#}", at.worker);
+            }
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+}
+
+async fn exists(home: &Path, host: &Host) -> bool {
+    let Some(sb) = host.vercel.clone() else { return true };
+    match Account::load(home, &sb) {
+        Ok(acct) => !matches!(acct.now(&sb.name).await, Ok(None)),
+        Err(_) => true,
     }
 }
 

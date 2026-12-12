@@ -49,6 +49,18 @@ impl Hub {
                 self.task_saved(&task);
             }
             Heard::Mirrored { task, remote } => self.mirror(&task, *remote),
+            Heard::Gone { task } => {
+                let Some(at) = self.placed.remove(&task) else { return };
+                crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
+                let mut hosts = tessel_remote::hosts::Hosts::load(&self.cfg.paths.home);
+                if hosts.remove(&at.worker) {
+                    let _ = hosts.save(&self.cfg.paths.home);
+                }
+                if self.tasks.get(&task).is_some_and(|t| !t.state.finished()) {
+                    self.hold(&task, FailureClass::Infra, format!("its sandbox {} is gone, with its work: start it again or drop it", at.worker));
+                    self.task_saved(&task);
+                }
+            }
             Heard::ActFailed { task, why } => {
                 if let Some(id) = self.placed.iter().find(|(_, at)| at.remote == task).map(|(id, _)| id.clone()) {
                     self.note(&id, "tessel", format!("couldn't pass that on: {why}"));
