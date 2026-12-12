@@ -152,7 +152,16 @@ fn tasks(swatches: bool) -> Vec<Task> {
         task("t7a8b", "Fix the cart badge count after removing an item", TaskState::Ready, None, None, None, None, None),
         task("t9c0d", "Fix how it looks: the search field clips its placeholder", TaskState::Draft, None, None, None, None, None),
         task("tab12", "Add a sitemap", TaskState::Landed, Some(4), Some("Merged into main."), Some(Risk::Low), Some("8d1f0a2"), None),
+        blocked(),
     ]
+}
+
+fn blocked() -> Task {
+    let mut t = task("tc8a5", "Find why X-Access-Token bypass fails in production", TaskState::Review, Some(5), Some("checked: it's really MANUALLY BLOCKED"), None, None, None);
+    let why = "Local checks pass and production runs the fix, but I can't reach anything that would test the reporter's case.\n\nWhat I couldn't do:\n- No Orchard credentials, so I can't create a protected test domain.\n- kubectl only points at 127.0.0.1:6443, which refuses connections.\n- On Cilium, basic mode is enforced by an Envoy filter that has no header bypass.\n\nNeeded: an Orchard API token or a kubeconfig for the cluster, and the reporter's domain.";
+    t.ask = Some(why.into());
+    t.outcome = Some(tessel_proto::task::Outcome { kind: "blocked".into(), why: why.into(), confirmed: true });
+    t
 }
 
 fn metrics() -> Metrics {
@@ -248,6 +257,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-blocked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -323,6 +333,9 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         if screen.name == "board-task" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
+        }
+        if screen.name == "board-blocked" {
+            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));
         }
         if screen.name == "board-palette" {
             let _ = window.update(&mut cx, |s, window, cx| {

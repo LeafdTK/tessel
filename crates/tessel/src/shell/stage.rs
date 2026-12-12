@@ -497,11 +497,11 @@ impl Shell {
                 .when(self.task_cost(t) >= 0.005, |d| d.child(div().pr(theme::z(8.)).text_size(theme::z(14.)).font_features(theme::tabular()).text_color(p.tertiary).child(format!("${:.2}", self.task_cost(t)))))
                 .child(self.stage_side_actions(t, cx)),
         );
-        let headline = match t.state {
-            TaskState::Review => t.ask.clone().unwrap_or_else(|| self.outcome(t)),
-            TaskState::Landed => self.outcome(t),
-            TaskState::Draft => if t.spec.trim().is_empty() { t.title.clone() } else { t.spec.lines().next().unwrap_or_default().to_owned() },
-            _ => self.stage_doing(t),
+        let (headline, detail) = match t.state {
+            TaskState::Review => needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))),
+            TaskState::Landed => (self.outcome(t), String::new()),
+            TaskState::Draft => (if t.spec.trim().is_empty() { t.title.clone() } else { t.spec.lines().next().unwrap_or_default().to_owned() }, String::new()),
+            _ => (self.stage_doing(t), String::new()),
         };
         let long = headline.chars().count() > 70;
         col = col.child(
@@ -514,6 +514,15 @@ impl Shell {
                 .text_color(if t.state == TaskState::Landed { p.finished } else { p.label })
                 .child(headline),
         );
+        if !detail.is_empty() {
+            col = col.child(
+                div()
+                    .max_w(theme::z(760.))
+                    .set(Type::Prose)
+                    .text_color(p.secondary)
+                    .child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("stage-ask-{}", t.id)), detail).selectable(true).style(theme::prose(&p))),
+            );
+        }
         if matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking)
             && let Some(feed) = t.session.and_then(|s| self.feed_el(s, 14))
         {
@@ -863,6 +872,24 @@ fn draft_pr(t: &Task) -> bool {
     pr_open(t) && draft_reason(t).is_some()
 }
 
+pub(crate) fn needs_split(ask: &str) -> (String, String) {
+    let lines: Vec<&str> = ask.lines().collect();
+    let need = lines.iter().position(|l| {
+        let l = l.trim().trim_start_matches(['*', '-', ' ']);
+        ["Needed:", "Needs:", "Need:", "Blocked on:"].iter().any(|k| l.starts_with(k))
+    });
+    if let Some(at) = need {
+        let line = lines[at].trim().trim_start_matches(['*', '-', ' ']);
+        let what = line.split_once(':').map_or(line, |(_, w)| w).trim().trim_matches('*').trim();
+        let rest: Vec<&str> = lines.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, l)| *l).collect();
+        return (format!("Needs {what}"), rest.join("\n").trim().to_owned());
+    }
+    match ask.trim().split_once("\n\n") {
+        Some((head, rest)) => (head.trim().to_owned(), rest.trim().to_owned()),
+        None => (ask.trim().to_owned(), String::new()),
+    }
+}
+
 fn blocked(t: &Task) -> bool {
     t.outcome.as_ref().is_some_and(|o| o.confirmed && o.kind == "blocked") && !t.state.finished()
 }
@@ -1084,7 +1111,7 @@ impl Shell {
                         .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(t.title.clone()))
                         .child(div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(short_id(&t.id))),
                 )
-                .child(div().pl(theme::z(15.)).set(Type::Subheadline).text_color(p.secondary).truncate().child(t.ask.clone().unwrap_or_else(|| self.outcome(t))))
+                .child(div().pl(theme::z(15.)).set(Type::Subheadline).text_color(p.secondary).truncate().child(needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0))
         };
         let mut needs = card(&p).flex_1().child(card_head(&p, "Needs you", Some(need.len()), !need.is_empty()));
         if need.is_empty() {
@@ -1166,7 +1193,7 @@ impl Shell {
             };
             let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
             let on = self.stage_pick.as_deref() == Some(t.id.as_str());
-            let ask = (t.state == TaskState::Review).then(|| t.ask.clone().unwrap_or_else(|| self.outcome(t))).filter(|a| !a.is_empty());
+            let ask = (t.state == TaskState::Review).then(|| needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).filter(|a| !a.is_empty());
             let title = if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) };
             let id = t.id.clone();
             let link = task_link(t).map(|(text, url)| {
@@ -1494,8 +1521,8 @@ impl Shell {
         if let Some(o) = &t.outcome {
             let by = if t.notes.iter().any(|n| n.by == "you" && n.text.starts_with("marked it")) { "marked by you" } else if o.confirmed { "checked" } else { "being checked" };
             facts = facts.child(h_flex().gap(theme::z(8.)).items_center().child(div().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(p.label).child(super::sentence(&tessel_proto::task::outcome_word(&o.kind).to_lowercase()))).child(small(format!("({by})"), p.tertiary)));
-            if !o.why.is_empty() {
-                facts = facts.child(small(o.why.clone(), p.secondary));
+            if !o.why.is_empty() && t.ask.as_deref().is_none_or(|a| a.trim() != o.why.trim()) {
+                facts = facts.child(small(needs_split(&o.why).0, p.secondary));
             }
         }
         right = right.child(card(&p).w_full().child(facts));
@@ -1514,5 +1541,20 @@ impl Shell {
             right = right.child(card(&p).w_full().child(history));
         }
         h_flex().id(SharedString::from(format!("task-details-{id}"))).test_support().w_full().gap(theme::z(16.)).items_start().child(left).child(right).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_split;
+
+    #[test]
+    fn a_blocked_task_leads_with_what_it_needs() {
+        let ask = "Local checks pass, but I can't reach it.\n\nWhat I couldn't do:\n- No credentials.\n\nNeeded: an Orchard API token, and the reporter's domain.";
+        let (head, rest) = needs_split(ask);
+        assert_eq!(head, "Needs an Orchard API token, and the reporter's domain.");
+        assert!(rest.starts_with("Local checks pass") && rest.contains("- No credentials.") && !rest.contains("Needed:"));
+        assert_eq!(needs_split("Which color?\n\nIt could be red or blue."), ("Which color?".to_owned(), "It could be red or blue.".to_owned()));
+        assert_eq!(needs_split("Just one line."), ("Just one line.".to_owned(), String::new()));
     }
 }
