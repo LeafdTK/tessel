@@ -232,10 +232,10 @@ pub async fn connect(home: PathBuf, stub: Option<Arc<dyn Api>>) -> Result<Arc<dy
     }
 }
 
-const INJECTED: &str = "added-by-the-sandbox-firewall";
+pub const INJECTED: &str = "added-by-the-sandbox-firewall";
 pub const NOT_SHARED: &str = "Slack isn't shared with this sandbox: on your Mac, run tesselctl host keys NAME (its name in Settings › Hosts)";
 
-fn on_a_box() -> bool {
+pub fn on_a_box() -> bool {
     !cfg!(target_os = "macos")
 }
 

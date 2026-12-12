@@ -561,6 +561,7 @@ impl Hub {
         self.want_own();
         self.support_load();
         self.support_listen();
+        crate::support::tailnet(&self.cfg.paths.home);
         let (tx, home) = (self.tx.clone(), self.cfg.paths.home.clone());
         tokio::spawn(async move {
             loop {

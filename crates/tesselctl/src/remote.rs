@@ -227,6 +227,34 @@ pub async fn host(home: &Path, args: &mut Args, json: bool) -> anyhow::Result<()
             println!("  connecting again: {} ms, {}", t.elapsed().as_millis(), c.link.as_ref().map_or("ssh", |l| l.kind()));
             Ok(())
         }
+        "tailscale" => {
+            let which = args.next("which host")?;
+            let host = hosts.find(&which).with_context(|| format!("no host {which}"))?.clone();
+            let key = crate::key_secret("tailscale").context("there's no tailscale key: make an auth key at console.tailscale.com (reusable, ephemeral) and pipe it to tesselctl key add tailscale --for login.tailscale.com --path /never")?;
+            let user = std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+            let support = user.join(".tessel/support/.kube/config");
+            let kube = if support.is_file() {
+                let out = std::process::Command::new("kubectl").arg("--kubeconfig").arg(&support).args(["config", "view", "--flatten", "-o", "json"]).output()?;
+                anyhow::ensure!(out.status.success(), "reading the support kubeconfig: {}", String::from_utf8_lossy(&out.stderr));
+                let mut v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+                if let Some(cs) = v["clusters"].as_array_mut() {
+                    for c in cs {
+                        c["cluster"]["proxy-url"] = serde_json::json!("socks5://localhost:1055");
+                    }
+                }
+                Some(v.to_string())
+            } else {
+                None
+            };
+            let mut say = |s: Said| match s {
+                Said::Step(s) => println!("· {s}"),
+                Said::Note(n) => println!("    {n}"),
+                Said::Progress(done, of) => print_progress(done, of),
+            };
+            let said = tessel_remote::vercel::tailnet(home, &host, &key, kube.as_deref(), &mut say).await?;
+            println!("{said}");
+            Ok(())
+        }
         "keys" => {
             let which = args.next("which host")?;
             let off = args.flag("--off");

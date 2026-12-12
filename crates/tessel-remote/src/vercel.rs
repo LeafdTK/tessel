@@ -550,12 +550,19 @@ pub fn key_header(format: &str, secret: &str) -> String {
 }
 
 pub fn key_policy(keys: &[(tessel_proto::keys::KeyInfo, String)]) -> Value {
-    let mut allow = serde_json::Map::new();
+    let mut limited: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+    let mut open: std::collections::BTreeMap<String, Value> = Default::default();
+    let mut refusal: std::collections::BTreeMap<String, Value> = Default::default();
     for (k, secret) in keys.iter().filter(|(_, s)| !s.is_empty()) {
         let headers = json!({k.header.to_ascii_lowercase(): key_header(&k.format, secret)});
         let transform = json!([{"headers": headers}]);
-        let mut rules = Vec::new();
         let methods = (!k.methods.is_empty()).then(|| k.methods.iter().map(|m| m.to_ascii_uppercase()).collect::<Vec<_>>());
+        if methods.is_none() && k.paths.is_empty() {
+            for h in &k.hosts {
+                open.entry(h.clone()).or_insert_with(|| json!({"transform": transform}));
+            }
+            continue;
+        }
         let paths: Vec<Option<Value>> = if k.paths.is_empty() {
             vec![None]
         } else {
@@ -572,18 +579,21 @@ pub fn key_policy(keys: &[(tessel_proto::keys::KeyInfo, String)]) -> Value {
             if let Some(p) = path {
                 m.insert("path".into(), p);
             }
-            let mut rule = json!({"transform": transform});
-            if !m.is_empty() {
-                rule["match"] = Value::Object(m);
+            for h in &k.hosts {
+                limited.entry(h.clone()).or_default().push(json!({"transform": transform, "match": Value::Object(m.clone())}));
+                refusal.entry(h.clone()).or_insert_with(|| json!({"response": {"statusCode": 403, "contentType": "text/plain", "body": format!("tessel: the {} key isn't allowed to do that", k.name)}}));
             }
-            rules.push(rule);
         }
-        if methods.is_some() || !k.paths.is_empty() {
-            rules.push(json!({"response": {"statusCode": 403, "contentType": "text/plain", "body": format!("tessel: the {} key isn't allowed to do that", k.name)}}));
+    }
+    let mut allow = serde_json::Map::new();
+    let hosts: std::collections::BTreeSet<String> = limited.keys().chain(open.keys()).cloned().collect();
+    for h in hosts {
+        let mut rules = limited.remove(&h).unwrap_or_default();
+        match open.remove(&h) {
+            Some(rule) => rules.push(rule),
+            None => rules.extend(refusal.remove(&h)),
         }
-        for h in &k.hosts {
-            allow.insert(h.clone(), Value::Array(rules.clone()));
-        }
+        allow.insert(h, Value::Array(rules));
     }
     if allow.is_empty() {
         return json!({"mode": "allow-all"});
@@ -604,6 +614,83 @@ pub async fn share_keys(home: &Path, host: &Host, keys: &[(tessel_proto::keys::K
         acct.api("POST", &format!("/v2/sandboxes/sessions/{id}/network-policy"), Some(policy)).await?;
     }
     Ok(())
+}
+
+pub const TAILNET_UP: &str = r#"#!/bin/sh
+d="$HOME/.tessel/tailscale"
+s="$d/tailscaled.sock"
+[ -x "$d/tailscaled" ] && [ -s "$d/authkey" ] || exit 0
+if ! "$d/tailscale" --socket="$s" version >/dev/null 2>&1 || ! "$d/tailscale" --socket="$s" status >/dev/null 2>&1; then
+  if ! "$d/tailscale" --socket="$s" version >/dev/null 2>&1; then
+    rm -f "$s"
+    nohup "$d/tailscaled" --tun=userspace-networking --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1056 --state=mem: --socket="$s" >>"$d/tailscaled.log" 2>&1 &
+    i=0
+    while [ $i -lt 40 ] && ! "$d/tailscale" --socket="$s" version >/dev/null 2>&1; do sleep 0.5; i=$((i+1)); done
+  fi
+  "$d/tailscale" --socket="$s" up --authkey="$(cat "$d/authkey")" --accept-routes --hostname="$(cat "$d/name" 2>/dev/null || echo tessel-sandbox)" --timeout=60s
+fi
+"$d/tailscale" --socket="$s" ip -4
+"#;
+
+const TAILNET_INSTALL: &str = r#"set -e
+umask 077
+d="$HOME/.tessel/tailscale"
+mkdir -p "$d" "$HOME/.tessel/bin" "$HOME/.tessel/support/.kube"
+cd "$d"
+if [ ! -x "$d/tailscaled" ]; then
+  v=$(curl -fsSL 'https://pkgs.tailscale.com/stable/?mode=json' | sed -n 's/.*"TarballsVersion":"\([^"]*\)".*//p')
+  [ -n "$v" ] || { echo "couldn't tell which tailscale is current"; exit 1; }
+  curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${v}_${TS_ARCH}.tgz" | tar xz --strip-components=1
+  chmod 755 "$d/tailscale" "$d/tailscaled"
+fi
+if [ ! -x "$HOME/.tessel/bin/kubectl" ]; then
+  k=$(curl -fsSL https://dl.k8s.io/release/stable.txt)
+  curl -fsSL -o "$HOME/.tessel/bin/kubectl" "https://dl.k8s.io/release/$k/bin/linux/${TS_ARCH}/kubectl"
+  chmod 755 "$HOME/.tessel/bin/kubectl"
+fi
+printf %s "$TS_AUTHKEY" > "$d/authkey"
+printf %s "$TS_NAME" > "$d/name"
+printf %s "$UP" > "$d/up.sh"
+chmod 700 "$d/up.sh"
+if [ -n "$KUBE" ]; then printf %s "$KUBE" > "$HOME/.tessel/support/.kube/config"; fi
+echo installed
+"#;
+
+pub async fn tailnet(home: &Path, host: &Host, authkey: &str, kubeconfig: Option<&str>, say: &mut (dyn FnMut(Said) + Send)) -> anyhow::Result<String> {
+    let sb = host.vercel.clone().context("it isn't a vercel sandbox")?;
+    let acct = Account::load(home, &sb)?;
+    let session = acct.wake(&sb).await?.context("the sandbox isn't running: tesselctl host update it first")?;
+    let arch = if session.arch == "arm64" { "arm64" } else { "amd64" };
+    let name = format!("tessel-{}", sb.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>());
+    say(Said::Step("Installing tailscale and kubectl there".into()));
+    let (code, out) = acct
+        .run(&session.id, "sh", &["-c", TAILNET_INSTALL], &[("TS_ARCH", arch), ("TS_AUTHKEY", authkey), ("TS_NAME", name.as_str()), ("UP", TAILNET_UP), ("KUBE", kubeconfig.unwrap_or(""))])
+        .await?;
+    anyhow::ensure!(code == 0, "installing tailscale: {}", out.trim().lines().last().unwrap_or("it failed"));
+    say(Said::Step("Joining your tailnet".into()));
+    acct.start(&session.id, "sh", &["-c", "\"$HOME/.tessel/tailscale/up.sh\" >\"$HOME/.tessel/tailscale/up.log\" 2>&1"], &[]).await?;
+    let mut ip = String::new();
+    for _ in 0..30 {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let (code, out) = acct.run(&session.id, "sh", &["-c", "\"$HOME/.tessel/tailscale/tailscale\" --socket=\"$HOME/.tessel/tailscale/tailscaled.sock\" ip -4 2>/dev/null"], &[]).await?;
+        if code == 0 && out.trim().starts_with("100.") {
+            ip = out.trim().to_owned();
+            break;
+        }
+    }
+    if ip.is_empty() {
+        let (_, log) = acct.run(&session.id, "sh", &["-c", "tail -5 \"$HOME/.tessel/tailscale/up.log\" \"$HOME/.tessel/tailscale/tailscaled.log\" 2>/dev/null"], &[]).await?;
+        anyhow::bail!("it didn't join the tailnet: {}", log.trim());
+    }
+    if kubeconfig.is_some() {
+        say(Said::Step("Reaching the cluster through it".into()));
+        let env = service_env(host.home.as_deref().unwrap_or(THERE), sb.path.as_deref());
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let (code, out) = acct.run(&session.id, "sh", &["-c", "KUBECONFIG=\"$HOME/.tessel/support/.kube/config\" kubectl get nodes --request-timeout=20s 2>&1 | head -4"], &env).await?;
+        anyhow::ensure!(code == 0 && !out.contains("rror"), "joined the tailnet as {ip}, but the cluster didn't answer: {}", out.trim());
+        return Ok(format!("{name} is on your tailnet as {ip}, and reaches the cluster:\n{}", out.trim()));
+    }
+    Ok(format!("{name} is on your tailnet as {ip}"))
 }
 
 /// stop the host's sandbox now (it would by itself, soon after nothing shows it).
@@ -754,5 +841,19 @@ mod key_tests {
         assert_eq!(p["allow"]["*"], json!([]), "everything else goes out as it is");
         assert!(p["allow"].get("x.dev").is_none(), "a key with no secret adds nothing");
         assert_eq!(key_policy(&[]), json!({"mode": "allow-all"}));
+    }
+
+    #[test]
+    fn two_keys_for_one_host_both_apply_the_narrow_one_first() {
+        let bot = KeyInfo { name: "slack".into(), hosts: vec!["slack.com".into()], header: "authorization".into(), format: "Bearer {key}".into(), ..Default::default() };
+        let app = KeyInfo { name: "slack-app".into(), hosts: vec!["slack.com".into()], header: "authorization".into(), format: "Bearer {key}".into(), paths: vec!["/api/apps.connections.open".into()], ..Default::default() };
+        for order in [vec![(bot.clone(), "xoxb-1".to_owned()), (app.clone(), "xapp-1".to_owned())], vec![(app.clone(), "xapp-1".to_owned()), (bot.clone(), "xoxb-1".to_owned())]] {
+            let p = key_policy(&order);
+            let rules = p["allow"]["slack.com"].as_array().unwrap();
+            assert_eq!(rules.len(), 2, "{rules:?}");
+            assert_eq!(rules[0]["match"]["path"], json!({"exact": "/api/apps.connections.open"}));
+            assert_eq!(rules[0]["transform"][0]["headers"]["authorization"], "Bearer xapp-1");
+            assert!(rules[1].get("match").is_none() && rules[1]["transform"][0]["headers"]["authorization"] == "Bearer xoxb-1", "everything else gets the bot's key, not a refusal");
+        }
     }
 }

@@ -67,6 +67,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             by tessel on the way out, only for those hosts, methods and paths
                                             (or pipe the secret in). agents get $VAR set to a placeholder
   tesselctl key ls|rm NAME|uses             your keys, and what used them
+  tesselctl host tailscale NAME             put a vercel box on your tailnet (key: tailscale), with kubectl to your cluster
   tesselctl host keys NAME [--off]          share your keys with a vercel box: its firewall adds them, so
                                             they never enter it
   tesselctl metrics [--json]                what the factory has landed, what it cost, what was reverted

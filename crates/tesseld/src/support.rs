@@ -450,12 +450,40 @@ pub async fn say(api: &dyn Api, ask: &Ask, text: &str) {
 }
 
 async fn app_token(home: std::path::PathBuf) -> Option<String> {
-    tokio::task::spawn_blocking(move || crate::keys::load(&home).iter().any(|k| k.name == KEY).then(|| crate::keys::secret(&home, KEY)).flatten())
-        .await
-        .ok()
-        .flatten()
-        .map(|t| t.trim().to_owned())
-        .filter(|t| t.starts_with("xapp-"))
+    tokio::task::spawn_blocking(move || {
+        if !crate::profile::load(&home).answer_slack || !crate::keys::load(&home).iter().any(|k| k.name == KEY) {
+            return None;
+        }
+        match crate::keys::secret(&home, KEY).map(|t| t.trim().to_owned()).filter(|t| t.starts_with("xapp-")) {
+            Some(t) => Some(t),
+            None if crate::slack::on_a_box() => Some(format!("xapp-{}", crate::slack::INJECTED)),
+            None => None,
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub fn tailnet(home: &std::path::Path) {
+    let up = home.join("tailscale").join("up.sh");
+    if cfg!(target_os = "macos") || !up.is_file() {
+        return;
+    }
+    tokio::spawn(async move {
+        let log = up.with_file_name("up.log");
+        let out = std::fs::File::create(&log).ok();
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg(&up).stdin(std::process::Stdio::null());
+        if let Some(f) = out {
+            if let Ok(g) = f.try_clone() {
+                cmd.stdout(f).stderr(g);
+            }
+        }
+        if let Ok(mut child) = cmd.spawn() {
+            let _ = child.wait().await;
+        }
+    });
 }
 
 pub async fn listen(home: std::path::PathBuf, heard_tx: tokio::sync::mpsc::UnboundedSender<Heard>) {
@@ -493,7 +521,17 @@ pub async fn listen(home: std::path::PathBuf, heard_tx: tokio::sync::mpsc::Unbou
             }
         };
         wait = 2;
-        while let Some(msg) = ws.next().await {
+        let mut check = tokio::time::interval(std::time::Duration::from_secs(60));
+        check.tick().await;
+        loop {
+            let msg = tokio::select! {
+                m = ws.next() => m,
+                _ = check.tick() => {
+                    let h = home.clone();
+                    if tokio::task::spawn_blocking(move || crate::profile::load(&h).answer_slack).await.unwrap_or(true) { continue } else { break }
+                }
+            };
+            let Some(msg) = msg else { break };
             let Ok(msg) = msg else { break };
             let Message::Text(text) = msg else { continue };
             match envelope(text.as_str()) {
