@@ -109,6 +109,37 @@ Answered by seb on 2026-12-12:
 - `tesselctl host keep NAME on|off` makes any sandbox host run without
   the Mac; `tesselctl remote handoff` on a kept box rolls it over now.
 
+## Workers (running)
+
+- `~/.tessel/workers.json` on the hub turns them on: `{"vcpus": 4,
+  "images": {"*": "orcharddev"}}` (an image is a sandbox whose latest
+  snapshot workers start from; a repo path can have its own).
+- Each ready task gets `w-<task>`: forked from the image, given its own
+  identity (forks otherwise share orcharddev's key), the hub's binaries,
+  the claude and gh tokens, and a clone of the repo if it isn't there.
+  It's marked a worker, so it never listens to Slack or answers GitHub.
+- The hub files the task there, follows it live, mirrors its state,
+  notes, pull request, changes, questions and cost, and passes your land,
+  change, drop, choose and decide on to it. Slack and GitHub hear about
+  it from the hub.
+- A worker is deleted once its task has a pull request, has landed or is
+  dropped (the hub's pull request watcher takes it from there), when
+  making it fails, and a task whose worker vanished is held saying so.
+- Planning stays on the hub: it's cheap.
+
+## Goals (running)
+
+- `tesselctl ask "…"` (or the Now input) talks to the factory agent. It
+  checks presence (`presence`: you count as here for 20 minutes after
+  anything you do in a window), shapes the goal with you, makes a repo
+  (`repo`), files one plan task with the whole spec, and records what it
+  decides without you (`decide`).
+- While you're away, a task that waits on a question for 10 minutes is
+  decided by its agent, and the decision is recorded. Turn it off with
+  `decide_when_away: false` in the profile.
+- Now shows each recorded decision under Decided for you, with Keep and
+  Change.
+
 ## Order of work
 
 1. Always-on hub: self-extending session, supervisor, relay rollover,
