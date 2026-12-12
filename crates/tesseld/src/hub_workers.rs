@@ -18,8 +18,12 @@ impl Hub {
         self.note(id, "tessel", format!("making a worker for it from {image}"));
         let Some(t) = self.tasks.get(id).cloned() else { return };
         self.task_saved(id);
+        let mut sent = t.clone();
+        if let Some(goal) = t.parent.as_ref().and_then(|p| self.tasks.get(p)).map(|p| p.spec.trim().to_owned()).filter(|g| !g.is_empty()) {
+            sent.spec = with_goal(&t.spec, &goal);
+        }
         if let Some(fleet) = &self.fleet {
-            let _ = fleet.send(Cmd::Place { task: Box::new(t.clone()), image, vcpus, notes_before: t.notes.len() });
+            let _ = fleet.send(Cmd::Place { task: Box::new(sent), image, vcpus, notes_before: t.notes.len() });
         }
     }
 
@@ -128,6 +132,10 @@ impl Hub {
     }
 }
 
+pub(super) fn with_goal(spec: &str, goal: &str) -> String {
+    format!("{}\n\nThis task is one step of a larger goal. The whole goal, as the person gave it:\n\n{goal}", spec.trim())
+}
+
 fn mirrored_kind(to: TaskState) -> Kind {
     match to {
         TaskState::Proving => Kind::Proof,
@@ -154,6 +162,13 @@ fn act_word(act: &TaskAct) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_of_a_plan_carries_the_whole_goal() {
+        let s = with_goal("Write the spec file.", "What: a countdown page.\nAcceptance: it ticks.");
+        assert!(s.starts_with("Write the spec file."));
+        assert!(s.contains("Acceptance: it ticks."));
+    }
 
     #[test]
     fn a_mirrored_state_is_logged_as_what_happened_there() {
