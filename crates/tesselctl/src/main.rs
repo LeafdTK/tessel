@@ -27,6 +27,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl send SESSION text...            send a message
   tesselctl events SESSION [--follow] [--json]   show the transcript, then live events
   tesselctl watch [--json]                  live summary of every session
+  tesselctl ask [--repo DIR] text...        talk to the factory agent: it answers, files work, builds goals
   tesselctl approve SESSION [REQUEST]       allow a pending request (default: the oldest)
   tesselctl deny SESSION [REQUEST] [--message TEXT]
   tesselctl interrupt SESSION
@@ -579,6 +580,35 @@ async fn run() -> anyhow::Result<()> {
             }
             if follow {
                 follow_events(&mut events, json).await;
+            }
+        }
+        "ask" => {
+            let repo = match args.opt("--repo")? {
+                Some(r) => r,
+                None => std::env::current_dir()?.to_string_lossy().into_owned(),
+            };
+            let text = args.rest.drain(..).collect::<Vec<_>>().join(" ");
+            anyhow::ensure!(!text.trim().is_empty(), "say what to ask");
+            let Response::Foreman { session: Some(session) } = client.request(Request::Foreman { repo, text }).await? else { bail!("the factory agent didn't start") };
+            client.request(Request::Subscribe { summary: true, detail: Some(session), tail: 0 }).await?;
+            let mut busy = false;
+            while let Some(ev) = events.recv().await {
+                match ev {
+                    Event::ItemUpserted { item, .. } => match &item.body {
+                        tessel_proto::item::ItemBody::Text { text, streaming: false } if item.parent.is_none() && !text.trim().is_empty() => println!("{}\n", text.trim()),
+                        tessel_proto::item::ItemBody::Tool { .. } if item.parent.is_none() => println!("{}", item_line(&item)),
+                        _ => {}
+                    },
+                    Event::SessionUpdated { summary } if summary.id == session => {
+                        let working = matches!(summary.run_state, RunState::Working | RunState::Starting);
+                        if working {
+                            busy = true;
+                        } else if busy {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         "watch" => {
