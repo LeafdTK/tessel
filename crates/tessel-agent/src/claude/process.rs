@@ -312,14 +312,13 @@ impl ClaudeBackend {
         let env: serde_json::Map<String, serde_json::Value> = tools.env.iter().map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
         // always loaded: not deferred behind the agent's tool search, where a
         // tool it isn't told about is a tool it never thinks to use.
-        let mut servers = serde_json::json!({"tessel": {"type": "stdio", "command": tools.command, "args": ["mcp"], "env": env, "alwaysLoad": true}});
-        if let Some(all) = servers.as_object_mut() {
-            for (name, config) in &tools.servers {
-                if name != "tessel" {
-                    all.insert(name.clone(), config.clone());
-                }
-            }
+        let mut all = serde_json::Map::new();
+        if opts.lean.is_some() {
+            all.extend(tools.found.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
+        all.extend(tools.servers.iter().map(|(k, v)| (k.clone(), v.clone())));
+        all.insert("tessel".into(), serde_json::json!({"type": "stdio", "command": tools.command, "args": ["mcp"], "env": env, "alwaysLoad": true}));
+        let servers = serde_json::Value::Object(all);
         vec![wire::mcp_set_servers("tessel-tools", &servers).to_string()]
     }
 }
@@ -336,6 +335,28 @@ pub fn parse_models(line: &str, request_id: &str) -> Option<Vec<ModelInfo>> {
 
 /// the models (with their effort levels and fast mode) and slash commands an
 /// `initialize` answer lists.
+pub fn parse_servers(line: &str, request_id: &str) -> Option<Vec<crate::backend::OwnServer>> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let r = v.get("response").filter(|_| v.get("type").and_then(|t| t.as_str()) == Some("control_response"))?;
+    if r.get("request_id").and_then(|i| i.as_str()) != Some(request_id) {
+        return None;
+    }
+    let text = |m: &serde_json::Value, k: &str| m.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_owned();
+    let list = r.get("response")?.get("mcpServers")?.as_array()?;
+    Some(
+        list.iter()
+            .filter_map(|m| {
+                let config = m.get("config").filter(|c| c.is_object())?.clone();
+                let name = text(m, "name");
+                (!name.is_empty() && name != "tessel").then(|| crate::backend::OwnServer {
+                    found: tessel_proto::profile::FoundServer { transport: text(&config, "type"), scope: text(m, "scope"), status: text(m, "status"), name },
+                    config,
+                })
+            })
+            .collect(),
+    )
+}
+
 pub fn parse_catalog(line: &str, request_id: &str) -> Option<tessel_proto::Catalog> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
     let r = v.get("response").filter(|_| v.get("type").and_then(|t| t.as_str()) == Some("control_response"))?;
@@ -478,6 +499,50 @@ impl Backend for ClaudeBackend {
                 Ok(None) => anyhow::bail!("the agent exited without listing its models"),
                 Err(_) => anyhow::bail!("the agent took too long to list its models"),
             }
+        })
+    }
+
+    fn own_servers(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Vec<crate::backend::OwnServer>>> + Send>> {
+        let mut cmd = tokio::process::Command::new(&self.program);
+        cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        if let Some(env) = &self.env {
+            cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+        }
+        Box::pin(async move {
+            let mut child = cmd.spawn().context("could not start the agent to ask for its MCP servers")?;
+            let mut stdin = child.stdin.take().context("no stdin")?;
+            let mut lines = BufReader::new(child.stdout.take().context("no stdout")?).lines();
+            let started = std::time::Instant::now();
+            let mut last: Option<Vec<crate::backend::OwnServer>> = None;
+            for n in 0..30 {
+                let id = format!("tessel-mcp-{n}");
+                stdin.write_all((wire::mcp_status(&id).to_string() + "\n").as_bytes()).await?;
+                stdin.flush().await?;
+                let read = async {
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if let Some(found) = parse_servers(&line, &id) {
+                            return Some(found);
+                        }
+                    }
+                    None
+                };
+                let Ok(Some(found)) = tokio::time::timeout(Duration::from_secs(10), read).await else { break };
+                let steady = last.as_ref().is_some_and(|l| l.len() == found.len());
+                let connectors = found.iter().any(|s| s.found.scope == "claudeai");
+                last = Some(found);
+                if steady && (connectors || started.elapsed() > Duration::from_secs(6)) || started.elapsed() > Duration::from_secs(20) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            drop(stdin);
+            let _ = child.kill().await;
+            last.context("the agent didn't list its MCP servers")
         })
     }
 
@@ -843,7 +908,7 @@ mod tests {
     }
 
     fn tessel_agent_tools() -> crate::backend::AgentTools {
-        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![], note: String::new(), servers: Default::default() }
+        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![], note: String::new(), servers: Default::default(), found: Default::default() }
     }
 
     #[test]
@@ -879,7 +944,7 @@ mod tests {
 
     #[test]
     fn an_agent_given_tessels_tools_gets_them_scoped_to_its_session_and_is_told_why() {
-        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())], note: "\n\nAbout the person you work for, in their words:\nI run Orchard.".into(), servers: serde_json::json!({"linear": {"type": "http", "url": "https://mcp.linear.app/mcp"}}).as_object().cloned().unwrap() };
+        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())], note: "\n\nAbout the person you work for, in their words:\nI run Orchard.".into(), servers: serde_json::json!({"linear": {"type": "http", "url": "https://mcp.linear.app/mcp"}}).as_object().cloned().unwrap(), found: serde_json::json!({"claude.ai Datadog": {"type": "claudeai-proxy", "url": "https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_1", "id": "mcpsrv_1"}, "linear": {"type": "http", "url": "https://old.example/mcp"}}).as_object().cloned().unwrap() };
         let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: Some(tools), env: vec![], sandbox: None, lean: None };
         let args = ClaudeBackend::args(&opts);
         // not on the command line: that makes the agent wait for every server before starting.
@@ -898,12 +963,33 @@ mod tests {
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         assert!(args.windows(2).any(|w| w == ["--allowedTools", "mcp__tessel"]), "they run without a permission prompt");
         assert!(ClaudeBackend::first_lines(&SpawnOpts { tools: None, ..opts.clone() }).is_empty());
+        assert!(req["request"]["servers"].get("claude.ai Datadog").is_none(), "a chat loads claude's own servers itself");
+        let worker = ClaudeBackend::first_lines(&SpawnOpts { lean: Some(tessel_proto::lean_default("build")), ..opts.clone() });
+        let worker: serde_json::Value = serde_json::from_str(&worker[0]).unwrap();
+        assert_eq!(worker["request"]["servers"]["claude.ai Datadog"]["type"], "claudeai-proxy", "a factory worker is handed them");
+        assert_eq!(worker["request"]["servers"]["linear"]["url"], "https://mcp.linear.app/mcp", "what you set in tessel wins over the same name in claude");
+        assert_eq!(worker["request"]["servers"]["tessel"]["command"], "/opt/tessel/tesselctl");
 
         // visual mode: told it's watched; its tools stay as they are.
         let watched = ClaudeBackend::args(&SpawnOpts { visual: true, ..opts.clone() });
         assert!(watched.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1].contains("Visual mode is on") && w[1].contains("Use Bash as you always would")));
         assert!(!watched.iter().any(|a| a == "--disallowedTools"), "Bash stays: it's what they watch");
         assert!(!ClaudeBackend::args(&opts).iter().any(|a| a.contains("Visual mode")), "and nothing of it otherwise");
+    }
+
+    #[test]
+    fn claude_s_own_servers_are_read_from_its_status_with_their_configs() {
+        let line = serde_json::json!({"type": "control_response", "response": {"subtype": "success", "request_id": "tessel-mcp-1", "response": {"mcpServers": [
+            {"name": "claude.ai Slack", "status": "connected", "scope": "claudeai", "config": {"type": "claudeai-proxy", "url": "https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_9", "id": "mcpsrv_9"}},
+            {"name": "canvas", "status": "pending", "scope": "user", "config": {"type": "stdio", "command": "python", "args": ["server.py"]}},
+            {"name": "hidden", "status": "connected", "scope": "user"},
+            {"name": "tessel", "status": "connected", "scope": "dynamic", "config": {"type": "stdio", "command": "tesselctl"}}
+        ]}}})
+        .to_string();
+        assert!(parse_servers(&line, "tessel-mcp-0").is_none(), "only the answer to this question");
+        let found = parse_servers(&line, "tessel-mcp-1").unwrap();
+        assert_eq!(found.iter().map(|s| (s.found.name.as_str(), s.found.transport.as_str(), s.found.scope.as_str())).collect::<Vec<_>>(), [("claude.ai Slack", "claudeai-proxy", "claudeai"), ("canvas", "stdio", "user")], "a server without a config can't be handed on, and tessel is tessel's");
+        assert_eq!(found[0].config["id"], "mcpsrv_9");
     }
 
     fn chat_opts() -> SpawnOpts {

@@ -1063,6 +1063,8 @@ pub enum Response {
     },
     Profile {
         profile: crate::profile::Profile,
+        #[serde(default)]
+        found: Vec<crate::profile::FoundServer>,
     },
     Keys {
         keys: Vec<crate::keys::KeyInfo>,

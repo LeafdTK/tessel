@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     #[serde(default)]
     pub about: String,
@@ -9,6 +9,35 @@ pub struct Profile {
     pub links: Vec<Link>,
     #[serde(default)]
     pub mcp: Vec<McpServer>,
+    #[serde(default = "yes")]
+    pub claude_servers: bool,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FoundServer {
+    pub name: String,
+    #[serde(default)]
+    pub transport: String,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+impl FoundServer {
+    pub fn usable(&self) -> bool {
+        matches!(self.status.as_str(), "connected" | "pending")
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -79,6 +108,7 @@ mod tests {
                 McpServer { name: "Linear".into(), url: "https://mcp.linear.app/mcp".into(), ..Default::default() },
                 McpServer { name: "kube read".into(), command: "kubectl-mcp".into(), args: vec!["--read-only".into()], ..Default::default() },
             ],
+            ..Default::default()
         };
         let note = p.note();
         assert!(note.contains("I run Orchard") && note.contains("- Orchard docs <https://orchard.hackclub.com/docs>: how users deploy"));
@@ -86,5 +116,14 @@ mod tests {
         assert_eq!(p.mcp[1].config()["args"][0], "--read-only");
         assert_eq!(p.mcp[1].slug(), "kube-read");
         assert!(Profile::default().note().is_empty());
+    }
+
+    #[test]
+    fn claude_s_own_servers_are_on_unless_turned_off() {
+        let old: Profile = serde_json::from_str(r#"{"about": "x"}"#).unwrap();
+        assert!(old.claude_servers, "a profile saved before the switch keeps them");
+        assert!(Profile::default().claude_servers);
+        let off: Profile = serde_json::from_str(r#"{"claude_servers": false}"#).unwrap();
+        assert!(!off.claude_servers);
     }
 }

@@ -51,6 +51,13 @@ pub struct AgentTools {
     pub env: Vec<(String, String)>,
     pub note: String,
     pub servers: serde_json::Map<String, serde_json::Value>,
+    pub found: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnServer {
+    pub found: tessel_proto::profile::FoundServer,
+    pub config: serde_json::Value,
 }
 
 #[derive(Debug)]
@@ -161,6 +168,9 @@ pub trait Backend: Send + Sync + 'static {
     fn job(&self, job: Job) -> Pin<Box<dyn Future<Output = anyhow::Result<Reviewed>> + Send>> {
         let _ = job;
         Box::pin(async { anyhow::bail!("this agent can't review") })
+    }
+    fn own_servers(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<Vec<OwnServer>>> + Send>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
     /// take over an agent another daemon let go of, carrying on where it was.
     fn adopt(&self, released: Released, raw_log: Option<PathBuf>) -> anyhow::Result<Spawned> {

@@ -231,10 +231,16 @@ struct Live {
     fork_from: Option<(String, Option<String>)>,
 }
 
+type OwnCache = Arc<std::sync::Mutex<Option<(std::time::Instant, Vec<tessel_agent::backend::OwnServer>)>>>;
+
+const OWN_FRESH: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub struct Hub {
     cfg: Config,
     store: Store,
     backend: Arc<dyn Backend>,
+    own: OwnCache,
+    own_asking: Arc<std::sync::atomic::AtomicBool>,
     tx: mpsc::UnboundedSender<HubMsg>,
     sessions: HashMap<SessionId, Live>,
     clients: HashMap<ClientId, Client>,
@@ -344,6 +350,29 @@ pub fn now_ms() -> Millis {
 }
 
 impl Hub {
+    fn own_fresh(&self) -> Option<Vec<tessel_agent::backend::OwnServer>> {
+        self.own.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(at, _)| at.elapsed() < OWN_FRESH).map(|(_, o)| o.clone())
+    }
+
+    fn own_stale(&self) -> Option<Vec<tessel_agent::backend::OwnServer>> {
+        self.own.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, o)| o.clone())
+    }
+
+    fn want_own(&self) {
+        use std::sync::atomic::Ordering;
+        if self.own_fresh().is_some() || self.own_asking.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (ask, cache, asking) = (self.backend.own_servers(), self.own.clone(), self.own_asking.clone());
+        tokio::spawn(async move {
+            match ask.await {
+                Ok(own) => *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), own)),
+                Err(e) => eprintln!("tesseld: claude's own MCP servers won't reach factory agents: {e:#}"),
+            }
+            asking.store(false, Ordering::Release);
+        });
+    }
+
     /// load everything from the store. sessions that were mid-turn when the
     /// daemon last stopped come back closed and flagged.
     pub async fn load(
@@ -363,6 +392,8 @@ impl Hub {
             cfg,
             store,
             backend,
+            own: Arc::default(),
+            own_asking: Arc::default(),
             tx,
             sessions: HashMap::new(),
             clients: HashMap::new(),
@@ -516,6 +547,7 @@ impl Hub {
     }
 
     pub async fn run(mut self, mut rx: mpsc::UnboundedReceiver<HubMsg>) {
+        self.want_own();
         let (tx, home) = (self.tx.clone(), self.cfg.paths.home.clone());
         tokio::spawn(async move {
             loop {
@@ -1732,8 +1764,25 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::Keys => Ok(self.keys_response()),
             Request::KeySet { key, value } => self.key_set(key, value),
             Request::KeyRemove { name } => self.key_remove(&name),
-            Request::Profile => Ok(Response::Profile { profile: crate::profile::load(&self.cfg.paths.home) }),
-            Request::ProfileSet { profile } => crate::profile::save(&self.cfg.paths.home, &profile).map(|()| Response::Profile { profile }).map_err(|e| RpcError::new(ErrorCode::Internal, e)),
+            Request::Profile => {
+                let profile = crate::profile::load(&self.cfg.paths.home);
+                if let Some(own) = self.own_fresh() {
+                    Ok(Response::Profile { profile, found: own.into_iter().map(|o| o.found).collect() })
+                } else {
+                    let (ask, cache, tx) = (self.backend.own_servers(), self.own.clone(), self.tx.clone());
+                    tokio::spawn(async move {
+                        let own = ask.await.unwrap_or_default();
+                        *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), own.clone()));
+                        let result = Ok(Response::Profile { profile, found: own.into_iter().map(|o| o.found).collect() });
+                        let _ = tx.send(HubMsg::Reply { client, id, result });
+                    });
+                    return None;
+                }
+            }
+            Request::ProfileSet { profile } => {
+                let found = self.own_fresh().unwrap_or_default().into_iter().map(|o| o.found).collect();
+                crate::profile::save(&self.cfg.paths.home, &profile).map(|()| Response::Profile { profile, found }).map_err(|e| RpcError::new(ErrorCode::Internal, e))
+            }
             Request::Rules { session } => {
                 let Some(live) = self.sessions.get(&session) else { return Some(Err(not_found(session))) };
                 let ws = std::path::PathBuf::from(&live.state.meta.cwd);
@@ -2543,6 +2592,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             raw_log: Some(self.cfg.paths.raw_log(&session)),
             tools: self.cfg.tools_bin.as_ref().filter(|_| self.settings.agent_tools).map(|bin| {
                 let profile = crate::profile::load(&self.cfg.paths.home);
+                let own = if profile.claude_servers { self.own_fresh().or_else(|| self.own_stale()).unwrap_or_default() } else { Vec::new() };
+                self.want_own();
                 tessel_agent::backend::AgentTools {
                     command: bin.clone(),
                     env: vec![
@@ -2551,6 +2602,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     ],
                     note: profile.note(),
                     servers: profile.mcp.iter().filter(|m| !m.slug().is_empty()).map(|m| (m.slug(), m.config())).collect(),
+                    found: own.into_iter().filter(|o| o.found.usable()).map(|o| (o.found.name, o.config)).collect(),
                 }
             }),
         };
