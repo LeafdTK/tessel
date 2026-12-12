@@ -2954,3 +2954,69 @@ async fn a_person_marks_work_blocked_or_already_done_and_it_says_so() {
     let refused = c.request(Request::TaskAct { id: b.id.clone(), act: TaskAct::Outcome { kind: "cant_reproduce".into(), why: "tried".into() } }).await;
     assert!(refused.is_err(), "only a working agent reports outcomes; they're checked before anyone believes them");
 }
+
+#[tokio::test]
+async fn asking_tessel_on_github_works_on_the_pull_request_s_branch_and_follow_ups_reach_the_same_task() {
+    use tesseld::mentions::{Mention, Thread};
+    let d = Daemon::start(&["plain+", "plain+", "plain+"]).await;
+    let repo = task_repo(&d, "shop", "");
+    let bare = d.cfg.paths.home.join("shop.git");
+    git(&d.cfg.paths.home, &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    git(&repo, &["checkout", "-q", "-b", "retries"]);
+    std::fs::write(repo.join("retry.txt"), "from the pull request\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "feat: retries"]);
+    git(&repo, &["push", "-q", "origin", "retries"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    git(&repo, &["branch", "-q", "-D", "retries"]);
+    git(&repo, &["remote", "set-head", "origin", "main"]);
+    let (c, _) = d.client().await;
+    let hub = d.running.as_ref().unwrap().hub.clone();
+    let ask = |n: u64, pr: bool, comment: u64, text: &str| Mention {
+        slug: "acme/shop".into(),
+        number: n,
+        pr,
+        thread: format!("https://github.com/acme/shop/{}/{n}", if pr { "pull" } else { "issues" }),
+        comment,
+        review: false,
+        url: format!("https://github.com/acme/shop/{}/{n}#issuecomment-{comment}", if pr { "pull" } else { "issues" }),
+        author: "seb".into(),
+        text: text.into(),
+    };
+    let thread = |head: Option<&str>| Thread { title: "Retry failed webhooks".into(), body: "Retries them.".into(), open: true, head: head.map(str::to_owned), same_repo: true, said: vec![("ana".into(), "it sends twice".into())] };
+    let send = |m: Mention, t: Thread| hub.send(tesseld::hub::HubMsg::Mention { repo: repo.to_string_lossy().into_owned(), mention: Box::new(m), thread: Box::new(t) }).unwrap();
+
+    send(ask(7, true, 11, "make the retry idempotent"), thread(Some("retries")));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let task = loop {
+        if let Some(t) = all_tasks(&c).await.into_iter().find(|t| t.session.is_some()) {
+            break t;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no task started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(task.land.as_deref(), Some("branch:retries"), "its work goes onto the pull request");
+    assert_eq!(task.source.as_deref(), Some("https://github.com/acme/shop/pull/7#issuecomment-11"));
+    assert!(task.spec.starts_with("seb asked you on GitHub") && task.spec.contains("ana:\nit sends twice"), "{}", task.spec);
+    let ws = list(&c).await.into_iter().find(|s| Some(s.id) == task.session).unwrap().cwd;
+    assert!(PathBuf::from(&ws).join("retry.txt").exists(), "it starts from the pull request's branch, not main");
+
+    send(ask(7, true, 12, "and log each attempt"), thread(Some("retries")));
+    let followed = task_until(&c, &task.id, "the follow-up reaches it", |t| t.notes.iter().any(|n| n.text.contains("and log each attempt"))).await;
+    assert_eq!(all_tasks(&c).await.len(), 1, "no second task for the same pull request");
+    assert!(followed.notes.iter().any(|n| n.text.starts_with("seb on GitHub (https://github.com/acme/shop/pull/7#issuecomment-12)")));
+
+    send(ask(9, false, 0, "the cart total is off by tax"), Thread { title: "Cart total wrong".into(), open: true, ..Default::default() });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let issue = loop {
+        if let Some(t) = all_tasks(&c).await.into_iter().find(|t| t.title == "Cart total wrong") {
+            break t;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the issue wasn't filed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(issue.issue.as_deref(), Some("https://github.com/acme/shop/issues/9"), "an issue gets its own pull request that closes it");
+    assert_eq!(issue.land, None);
+}

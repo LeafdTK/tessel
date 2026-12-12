@@ -48,6 +48,7 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
     let repo_path = PathBuf::from(&repo);
 
     let base = match &spec.base {
+        Some(b) if b != "HEAD" => remote_or_local(&repo_path, b).await,
         Some(b) => b.clone(),
         None => default_base(&repo_path).await,
     };
@@ -92,6 +93,13 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
 
 /// the remote's default branch, freshly fetched when there is a remote;
 /// otherwise wherever the repo is now.
+async fn remote_or_local(repo: &Path, branch: &str) -> String {
+    let Some((remote, _)) = crate::ship::remote_main(repo).await else { return branch.to_owned() };
+    let _ = git(repo, &["fetch", "--quiet", &remote], Duration::from_secs(20)).await;
+    let theirs = format!("refs/remotes/{remote}/{branch}");
+    if git(repo, &["show-ref", "--verify", "--quiet", &theirs], QUICK).await.is_ok() { format!("{remote}/{branch}") } else { branch.to_owned() }
+}
+
 async fn default_base(repo: &Path) -> String {
     if let Some((remote, branch)) = crate::ship::remote_main(repo).await {
         let _ = git(repo, &["fetch", "--quiet", &remote], Duration::from_secs(20)).await;
@@ -271,6 +279,34 @@ mod tests {
 
         let made = create(src.to_str().unwrap(), &WorktreeSpec::default(), &tmp.path().join("ws"), "Next").await.unwrap();
         assert!(Path::new(&made.path).join("newest.txt").exists(), "it fetched the tracked remote and started from its tip, not origin's");
+    }
+
+    #[tokio::test]
+    async fn a_named_branch_starts_from_the_remote_s_copy_not_a_stale_local_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (bare, src, other) = (tmp.path().join("o.git"), tmp.path().join("r"), tmp.path().join("other"));
+        let run = |dir: &Path, args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.success(), "{args:?}");
+        run(tmp.path(), &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()]);
+        std::fs::create_dir_all(&src).unwrap();
+        repo(&src).await;
+        run(&src, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        run(&src, &["push", "-q", "origin", "main"]);
+        run(&src, &["checkout", "-q", "-b", "feature"]);
+        run(&src, &["push", "-q", "origin", "feature"]);
+        run(&src, &["checkout", "-q", "main"]);
+        run(tmp.path(), &["clone", "-q", bare.to_str().unwrap(), other.to_str().unwrap()]);
+        for a in [&["config", "user.name", "t"][..], &["config", "user.email", "t@example.invalid"], &["checkout", "-q", "feature"]] {
+            run(&other, a);
+        }
+        std::fs::write(other.join("pushed.txt"), "from the pull request\n").unwrap();
+        run(&other, &["add", "-A"]);
+        run(&other, &["commit", "-qm", "more on the branch"]);
+        run(&other, &["push", "-q", "origin", "feature"]);
+        let spec = WorktreeSpec { base: Some("feature".into()), name: Some("on-the-pr".into()) };
+        let made = create(src.to_str().unwrap(), &spec, &tmp.path().join("ws"), "").await.unwrap();
+        assert!(Path::new(&made.path).join("pushed.txt").exists(), "what was pushed to the branch is there");
+        let here = create(src.to_str().unwrap(), &WorktreeSpec { base: Some("main".into()), name: Some("plain".into()) }, &tmp.path().join("ws"), "").await;
+        assert!(here.is_ok(), "a branch the remote has as well still works");
     }
 
     #[tokio::test]

@@ -23,6 +23,7 @@ pub mod mcp_call;
 pub mod orphans;
 pub mod procs;
 pub mod profile;
+pub mod mentions;
 pub mod proof;
 pub mod rules;
 pub mod projects;

@@ -101,6 +101,7 @@ pub enum HubMsg {
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
     Issue { repo: String, result: Result<crate::issues::Issue, String>, ready: bool, reply: Option<(ClientId, u64)> },
     Issues { repo: String, issues: Vec<crate::issues::Issue> },
+    Mention { repo: String, mention: Box<crate::mentions::Mention>, thread: Box<crate::mentions::Thread> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
     SlackRead { repo: String, result: Result<Box<crate::slack::Outcome>, String>, ready: bool, reply: Option<(ClientId, u64)> },
     Named { session: SessionId, was: String, goal: String },
@@ -291,6 +292,7 @@ pub struct Hub {
     checkups: HashSet<String>,
     slack_reads: HashSet<String>,
     issues_polled: Option<std::time::Instant>,
+    mentions_polled: Option<std::time::Instant>,
     egress: Option<crate::egress::Egress>,
     triggers: triggers_state::State,
     asks: HashMap<(SessionId, String), (ClientId, u64)>,
@@ -439,6 +441,7 @@ impl Hub {
             checkups: Default::default(),
             slack_reads: Default::default(),
             issues_polled: None,
+            mentions_polled: None,
             egress: None,
             triggers: Default::default(),
             asks: HashMap::new(),
@@ -853,6 +856,7 @@ impl Hub {
                     self.tell_everyone(Event::Usage { windows: self.usage.clone(), account: self.account.clone() });
                 }
             }
+            HubMsg::Mention { repo, mention, thread } => self.mentioned(repo, *mention, *thread),
             HubMsg::Issues { repo, issues } => {
                 for i in issues {
                     let _ = self.task_from(repo.clone(), i, true);

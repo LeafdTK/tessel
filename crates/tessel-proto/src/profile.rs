@@ -11,11 +11,15 @@ pub struct Profile {
     pub mcp: Vec<McpServer>,
     #[serde(default = "yes")]
     pub claude_servers: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub github_askers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slack_askers: Vec<String>,
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true }
+        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true, github_askers: Vec::new(), slack_askers: Vec::new() }
     }
 }
 

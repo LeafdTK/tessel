@@ -590,7 +590,12 @@ impl Hub {
         };
         let name = self.free_name(id, &title, &create.cwd);
         let also: Vec<String> = self.tasks.get(id).map(|t| t.also.iter().map(|a| a.repo.clone()).collect()).unwrap_or_default();
-        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base: None, name: Some(name) }, also);
+        let on_pr = self.tasks.get(id).filter(|t| t.source.as_deref().and_then(crate::mentions::thread_of).is_some_and(|(_, _, pr)| pr));
+        let base = match on_pr.and_then(|t| t.land.as_deref()).map(board::parse_land) {
+            Some(board::Land::Branch(b)) => Some(b),
+            _ => None,
+        };
+        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, name: Some(name) }, also);
     }
 
     fn free_name(&self, id: &str, title: &str, repo: &str) -> String {
@@ -1054,6 +1059,7 @@ Then stop."
     }
 
     fn report_back(&mut self, id: &str, text: &str) {
+        self.github_says(id, text.to_owned());
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let all: HashMap<String, SessionId> = std::fs::read(self.cfg.paths.home.join("foreman.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.iter().any(|r| *r == t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
@@ -1509,6 +1515,10 @@ Then stop."
                 t.landed = Some(sha.clone());
                 self.note(&id, "tessel", said.clone());
                 let _ = self.advance_fact(&id, TaskState::Landed, Fact::new(Kind::Landed, format!("{said} ({sha})")).extra(serde_json::json!({"sha": sha})));
+                if let Some(link) = self.tasks.get(&id).and_then(|t| t.link.clone()) {
+                    let what = self.tasks.get(&id).and_then(|t| t.summary.clone()).map(|s| crate::mentions::lead(&s)).unwrap_or_default();
+                    self.github_says(&id, format!("Pushed [{}]({link}). {what}", &sha[..sha.len().min(7)]));
+                }
                 self.grade_landed(&id);
             }
             Ok(Landed::Kept { branch, said }) => {
@@ -1528,6 +1538,7 @@ Then stop."
                 }
                 self.tasks.get_mut(&id).unwrap().pr = Some(url.clone());
                 self.ci_polled.remove(&id);
+                self.github_says(&id, format!("Opened {url}"));
                 self.note(&id, "tessel", format!("{said} Waiting for its checks."));
                 let _ = self.advance_fact(&id, TaskState::Checking, Fact::new(Kind::OpenedPr, format!("{said} {url}")).extra(serde_json::json!({"pr": url})));
             }
@@ -1880,11 +1891,7 @@ Then stop."
             return;
         }
         self.issues_polled = Some(std::time::Instant::now());
-        let mut roots: Vec<String> = self.tasks.values().map(|t| t.repo.clone()).collect();
-        roots.extend(self.sessions.values().filter_map(|l| l.state.meta.worktree.as_ref().map(|w| w.repo.clone())));
-        roots.sort();
-        roots.dedup();
-        for repo in roots {
+        for repo in self.known_roots() {
             let root = std::path::PathBuf::from(&repo);
             let Some(label) = board::factory(&root).issues else { continue };
             let known: Vec<String> = self.tasks.values().filter_map(|t| t.issue.clone()).collect();
@@ -1900,9 +1907,90 @@ Then stop."
         }
     }
 
+    fn known_roots(&self) -> Vec<String> {
+        let mut roots: Vec<String> = self.tasks.values().map(|t| t.repo.clone()).collect();
+        roots.extend(self.sessions.values().filter_map(|l| l.state.meta.worktree.as_ref().map(|w| w.repo.clone())));
+        roots.sort();
+        roots.dedup();
+        roots
+    }
+
+    fn poll_mentions(&mut self) {
+        if self.settings.paused || self.mentions_polled.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
+            return;
+        }
+        self.mentions_polled = Some(std::time::Instant::now());
+        let askers = crate::profile::load(&self.cfg.paths.home).github_askers;
+        let dir = self.cfg.paths.home.join("mentions");
+        for repo in self.known_roots() {
+            let (tx, askers, dir) = (self.tx.clone(), askers.clone(), dir.clone());
+            tokio::spawn(async move {
+                let root = std::path::PathBuf::from(&repo);
+                let Some(slug) = crate::issues::slug(&root).await else { return };
+                for (mention, thread) in crate::mentions::poll(&root, &slug, &dir, &askers).await {
+                    let _ = tx.send(HubMsg::Mention { repo: repo.clone(), mention: Box::new(mention), thread: Box::new(thread) });
+                }
+            });
+        }
+    }
+
+    pub(super) fn mentioned(&mut self, repo: String, m: crate::mentions::Mention, thread: crate::mentions::Thread) {
+        let on = |t: &tessel_proto::task::Task| {
+            t.issue.as_deref() == Some(m.thread.as_str())
+                || t.pr.as_deref() == Some(m.thread.as_str())
+                || t.source.as_deref().and_then(crate::mentions::thread_of).is_some_and(|(u, ..)| u == m.thread)
+        };
+        let mut open: Vec<&tessel_proto::task::Task> = self
+            .tasks
+            .values()
+            .filter(|t| on(t) && t.state != TaskState::Dropped && (!t.state.finished() || (t.landed.is_none() && t.pr.is_some())))
+            .collect();
+        open.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
+        if let Some(id) = open.first().map(|t| t.id.clone())
+            && self.task_act(&id, TaskAct::Change { text: format!("{} on GitHub ({}): {}", m.author, m.url, m.text) }).is_ok()
+        {
+            return;
+        }
+        let spec = crate::mentions::spec(&m, &thread);
+        let title = if thread.title.trim().is_empty() { m.text.lines().next().unwrap_or("From GitHub").to_owned() } else { thread.title.clone() };
+        let Ok(Response::Task { task }) = self.task_create(repo, title, spec, Vec::new(), None, false, None, false) else { return };
+        let id = task.id;
+        let on_branch = thread.head.clone().filter(|_| m.pr && thread.open && thread.same_repo);
+        if let Some(t) = self.tasks.get_mut(&id) {
+            t.source = Some(m.url.clone());
+            match &on_branch {
+                Some(head) => t.land = Some(format!("branch:{head}")),
+                None if !m.pr && thread.open => t.issue = Some(m.thread.clone()),
+                None => {}
+            }
+        }
+        let said = match &on_branch {
+            Some(head) => format!("asked by {} on #{}: working on its branch {head}", m.author, m.number),
+            None => format!("asked by {} on #{}", m.author, m.number),
+        };
+        self.note(&id, "tessel", said.clone());
+        self.record_fact(&id, Fact::new(Kind::Filed, said).extra(serde_json::json!({"github": m.url})));
+        let _ = self.advance(&id, TaskState::Ready, Kind::Ready, "ready to start");
+        self.task_saved(&id);
+        self.dispatch();
+    }
+
+    pub(super) fn github_says(&self, id: &str, text: String) {
+        let Some(t) = self.tasks.get(id) else { return };
+        let Some((_, number, _)) = t.source.as_deref().and_then(crate::mentions::thread_of) else { return };
+        let Some(slug) = t.source.as_deref().and_then(|u| u.strip_prefix("https://github.com/")).map(|r| r.split('/').take(2).collect::<Vec<_>>().join("/")) else { return };
+        let root = std::path::PathBuf::from(&t.repo);
+        tokio::spawn(async move {
+            if let Err(e) = crate::mentions::reply(&root, &slug, number, &text).await {
+                eprintln!("tesseld: couldn't answer on {slug}#{number}: {e}");
+            }
+        });
+    }
+
     pub(super) fn tasks_tick(&mut self) {
         self.poll_ci();
         self.poll_issues();
+        self.poll_mentions();
         self.factory_tick();
         let over: Vec<(String, SessionId)> = self
             .tasks
