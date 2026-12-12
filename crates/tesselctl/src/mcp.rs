@@ -160,6 +160,19 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
     ])
 }
 
+fn keep_shot(png: &str, url: &str) -> Option<String> {
+    use base64::Engine as _;
+    let dir = std::path::PathBuf::from(std::env::var_os("TESSEL_SHOTS")?);
+    std::fs::create_dir_all(&dir).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(png).ok()?;
+    let n = std::fs::read_dir(&dir).map(|d| d.flatten().count()).unwrap_or(0) + 1;
+    let page = url.split("://").nth(1).unwrap_or(url).split_once('/').map_or("", |(_, p)| p);
+    let slug: String = page.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>().trim_matches('-').chars().take(40).collect();
+    let path = dir.join(format!("{n:02}-{}.png", if slug.is_empty() { "home" } else { &slug }));
+    std::fs::write(&path, bytes).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
 struct Server {
     client: Option<Client>,
     session: Option<SessionId>,
@@ -301,8 +314,12 @@ impl Server {
         Ok(match (text, image) {
             (Some(text), _) => text,
             (None, Some(png)) => {
+                let kept = keep_shot(&png, &state.url);
                 self.image = Some(png);
-                format!("the page now: {at}")
+                match kept {
+                    Some(path) => format!("the page now: {at}. saved for the pull request as {path}"),
+                    None => format!("the page now: {at}"),
+                }
             }
             (None, None) => format!("done. the page: {at}"),
         })
@@ -617,5 +634,24 @@ fn board_word(t: &tessel_proto::task::Task) -> String {
         TaskState::Review if t.failure.is_some() && t.options.is_empty() => format!("STUCK ({})", t.ask.clone().unwrap_or_default()),
         TaskState::Review => format!("NEEDS-YOU ({})", t.ask.clone().unwrap_or_default()),
         s => format!("{s:?}").to_uppercase(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screenshot_the_agent_takes_is_kept_for_the_pull_request_named_for_its_page() {
+        use base64::Engine as _;
+        let dir = std::env::temp_dir().join(format!("tessel-shots-{}", uuid::Uuid::new_v4()));
+        unsafe { std::env::set_var("TESSEL_SHOTS", &dir) };
+        let png = base64::engine::general_purpose::STANDARD.encode(b"png");
+        let first = keep_shot(&png, "http://localhost:41000/projects/demo?tab=notes").unwrap();
+        let second = keep_shot(&png, "http://localhost:41000/").unwrap();
+        assert!(first.ends_with("01-projects-demo-tab-notes.png"), "{first}");
+        assert!(second.ends_with("02-home.png"), "{second}");
+        assert_eq!(std::fs::read(&first).unwrap(), b"png");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

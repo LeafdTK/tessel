@@ -1074,7 +1074,7 @@ Then stop."
         let Some(session) = t.session.filter(|s| self.sessions.contains_key(s)) else { return false };
         let ws = std::path::PathBuf::from(&self.sessions[&session].state.meta.cwd);
         let report = self.sessions[&session].state.proof.as_ref().map(|p| p.report()).unwrap_or_default();
-        let shots = self.sessions[&session].state.proof.as_ref().map(|p| p.shots.clone()).unwrap_or_default();
+        let shots = self.task_shots(session, self.sessions[&session].state.proof.as_ref());
         let mut bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &shots);
         bar.trail = board::trail(self.sessions[&session].state.items(), 80);
         let dirs = self.shot_dirs(session, &shots);
@@ -1127,9 +1127,10 @@ Then stop."
         self.note(id, "tessel", "in final review");
         self.record(id, Kind::Reviewing, "in final review");
         let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), proof.report(), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone());
-        let mut bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &proof.shots);
+        let shots = self.task_shots(session, Some(proof));
+        let mut bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &shots);
         bar.trail = self.sessions.get(&session).map(|l| board::trail(l.state.items(), 80)).unwrap_or_default();
-        let dirs = self.shot_dirs(session, &proof.shots);
+        let dirs = self.shot_dirs(session, &shots);
         let lean = self.settings.lean_for("review");
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
@@ -1141,6 +1142,17 @@ Then stop."
             let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
             let _ = tx.send(HubMsg::Reviewed { task, result });
         });
+    }
+
+    pub(super) fn task_shots(&self, session: SessionId, proof: Option<&tessel_proto::proof::Proof>) -> Vec<String> {
+        let mut theirs: Vec<std::path::PathBuf> = std::fs::read_dir(self.agent_shots(session))
+            .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))).collect())
+            .unwrap_or_default();
+        theirs.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        let skip = theirs.len().saturating_sub(8);
+        let mut all: Vec<String> = theirs.into_iter().skip(skip).map(|p| p.to_string_lossy().into_owned()).collect();
+        all.extend(proof.map(|p| p.shots.clone()).unwrap_or_default());
+        all
     }
 
     fn shot_dirs(&self, session: SessionId, shots: &[String]) -> Vec<std::path::PathBuf> {
@@ -1385,6 +1397,7 @@ Then stop."
             let (pr, issue) = (t.pr.clone(), t.issue.clone());
             let concerns = drafted(&t);
             let proof = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.clone());
+            let shots = t.session.map(|s| self.task_shots(s, proof.as_ref())).unwrap_or_default();
             let web = crate::ship::web_url(&t.repo);
             let rounds = board::review_rounds(&t);
             let verify = crate::rules::config(&root).verify;
@@ -1400,7 +1413,6 @@ Then stop."
                 let as_pr = mode == board::Land::PullRequest || (concerns.is_some() && mode != board::Land::Keep);
                 let evidence = match &web {
                     Some(web) if as_pr => {
-                        let shots = proof.as_ref().map(|p| p.shots.clone()).unwrap_or_default();
                         let placed = crate::evidence::publish(&root, web, &id, &shots).await;
                         Some(crate::evidence::body(&t, proof.as_ref(), &placed, rounds))
                     }

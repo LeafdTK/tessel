@@ -42,6 +42,7 @@ fn profile_with(work: &Path, repo: &Path, home: &Path, tessel_home: &Path, net: 
         home.join("Library/Caches"),
         home.join(".cargo/registry"),
         home.join(".cargo/git"),
+        tessel_home.join("shots"),
         PathBuf::from("/private/tmp"),
         PathBuf::from("/private/var/folders"),
         PathBuf::from("/dev"),

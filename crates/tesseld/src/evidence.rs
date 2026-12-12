@@ -86,8 +86,6 @@ pub fn body(t: &Task, proof: Option<&Proof>, shots: &[(String, String)], rounds:
             out.push_str(&format!("![{name}]({url})\n"));
         }
         out.push('\n');
-    } else if !crate::proof::pages_said(said).is_empty() {
-        out.push_str("### Screenshots\nNone: this repository has no dev server set up for tessel to screenshot (`[proof] serve` and `pages` in .tessel/settings.toml).\n\n");
     }
     if let Some(p) = proof {
         if !p.verify.is_empty() || !p.tried.is_empty() {
@@ -154,13 +152,13 @@ mod tests {
     }
 
     #[test]
-    fn a_ui_change_without_screenshots_says_why_there_are_none() {
+    fn a_description_keeps_what_was_said_and_leaves_tessel_s_own_lines_out() {
         let mut t: Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Notes", "spec": "", "repo": "/r", "state": "landing", "created_ms": 0, "updated_ms": 0})).unwrap();
         t.summary = Some("Deployments get editable notes.\n\nHow to try it: open a deployment's settings and type in Notes.\nPages: /projects/demo/settings".into());
         let b = body(&t, None, &[], 0);
         assert!(b.starts_with("Deployments get editable notes.\n\nHow to try it: open a deployment's settings and type in Notes."));
         assert!(!b.contains("Pages:"), "the page list is for tessel, not the reader");
-        assert!(b.contains("None: this repository has no dev server set up"));
+        assert!(!b.contains("### Screenshots"), "no empty section when nothing was shot");
     }
 
     #[tokio::test]

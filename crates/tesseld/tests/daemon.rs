@@ -2815,6 +2815,31 @@ async fn a_task_s_agent_starts_only_once_its_setup_finished_and_a_failed_setup_h
 }
 
 #[tokio::test]
+async fn screenshots_the_agent_saved_are_shown_to_the_final_reviewer() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Looks right.\"}\n```".to_owned()));
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Add notes", vec![], None)).await.unwrap() else { panic!() };
+    let t = task_until(&c, &task.id, "nothing to land yet", |t| t.state == TaskState::Review && t.session.is_some()).await;
+    let session = t.session.unwrap();
+    let shots = d.cfg.paths.home.join("shots").join(format!("{session}-agent"));
+    std::fs::create_dir_all(&shots).unwrap();
+    std::fs::write(shots.join("01-notes-desktop.png"), b"png").unwrap();
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| s.id == session).unwrap().cwd);
+    std::fs::write(ws.join("notes.txt"), "x\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: add notes"]);
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
+    task_until(&c, &task.id, "landed", |t| t.state == TaskState::Landed).await;
+    let asked = d.backend.asked.lock().unwrap().clone();
+    let review = asked.iter().rev().find(|(q, _)| q.contains("final reviewer")).map(|(q, _)| q.clone()).unwrap();
+    assert!(review.contains(&format!("- {}", shots.join("01-notes-desktop.png").display())), "{review}");
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("$TESSEL_SHOTS")), "the agent was told where to put them");
+}
+
+#[tokio::test]
 async fn the_watchdog_leaves_an_agent_alone_while_it_waits_on_a_person() {
     let d = Daemon::start(&["interrupt"]).await;
     let repo = task_repo(&d, "repo", "");

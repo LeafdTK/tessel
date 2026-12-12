@@ -2140,8 +2140,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let root = live.state.meta.worktree.as_ref().map_or_else(|| cwd.clone(), |w| w.repo.clone());
         let port = self.ports.of(&cwd);
         let mut env = crate::setup::env(&cwd, &root, port);
+        env.push(("TESSEL_SHOTS".into(), self.agent_shots(session).to_string_lossy().into_owned()));
         env.extend(self.sign_in_env());
         env
+    }
+
+    pub(super) fn agent_shots(&self, session: SessionId) -> std::path::PathBuf {
+        self.cfg.paths.home.join("shots").join(format!("{session}-agent"))
     }
 
     /// the sign-ins a mac brought here, as they are now (not as they were when the
