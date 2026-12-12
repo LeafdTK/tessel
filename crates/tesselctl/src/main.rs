@@ -67,7 +67,9 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             by tessel on the way out, only for those hosts, methods and paths
                                             (or pipe the secret in). agents get $VAR set to a placeholder
   tesselctl key ls|rm NAME|uses             your keys, and what used them
-  tesselctl host tailscale NAME             put a vercel box on your tailnet (key: tailscale), with kubectl to your cluster
+  tesselctl host run NAME -- COMMAND        run a shell command on a vercel box, and print what it says
+  tesselctl host tailscale NAME [--key]     put a vercel box on your tailnet, with kubectl to your cluster
+                                            (--key: pipe in a reusable, ephemeral auth key first)
   tesselctl host keys NAME [--off]          share your keys with a vercel box: its firewall adds them, so
                                             they never enter it
   tesselctl metrics [--json]                what the factory has landed, what it cost, what was reverted
@@ -1857,6 +1859,22 @@ mod tests {
         assert_eq!(super::file_spec("/nowhere/notes"), ("/nowhere/notes".into(), None, None));
         assert_eq!(super::file_spec("/nowhere/a:b.rs:3"), ("/nowhere/a:b.rs".into(), Some(3), None), "a colon in the name stays in the name");
     }
+}
+
+pub(crate) fn secret(name: &str) -> Option<String> {
+    let out = std::process::Command::new("security").args(["find-generic-password", "-s", "tessel", "-a", &format!("secret:{name}"), "-w"]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned()).filter(|s| !s.is_empty())
+}
+
+pub(crate) fn keep_secret(name: &str, value: &str) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut child = std::process::Command::new("security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
+    let line = format!("add-generic-password -U -s tessel -a {} -l {} -w {}\n", quote(&format!("secret:{name}")), quote(&format!("tessel: {name}")), quote(value));
+    child.stdin.take().context("no stdin")?.write_all(line.as_bytes())?;
+    let out = child.wait_with_output()?;
+    anyhow::ensure!(out.status.success() && out.stderr.is_empty(), "the keychain refused it: {}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(())
 }
 
 pub(crate) fn key_secret(name: &str) -> Option<String> {

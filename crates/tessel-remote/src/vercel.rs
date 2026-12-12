@@ -620,13 +620,15 @@ pub const TAILNET_UP: &str = r#"#!/bin/sh
 d="$HOME/.tessel/tailscale"
 s="$d/tailscaled.sock"
 [ -x "$d/tailscaled" ] && [ -s "$d/authkey" ] || exit 0
-if ! "$d/tailscale" --socket="$s" version >/dev/null 2>&1 || ! "$d/tailscale" --socket="$s" status >/dev/null 2>&1; then
-  if ! "$d/tailscale" --socket="$s" version >/dev/null 2>&1; then
-    rm -f "$s"
-    nohup "$d/tailscaled" --tun=userspace-networking --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1056 --state=mem: --socket="$s" >>"$d/tailscaled.log" 2>&1 &
-    i=0
-    while [ $i -lt 40 ] && ! "$d/tailscale" --socket="$s" version >/dev/null 2>&1; do sleep 0.5; i=$((i+1)); done
-  fi
+alive() { "$d/tailscale" --socket="$s" status --json >/dev/null 2>&1; }
+running() { "$d/tailscale" --socket="$s" status --json 2>/dev/null | grep -q '"BackendState": *"Running"'; }
+if ! running; then
+  if [ -s "$d/tailscaled.pid" ]; then kill "$(cat "$d/tailscaled.pid")" 2>/dev/null; sleep 1; fi
+  rm -f "$s"
+  TS_ASSUME_NETWORK_UP_FOR_TEST=1 nohup "$d/tailscaled" --tun=userspace-networking --socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1056 --state=mem: --socket="$s" >>"$d/tailscaled.log" 2>&1 &
+  echo $! > "$d/tailscaled.pid"
+  i=0
+  while [ $i -lt 40 ] && ! alive; do sleep 0.5; i=$((i+1)); done
   "$d/tailscale" --socket="$s" up --authkey="$(cat "$d/authkey")" --accept-routes --hostname="$(cat "$d/name" 2>/dev/null || echo tessel-sandbox)" --timeout=60s
 fi
 "$d/tailscale" --socket="$s" ip -4
@@ -638,9 +640,9 @@ d="$HOME/.tessel/tailscale"
 mkdir -p "$d" "$HOME/.tessel/bin" "$HOME/.tessel/support/.kube"
 cd "$d"
 if [ ! -x "$d/tailscaled" ]; then
-  v=$(curl -fsSL 'https://pkgs.tailscale.com/stable/?mode=json' | sed -n 's/.*"TarballsVersion":"\([^"]*\)".*//p')
-  [ -n "$v" ] || { echo "couldn't tell which tailscale is current"; exit 1; }
-  curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${v}_${TS_ARCH}.tgz" | tar xz --strip-components=1
+  t=$(curl -fsSL 'https://pkgs.tailscale.com/stable/?mode=json' | grep -o "tailscale_[0-9.]*_${TS_ARCH}\.tgz" | head -1)
+  [ -n "$t" ] || { echo "couldn't tell which tailscale is current"; exit 1; }
+  curl -fsSL "https://pkgs.tailscale.com/stable/$t" | tar xz --strip-components=1
   chmod 755 "$d/tailscale" "$d/tailscaled"
 fi
 if [ ! -x "$HOME/.tessel/bin/kubectl" ]; then
@@ -655,6 +657,15 @@ chmod 700 "$d/up.sh"
 if [ -n "$KUBE" ]; then printf %s "$KUBE" > "$HOME/.tessel/support/.kube/config"; fi
 echo installed
 "#;
+
+pub async fn run_there(home: &Path, host: &Host, script: &str) -> anyhow::Result<(i64, String)> {
+    let sb = host.vercel.clone().context("it isn't a vercel sandbox")?;
+    let acct = Account::load(home, &sb)?;
+    let session = acct.wake(&sb).await?.context("the sandbox isn't running: tesselctl host update it first")?;
+    let env = service_env(host.home.as_deref().unwrap_or(THERE), sb.path.as_deref());
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    acct.run(&session.id, "sh", &["-c", script], &env).await
+}
 
 pub async fn tailnet(home: &Path, host: &Host, authkey: &str, kubeconfig: Option<&str>, say: &mut (dyn FnMut(Said) + Send)) -> anyhow::Result<String> {
     let sb = host.vercel.clone().context("it isn't a vercel sandbox")?;

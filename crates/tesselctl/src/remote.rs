@@ -227,10 +227,26 @@ pub async fn host(home: &Path, args: &mut Args, json: bool) -> anyhow::Result<()
             println!("  connecting again: {} ms, {}", t.elapsed().as_millis(), c.link.as_ref().map_or("ssh", |l| l.kind()));
             Ok(())
         }
+        "run" => {
+            let which = args.next("which host")?;
+            let host = hosts.find(&which).with_context(|| format!("no host {which}"))?.clone();
+            let rest: Vec<String> = std::iter::from_fn(|| args.next("").ok()).filter(|a| a != "--").collect();
+            anyhow::ensure!(!rest.is_empty(), "say what to run: tesselctl host run HOST -- COMMAND");
+            let (code, out) = tessel_remote::vercel::run_there(home, &host, &rest.join(" ")).await?;
+            print!("{out}");
+            std::process::exit(code.clamp(0, 255) as i32);
+        }
         "tailscale" => {
             let which = args.next("which host")?;
             let host = hosts.find(&which).with_context(|| format!("no host {which}"))?.clone();
-            let key = crate::key_secret("tailscale").context("there's no tailscale key: make an auth key at console.tailscale.com (reusable, ephemeral) and pipe it to tesselctl key add tailscale --for login.tailscale.com --path /never")?;
+            if args.flag("--key") {
+                let mut typed = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut typed)?;
+                let typed = typed.trim();
+                anyhow::ensure!(typed.starts_with("tskey-"), "that isn't a tailscale auth key: they start with tskey-");
+                crate::keep_secret("tailscale", typed)?;
+            }
+            let key = crate::secret("tailscale").context("there's no tailscale auth key: make one at console.tailscale.com (reusable, ephemeral) and pipe it to tesselctl host tailscale NAME --key")?;
             let user = std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_default();
             let support = user.join(".tessel/support/.kube/config");
             let kube = if support.is_file() {
