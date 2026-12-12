@@ -596,7 +596,7 @@ pub async fn reconfigure(home: &Path, host: &Host) -> anyhow::Result<bool> {
     }
     let id = v["session"]["id"].as_str().context("no session")?.to_owned();
     let there = host.home.clone().unwrap_or_else(|| THERE.to_owned());
-    let _ = acct.run(&id, "sh", &["-c", "pkill -f 'tesselctl remote serve-ws'; true"], &[]).await;
+    let _ = acct.run(&id, "sh", &["-c", "pkill -f '[t]esselctl remote serve-ws'; true"], &[]).await;
     start_service(&acct, &id, &there, sb.path.as_deref(), &crate::net::Net::load(home)).await?;
     Ok(true)
 }
@@ -763,7 +763,7 @@ pub async fn always_on(home: &Path, host: &Host, on: bool, say: &mut (dyn FnMut(
     let (code, out) = acct.run(&session.id, "sh", &["-c", script], &env).await?;
     anyhow::ensure!(code == 0, "writing its settings: {out}");
     say(Said::Step("Restarting its keeper".into()));
-    let (code, out) = acct.run(&session.id, "sh", &["-c", &format!("{STOP_KEEP}; pkill -f 'tesselctl remote serve-ws'; true")], &env).await?;
+    let (code, out) = acct.run(&session.id, "sh", &["-c", &format!("{STOP_KEEP}; pkill -f '[t]esselctl remote serve-ws'; true")], &env).await?;
     anyhow::ensure!(code == 0, "stopping its keeper: {out}");
     start_service(&acct, &session.id, &there, sb.path.as_deref(), &crate::net::Net::load(home)).await?;
     if on {
@@ -905,7 +905,7 @@ pub async fn setup(home: &Path, host: &mut Host, opts: &Options, say: &mut (dyn 
     let env = service_env(&there, sb.path.as_deref());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let restart = "if [ -S \"$TESSEL_HOME/tesseld.sock\" ]; then tesselctl daemon restart --now 2>&1; else echo fresh; fi; true";
-    let first = acct.run(&session.id, "sh", &["-c", &format!("{STOP_KEEP}; pkill -f 'tesselctl remote serve-ws'; {restart}")], &env).await.map(|(_, out)| out).unwrap_or_default();
+    let first = acct.run(&session.id, "sh", &["-c", &format!("{STOP_KEEP}; pkill -f '[t]esselctl remote serve-ws'; {restart}")], &env).await.map(|(_, out)| out).unwrap_or_default();
     start_service(&acct, &session.id, &there, sb.path.as_deref(), &net).await?;
     if !first.contains("took over") && !first.contains("fresh") {
         tokio::time::sleep(Duration::from_secs(2)).await;
