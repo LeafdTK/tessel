@@ -42,7 +42,14 @@ fn main() -> anyhow::Result<()> {
     let paths = Paths::from_env();
     // sign-ins a mac brought here (`tesselctl remote bring`), for what the daemon runs.
     // set before anything else runs: nothing reads the environment yet.
+    let signed_in = tesseld::hub::full_claude_sign_in();
+    if signed_in {
+        unsafe { std::env::remove_var("CLAUDE_CODE_OAUTH_TOKEN") };
+    }
     for (name, file) in [("CLAUDE_CODE_OAUTH_TOKEN", "claude-token"), ("GH_TOKEN", "gh-token")] {
+        if signed_in && name == "CLAUDE_CODE_OAUTH_TOKEN" {
+            continue;
+        }
         if std::env::var_os(name).is_none()
             && let Ok(t) = std::fs::read_to_string(paths.home.join("remote").join(file))
             && !t.trim().is_empty()
