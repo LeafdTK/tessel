@@ -1900,6 +1900,34 @@ async fn a_failing_check_stops_a_proof_before_any_reviewer_is_paid_for() {
 }
 
 #[tokio::test]
+async fn new_tests_must_fail_without_a_fix_but_tests_alone_for_working_code_are_fine() {
+    let d = Daemon::start(&["plain"]).await;
+    let repo = d.cfg.paths.home.join("repo");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::create_dir_all(repo.join("tests")).unwrap();
+    std::fs::write(repo.join("value"), "1\n").unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[proof]\nverify = \"for t in tests/*.sh; do sh $t || exit 1; done\"\nlenses = [\"correctness\"]\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    let (c, _) = d.client().await;
+    let s = create(&c, &repo.to_string_lossy(), None).await;
+    let fail_before = |p: &tessel_proto::proof::Proof| p.verify.iter().find(|v| v.command.starts_with("the new tests fail without the change")).cloned();
+
+    std::fs::write(repo.join("tests/covers.sh"), "grep -q 1 value\n").unwrap();
+    c.request(Request::ProofRun { session: s.id, anyway: false }).await.unwrap();
+    let p = until(&c, s.id, "proved", |s| s.proof.as_ref().is_some_and(|p| p.verdict.done())).await.proof.unwrap();
+    assert!(fail_before(&p).is_none(), "tests for code that already works aren't held to failing first: {:?}", p.verify);
+
+    std::fs::write(repo.join("value"), "2\n").unwrap();
+    std::fs::write(repo.join("tests/covers.sh"), "true\n").unwrap();
+    c.request(Request::ProofRun { session: s.id, anyway: false }).await.unwrap();
+    let p = until(&c, s.id, "proved again", |x| x.proof.as_ref().is_some_and(|p| p.verdict.done() && p.files == 2)).await.proof.unwrap();
+    let v = fail_before(&p).expect("a fix with tests gets the check");
+    assert!(!v.ok, "a test that passes without the fix doesn't count");
+}
+
+#[tokio::test]
 async fn a_repository_that_opts_in_is_proved_after_each_turn_but_never_twice_for_the_same_code() {
     let d = Daemon::start(&["plain+"]).await;
     let repo = d.cfg.paths.home.join("repo");

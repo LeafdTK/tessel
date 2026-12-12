@@ -901,14 +901,14 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     if cfg.fail_before && lab.is_none() && !cfg.verify.is_empty() && p.verify.iter().all(|v| v.ok) {
         let tests: Vec<String> = change.paths.iter().filter(|x| is_test(x) && ws.join(x).is_file()).cloned().collect();
         let code = change.paths.iter().any(|x| !is_test(x) && !is_doc(x));
-        if !tests.is_empty() {
+        if !tests.is_empty() && code {
             p.stage = "Running the new tests without the change".into();
             tell(&p);
             if let Some(v) = fail_before(&ws, &change.base, &tests, &cfg.verify).await {
                 p.verify.push(v);
                 tell(&p);
             }
-        } else if code && !adds_inline_tests(&change.diff) {
+        } else if tests.is_empty() && code && !adds_inline_tests(&change.diff) {
             p.findings.push(Finding {
                 lens: "tests".into(),
                 rule: None,
