@@ -427,6 +427,23 @@ impl Shell {
         });
     }
 
+    pub(crate) fn plan_steps(&self, t: &Task) -> Vec<&Task> {
+        self.tasks.iter().filter(|x| x.parent.as_deref() == Some(t.id.as_str())).collect()
+    }
+
+    pub(crate) fn task_live(&self, t: &Task) -> bool {
+        match t.state {
+            TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking => true,
+            TaskState::Planned => self.plan_steps(t).iter().any(|k| k.state == TaskState::Ready || self.task_live(k)),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn plan_stalled(&self, t: &Task) -> bool {
+        let kids = self.plan_steps(t);
+        t.state == TaskState::Planned && kids.iter().any(|k| k.state == TaskState::Draft) && !kids.iter().any(|k| k.state == TaskState::Review || k.state == TaskState::Ready || self.task_live(k))
+    }
+
     pub(crate) fn doing(&self, t: &Task) -> String {
         match t.state {
             TaskState::Running if t.plan => "Planning".into(),
@@ -436,8 +453,18 @@ impl Shell {
             TaskState::Landing => "Landing".into(),
             TaskState::Checking => "Waiting for CI".into(),
             TaskState::Planned => {
-                let kids: Vec<&Task> = self.tasks.iter().filter(|x| x.parent.as_deref() == Some(t.id.as_str())).collect();
-                format!("{} of {} done", kids.iter().filter(|k| k.state == TaskState::Landed).count(), kids.len())
+                let kids: Vec<&Task> = self.plan_steps(t).into_iter().filter(|k| k.state != TaskState::Dropped).collect();
+                let done = kids.iter().filter(|k| k.state == TaskState::Landed).count();
+                let drafts = kids.iter().filter(|k| k.state == TaskState::Draft).count();
+                if let Some(k) = kids.iter().find(|k| k.state == TaskState::Review) {
+                    format!("Waiting on you: {}", k.title)
+                } else if let Some(k) = kids.iter().find(|k| self.task_live(k)) {
+                    format!("Step {} of {}: {}", done + 1, kids.len(), self.doing(k))
+                } else if drafts > 0 && !kids.iter().any(|k| k.state == TaskState::Ready) {
+                    format!("{drafts} {} waiting for you to start", if drafts == 1 { "step" } else { "steps" })
+                } else {
+                    format!("{done} of {} done", kids.len())
+                }
             }
             TaskState::Ready if !t.deps.is_empty() => "Waiting for another task".into(),
             TaskState::Ready => "Queued".into(),
@@ -448,6 +475,7 @@ impl Shell {
     pub(crate) fn outcome(&self, t: &Task) -> String {
         match t.state {
             TaskState::Review => t.ask.clone().unwrap_or_else(|| t.notes.iter().rev().find(|n| n.by == "tessel").map(|n| super::sentence(&n.text)).unwrap_or_default()),
+            TaskState::Landed if t.landed.is_none() && t.pr.is_some() => "Waiting for you to merge".into(),
             TaskState::Landed => {
                 let to = t.landed.clone().unwrap_or_default();
                 if to.starts_with("http") {

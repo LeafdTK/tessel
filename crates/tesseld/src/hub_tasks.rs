@@ -60,6 +60,8 @@ fn gives_up(failure: Option<FailureClass>) -> bool {
 
 const TIE: &str = "the tie-breaker is deciding";
 
+const OPEN_PR_POLL_S: u64 = 300;
+
 impl Hub {
     pub(super) fn task_saved(&mut self, id: &str) {
         let Some(t) = self.tasks.get_mut(id) else { return };
@@ -1647,7 +1649,53 @@ Then stop."
         });
     }
 
+    fn poll_open_prs(&mut self) {
+        let due: Vec<(String, String, String)> = self
+            .tasks
+            .values()
+            .filter(|t| t.state == TaskState::Landed && t.landed.is_none() && !self.ci_busy.contains(&t.id))
+            .filter(|t| self.ci_polled.get(&t.id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(OPEN_PR_POLL_S)))
+            .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?)))
+            .collect();
+        for (id, repo, url) in due {
+            self.ci_polled.insert(id.clone(), std::time::Instant::now());
+            self.ci_busy.insert(id.clone());
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                let result = crate::ci::poll(std::path::Path::new(&repo), &url, &[]).await;
+                let _ = tx.send(HubMsg::Ci { task: id, result, why: String::new() });
+            });
+        }
+    }
+
+    fn pr_settled(&mut self, id: &str, result: Result<crate::ci::Ci, String>) {
+        use crate::ci::Ci;
+        let Some(t) = self.tasks.get(id).cloned() else { return };
+        match result {
+            Ok(Ci::Merged(sha)) => {
+                let landed = if sha.is_empty() { t.pr.clone().unwrap_or_default() } else { sha };
+                let task = self.tasks.get_mut(id).unwrap();
+                task.landed = Some(landed.clone());
+                if !landed.starts_with("http") {
+                    task.link = crate::ship::web_url(&task.repo).map(|u| format!("{u}/commit/{landed}"));
+                }
+                self.note(id, "tessel", "Merged on GitHub.");
+                self.record_fact(id, Fact::new(Kind::Merged, format!("its pull request was merged on GitHub ({landed})")).extra(serde_json::json!({"sha": landed})));
+                self.grade_landed(id);
+                if let Some(p) = t.parent.clone() {
+                    self.parent_progress(&p);
+                }
+            }
+            Ok(Ci::Closed) => {
+                self.note(id, "tessel", "its pull request was closed on GitHub without merging");
+                let _ = self.advance_fact(id, TaskState::Dropped, Fact::new(Kind::Dropped, "its pull request was closed on GitHub without merging").failed(FailureClass::Cancelled));
+            }
+            _ => {}
+        }
+    }
+
     fn poll_ci(&mut self) {
+        self.poll_open_prs();
         if self.settings.paused {
             return;
         }
@@ -1709,6 +1757,10 @@ Then stop."
         use crate::ci::Ci;
         self.ci_busy.remove(&id);
         let Some(t) = self.tasks.get(&id).cloned() else { return };
+        if t.state == TaskState::Landed && t.landed.is_none() {
+            self.pr_settled(&id, result);
+            return;
+        }
         if t.state != TaskState::Checking {
             return;
         }
