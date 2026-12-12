@@ -35,6 +35,7 @@ mod live;
 #[cfg(test)]
 pub(crate) use board::{Split, split_for_test as board_split_for_test};
 mod keys;
+mod profile;
 mod workflows;
 mod panes;
 mod projects;
@@ -327,6 +328,9 @@ pub struct Shell {
     pub(crate) board_rules: Option<(String, Option<Result<tessel_proto::proof::Rulebook, String>>)>,
     pub(crate) board_teach: Entity<InputState>,
     pub(crate) key_inputs: keys::KeyForm,
+    pub(crate) profile_inputs: profile::ProfileForm,
+    pub(crate) profile: Option<tessel_proto::profile::Profile>,
+    pub(crate) profile_fill: Option<String>,
     pub(crate) keys: Option<(Vec<tessel_proto::keys::KeyInfo>, Vec<tessel_proto::keys::KeyUse>)>,
     pub(crate) task_change: Entity<InputState>,
     pub(crate) bother_input: Entity<InputState>,
@@ -511,6 +515,7 @@ impl Shell {
         let board_teach = cx.new(|cx| InputState::new(window, cx).placeholder("Something every change should follow, like \"use the design system in docs/design.md\"…"));
         let task_title = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe a change, paste a list or a spec, or an issue like #42…"));
         let key_inputs = keys::KeyForm::new(window, cx);
+        let profile_inputs = profile::ProfileForm::new(window, cx);
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What should change?"));
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
@@ -829,6 +834,9 @@ impl Shell {
             board_attachments: Vec::new(),
             board_files: Vec::new(),
             key_inputs,
+            profile_inputs,
+            profile: None,
+            profile_fill: None,
             keys: None,
             task_change,
             bother_input,
@@ -1311,6 +1319,7 @@ impl Shell {
             }
             UiEvent::Answer { tag: "tasks", result } => self.tasks_answer(result),
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
+            UiEvent::Answer { tag: "profile", result } => self.profile_answer(result, cx),
             UiEvent::Answer { tag: "metrics", result } => self.metrics_answer(result),
             UiEvent::Answer { tag: "shot", result } => self.shot_answer(result),
             UiEvent::Answer { tag: "stage.diff", result } => self.stage_diff_answer(result, cx),
@@ -2872,6 +2881,7 @@ impl Shell {
         self.sync_views(cx);
         self.ensure_scripts_form(window, cx);
         self.ensure_host_form(window, cx);
+        self.fill_profile(window, cx);
         if std::mem::take(&mut self.visual_panes_next) {
             self.show_visual_panes(window, cx);
         }

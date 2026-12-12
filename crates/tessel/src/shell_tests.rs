@@ -3142,3 +3142,34 @@ fn the_factory_board_lists_the_work_and_its_actions_run_from_the_palette(cx: &mu
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+
+#[gpui_kit::test]
+fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, a, vec![]);
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.settings", &serde_json::json!({"section": "you"}), window, cx))).unwrap().unwrap();
+    rig.settle(cx);
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "profile", req: tessel_proto::Request::Profile })), "opening the page reads the profile");
+    let profile: tessel_proto::profile::Profile = serde_json::from_value(serde_json::json!({"about": "I run Orchard.", "links": [{"name": "Orchard docs", "url": "https://docs.orchard.dev"}], "mcp": []})).unwrap();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile }) }]);
+    assert!(rig.exists(cx, "profile-link-orchard-docs"));
+    assert_eq!(rig.shell.read_with(cx, |s, cx| s.profile_inputs.about.read(cx).value().to_string()), "I run Orchard.", "what's saved is what's shown");
+    rig.click(cx, "mcp-name");
+    rig.typed(cx, "Linear");
+    rig.click(cx, "mcp-target");
+    rig.typed(cx, "https://mcp.linear.app/mcp");
+    rig.click(cx, "mcp-add");
+    match rig.asked().as_slice() {
+        [Cmd::Ask { tag: "profile", req: tessel_proto::Request::ProfileSet { profile } }] => {
+            assert_eq!(profile.about, "I run Orchard.", "the rest of the profile is kept");
+            assert_eq!(profile.links.len(), 1);
+            assert_eq!(profile.mcp.iter().map(|m| (m.slug(), m.url.as_str())).collect::<Vec<_>>(), [("linear".to_owned(), "https://mcp.linear.app/mcp")]);
+        }
+        other => panic!("{other:?}"),
+    }
+    rig.click(cx, "profile-link-orchard-docs-rm");
+    match rig.asked().as_slice() {
+        [Cmd::Ask { req: tessel_proto::Request::ProfileSet { profile }, .. }] => assert!(profile.links.is_empty()),
+        other => panic!("{other:?}"),
+    }
+}

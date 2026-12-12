@@ -225,6 +225,15 @@ fn talk_snapshot() -> UiEvent {
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
 }
 
+fn profile() -> tessel_proto::profile::Profile {
+    serde_json::from_value(serde_json::json!({
+        "about": "I run a small platform team. We ship a hosting product on Kubernetes, hosted and self-hosted. Real fixes over workarounds; check both deploy shapes.",
+        "links": [{"name": "Platform docs", "url": "https://docs.example.com", "note": "the API and the CLI"}, {"name": "Runbooks", "url": "https://github.com/acme/runbooks"}],
+        "mcp": [{"name": "linear", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer x"}}, {"name": "docs", "command": "npx", "args": ["-y", "@acme/docs-mcp"]}]
+    }))
+    .unwrap_or_default()
+}
+
 fn snapshot(shot: Option<&Path>) -> UiEvent {
     let item = |n: u64, body: ItemBody| Item { id: ItemId::from(format!("i{n}").as_str()), parent: None, seq: n, order: n, created_ms: now() - 200_000 + n * 1000, body };
     UiEvent::Snapshot(Box::new(SessionSnapshot {
@@ -261,6 +270,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
     Screen { name: "board-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
 ];
@@ -316,6 +326,7 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         for ev in [
             UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: if screen.name.ends_with("-empty") { Vec::new() } else { tasks(screen.name == "board-swatches") } }) },
             UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
+            UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile() }) },
             UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
         ] {
             let _ = events.send(ev);

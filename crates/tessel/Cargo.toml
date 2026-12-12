@@ -16,6 +16,7 @@ path = "src/main.rs"
 gpui-kit.workspace = true
 tessel-proto.workspace = true
 tessel-paint.workspace = true
+shlex = "2"
 subsecond = { version = "0.7.10", optional = true }
 dioxus-devtools = { version = "0.7.10", optional = true }
 tessel-term.workspace = true
