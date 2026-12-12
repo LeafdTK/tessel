@@ -454,7 +454,7 @@ impl Shell {
             .border_1()
             .border_color(p.separator)
             .child(div().max_w(theme::z(820.)).font_family(theme::DEFAULT_FONT).font_weight(FontWeight::SEMIBOLD).text_size(theme::z(18.)).line_height(theme::z(26.)).text_color(if t.state == TaskState::Landed { p.finished } else { p.label }).child(status));
-        if let Some(row) = self.stage_answers(t, shown, swatched, cx) {
+        if let Some(row) = self.stage_answers(t, shown, swatched, false, cx) {
             card_el = card_el.child(row);
         }
         if self.changing_task.as_deref() == Some(t.id.as_str()) {
@@ -713,12 +713,12 @@ impl Shell {
         sec.into_any_element()
     }
 
-    pub(crate) fn stage_answers(&self, t: &Task, shown: usize, swatched: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn stage_answers(&self, t: &Task, shown: usize, swatched: bool, small: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         let id = t.id.clone();
-        let mut row = h_flex().w_full().flex_wrap().gap(theme::z(12.)).items_end();
+        let mut row = h_flex().flex_wrap().gap(theme::z(if small { 8. } else { 12. })).items_center();
         let ask = |j: String, label: &'static str, kind: theme::ButtonKind, cx: &mut Context<Self>| {
-            stage_button(&p, SharedString::from(format!("task-change-{j}")), label, kind, false, cx.listener(move |this, _, window, cx| {
+            answer_button(&p, SharedString::from(format!("task-change-{j}")), label, kind, small, cx.listener(move |this, _, window, cx| {
                 this.changing_task = Some(j.clone());
                 this.task_change.update(cx, |s, cx| s.focus(window, cx));
                 cx.notify();
@@ -727,7 +727,7 @@ impl Shell {
         };
         let act = |name: &str, label: &str, kind: theme::ButtonKind, a: TaskAct, cx: &mut Context<Self>| {
             let i = id.clone();
-            stage_button(&p, SharedString::from(format!("task-{name}-{id}")), label, kind, false, cx.listener(move |this, _, _, cx| {
+            answer_button(&p, SharedString::from(format!("task-{name}-{id}")), label, kind, small, cx.listener(move |this, _, _, cx| {
                 let drop = matches!(a, TaskAct::Drop);
                 this.act_task(&i, a.clone(), cx);
                 if drop {
@@ -766,25 +766,25 @@ impl Shell {
                 let j = id.clone();
                 row = row
                     .child(div().w(theme::z(12.)))
-                    .child(stage_button(&p, SharedString::from(format!("task-choose-{id}")), &label, theme::ButtonKind::Primary, false, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: shown }, cx))))
+                    .child(answer_button(&p, SharedString::from(format!("task-choose-{id}")), &label, theme::ButtonKind::Primary, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: shown }, cx))))
                     .child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
                     .child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
             }
             TaskState::Review if !t.options.is_empty() => {
                 for (i, o) in t.options.iter().enumerate() {
                     let j = id.clone();
-                    row = row.child(stage_button(&p, SharedString::from(format!("task-choose-{id}-{i}")), &o.label, if i == 0 { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, false, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: i }, cx))));
+                    row = row.child(answer_button(&p, SharedString::from(format!("task-choose-{id}-{i}")), &o.label, if i == 0 { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: i }, cx))));
                 }
                 row = row.child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx)).child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
             }
             TaskState::Review if blocked(t) => {
-                row = row.child(ask(id.clone(), "Give It What It Needs", theme::ButtonKind::Primary, cx));
+                row = row.child(ask(id.clone(), "Reply", theme::ButtonKind::Primary, cx));
                 if !t.changes.is_empty() {
                     row = row.child(act("land", "Land Anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
                 }
             }
             TaskState::Review if t.changes.is_empty() && t.shots.is_empty() => {
-                row = row.child(ask(id.clone(), "Tell It What to Do", theme::ButtonKind::Primary, cx)).child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx));
+                row = row.child(ask(id.clone(), "Reply", theme::ButtonKind::Primary, cx)).child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx));
             }
             TaskState::Review => {
                 row = row
@@ -905,6 +905,13 @@ pub(crate) fn check_name(command: &str, rule: Option<&str>) -> String {
     }
     let first = command.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
     if first.chars().count() > 24 { first.chars().take(24).collect::<String>() + "…" } else { first }
+}
+
+fn answer_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, small: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    if !small {
+        return stage_button(p, id, label, kind, false, on_click).into_any_element();
+    }
+    theme::button(p, id, label.to_owned(), None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).on_click(on_click).test_support().into_any_element()
 }
 
 fn stage_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, wide: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {

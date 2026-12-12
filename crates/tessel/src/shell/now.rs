@@ -121,49 +121,68 @@ impl Shell {
 
         let mut needs: Vec<AnyElement> = Vec::new();
         for t in self.now_tasks(&[TaskState::Review]) {
-            let line = needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0;
+            let (lead, more) = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0);
             let id = t.id.clone();
-            let mut c = card(SharedString::from(format!("now-task-{}", t.id)))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("stage-task-{}", t.id)))
-                        .test_support()
-                        .cursor_pointer()
-                        .hover(|d| d.underline())
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
-                        .set(Type::Body)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.label)
-                        .truncate()
-                        .child(t.title.clone()),
-                )
-                .child(div().set(Type::Body).text_color(if stuck(t) { p.failed } else { p.label }).child(line));
-            if let Some(answers) = self.stage_answers(t, 0, false, cx) {
-                c = c.child(div().pt(theme::z(4.)).child(answers));
+            let mut c = card(SharedString::from(format!("now-task-{}", t.id))).child(
+                h_flex()
+                    .gap(theme::z(8.))
+                    .items_center()
+                    .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(if stuck(t) { p.failed } else { p.blocked }))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("stage-task-{}", t.id)))
+                            .test_support()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .hover(|d| d.underline())
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
+                            .set(Type::Body)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.label)
+                            .truncate()
+                            .child(t.title.clone()),
+                    )
+                    .child(div().flex_1())
+                    .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(t.updated_ms, now))),
+            );
+            if !lead.is_empty() {
+                c = c.child(div().pl(theme::z(15.)).set(Type::Body).text_color(p.label).line_clamp(2).text_ellipsis().child(inline(&lead, &p)));
             }
-            needs.push(c.child(self.trail(self.task_hops(t))).into_any_element());
+            if !more.is_empty() {
+                c = c.child(div().pl(theme::z(15.)).set(Type::Subheadline).text_color(p.secondary).line_clamp(2).text_ellipsis().child(inline(&more, &p)));
+            }
+            let mut foot = h_flex().pl(theme::z(15.)).pt(theme::z(4.)).gap(theme::z(16.)).items_center().child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t))));
+            if let Some(answers) = self.stage_answers(t, 0, false, true, cx) {
+                foot = foot.child(div().flex_shrink_0().child(answers));
+            }
+            needs.push(c.child(foot).into_any_element());
         }
         for s in self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)) {
             let (yes, no, open) = (s.id, s.id, s.id);
             let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
+            let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
             needs.push(
                 card(SharedString::from(format!("now-ask-{}", s.id)))
                     .child(
                         h_flex()
-                            .gap(theme::z(16.))
+                            .gap(theme::z(8.))
                             .items_center()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(theme::z(4.))
-                                    .child(div().id(SharedString::from(format!("now-open-{}", s.id))).cursor_pointer().on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).truncate().child(s.goal.clone()))
-                                    .child(div().set(Type::Body).text_color(p.label).truncate().child(what)),
-                            )
-                            .child(theme::button(&p, SharedString::from(format!("now-deny-{}", s.id)), "Deny", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(no, false, cx))).test_support())
-                            .child(theme::button(&p, SharedString::from(format!("now-allow-{}", s.id)), "Approve", None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(yes, true, cx))).test_support()),
+                            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.blocked))
+                            .child(div().id(SharedString::from(format!("now-open-{}", s.id))).min_w_0().cursor_pointer().hover(|d| d.underline()).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).truncate().child(s.goal.clone()))
+                            .child(div().flex_1())
+                            .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(s.activity_since_ms.unwrap_or(s.created_ms), now))),
                     )
-                    .child(self.trail(self.session_hops(s)))
+                    .child(div().pl(theme::z(15.)).set(Type::Code).text_color(p.label).line_clamp(3).text_ellipsis().child(what))
+                    .child(
+                        h_flex()
+                            .pl(theme::z(15.))
+                            .pt(theme::z(4.))
+                            .gap(theme::z(8.))
+                            .items_center()
+                            .child(div().flex_1().min_w_0().child(self.trail(self.session_hops(s))))
+                            .child(small(format!("now-deny-{}", s.id), "Deny", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(no, false, cx))))
+                            .child(small(format!("now-allow-{}", s.id), "Approve", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(yes, true, cx)))),
+                    )
                     .into_any_element(),
             );
         }
@@ -250,6 +269,34 @@ impl Shell {
         }
         col.child(foot).into_any_element()
     }
+}
+
+fn lead_of(text: &str) -> (String, String) {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "");
+    if flat.chars().count() <= 110 {
+        return (flat, String::new());
+    }
+    let cut = [": ", ". ", "; "].iter().filter_map(|k| flat.find(k).map(|i| (i, k.len()))).filter(|(i, _)| *i <= 140).min_by_key(|(i, _)| *i);
+    match cut {
+        Some((i, k)) => {
+            let head = flat[..i + 1].trim_end_matches(':').to_owned();
+            (head, flat[i + k..].trim().to_owned())
+        }
+        None => (String::new(), flat),
+    }
+}
+
+pub(crate) fn inline(text: &str, p: &Palette) -> StyledText {
+    let mut out = String::with_capacity(text.len());
+    let mut marks = Vec::new();
+    for (i, part) in text.split('`').enumerate() {
+        let start = out.len();
+        out.push_str(part);
+        if i % 2 == 1 && !part.is_empty() {
+            marks.push((start..out.len(), HighlightStyle { color: Some(p.label), background_color: Some(p.fill), ..HighlightStyle::default() }));
+        }
+    }
+    StyledText::new(out).with_highlights(marks)
 }
 
 fn col_is_quiet(tasks: &[Task], sessions: &[SessionSummary]) -> bool {

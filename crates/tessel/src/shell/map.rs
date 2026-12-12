@@ -271,7 +271,7 @@ impl Shell {
         if let Some(t) = r.task {
             let id = t.id.clone();
             col = col.child(div().set(Type::Body).text_color(p.label).child(r.sub.clone()));
-            if let Some(answers) = self.stage_answers(t, 0, false, cx) {
+            if let Some(answers) = self.stage_answers(t, 0, false, true, cx) {
                 col = col.child(answers);
             }
             col = col.child(

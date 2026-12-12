@@ -156,7 +156,15 @@ fn tasks(swatches: bool) -> Vec<Task> {
         task("tab12", "Add a sitemap", TaskState::Landed, Some(4), Some("Merged into main."), Some(Risk::Low), Some("8d1f0a2"), None),
         blocked(),
         filed(),
+        failing(),
     ]
+}
+
+fn failing() -> Task {
+    let mut t = task("td4e7", "Test bypass headers through handleProxyRequest and /auth/protect/check", TaskState::Review, Some(2), None, None, None, None);
+    t.failure = Some(tessel_proto::task::FailureClass::VerifyFailed);
+    t.ask = Some("It still fails its checks after 2 tries: `the new tests fail without the change (apps/server/test/engine-guard.test.ts)` fails. The tests are done and committed as accce0011, the only commit on d8c097b2b, with a clean tree. All 132 cases pass. Each sabotage fails 18 of them: header stripping off in `proxyToUpstream`, header stripping off in `handleUpgrade`, and no bypass headers passed in `ProtectionController.check`. The one failing check requires the new tests to fail on the base commit, which can't hold for a test-only task.".into());
+    t
 }
 
 fn filed() -> Task {
