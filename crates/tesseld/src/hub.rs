@@ -1732,6 +1732,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::Keys => Ok(self.keys_response()),
             Request::KeySet { key, value } => self.key_set(key, value),
             Request::KeyRemove { name } => self.key_remove(&name),
+            Request::Profile => Ok(Response::Profile { profile: crate::profile::load(&self.cfg.paths.home) }),
+            Request::ProfileSet { profile } => crate::profile::save(&self.cfg.paths.home, &profile).map(|()| Response::Profile { profile }).map_err(|e| RpcError::new(ErrorCode::Internal, e)),
             Request::Rules { session } => {
                 let Some(live) = self.sessions.get(&session) else { return Some(Err(not_found(session))) };
                 let ws = std::path::PathBuf::from(&live.state.meta.cwd);
@@ -2539,12 +2541,17 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             sandbox,
             lean,
             raw_log: Some(self.cfg.paths.raw_log(&session)),
-            tools: self.cfg.tools_bin.as_ref().filter(|_| self.settings.agent_tools).map(|bin| tessel_agent::backend::AgentTools {
-                command: bin.clone(),
-                env: vec![
-                    ("TESSEL_SESSION".into(), session.to_string()),
-                    ("TESSEL_HOME".into(), self.cfg.paths.home.to_string_lossy().into_owned()),
-                ],
+            tools: self.cfg.tools_bin.as_ref().filter(|_| self.settings.agent_tools).map(|bin| {
+                let profile = crate::profile::load(&self.cfg.paths.home);
+                tessel_agent::backend::AgentTools {
+                    command: bin.clone(),
+                    env: vec![
+                        ("TESSEL_SESSION".into(), session.to_string()),
+                        ("TESSEL_HOME".into(), self.cfg.paths.home.to_string_lossy().into_owned()),
+                    ],
+                    note: profile.note(),
+                    servers: profile.mcp.iter().filter(|m| !m.slug().is_empty()).map(|m| (m.slug(), m.config())).collect(),
+                }
             }),
         };
         let spawned = self

@@ -272,6 +272,9 @@ impl ClaudeBackend {
             if opts.visual {
                 note.push_str(wire::VISUAL_NOTE);
             }
+            if let Some(tools) = &opts.tools {
+                note.push_str(&tools.note);
+            }
         }
         if let Some(i) = args.iter().position(|a| a == wire::HOST_NOTE) {
             args[i] = note;
@@ -309,7 +312,14 @@ impl ClaudeBackend {
         let env: serde_json::Map<String, serde_json::Value> = tools.env.iter().map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
         // always loaded: not deferred behind the agent's tool search, where a
         // tool it isn't told about is a tool it never thinks to use.
-        let servers = serde_json::json!({"tessel": {"type": "stdio", "command": tools.command, "args": ["mcp"], "env": env, "alwaysLoad": true}});
+        let mut servers = serde_json::json!({"tessel": {"type": "stdio", "command": tools.command, "args": ["mcp"], "env": env, "alwaysLoad": true}});
+        if let Some(all) = servers.as_object_mut() {
+            for (name, config) in &tools.servers {
+                if name != "tessel" {
+                    all.insert(name.clone(), config.clone());
+                }
+            }
+        }
         vec![wire::mcp_set_servers("tessel-tools", &servers).to_string()]
     }
 }
@@ -833,7 +843,7 @@ mod tests {
     }
 
     fn tessel_agent_tools() -> crate::backend::AgentTools {
-        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![] }
+        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![], note: String::new(), servers: Default::default() }
     }
 
     #[test]
@@ -869,7 +879,7 @@ mod tests {
 
     #[test]
     fn an_agent_given_tessels_tools_gets_them_scoped_to_its_session_and_is_told_why() {
-        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())] };
+        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())], note: "\n\nAbout the person you work for, in their words:\nI run Orchard.".into(), servers: serde_json::json!({"linear": {"type": "http", "url": "https://mcp.linear.app/mcp"}}).as_object().cloned().unwrap() };
         let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: Some(tools), env: vec![], sandbox: None, lean: None };
         let args = ClaudeBackend::args(&opts);
         // not on the command line: that makes the agent wait for every server before starting.
@@ -882,6 +892,8 @@ mod tests {
         assert_eq!(tessel["args"][0], "mcp");
         assert_eq!(tessel["env"]["TESSEL_SESSION"], "s-1");
         assert_eq!(tessel["alwaysLoad"], true, "in front of the agent, not behind its tool search");
+        assert_eq!(req["request"]["servers"]["linear"]["url"], "https://mcp.linear.app/mcp", "your own servers come along");
+        assert!(args.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1].contains("I run Orchard.")), "and what you said about yourself");
         assert!(args.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1].contains("tessel_surface") && w[1].contains("```mermaid")), "one note, both parts");
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         assert!(args.windows(2).any(|w| w == ["--allowedTools", "mcp__tessel"]), "they run without a permission prompt");

@@ -49,6 +49,8 @@ pub struct AgentTools {
     pub command: PathBuf,
     /// what it needs to find the daemon and its session.
     pub env: Vec<(String, String)>,
+    pub note: String,
+    pub servers: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug)]

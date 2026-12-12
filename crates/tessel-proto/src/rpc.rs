@@ -348,6 +348,10 @@ pub enum Request {
     KeyRemove {
         name: String,
     },
+    Profile,
+    ProfileSet {
+        profile: crate::profile::Profile,
+    },
     /// put a session's files back as they were before one of its turns (a
     /// `Turn` item); or, with no turn, take back the last time that was done.
     Rewind {
@@ -1056,6 +1060,9 @@ pub enum Response {
         filed: Vec<String>,
         skipped: u32,
         channel: String,
+    },
+    Profile {
+        profile: crate::profile::Profile,
     },
     Keys {
         keys: Vec<crate::keys::KeyInfo>,
