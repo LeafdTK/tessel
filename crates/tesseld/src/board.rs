@@ -307,6 +307,7 @@ pub fn plan_prompt(t: &Task) -> String {
     let mut p = format!(
         "Plan this task, don't do it: split it into as many small tasks as it takes (usually 2 to 8, at most 15), each making one change that can be checked on its own. If it's already a list of separate things, file one task per item. Read only what you need to plan well. \
 File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like. \
+If the repository has no checks yet (no `verify` under [proof] in .tessel/settings.toml), the first task sets them up: a test runner, `verify` commands that run it, and one test that fails without the code it checks; every other task comes after it. \
 Don't change any files. Then stop with one line listing what you filed.\n\n{}",
         t.title
     );

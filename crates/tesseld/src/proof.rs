@@ -293,6 +293,10 @@ pub fn adds_inline_tests(diff: &str) -> bool {
     diff.lines().any(|l| l.starts_with('+') && ["#[test]", "#[tokio::test]", "#[gpui::test]"].iter().any(|t| l.contains(t)))
 }
 
+pub fn bootstrap_verify(main: &[String], theirs: &[String]) -> Vec<String> {
+    if main.is_empty() { theirs.to_vec() } else { main.to_vec() }
+}
+
 pub async fn fail_before(ws: &Path, base: &str, tests: &[String], commands: &[String]) -> Option<Verified> {
     let start = Instant::now();
     let dir = std::env::temp_dir().join(format!("tessel-before-{}", uuid::Uuid::new_v4().simple()));
@@ -868,7 +872,8 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
 
     let picked = pick_scenarios(&cfg, &book.scenarios, &change, p.risky);
     let look_now = looks(&cfg, &change) && places.shots.is_some();
-    let mut commands: Vec<(String, Option<String>)> = cfg.verify.iter().map(|c| (c.clone(), None)).collect();
+    let verify = bootstrap_verify(&cfg.verify, &crate::rules::config(&ws).verify);
+    let mut commands: Vec<(String, Option<String>)> = verify.iter().map(|c| (c.clone(), None)).collect();
     commands.extend(applying.iter().filter_map(|r| match &r.check {
         Check::Run { command } => Some((command.clone(), Some(r.id.clone()))),
         _ => None,
@@ -1147,6 +1152,16 @@ pub fn panel(cfg: &crate::rules::Config, c: &Change, judged: bool) -> Vec<Vec<St
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_repository_without_checks_is_checked_by_the_ones_a_change_adds_and_never_otherwise() {
+        let main = vec!["cargo test".to_owned()];
+        let theirs = vec!["true".to_owned()];
+        assert_eq!(bootstrap_verify(&main, &theirs), main, "a change can't swap the repository's checks for its own");
+        assert_eq!(bootstrap_verify(&[], &theirs), theirs, "with none on main, the ones it adds run");
+        assert!(bootstrap_verify(&[], &[]).is_empty());
+    }
+
     use super::*;
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,3 +10,4 @@ fn x()\n context\n-old\n+let key = \"AKIAABCDEFGHIJKLMNOP\";\n+    it.only(\"x\")\n context\n";
