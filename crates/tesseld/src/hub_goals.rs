@@ -82,6 +82,8 @@ impl Hub {
     }
 }
 
+const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\n";
+
 async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env: &[(String, String)]) -> Result<(String, String), String> {
     if slug.is_empty() {
         return Err("the repository needs a name".into());
@@ -104,6 +106,15 @@ async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env:
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if why.contains("403") || why.to_lowercase().contains("permission") { format!("no access to create a repository in {}: {why}", owner.unwrap_or("your account")) } else { why });
+    }
+    let dir = path.join(".tessel");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("settings.toml"), GOAL_SETTINGS).map_err(|e| e.to_string())?;
+    for args in [vec!["add", ".tessel/settings.toml"], vec!["-c", "user.name=tessel", "-c", "user.email=tessel@users.noreply.github.com", "commit", "-qm", "chore: let tessel merge its proved work"], vec!["push", "-q", "origin", "HEAD"]] {
+        let out = tokio::process::Command::new("git").arg("-C").arg(&path).args(&args).envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str()))).output().await.map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(format!("setting it up: git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+        }
     }
     let url = tokio::process::Command::new("git").arg("-C").arg(&path).args(["remote", "get-url", "origin"]).output().await.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
     Ok((path.to_string_lossy().into_owned(), url))
