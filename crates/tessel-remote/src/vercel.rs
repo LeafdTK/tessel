@@ -571,6 +571,22 @@ pub async fn connect(home: &Path, host: &Host) -> anyhow::Result<crate::Link> {
     }
 }
 
+async fn renew(acct: &Account, session: &str) -> anyhow::Result<()> {
+    let v = acct.api("GET", &format!("/v2/sandboxes/sessions/{session}"), None).await?;
+    let started = v["session"]["startedAt"].as_u64().unwrap_or(0);
+    let timeout = v["session"]["timeout"].as_u64().unwrap_or(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    if let Some(by) = lease_extension(now, started, timeout) {
+        acct.extend(session, Duration::from_millis(by)).await?;
+    }
+    Ok(())
+}
+
+pub fn lease_extension(now_ms: u64, started_ms: u64, timeout_ms: u64) -> Option<u64> {
+    let want = (now_ms.saturating_sub(started_ms) + LEASE.as_millis() as u64).min(24 * 3600 * 1000 - 60_000);
+    (want > timeout_ms + 30_000).then(|| want - timeout_ms)
+}
+
 /// keep a sandbox running while this is held: its timeout pushed out now,
 /// and again every few minutes. `session` says which, when it knows.
 fn lease(session: impl std::future::Future<Output = anyhow::Result<String>> + Send + 'static, acct: Arc<Account>) -> Arc<Lease> {
@@ -583,7 +599,7 @@ fn lease(session: impl std::future::Future<Output = anyhow::Result<String>> + Se
             }
         };
         loop {
-            if let Err(e) = acct.extend(&id, LEASE).await {
+            if let Err(e) = renew(&acct, &id).await {
                 eprintln!("tessel: keeping the sandbox running: {e:#}");
             }
             tokio::time::sleep(RENEW).await;
@@ -961,6 +977,19 @@ pub async fn setup(home: &Path, host: &mut Host, opts: &Options, say: &mut (dyn 
     };
     host.build = Some(c.welcome.build.clone());
     Ok(())
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+
+    #[test]
+    fn a_lease_keeps_a_sandbox_ten_minutes_ahead_and_never_stacks() {
+        let start = 1_000_000;
+        assert_eq!(lease_extension(start + 60_000, start, 600_000), Some(60_000), "a minute in, it's pushed one minute");
+        assert_eq!(lease_extension(start + 60_000, start, 3_600_000), None, "far enough ahead already: nothing added");
+        assert!(lease_extension(start + 23 * 3600 * 1000 + 59 * 60_000, start, 24 * 3600 * 1000 - 60_000).is_none(), "never past a day");
+    }
 }
 
 #[cfg(test)]
