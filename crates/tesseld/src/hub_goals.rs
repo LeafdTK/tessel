@@ -40,7 +40,7 @@ impl Hub {
             .tasks
             .values()
             .filter(|t| t.state == TaskState::Review && !self.auto_decided.contains(&t.id))
-            .filter(|t| !t.outcome.as_ref().is_some_and(|o| o.confirmed && o.kind == "blocked"))
+            .filter(|t| t.failure.is_none() && !t.outcome.as_ref().is_some_and(|o| o.confirmed && o.kind == "blocked"))
             .filter(|t| t.ask.is_some() || !t.options.is_empty())
             .filter(|t| now.saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms)) >= WAITED_MS)
             .map(|t| (t.id.clone(), t.ask.clone().unwrap_or_else(|| "which option to take".into())))
