@@ -69,13 +69,29 @@ is about 5 hours whatever the work is.
   everything.
 - **A task waits for its dependency's real merge,** not just a ready PR.
 
-## Next
+- **Files are a lock.** Each spec ends with an `Owns:` line. The dispatcher
+  never runs two tasks whose files overlap (a folder covers what's inside it).
+  It checks a running task's changed files too, and Runs says which task the
+  waiting one waits for.
+- **Workers start warm.** A repo's first worker starts building a warm image:
+  - fork the repo's image;
+  - fetch main;
+  - build into a shared `CARGO_TARGET_DIR`;
+  - run the repo's `.tessel/warm.sh` if it has one;
+  - snapshot it.
 
-- **Stacked starts.** A task starts on its dependency's open PR and rebases when
-  it lands. That removes most of the merge wait from each step.
-- **Files as a lock.** Two running tasks never write the same files, checked by
-  the dispatcher, not just asked of the planner.
-- **Warm builds.** Worker images carry a build cache, so a step doesn't start
-  cold.
-- **A planner that wakes.** It looks again when a task lands or fails, and
-  replans the rest.
+  After merges it's rebuilt, at most hourly, under a new name, so workers never
+  wait on it. Workers fetch main when the repo's already there, and build into
+  the warm target.
+
+## Not built, on purpose
+
+- **Stacked starts.** Starting on a dependency's open PR saves its CI and merge
+  wait, about 5–10 minutes a step. But the child's PR would target the parent's
+  branch, and after a squash merge it has to be rebased and proved again. Every
+  task's landing would have to know about it. With chains of 4 or fewer, that's
+  20–40 minutes saved for a change to how everything lands. Stacks work well in
+  Sapling and badly in plain git
+  ([ezyang](https://blog.ezyang.com/2026/03/parallel-agents-heart-sapling/)).
+- **A planner that wakes.** It would look again when a task lands or fails and
+  replan the rest. Worth it once plans run long enough to drift.
