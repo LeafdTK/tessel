@@ -378,3 +378,56 @@ pub fn land_word(land: &str) -> String {
         },
     }
 }
+
+pub fn owns(spec: &str) -> Vec<String> {
+    spec.lines()
+        .filter_map(|l| {
+            let l = l.trim().trim_start_matches(['-', '*', ' ']);
+            let (head, rest) = l.split_once(':')?;
+            head.trim().eq_ignore_ascii_case("owns").then_some(rest)
+        })
+        .flat_map(|rest| rest.split([',', ';', '`']).map(|p| p.trim().trim_matches(['"', '\'', '.', ' ']).to_owned()).collect::<Vec<_>>())
+        .filter(|p| !p.is_empty() && !p.contains(' ') && (p.contains('/') || p.contains('.')))
+        .collect()
+}
+
+fn root(pattern: &str) -> &str {
+    let cut = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
+    pattern[..cut].trim_end_matches('/')
+}
+
+pub fn overlaps(a: &str, b: &str) -> bool {
+    let (a, b) = (root(a), root(b));
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+    let under = |x: &str, y: &str| x == y || x.strip_prefix(y).is_some_and(|r| r.starts_with('/'));
+    under(a, b) || under(b, a)
+}
+
+pub fn clash<'a>(mine: &[String], theirs: &'a [String]) -> Option<&'a str> {
+    theirs.iter().find(|t| mine.iter().any(|m| overlaps(m, t))).map(String::as_str)
+}
+
+#[cfg(test)]
+mod owns_tests {
+    use super::{clash, overlaps, owns};
+
+    #[test]
+    fn a_spec_says_which_files_its_task_changes() {
+        let spec = "Build the inspector.\n\nOwns: `crates/app/src/inspector/`, `crates/app/src/yaml.rs`\nDone when it shows YAML.";
+        assert_eq!(owns(spec), ["crates/app/src/inspector/", "crates/app/src/yaml.rs"]);
+        assert_eq!(owns("- owns: src/a.rs, docs/b.md."), ["src/a.rs", "docs/b.md"]);
+        assert!(owns("Nothing about files here: just words").is_empty());
+    }
+
+    #[test]
+    fn two_tasks_clash_when_one_writes_inside_what_the_other_does() {
+        assert!(overlaps("crates/app/src/inspector/", "crates/app/src/inspector/view.rs"));
+        assert!(overlaps("crates/core/**", "crates/core/src/lib.rs"));
+        assert!(!overlaps("crates/app/src/table.rs", "crates/app/src/table_view.rs"), "a shared prefix isn't a shared file");
+        assert!(!overlaps("crates/app/", "crates/core/"));
+        assert_eq!(clash(&["src/a.rs".into()], &["src/b.rs".into(), "src/".into()]), Some("src/"));
+        assert_eq!(clash(&[], &["src/".into()]), None, "a task that names nothing holds nothing");
+    }
+}

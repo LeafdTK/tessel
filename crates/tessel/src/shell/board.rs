@@ -431,6 +431,18 @@ impl Shell {
         self.tasks.iter().filter(|x| x.parent.as_deref() == Some(t.id.as_str())).collect()
     }
 
+    pub(crate) fn file_wait(&self, t: &Task) -> Option<(String, String)> {
+        let mine = tessel_proto::task::owns(&t.spec);
+        if mine.is_empty() {
+            return None;
+        }
+        self.tasks.iter().filter(|o| o.id != t.id && o.state.active()).find_map(|o| {
+            let mut theirs = tessel_proto::task::owns(&o.spec);
+            theirs.extend(o.changes.iter().map(|f| f.path.clone()));
+            tessel_proto::task::clash(&mine, &theirs).map(|p| (o.id.clone(), p.to_owned()))
+        })
+    }
+
     pub(crate) fn task_live(&self, t: &Task) -> bool {
         match t.state {
             TaskState::Running => limit_wait(t).is_none(),
@@ -469,7 +481,10 @@ impl Shell {
                 }
             }
             TaskState::Ready if !t.deps.is_empty() => "Waiting for another task".into(),
-            TaskState::Ready => "Queued".into(),
+            TaskState::Ready => match self.file_wait(t) {
+                Some((other, path)) => format!("Waits for {}: both change {path}", super::stage::short_id(&other)),
+                None => "Queued".into(),
+            },
             _ => String::new(),
         }
     }

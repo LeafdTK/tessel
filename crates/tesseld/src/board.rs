@@ -143,6 +143,41 @@ pub fn ready(tasks: &BTreeMap<String, Task>) -> Vec<String> {
     out.into_iter().map(|t| t.id.clone()).collect()
 }
 
+pub fn pick(tasks: &BTreeMap<String, Task>, parallel: usize) -> Vec<String> {
+    let mut active = tasks.values().filter(|t| t.state.active()).count();
+    let mut per_plan: HashMap<&str, usize> = HashMap::new();
+    let mut writing: Vec<String> = Vec::new();
+    for t in tasks.values().filter(|t| t.state.active()) {
+        if let Some(p) = &t.parent {
+            *per_plan.entry(p.as_str()).or_default() += 1;
+        }
+        writing.extend(tessel_proto::task::owns(&t.spec));
+        writing.extend(t.changes.iter().map(|f| f.path.clone()));
+    }
+    let mut out = Vec::new();
+    for id in ready(tasks) {
+        if active >= parallel {
+            break;
+        }
+        let Some(t) = tasks.get(&id) else { continue };
+        let plan = t.parent.as_deref();
+        if plan.is_some_and(|p| per_plan.get(p).copied().unwrap_or(0) >= PLAN_AT_ONCE) {
+            continue;
+        }
+        let mine = tessel_proto::task::owns(&t.spec);
+        if tessel_proto::task::clash(&mine, &writing).is_some() {
+            continue;
+        }
+        writing.extend(mine);
+        if let Some(p) = plan {
+            *per_plan.entry(p).or_default() += 1;
+        }
+        active += 1;
+        out.push(id);
+    }
+    out
+}
+
 pub fn blocked_by<'a>(task: &Task, tasks: &'a BTreeMap<String, Task>) -> Vec<&'a Task> {
     task.deps.iter().filter_map(|d| tasks.get(d)).filter(|x| !done(x)).collect()
 }
@@ -367,11 +402,11 @@ pub fn plan_prompt(t: &Task) -> String {
 The tasks run at the same time, each in its own copy of the repository, like a team. Shape the plan for that: \
 when several tasks share code, the first task lays it down: the types, the interfaces between the parts, a fake that stands in for what isn't built yet, and the acceptance checks each later task will have to pass, so the others build against it instead of waiting on each other. \
 Up to {PLAN_AT_ONCE} of a plan's tasks run at once. \
-Split by feature, not by layer, and give each task files of its own, named in its spec, so no two tasks edit the same file. \
+Split by feature, not by layer, and give each task files of its own so no two tasks edit the same file: end each spec with a line `Owns:` and the files or folders it changes, in backticks. Two tasks that own the same files never run at once. \
 A task waits only on what it truly can't be built without; keep the longest chain to {LONGEST_CHAIN} or fewer (shared base, features, then whatever joins them up). \
 Every task costs about 40 minutes before any work (a fresh sandbox, a build, review, CI and merge), so don't file one smaller than about an hour of work: fold small ones together. \
 The tasks can't talk to each other, only build on what's merged: if one needs the shared interfaces changed, that's a task of its own. \
-File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like and which files it owns. \
+File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like and ends with its Owns line. \
 If the repository has no checks yet (no `verify` under [proof] in .tessel/settings.toml), the first task sets them up: a test runner, `verify` commands that run it, and a passing test of what exists then; every other task comes after it and adds the tests for what it builds, which fail without its code. \
 Don't change any files. Then stop with one line listing what you filed.\n\n{}",
         t.title
@@ -717,6 +752,40 @@ mod tests {
         assert_eq!(shape(&refs), Some(Shape { tasks: 7, chain: 3, widest: 5 }), "what's outside the plan doesn't lengthen it");
         let circle = [task("a", TaskState::Ready, &["b"], 0), task("b", TaskState::Ready, &["a"], 0)];
         assert_eq!(shape(&circle.iter().collect::<Vec<_>>()), None);
+    }
+
+    #[test]
+    fn two_tasks_that_change_the_same_files_take_turns_and_a_plan_runs_five_at_once() {
+        let owning = |id: &str, owns: &str, state: TaskState| {
+            let mut t = task(id, state, &[], 0);
+            t.spec = format!("Do it.\nOwns: `{owns}`");
+            t
+        };
+        let all: BTreeMap<String, Task> = [
+            owning("running", "crates/app/src/", TaskState::Running),
+            owning("inside", "crates/app/src/table.rs", TaskState::Ready),
+            owning("elsewhere", "crates/core/src/helm.rs", TaskState::Ready),
+            owning("same-as-elsewhere", "crates/core/src/helm.rs", TaskState::Ready),
+            task("says-nothing", TaskState::Ready, &[], 0),
+        ]
+        .into_iter()
+        .map(|t| (t.id.clone(), t))
+        .collect();
+        let picked = pick(&all, 8);
+        assert!(!picked.contains(&"inside".to_owned()), "it writes inside what's running");
+        assert!(picked.contains(&"says-nothing".to_owned()));
+        assert_eq!(picked.iter().filter(|p| p.contains("elsewhere")).count(), 1, "two ready ones on the same file: one now, one after");
+
+        let mut plan = task("p", TaskState::Planned, &[], 0);
+        plan.plan = true;
+        let mut all: BTreeMap<String, Task> = (0..8).map(|i| {
+            let mut t = task(&format!("k{i}"), TaskState::Ready, &[], i);
+            t.parent = Some("p".into());
+            t
+        }).map(|t| (t.id.clone(), t)).collect();
+        all.insert("p".into(), plan);
+        assert_eq!(pick(&all, 8).len(), PLAN_AT_ONCE);
+        assert_eq!(pick(&all, 3).len(), 3, "and the hub's own limit still holds");
     }
 
     #[test]

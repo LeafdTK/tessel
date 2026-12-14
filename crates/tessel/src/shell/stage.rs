@@ -1428,7 +1428,7 @@ impl Shell {
                 TaskState::Draft => String::new(),
                 TaskState::Landed | TaskState::Dropped => self.outcome(t),
                 TaskState::Ready if !t.deps.is_empty() => format!("After {}", t.deps.iter().map(|d| short_id(d)).collect::<Vec<_>>().join(", ")),
-                TaskState::Ready => String::new(),
+                TaskState::Ready => self.file_wait(t).map(|(o, path)| format!("Waits for {}: both change {path}", short_id(&o))).unwrap_or_default(),
                 _ => self.stage_doing(t),
             };
             let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));

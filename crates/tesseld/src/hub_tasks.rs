@@ -581,29 +581,11 @@ impl Hub {
         }
         let pooled = crate::workers::config(&self.cfg.paths.home).is_some() && !crate::workers::is_worker(&self.cfg.paths.home);
         let parallel = self.settings.parallel.unwrap_or(if pooled { WORKER_PARALLEL } else { DEFAULT_PARALLEL }) as usize;
-        let mut active = self.tasks.values().filter(|t| t.state.active()).count();
-        let mut per_plan: HashMap<String, usize> = HashMap::new();
-        for t in self.tasks.values().filter(|t| t.state.active()) {
-            if let Some(p) = &t.parent {
-                *per_plan.entry(p.clone()).or_default() += 1;
-            }
-        }
-        for id in board::ready(&self.tasks) {
-            if active >= parallel {
-                break;
-            }
-            let plan = self.tasks.get(&id).and_then(|t| t.parent.clone());
-            if let Some(p) = &plan {
-                if per_plan.get(p).copied().unwrap_or(0) >= board::PLAN_AT_ONCE {
-                    continue;
-                }
-                *per_plan.entry(p.clone()).or_default() += 1;
-            }
+        for id in board::pick(&self.tasks, parallel) {
             match self.tasks.get(&id).and_then(|t| self.worker_for(t)) {
                 Some((image, vcpus)) => self.place(&id, image, vcpus),
                 None => self.start_task(&id),
             }
-            active += 1;
         }
     }
 
