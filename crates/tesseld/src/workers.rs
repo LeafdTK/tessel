@@ -63,6 +63,8 @@ pub fn worker_name(task: &str) -> String {
     format!("w-{}", task.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
 }
 
+const UNANSWERED: u32 = 6;
+
 pub enum Cmd {
     Place { task: Box<Task>, image: String, vcpus: u32, notes_before: usize },
     Watch { task: String, at: Placement },
@@ -157,8 +159,16 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
             let _ = hub.send(HubMsg::Fleet(Heard::Gone { task: task.to_owned() }));
             return;
         }
+        if misses >= UNANSWERED {
+            if let Err(e) = retire(home, &at.worker).await {
+                eprintln!("tesseld: retiring {} that stopped answering: {e:#}", at.worker);
+            }
+            let _ = hub.send(HubMsg::Fleet(Heard::Gone { task: task.to_owned() }));
+            return;
+        }
         match tessel_remote::connect(home, &host, "tessel-hub").await {
             Ok(mut c) => {
+                misses = 0;
                 let client = Arc::new(c.client);
                 links.lock().unwrap().insert(at.worker.clone(), client.clone());
                 if let Ok(Response::Tasks { tasks }) = client.request(Request::TaskList).await
