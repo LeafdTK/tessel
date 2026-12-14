@@ -1011,6 +1011,16 @@ fn task_link(t: &Task) -> Option<(String, String)> {
     }
 }
 
+fn state_mark(tone: Hsla, live: bool, p: &Palette) -> Option<Div> {
+    if tone == p.blocked || tone == p.failed || tone == p.accent {
+        Some(super::status_dot(tone, false, p))
+    } else if live {
+        Some(super::status_dot(p.tertiary, true, p))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
     if let Some(o) = t.outcome.as_ref().filter(|o| o.confirmed) {
         return match o.kind.as_str() {
@@ -1025,6 +1035,7 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
         TaskState::Review if stuck(t) => ("Stuck", p.failed),
         TaskState::Landed if draft_pr(t) => ("Draft PR", p.blocked),
         TaskState::Landed if pr_open(t) => ("Ready to merge", p.accent),
+        TaskState::Running if super::board::limit_wait(t).is_some() => ("Waiting", p.secondary),
         TaskState::Running if t.building.is_some() => ("Options", p.info),
         TaskState::Running => ("Working", p.info),
         TaskState::Planned => ("Planned", p.info),
@@ -1417,6 +1428,7 @@ impl Shell {
                 TaskState::Draft => String::new(),
                 TaskState::Landed | TaskState::Dropped => self.outcome(t),
                 TaskState::Ready if !t.deps.is_empty() => format!("After {}", t.deps.iter().map(|d| short_id(d)).collect::<Vec<_>>().join(", ")),
+                TaskState::Ready => String::new(),
                 _ => self.stage_doing(t),
             };
             let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
@@ -1460,7 +1472,7 @@ impl Shell {
                             .when(depth > 0, |d| d.pl(theme::z(8. + 18. * depth as f32)).child(div().w(theme::z(10.)).h(theme::z(1.)).flex_shrink_0().bg(p.separator)))
                             .child(div().min_w_0().truncate().set(Type::Body).font_weight(if depth > 0 { FontWeight::NORMAL } else { FontWeight::MEDIUM }).text_color(p.label).child(title)),
                     )
-                    .child(col(2).flex().items_center().gap(theme::z(7.)).child(div().size(theme::z(7.)).flex_shrink_0().rounded_full().bg(quiet)).child(div().truncate().set(Type::Subheadline).text_color(if quiet == p.secondary { p.label } else { quiet }).child(word)))
+                    .child(col(2).flex().items_center().gap(theme::z(11.)).child(div().size(px(8.)).flex_shrink_0().children(state_mark(tone, self.task_live(t), &p))).child(div().truncate().set(Type::Subheadline).text_color(if quiet == p.secondary { p.label } else { quiet }).child(word)))
                     .child(col(3).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(age(t.created_ms, now)))
                     .when(show[4], |d| d.child(col(4).truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text)))
                     .when(show[5], |d| d.child(col(5).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.cost_text(t))))
