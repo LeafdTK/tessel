@@ -97,6 +97,7 @@ pub enum HubMsg {
     AlsoLanded { task: String, repo: String, pr: String },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Fleet(crate::workers::Heard),
+    TaskNamed { id: String, was: String, title: String },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
@@ -564,6 +565,15 @@ impl Hub {
                 let _ = hub.tx.send(HubMsg::RunResume { run: id });
             }
         }
+        let untitled: Vec<String> = hub.tasks.values().filter(|t| !t.cleared && crate::titles::wants_title(&t.title)).map(|t| t.id.clone()).collect();
+        for id in untitled {
+            if let Some(t) = hub.tasks.get_mut(&id)
+                && t.spec.trim().is_empty()
+            {
+                t.spec = t.title.clone();
+            }
+            hub.name_task(&id);
+        }
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
         let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
         for (task, at) in hub.placed.clone() {
@@ -874,6 +884,12 @@ impl Hub {
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
             HubMsg::Fleet(heard) => self.fleet_heard(heard),
+            HubMsg::TaskNamed { id, was, title } => {
+                if self.tasks.get(&id).is_some_and(|t| t.title == was) {
+                    self.tasks.get_mut(&id).unwrap().title = title;
+                    self.task_saved(&id);
+                }
+            }
             HubMsg::RepoMade { client, id, name, result } => self.repo_made(client, id, name, result),
             HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),
             HubMsg::OutcomeChecked { task, result } => self.outcome_checked(task, result),
@@ -3217,6 +3233,24 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.start_step(run_id);
             }
         }
+    }
+
+    pub(super) fn name_task(&self, id: &str) {
+        let Some(t) = self.tasks.get(id) else { return };
+        if !self.cfg.titles {
+            return;
+        }
+        let (backend, tx, id, was) = (self.backend.clone(), self.tx.clone(), id.to_owned(), t.title.clone());
+        let said: String = t.spec.chars().take(3000).collect();
+        tokio::spawn(async move {
+            let ask = format!(
+                "Title this task for a list of work, in 3 to 8 words: what it does, starting with a verb (Fix, Add, Find, Build…), sentence case, no quotes, no punctuation at the end. Reply with the title only.\n\nThe task:\n{said}"
+            );
+            let Ok(answer) = backend.one_shot(ask, "haiku").await else { return };
+            if let Some(title) = crate::titles::clean(&answer) {
+                let _ = tx.send(HubMsg::TaskNamed { id, was, title });
+            }
+        });
     }
 
     fn name_session(&self, session: SessionId, was: String, said: String) {

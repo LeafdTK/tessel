@@ -43,6 +43,7 @@ pub mod workspace;
 pub mod workflow;
 pub mod worktree;
 pub mod workers;
+pub mod titles;
 
 use anyhow::Context;
 use tessel_agent::Backend;

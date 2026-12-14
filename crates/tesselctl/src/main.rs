@@ -59,7 +59,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl slack channels                  the Slack channels the bot is in
   tesselctl task ls|ready|draft|land|drop|decide ID | pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
-  tesselctl task clear                      take finished work off the board (it stays in your history)
+  tesselctl task clear [ID…]                take finished work off the board (or just these) (it stays in your history)
   tesselctl task events [ID] [--since N] [--limit N] [--follow] [--json]
                                             what happened to the tasks (or one), as tessel logged it: every
                                             move, proof, review, landing, retry and watchdog action
@@ -779,8 +779,9 @@ async fn run() -> anyhow::Result<()> {
                 }
                 "clear" => {
                     let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
+                    let only: Vec<String> = args.rest.drain(..).collect();
                     let mut n = 0;
-                    for t in tasks.into_iter().filter(|t| t.state.finished() && !t.cleared) {
+                    for t in tasks.into_iter().filter(|t| t.state.finished() && !t.cleared && (only.is_empty() || only.iter().any(|o| t.id.starts_with(o.as_str())))) {
                         client.request(Request::TaskAct { id: t.id, act: TaskAct::Clear }).await?;
                         n += 1;
                     }

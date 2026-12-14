@@ -145,6 +145,9 @@ impl Hub {
         }
         let id = board::new_id(|id| self.tasks.contains_key(id));
         let now = now_ms();
+        let naming = crate::titles::wants_title(&title);
+        let spec = if naming && spec.trim().is_empty() { title.clone() } else { spec };
+        let title = if naming { crate::titles::stand_in(&title) } else { title };
         let task = Task {
             id: id.clone(),
             title,
@@ -188,6 +191,9 @@ impl Hub {
         self.tasks.insert(id.clone(), task);
         self.state_since.insert(id.clone(), now);
         self.created(&id, said);
+        if naming {
+            self.name_task(&id);
+        }
         self.dispatch();
         Ok(Response::Task { task: self.tasks[&id].clone() })
     }
