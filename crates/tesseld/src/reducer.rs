@@ -191,6 +191,10 @@ pub struct Persisted {
 }
 
 impl SessionState {
+    pub fn limited(&self) -> Option<Option<i64>> {
+        self.limited
+    }
+
     pub fn new(meta: Meta) -> Self {
         let created = meta.created_ms;
         Self {

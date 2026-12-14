@@ -433,7 +433,8 @@ impl Shell {
 
     pub(crate) fn task_live(&self, t: &Task) -> bool {
         match t.state {
-            TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking => true,
+            TaskState::Running => limit_wait(t).is_none(),
+            TaskState::Proving | TaskState::Landing | TaskState::Checking => true,
             TaskState::Planned => self.plan_steps(t).iter().any(|k| k.state == TaskState::Ready || self.task_live(k)),
             _ => false,
         }
@@ -446,6 +447,7 @@ impl Shell {
 
     pub(crate) fn doing(&self, t: &Task) -> String {
         match t.state {
+            TaskState::Running if limit_wait(t).is_some() => limit_wait(t).unwrap_or_default(),
             TaskState::Running if t.plan => "Planning".into(),
             TaskState::Running => t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.activity.clone()).map(|a| super::sentence(&a)).unwrap_or_else(|| "Building".into()),
             TaskState::Proving if t.notes.last().is_some_and(|n| n.text == "in final review") => "Final review".into(),
@@ -752,4 +754,44 @@ fn big_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme
 
 pub(super) fn small_button(p: &Palette, id: impl Into<SharedString>, label: &str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
     theme::button(p, id, label.to_owned(), None, theme::ButtonKind::Secondary).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(theme::by_height(28.))).on_click(on_click).test_support()
+}
+
+pub(crate) fn limit_wait(t: &Task) -> Option<String> {
+    let last = t.notes.iter().rev().find(|n| n.by == "tessel")?;
+    let when = last.text.strip_prefix("Waiting for the usage limit to reset: it picks up again ")?;
+    let mins = wait_minutes(when)?;
+    let left = (last.at_ms + mins * 60_000).saturating_sub(super::now_ms()).div_ceil(60_000);
+    Some(match (left / 60, left % 60) {
+        (0, 0) => "Waiting for the usage limit, back any moment".to_owned(),
+        (0, m) => format!("Waiting for the usage limit, back in {m} min"),
+        (h, 0) => format!("Waiting for the usage limit, back in {h} h"),
+        (h, m) => format!("Waiting for the usage limit, back in {h} h {m} min"),
+    })
+}
+
+fn wait_minutes(when: &str) -> Option<u64> {
+    let words: Vec<&str> = when.strip_prefix("in ")?.split_whitespace().collect();
+    let mut mins = 0;
+    for pair in words.chunks(2) {
+        let n: u64 = pair.first()?.parse().ok()?;
+        mins += match pair.get(1).copied() {
+            Some("h") => n * 60,
+            Some("min") => n,
+            _ => return None,
+        };
+    }
+    Some(mins)
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::wait_minutes;
+
+    #[test]
+    fn the_wait_is_read_back_from_what_the_daemon_wrote() {
+        assert_eq!(wait_minutes("in 2 h 14 min"), Some(134));
+        assert_eq!(wait_minutes("in 3 h"), Some(180));
+        assert_eq!(wait_minutes("in 5 min"), Some(5));
+        assert_eq!(wait_minutes("soon"), None);
+    }
 }

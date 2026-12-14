@@ -758,6 +758,11 @@ impl Hub {
             }
             return true;
         }
+        if let Some(reset_at) = self.sessions.get(&session).and_then(|l| l.state.limited()) {
+            self.wait_for_limit(&id, session, reset_at);
+            self.task_saved(&id);
+            return true;
+        }
         let errored = self.errored(session);
         if self.tasks[&id].building.is_some() {
             self.swatch_turned(&id, session, errored);

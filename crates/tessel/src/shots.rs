@@ -161,7 +161,14 @@ fn tasks(swatches: bool) -> Vec<Task> {
         blocked(),
         filed(),
         failing(),
+        limited(),
     ]
+}
+
+fn limited() -> Task {
+    let mut t = task("tl1m1", "Add order history to the account page", TaskState::Running, None, None, None, None, None);
+    t.notes.push(TaskNote { at_ms: now() - 5 * 60_000, by: "tessel".into(), text: "Waiting for the usage limit to reset: it picks up again in 2 h 14 min".into() });
+    t
 }
 
 fn many() -> Vec<Task> {

@@ -58,6 +58,26 @@ pub(super) struct Retrying {
 pub(super) const CARRY_ON: &str = "tessel restarted while you worked. Carry on with the task where you left off; when it's done, commit, then stop.";
 const START_OVER: &str = "You went quiet for a long time, so tessel stopped you. Pick the task up again from where the work stands: look at what's there, finish it, commit, then stop.";
 const NUDGE: &str = "Nothing has happened for a while. If something is in your way, say what; otherwise carry on with the task, then commit and stop.";
+const AFTER_LIMIT: &str = "The usage limit has reset. Carry on with the task where you left off; when it's done, commit, then stop.";
+pub(super) const LIMIT_WAIT: &str = "Waiting for the usage limit to reset: it picks up again";
+
+pub(super) fn limit_wait(now_ms: u64, reset_at: Option<i64>) -> std::time::Duration {
+    let ms = match reset_at {
+        Some(at) if at > 0 => (at as u64 * 1000).saturating_sub(now_ms) + 60_000,
+        _ => 30 * 60_000,
+    };
+    std::time::Duration::from_millis(ms.clamp(60_000, 6 * 3600_000))
+}
+
+pub(super) fn in_words(wait: std::time::Duration) -> String {
+    let mins = wait.as_secs().div_ceil(60);
+    match (mins / 60, mins % 60) {
+        (0, m) => format!("in {m} min"),
+        (h, 0) => format!("in {h} h"),
+        (h, m) => format!("in {h} h {m} min"),
+    }
+}
+
 const AFTER_ERROR: &str = "That turn stopped with an error. Carry on with the task where you left off; when it's done, commit, then stop.";
 
 pub(super) fn with_tokens(kind: Kind, t: &tessel_proto::task::Task, extra: serde_json::Value) -> serde_json::Value {
@@ -154,6 +174,15 @@ impl Hub {
         r.due = Some((std::time::Instant::now() + wait, retry));
         self.record_fact(id, Fact::new(Kind::Retried, format!("{why}: trying again in {} ms ({n} of {})", wait.as_millis(), machine::MAX_RETRIES)).failed(class));
         true
+    }
+
+    pub(super) fn wait_for_limit(&mut self, id: &str, session: SessionId, reset_at: Option<i64>) {
+        let wait = limit_wait(now_ms(), reset_at);
+        let r = self.retries.entry(id.to_owned()).or_default();
+        r.due = Some((std::time::Instant::now() + wait, Retry::Tell { session, text: AFTER_LIMIT.into(), at: TaskState::Running, to: TaskState::Running }));
+        let said = format!("{LIMIT_WAIT} {}", in_words(wait));
+        self.note(id, "tessel", said.clone());
+        self.record(id, Kind::Paused, said);
     }
 
     fn retry_tick(&mut self) {
@@ -443,6 +472,18 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limited_task_waits_for_the_reset_and_not_forever() {
+        let now = 1_000_000_000;
+        assert_eq!(limit_wait(now, Some(((now + 3_600_000) / 1000) as i64)), std::time::Duration::from_millis(3_660_000), "until the reset, and a minute more");
+        assert_eq!(limit_wait(now, None), std::time::Duration::from_secs(30 * 60), "half an hour when nobody says when");
+        assert_eq!(limit_wait(now, Some(1)), std::time::Duration::from_secs(60), "a reset already past: a minute");
+        assert_eq!(limit_wait(now, Some(((now + 100 * 3_600_000) / 1000) as i64)), std::time::Duration::from_secs(6 * 3600), "never more than six hours before looking again");
+        assert_eq!(in_words(std::time::Duration::from_secs(8040)), "in 2 h 14 min");
+        assert_eq!(in_words(std::time::Duration::from_secs(60)), "in 1 min");
+        assert_eq!(in_words(std::time::Duration::from_secs(7200)), "in 2 h");
+    }
 
     #[test]
     fn a_task_s_tokens_go_with_the_events_that_close_it() {
