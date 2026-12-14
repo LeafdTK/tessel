@@ -173,7 +173,7 @@ impl Shell {
             }
             "session.send" => {
                 let id = self.session_arg(args)?;
-                self.cmd(Cmd::Send { session: id, text: need(args, "text", cmd)?.to_owned(), attachments: Vec::new() });
+                self.cmd(Cmd::Send { session: id, text: need(args, "text", cmd)?.to_owned(), attachments: Vec::new(), queue: false });
                 done
             }
             "session.rename" => {
@@ -259,7 +259,7 @@ impl Shell {
                 if let Some(model) = arg(args, "model") {
                     self.cmd(Cmd::SetModel { session: id, model: model.to_owned() });
                 }
-                self.cmd(Cmd::Send { session: id, text, attachments: Vec::new() });
+                self.cmd(Cmd::Send { session: id, text, attachments: Vec::new(), queue: false });
                 done
             }
             "session.mode" => {

@@ -555,9 +555,10 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         "send" => {
+            let queue = args.flag("--queue");
             let session = resolve(&client, &args.next("a session")?).await?;
             let text = args.rest.join(" ");
-            client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments: Vec::new() }).await?;
+            client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments: Vec::new(), queue }).await?;
         }
         "events" => {
             let follow = args.flag("--follow") || args.flag("-f");

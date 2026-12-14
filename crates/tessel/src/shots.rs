@@ -47,6 +47,7 @@ fn chat(n: u128, goal: &str, state: RunState, cost: f64, proof: Option<Proof>) -
         asking: None,
         run: None,
         origin: None,
+        queued: Vec::new(),
         proof,
         last_seq: 6,
         created_ms: now() - n as u64 * 600_000,
@@ -362,6 +363,7 @@ const SCREENS: &[Screen] = &[
         launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("checks".into()), ..Default::default() },
         calls: &[("app.factory", r#"{"on": true}"#)],
     },
+    Screen { name: "chat-queued", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "board", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -489,6 +491,15 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
                 s.open_palette(cx);
                 s.palette_ui.input.update(cx, |i, cx| i.set_value("this task", window, cx));
             });
+        }
+        if screen.name == "chat-queued" {
+            let mut all = sessions(shot);
+            if let Some(s) = all.first_mut() {
+                s.run_state = RunState::Working;
+                s.attention = None;
+                s.queued = vec!["Also keep coupons off gift cards".into(), "Then run the checkout tests again and show me the diff".into()];
+            }
+            let _ = events.send(UiEvent::Sessions(all));
         }
         if screen.name == "board-talk" || screen.name == "board-asked" {
             let talk = screen.name == "board-talk";

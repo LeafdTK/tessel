@@ -309,7 +309,7 @@ async fn streaming_reaches_a_watching_client_live_and_an_interrupt_stops_it_clea
     let (c, mut ev) = d.client().await;
     let s = create(&c, &d.cwd(), None).await;
     subscribe(&c, false, Some(s.id)).await;
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "write an essay".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "write an essay".into(), attachments: vec![], queue: false }).await.unwrap();
 
     // text arrives while the turn is still running, not only at the end.
     let mut seen = events_until(&mut ev, "text to start streaming", |e| matches!(e, Event::ItemDelta { .. })).await;
@@ -388,7 +388,7 @@ async fn a_resent_command_does_not_happen_twice() {
     assert_eq!(list(&c).await.len(), 1);
 
     until(&c, first.id, "finished", |s| wants(s) == Some(AttentionReason::Finished)).await;
-    let send = Request::SessionSend { cmd_id: Uuid::new_v4(), session: first.id, text: "again".into(), attachments: vec![] };
+    let send = Request::SessionSend { cmd_id: Uuid::new_v4(), session: first.id, text: "again".into(), attachments: vec![], queue: false };
     c.request(send.clone()).await.unwrap();
     c.request(send).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -405,7 +405,7 @@ async fn bad_requests_get_clear_errors() {
         Err(tessel_client::ClientError::Rpc(e)) => e.code,
         other => panic!("{other:?}"),
     };
-    assert_eq!(code(c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: ghost, text: "x".into(), attachments: vec![] }).await), ErrorCode::NotFound);
+    assert_eq!(code(c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: ghost, text: "x".into(), attachments: vec![], queue: false }).await), ErrorCode::NotFound);
     assert_eq!(code(c.request(Request::Subscribe { summary: false, detail: Some(ghost), tail: 1 }).await), ErrorCode::NotFound);
     assert_eq!(code(c.request(Request::MarkSeen { session: ghost, seq: 1 }).await), ErrorCode::NotFound);
     let no_dir = Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: "/definitely/not/here".into(), worktree: None, goal: None, prompt: None, model: None, parent: None, attachments: vec![] };
@@ -413,7 +413,7 @@ async fn bad_requests_get_clear_errors() {
     let orphan = Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: d.cwd(), worktree: None, goal: None, prompt: None, model: None, parent: Some(ghost), attachments: vec![] };
     assert_eq!(code(c.request(orphan).await), ErrorCode::NotFound);
     let s = create(&c, &d.cwd(), None).await;
-    assert_eq!(code(c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "   ".into(), attachments: vec![] }).await), ErrorCode::Invalid);
+    assert_eq!(code(c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "   ".into(), attachments: vec![], queue: false }).await), ErrorCode::Invalid);
     // deleting twice is fine.
     let rm = || Request::SessionDelete { cmd_id: Uuid::new_v4(), session: s.id, remove_worktree: false };
     assert_eq!(c.request(rm()).await.unwrap(), Response::Ack);
@@ -470,7 +470,7 @@ async fn a_daemon_restart_mid_turn_is_flagged_and_the_session_resumes() {
     assert!(snap.items.iter().any(|i| matches!(i.body, ItemBody::Notice { level: NoticeLevel::Error, .. })));
 
     // carry on: the next message starts a new process that resumes the same conversation.
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "what were you doing?".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "what were you doing?".into(), attachments: vec![], queue: false }).await.unwrap();
     let done = until(&c, s.id, "the resumed turn to finish", |s| wants(s) == Some(AttentionReason::Finished)).await;
     assert_eq!(done.run_state, RunState::Idle);
     let spawned = d.backend.spawned.lock().unwrap().clone();
@@ -511,7 +511,7 @@ async fn idle_agents_are_reaped_and_come_back_on_demand() {
     assert_eq!(cold.run_state, RunState::Idle, "reaping an idle agent is not an error");
     assert!(!snapshot(&c, s.id).await.items.iter().any(|i| matches!(i.body, ItemBody::Notice { .. })), "and leaves no notice");
 
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "still there?".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "still there?".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, s.id, "second turn", |s| s.last_seq > cold.last_seq && wants(s) == Some(AttentionReason::Finished)).await;
     let spawned = d.backend.spawned.lock().unwrap().clone();
     assert_eq!(spawned.len(), 2);
@@ -647,7 +647,7 @@ async fn a_client_that_cannot_keep_up_is_told_and_not_left_with_a_silently_stale
     assert!(matches!(recv_env(&mut rx).await, Some(Envelope::Res { id: 2, ok: Some(Response::Subscribed { .. }), .. })));
 
     // a long streamed reply: far more events than the slow client has room for.
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "essay".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "essay".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, s.id, "writing", |s| s.activity.as_deref() == Some("writing")).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     c.request(Request::SessionInterrupt { cmd_id: Uuid::new_v4(), session: s.id }).await.unwrap();
@@ -772,7 +772,7 @@ async fn a_model_and_mode_chosen_before_the_first_message_are_what_the_agent_sta
     let chosen = until(&c, s.id, "the choice to show", |s| s.permission_mode.as_deref() == Some("plan")).await;
     assert_eq!(chosen.model.as_deref(), Some("opus"));
     assert!(d.written().is_empty(), "nothing is running yet, so nothing was asked");
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "go".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "go".into(), attachments: vec![], queue: false }).await.unwrap();
     let opts = d.backend.spawned.lock().unwrap()[0].clone();
     assert_eq!((opts.model.as_deref(), opts.permission_mode.as_deref()), (Some("opus"), Some("plan")));
     let empty = Request::SessionSetModel { cmd_id: Uuid::new_v4(), session: s.id, model: " ".into() };
@@ -786,7 +786,7 @@ async fn a_new_session_starts_on_tessels_default_model_not_the_agents() {
     let s = create(&c, &d.cwd(), None).await;
     // the loadout's first, as it runs there.
     assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some("opus"), Some("high")));
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "go".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "go".into(), attachments: vec![], queue: false }).await.unwrap();
     let opts = d.backend.spawned.lock().unwrap()[0].clone();
     assert_eq!((opts.model.as_deref(), opts.effort.as_deref()), (Some("opus"), Some("high")), "the agent is told, so it never falls back to its own");
 }
@@ -799,7 +799,7 @@ async fn visual_mode_is_kept_with_the_session_and_reaches_the_agent() {
     assert!(!s.visual);
     c.request(Request::SessionSetVisual { session: s.id, visual: true }).await.unwrap();
     until(&c, s.id, "visual mode on", |s| s.visual).await;
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "go".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "go".into(), attachments: vec![], queue: false }).await.unwrap();
     let opts = d.backend.spawned.lock().unwrap()[0].clone();
     assert!(opts.visual, "the agent starts knowing it's watched");
     // and every shell it starts goes through tessel-shell: tesselctl, by that name.
@@ -853,13 +853,13 @@ async fn a_screenshot_goes_to_the_agent_with_the_message_and_other_files_are_ref
     let (c, _ev) = d.client().await;
     let s = create(&c, &d.cwd(), None).await;
     let zip = Attachment { name: "logs.zip".into(), media_type: "application/zip".into(), data: "AAAA".into(), element: None };
-    let refused = c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "see".into(), attachments: vec![zip] }).await;
+    let refused = c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "see".into(), attachments: vec![zip], queue: false }).await;
     let err = refused.unwrap_err();
     assert!(err.to_string().contains("logs.zip"), "{err}");
     assert!(d.written().is_empty() && snapshot(&c, s.id).await.items.is_empty(), "a refused message leaves no trace");
 
     let shot = Attachment { name: "shot.png".into(), media_type: "image/png".into(), data: "AAAA".into(), element: None };
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "what is this?".into(), attachments: vec![shot] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "what is this?".into(), attachments: vec![shot], queue: false }).await.unwrap();
     let sent = &d.written()[0]["message"]["content"];
     assert_eq!(sent[0], serde_json::json!({"type": "text", "text": "what is this?"}));
     assert_eq!(sent[1], serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}));
@@ -904,7 +904,7 @@ async fn a_linked_folder_reaches_the_agent_the_next_time_it_starts() {
     assert_eq!(linked.linked_dirs, vec![other_path.clone()]);
     // a running agent can't learn a new folder: it is stopped while idle and comes back with it.
     until(&c, s.id, "the idle agent to be stopped", |s| !s.warm).await;
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "again".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "again".into(), attachments: vec![], queue: false }).await.unwrap();
     let second = d.backend.spawned.lock().unwrap()[1].clone();
     assert_eq!(second.add_dirs, vec![PathBuf::from(&other_path)]);
     assert!(second.resume, "and it is the same conversation");
@@ -1393,7 +1393,7 @@ async fn effort_and_fast_mode_are_kept_reach_the_agent_and_survive_a_restart() {
     assert!(c.request(set_effort(Some("extreme"))).await.unwrap_err().to_string().contains("effort is one of"));
     let summary = until(&c, s.id, "the summary says so", |s| s.effort.as_deref() == Some("xhigh") && s.fast).await;
     assert!(summary.fast);
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "hi".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "hi".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, s.id, "the turn to end", |s| s.run_state == RunState::Idle && s.last_seq > 1).await;
     let opts = d.backend.spawned.lock().unwrap().last().cloned().unwrap();
     assert_eq!((opts.effort.as_deref(), opts.fast), (Some("xhigh"), true));
@@ -1431,7 +1431,7 @@ async fn a_conversation_forks_into_a_new_tab_that_carries_on_from_it() {
     assert!(c.request(fork(s.id)).await.unwrap_err().to_string().contains("send it a message first"));
 
     c.request(Request::SessionSetEffort { cmd_id: Uuid::new_v4(), session: s.id, effort: Some("high".into()) }).await.unwrap();
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "hi".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "hi".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, s.id, "the turn to end", |s| s.run_state == RunState::Idle && s.last_seq > 1).await;
     let parent = snapshot(&c, s.id).await;
     // the conversation id the parent's agent reported (with claude, the one tessel gave it;
@@ -1446,7 +1446,7 @@ async fn a_conversation_forks_into_a_new_tab_that_carries_on_from_it() {
     assert_eq!(copied.items.len(), parent.items.len(), "it shows the history it carries on from");
 
     // its agent starts from the parent's conversation, under a new id.
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: child.id, text: "and then?".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: child.id, text: "and then?".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, child.id, "the fork's turn to end", |s| s.run_state == RunState::Idle && s.last_seq > copied.summary.last_seq).await;
     let opts = d.backend.spawned.lock().unwrap().last().cloned().unwrap();
     assert!(opts.resume && opts.fork, "resumed and forked");
@@ -1459,7 +1459,7 @@ async fn a_chat_started_empty_is_named_by_its_first_message() {
     let (c, _) = d.client().await;
     let s = create(&c, &d.cwd(), None).await;
     assert_eq!(s.goal, "untitled");
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "tidy the readme please".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "tidy the readme please".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, s.id, "a name from what was said", |s| s.goal == "tidy the readme please").await;
 }
 
@@ -1486,7 +1486,7 @@ async fn one_window_follows_several_chats_and_hears_from_each() {
     }
 
     for s in [a.id, b.id] {
-        c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s, text: "hello".into(), attachments: vec![] }).await.unwrap();
+        c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s, text: "hello".into(), attachments: vec![], queue: false }).await.unwrap();
     }
     let mut heard = std::collections::HashSet::new();
     events_until(&mut ev, "items from both chats", |e| {
@@ -1499,8 +1499,8 @@ async fn one_window_follows_several_chats_and_hears_from_each() {
 
     // following only b: a goes quiet.
     follow(vec![b.id]).await.unwrap();
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: a.id, text: "again".into(), attachments: vec![] }).await.unwrap();
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: b.id, text: "again".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: a.id, text: "again".into(), attachments: vec![], queue: false }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: b.id, text: "again".into(), attachments: vec![], queue: false }).await.unwrap();
     let seen = events_until(&mut ev, "an item from b", |e| matches!(e, Event::ItemUpserted { session, .. } if *session == b.id)).await;
     assert!(!seen.iter().any(|e| matches!(e, Event::ItemUpserted { session, .. } if *session == a.id)), "unfollowed: no items from a");
 }
@@ -1612,7 +1612,7 @@ async fn signing_in_again_moves_the_agents_onto_the_new_sign_in() {
     std::fs::write(remote.join("claude-token"), "sk-ant-oat01-another-account").unwrap();
     until(&c, s.id, "let go", |s| !s.warm).await;
 
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "still there?".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "still there?".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, s.id, "second turn", |s| s.last_seq > done.last_seq && wants(s) == Some(AttentionReason::Finished)).await;
     let spawned = d.backend.spawned.lock().unwrap().clone();
     assert_eq!(spawned.len(), 2);
@@ -1718,7 +1718,7 @@ async fn an_ask_step_waits_for_your_answer_before_going_on() {
     let still = until(&c, head.id, "still asking", |_| true).await.run.unwrap();
     assert_eq!(still.steps[1].state, tessel_proto::StepState::Waiting, "nothing goes on until you answer");
 
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: head.id, text: "limits, mostly".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: head.id, text: "limits, mostly".into(), attachments: vec![], queue: false }).await.unwrap();
     let run = run_of(&c, head.id, "the run to finish", |r| r.done()).await;
     assert!(run.steps.iter().all(|s| s.state == tessel_proto::StepState::Done), "{:?}", run.steps);
 }
@@ -1944,7 +1944,7 @@ async fn a_repository_that_opts_in_is_proved_after_each_turn_but_never_twice_for
     let reviews = || d.backend.asked.lock().unwrap().iter().filter(|(q, _)| q.contains("reviewing a change")).count();
     assert_eq!(reviews(), 1);
 
-    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "anything else?".into(), attachments: vec![] }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "anything else?".into(), attachments: vec![], queue: false }).await.unwrap();
     until(&c, s.id, "the second turn ended", |s| s.run_state == RunState::Idle && s.last_seq > 0).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(reviews(), 1, "nothing changed, so nothing is paid for again");
@@ -3170,4 +3170,33 @@ async fn a_change_the_slack_agent_wants_is_put_to_the_thread_and_only_a_named_pe
     }
     let updated = calls.lock().unwrap().iter().find(|(m, _)| m == "chat.update").cloned().expect("the question is marked answered").1;
     assert!(get(&updated, "text").contains("<@U07UBCSSQH3> approved it."));
+}
+
+#[tokio::test]
+async fn what_you_send_while_it_works_waits_its_turn_and_can_be_taken_back() {
+    let d = Daemon::start(&["perm_allow"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("please write the file")).await;
+    until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
+
+    for text in ["keep it short", "drop this one", "then say done"] {
+        let sent = c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: text.into(), attachments: vec![], queue: true }).await.unwrap();
+        assert_eq!(sent, Response::Ack);
+    }
+    let held = until(&c, s.id, "three queued", |s| s.queued.len() == 3).await;
+    assert_eq!(held.queued, ["keep it short", "drop this one", "then say done"]);
+    let users = |snap: &SessionSnapshot| snap.items.iter().filter_map(|i| match &i.body { ItemBody::User { text, .. } => Some(text.clone()), _ => None }).collect::<Vec<_>>();
+    assert_eq!(users(&snapshot(&c, s.id).await), ["please write the file"], "nothing reaches the agent mid-turn");
+
+    c.request(Request::SessionUnqueue { session: s.id, index: 0, text: "drop this one".into() }).await.unwrap();
+    until(&c, s.id, "one taken back", |s| s.queued == ["keep it short", "then say done"]).await;
+    let queued = std::fs::read_to_string(d.cfg.paths.home.join("queued.json")).unwrap();
+    assert!(queued.contains("then say done") && !queued.contains("drop this one"), "the queue is kept on disk");
+
+    let snap = snapshot(&c, s.id).await;
+    let request_id = snap.pending[0].request_id.clone();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: s.id, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+
+    until(&c, s.id, "the queue drained", |s| s.queued.is_empty()).await;
+    assert_eq!(users(&snapshot(&c, s.id).await), ["please write the file", "keep it short", "then say done"], "each goes when the turn before it ends, in order");
 }

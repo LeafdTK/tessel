@@ -286,6 +286,7 @@ pub struct Hub {
     placed: HashMap<String, crate::workers::Placement>,
     acted_ms: u64,
     pr_followed: HashMap<String, crate::prwatch::Followed>,
+    queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
     fleet: Option<mpsc::UnboundedSender<crate::workers::Cmd>>,
@@ -444,6 +445,7 @@ impl Hub {
             placed: Default::default(),
             acted_ms: 0,
             pr_followed: Default::default(),
+            queued: Default::default(),
             pr_polled: Default::default(),
             auto_decided: Default::default(),
             fleet: None,
@@ -580,6 +582,7 @@ impl Hub {
             hub.name_task(&id);
         }
         hub.pr_followed = crate::prwatch::load(&hub.cfg.paths.home);
+        hub.queued = queue_state::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
         let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
         for (task, at) in hub.placed.clone() {
@@ -1158,8 +1161,13 @@ impl Hub {
                     }
                 }
             }
-            Request::SessionSend { cmd_id, session, text, attachments } => {
+            Request::SessionSend { cmd_id, session, text, attachments, queue } => {
                 if self.done.contains_key(&cmd_id) {
+                    return Some(Ok(Response::Ack));
+                }
+                if queue && self.sessions.get(&session).is_some_and(|l| l.state.turn_open()) {
+                    self.enqueue(session, text, attachments);
+                    self.remember(cmd_id, Response::Ack);
                     return Some(Ok(Response::Ack));
                 }
                 let r = self.send_user(session, cmd_id, text, attachments);
@@ -1747,6 +1755,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TaskAct { id, act } => self.task_act(&id, act),
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
             Request::Foreman { repo, text } => self.foreman(repo, text),
+            Request::SessionUnqueue { session, index, text } => {
+                self.unqueue(session, index, &text);
+                Ok(Response::Ack)
+            }
             Request::SessionNotify { session, kind, text } => self.apply(session, Input::Notify { blocked: kind.trim() == "blocked", text }).map(|_| Response::Ack),
             Request::Presence => Ok(Response::Presence { here: self.here(), idle_ms: now_ms().saturating_sub(self.acted_ms) }),
             Request::Decided { id, text } => self.decided(&id, text),
@@ -2248,7 +2260,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::SurfaceEvent { session, surface, element, act, value } => {
                 // the agent that drew it hears about it, as a message in its own session.
                 let text = tessel_proto::surface::event_message(&surface, &element, &act, &value);
-                return self.request(client, id, Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments: Vec::new() });
+                return self.request(client, id, Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments: Vec::new(), queue: false });
             }
             Request::Shutdown => Ok(Response::Ack),
             Request::Unknown => Err(RpcError::new(ErrorCode::Invalid, "this daemon does not know that request")),
@@ -2886,6 +2898,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if self.asked_by.contains_key(&session) {
             self.support_progress(session, was_open && ended);
             self.support_permits(session);
+        } else if was_open && ended && self.deliver_queued(session) {
         } else if was_open && ended && !self.task_turn_ended(session) {
             self.maybe_auto_prove(session);
         }
@@ -3701,6 +3714,9 @@ mod workers_state;
 
 #[path = "hub_goals.rs"]
 mod goals_state;
+
+#[path = "hub_queue.rs"]
+mod queue_state;
 
 #[path = "hub_triggers.rs"]
 mod triggers_state;

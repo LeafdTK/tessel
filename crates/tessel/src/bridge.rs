@@ -31,7 +31,8 @@ pub enum Cmd {
     /// a new session carrying on this one's conversation; `before` a message of
     /// yours: only what came before it, with `draft` in its message box.
     Fork { session: SessionId, workspace: bool, before: Option<tessel_proto::ItemId>, draft: Option<String>, send: Option<String> },
-    Send { session: SessionId, text: String, attachments: Vec<Attachment> },
+    Send { session: SessionId, text: String, attachments: Vec<Attachment>, queue: bool },
+    Unqueue { session: SessionId, index: usize, text: String },
     SetModel { session: SessionId, model: String },
     SetEffort { session: SessionId, effort: Option<String> },
     SetFast { session: SessionId, fast: bool },
@@ -634,7 +635,7 @@ async fn session(
                                 let _ = ui.send(UiEvent::Draft { session: id, text });
                             }
                             if let Some(text) = send {
-                                let _ = client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: id, text, attachments: Vec::new() }).await;
+                                let _ = client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: id, text, attachments: Vec::new(), queue: false }).await;
                             }
                             let _ = ui.send(UiEvent::Session(summary));
                             let _ = ui.send(UiEvent::Created);
@@ -644,7 +645,8 @@ async fn session(
                         Ok(_) => Ok(()),
                         Err(e) => Err(e),
                     },
-                    Cmd::Send { session, text, attachments } => client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments }).await.map(drop),
+                    Cmd::Send { session, text, attachments, queue } => client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments, queue }).await.map(drop),
+                    Cmd::Unqueue { session, index, text } => client.request(Request::SessionUnqueue { session, index, text }).await.map(drop),
                     Cmd::SetModel { session, model } => client.request(Request::SessionSetModel { cmd_id: Uuid::new_v4(), session, model }).await.map(drop),
                     Cmd::SetEffort { session, effort } => client.request(Request::SessionSetEffort { cmd_id: Uuid::new_v4(), session, effort }).await.map(drop),
                     Cmd::SetFast { session, fast } => client.request(Request::SessionSetFast { cmd_id: Uuid::new_v4(), session, fast }).await.map(drop),

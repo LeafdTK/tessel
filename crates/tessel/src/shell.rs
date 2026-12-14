@@ -1673,7 +1673,8 @@ impl Shell {
             return;
         }
         let attachments = std::mem::take(&mut self.attachments);
-        self.cmd(Cmd::Send { session, text, attachments });
+        let queue = self.model.open_summary().is_some_and(|s| s.run_state.is_busy());
+        self.cmd(Cmd::Send { session, text, attachments, queue });
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
         self.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
     }

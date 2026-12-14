@@ -56,6 +56,7 @@ fn session(n: u128, goal: &str, state: RunState, attention: Option<AttentionReas
         asking: None,
         run: None,
         origin: None,
+        queued: Vec::new(),
         proof: None,
         last_seq: 5,
         created_ms: n as u64,
@@ -292,6 +293,29 @@ fn typing_and_return_sends_the_message_and_clears_the_field(cx: &mut TestAppCont
     rig.typed(cx, "and commit");
     rig.click(cx, "send");
     assert!(matches!(rig.asked().as_slice(), [Cmd::Send { text, .. }] if text == "and commit"));
+}
+
+#[gpui_kit::test]
+fn what_you_send_while_it_works_waits_above_the_field_and_can_be_taken_back(cx: &mut TestAppContext) {
+    let mut working = session(1, "Coupons", RunState::Working, None);
+    let mut rig = Rig::with_sessions(cx, working.clone(), vec![]);
+    rig.click(cx, "composer");
+    rig.typed(cx, "also gift cards");
+    rig.press(cx, "enter");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Send { queue: true, .. }]), "a busy agent gets it after its turn");
+
+    working.queued = vec!["also gift cards".into(), "then the diff".into()];
+    rig.feed(cx, vec![UiEvent::Sessions(vec![working.clone(), session(2, "Split the auth module", RunState::Idle, None)])]);
+    assert!(rig.exists(cx, ("queued", 1usize)), "both wait above the field");
+
+    rig.click(cx, ("queued-remove", 1usize));
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Unqueue { session, index: 1, text }] if *session == working.id && text == "then the diff"));
+
+    rig.click(cx, "composer");
+    rig.typed(cx, "half a thought");
+    rig.click(cx, ("queued-edit", 0usize));
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Unqueue { index: 0, .. }]), "editing takes it out of the queue");
+    assert_eq!(rig.shell.read_with(cx, |s, cx| s.composer_text(cx)), "also gift cards\nhalf a thought", "and puts it back in the field, keeping what you were typing");
 }
 
 #[gpui_kit::test]

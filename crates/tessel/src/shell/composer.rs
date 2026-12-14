@@ -356,12 +356,69 @@ impl Shell {
         let paste = cx.entity().downgrade();
         // what you type is the thing you read most closely here: it can be bigger than the rest.
         let size = self.ui.theme.message_size.unwrap_or(crate::ui::MESSAGE_SIZE);
+        let p = self.palette.get();
+        let open = self.model.open_summary().map(|s| (s.id, s.queued.clone()));
+        let mut queued = v_flex().w_full().gap(theme::z(2.));
+        if let Some((session, items)) = open.filter(|(_, q)| !q.is_empty()) {
+            for (i, text) in items.into_iter().enumerate() {
+                let edit = text.clone();
+                let gone = text.clone();
+                queued = queued.child(
+                    h_flex()
+                        .id(("queued", i))
+                        .test_support()
+                        .w_full()
+                        .gap(theme::z(8.))
+                        .px(theme::z(4.))
+                        .py(theme::z(3.))
+                        .items_center()
+                        .rounded(theme::z(6.))
+                        .hover(|d| d.bg(p.hover))
+                        .child(Icon::empty().path("icons/clock.svg").size(theme::z(12.)).text_color(p.tertiary))
+                        .child(
+                            div()
+                                .id(("queued-edit", i))
+                                .test_support()
+                                .flex_1()
+                                .min_w_0()
+                                .cursor_pointer()
+                                .set(Type::Subheadline)
+                                .text_color(p.secondary)
+                                .truncate()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.cmd(Cmd::Unqueue { session, index: i, text: edit.clone() });
+                                    let draft = this.composer.read(cx).value().trim().to_owned();
+                                    let back = if draft.is_empty() { edit.clone() } else { format!("{edit}\n{draft}") };
+                                    this.composer.update(cx, |c, cx| c.set_value(back, window, cx));
+                                    cx.notify();
+                                }))
+                                .child(text.split_whitespace().collect::<Vec<_>>().join(" ")),
+                        )
+                        .child(
+                            div()
+                                .id(("queued-remove", i))
+                                .test_support()
+                                .aria_label("Remove from the queue")
+                                .flex_shrink_0()
+                                .cursor_pointer()
+                                .text_color(p.tertiary)
+                                .hover(|d| d.text_color(p.label))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.cmd(Cmd::Unqueue { session, index: i, text: gone.clone() });
+                                    cx.notify();
+                                }))
+                                .child(Icon::empty().path("icons/x.svg").size(theme::z(12.))),
+                        ),
+                );
+            }
+        }
         div()
             .id("composer")
             .test_support()
             .aria_label("Message")
             .w_full()
             .text_size(theme::z(size))
+            .child(queued)
             .child(
                 gpui_kit::component::input::Textarea::new(&self.composer)
                     .when(bare, |i| i.appearance(false))

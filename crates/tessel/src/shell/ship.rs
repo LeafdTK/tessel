@@ -62,7 +62,7 @@ impl Shell {
         let text = format!(
             "Bring this branch up to date with the main branch on origin. Updating it stopped: {said} Fetch origin, rebase onto its main branch, resolve the conflicts keeping what both sides meant, run the tests, and finish the rebase."
         );
-        self.cmd(Cmd::Send { session, text, attachments: Vec::new() });
+        self.cmd(Cmd::Send { session, text, attachments: Vec::new(), queue: false });
         self.shipped = None;
         cx.notify();
     }

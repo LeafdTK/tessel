@@ -237,6 +237,7 @@ impl Hub {
 
     pub(super) fn stamp(&self, mut s: SessionSummary) -> SessionSummary {
         s.origin = self.origin_of(s.id);
+        s.queued = self.queued.get(&s.id).map(|q| q.iter().map(|m| m.text.clone()).collect()).unwrap_or_default();
         s
     }
 

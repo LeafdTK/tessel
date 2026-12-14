@@ -77,6 +77,13 @@ pub enum Request {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<crate::Attachment>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queue: bool,
+    },
+    SessionUnqueue {
+        session: SessionId,
+        index: usize,
+        text: String,
     },
     /// switch the model for the rest of the session (an alias like `sonnet`, or a full id).
     SessionSetModel {

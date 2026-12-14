@@ -205,7 +205,7 @@ impl Shell {
             proof.report()
         );
         let session = s.id;
-        self.cmd(Cmd::Send { session, text, attachments: Vec::new() });
+        self.cmd(Cmd::Send { session, text, attachments: Vec::new(), queue: false });
         cx.notify();
     }
 
