@@ -1,0 +1,81 @@
+# How tessel plans work for many agents at once
+
+Researched 2026-12-14, after the first Mooring plan ran as a queue: 15 tasks,
+a longest chain of 7, and 1 or 2 in flight most of the time.
+
+## The one number
+
+On average, a plan can keep busy about **its task count ÷ its longest chain**
+agents (the work/span bound). Mooring's first plan: 15 ÷ 7 ≈ 2. Workers weren't
+the limit; the shape was. And every step in the chain pays about 40 minutes
+before any work: a fresh sandbox, a cold build, review, CI and merge. So 7 steps
+is about 5 hours whatever the work is.
+
+## What human teams do
+
+- **A walking skeleton first.** One small end-to-end build that links the parts
+  and lays down the interfaces, then everyone fans out.
+  ([Cockburn, via Codolfing](https://henricodolfing.com/2018/04/start-your-project-with-walking-skeleton.html))
+- **Depend on the interface, not the code.** Consumers build against a contract
+  and a fake until the real thing exists.
+  ([Fowler](https://www.martinfowler.com/articles/consumerDrivenContracts.html))
+- **Slices, not layers.** Layers make chains; features make width. Give each
+  slice its own files: in four open-source projects, 7.6–19.3% of merges
+  conflicted, and scheduling around overlapping files would have avoided most.
+  ([Cassandra](https://web.engr.oregonstate.edu/~sarmaa/wp-content/uploads/2020/08/2486788.2486884.pdf))
+- **Stacked changes.** Start the next change on the unmerged one, and land them
+  in order. ([Sapling](https://engineering.fb.com/2022/11/15/developer-tools/sapling-source-control-scalable/))
+- **Batch size has a floor.** With a high fixed cost per change, tiny changes are
+  mostly overhead. (Reinertsen, *Principles of Product Development Flow*)
+
+## What AI teams do
+
+- **Workers in their own copy, never talking to each other.** They hand one
+  report back up.
+  ([Cursor](https://cursor.com/blog/self-driving-codebases))
+  - CAID: a manager with workers in their own worktrees beat a single agent.
+  - The same setup in a shared workspace did worse than a single agent.
+  ([CAID](https://arxiv.org/html/2603.21489v1))
+- **The contract before the plan.** Write testable acceptance checks first, and
+  have each feature claim its checks.
+  ([Factory](https://factory.com/news/missions-architecture))
+- **Agents agree on lines, not on intent.** In CooperBench, two agents on
+  overlapping work did about 30% worse than one. Chatting didn't help, but a plan
+  up front cut merge conflicts from 51.5% to 29.4%.
+  ([CooperBench](https://arxiv.org/html/2601.13295))
+- **More isn't better past about 5.** CAID did worse with 8 engineers than with
+  4, and Claude Code's agent teams suggest 3–5.
+  ([agent teams](https://code.claude.com/docs/en/agent-teams))
+- **Review with fresh eyes.** A reviewer that shares no context with the author
+  finds more. ([Cognition](https://cognition.com/blog/multi-agents-working))
+
+## What tessel does now
+
+- **The planner plans for a team.** Its brief asks for:
+  - a first task that lays down the shared types, interfaces, a fake and the
+    acceptance checks;
+  - features split as slices, each owning files named in its spec;
+  - each task waiting only on what it truly needs;
+  - a longest chain of 4 or fewer;
+  - no task under about an hour of work;
+  - any change to a shared interface filed as a task of its own.
+- **Nothing starts until the plan is done.**
+- **A queue-shaped plan goes back once.** With 6 or more tasks and a chain
+  longer than 4 (or a circle), the planner is told the numbers and rewires its
+  tasks with `note` and `after`. After that round, the plan runs as it stands.
+- **The shape is on record:** "split into 12 tasks: up to 5 at once, longest
+  chain 3".
+- **At most 5 of one plan's tasks run at once.** The hub's cap of 8 covers
+  everything.
+- **A task waits for its dependency's real merge,** not just a ready PR.
+
+## Next
+
+- **Stacked starts.** A task starts on its dependency's open PR and rebases when
+  it lands. That removes most of the merge wait from each step.
+- **Files as a lock.** Two running tasks never write the same files, checked by
+  the dispatcher, not just asked of the planner.
+- **Warm builds.** Worker images carry a build cache, so a step doesn't start
+  cold.
+- **A planner that wakes.** It looks again when a task lands or fails, and
+  replans the rest.
