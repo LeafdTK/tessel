@@ -276,5 +276,7 @@ pub fn start_daemon(home: &Path) -> Result<(), ClientError> {
             Ok(())
         });
     }
-    cmd.spawn().map(|_| ()).map_err(|e| ClientError::Start(format!("running {}: {e}", bin.display())))
+    let mut child = cmd.spawn().map_err(|e| ClientError::Start(format!("running {}: {e}", bin.display())))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }

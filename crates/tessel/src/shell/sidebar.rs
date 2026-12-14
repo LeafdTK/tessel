@@ -281,7 +281,7 @@ pub(crate) fn project_tile(name: &str, p: &Palette) -> Div {
 /// show a folder in the Finder.
 fn reveal(path: &str) {
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(path).spawn();
+    super::detached(&mut std::process::Command::new("open").arg(path));
     #[cfg(not(target_os = "macos"))]
     let _ = path;
 

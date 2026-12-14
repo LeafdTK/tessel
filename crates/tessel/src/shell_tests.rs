@@ -3268,3 +3268,22 @@ fn later_hides_what_needs_you_until_its_time_and_wake_brings_it_back(cx: &mut Te
     rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("rev1", Some(gone)), t("rev2", None)] }) }]);
     assert!(rig.exists(cx, "stage-task-rev1"), "a snooze that has run out is back on its own");
 }
+
+#[gpui_kit::test]
+fn a_working_rows_ring_in_runs_turns_with_the_display_not_with_the_list(cx: &mut TestAppContext) {
+    use tessel_proto::task::{Task, TaskState};
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let dir = layout_dir("factory-rings");
+    let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
+    let exec = |rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
+    exec(&mut rig, cx, "app.factory", serde_json::json!({"on": true})).unwrap();
+    let t = |id: &str, state: TaskState| Task {
+        id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: vec![], parent: None, session: None,
+        notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.0, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed: None, created_ms: 1, updated_ms: 1,
+    };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("run1", TaskState::Running), t("run2", TaskState::Proving), t("que1", TaskState::Ready)] }) }]);
+    exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
+    rig.settle(cx);
+    assert!(rig.exists(cx, "board-row-run1"));
+    assert_eq!(crate::shell::rings_held("stage"), 2, "each working row's ring is drawn by the overlay that repaints every frame");
+}

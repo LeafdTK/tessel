@@ -779,7 +779,7 @@ impl Shell {
     }
 
     pub(crate) fn edit_workflow_file(&self, path: &str) {
-        let _ = std::process::Command::new("open").arg("-t").arg(path).spawn();
+        super::detached(&mut std::process::Command::new("open").arg("-t").arg(path));
     }
 }
 

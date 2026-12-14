@@ -200,7 +200,7 @@ impl Shell {
             } else if !remote {
                 let full = full.clone();
                 menu.item(PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
-                    let _ = std::process::Command::new("open").arg("-R").arg(&full).spawn();
+                    super::detached(&mut std::process::Command::new("open").arg("-R").arg(&full));
                 }))
             } else {
                 menu
@@ -275,7 +275,7 @@ impl Shell {
                     let path = free_name(&dir, &name);
                     match std::fs::write(&path, bytes) {
                         Ok(()) => {
-                            let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
+                            super::detached(&mut std::process::Command::new("open").arg("-R").arg(&path));
                             format!("Downloaded {} to Downloads.", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name))
                         }
                         Err(e) => format!("Couldn't save {name}: {e}."),

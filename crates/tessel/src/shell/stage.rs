@@ -1509,18 +1509,21 @@ impl Shell {
             div().w_full().py(theme::z(32.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child(empty).into_any_element()
         } else {
             let list = rows.clone();
+            let part = super::holding();
             uniform_list(
                 "runs-list",
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                     let now = super::now_ms();
-                    range
-                        .filter_map(|i| {
-                            let (id, depth) = list.get(i)?;
-                            let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
-                            Some(this.board_row(&t, *depth, now, cx))
-                        })
-                        .collect()
+                    super::held_by(part, || {
+                        range
+                            .filter_map(|i| {
+                                let (id, depth) = list.get(i)?;
+                                let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
+                                Some(this.board_row(&t, *depth, now, cx))
+                            })
+                            .collect()
+                    })
                 }),
             )
             .flex_1()

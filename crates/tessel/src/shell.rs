@@ -3361,6 +3361,28 @@ fn held_canvas(h: Held) -> Canvas<()> {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn rings_held(key: &'static str) -> usize {
+    HELD.with(|r| r.borrow().get(key).map_or(0, |v| v.iter().filter(|(h, ..)| matches!(h, Held::Ring { .. })).count()))
+}
+
+pub(crate) fn detached(cmd: &mut std::process::Command) {
+    if let Ok(mut child) = cmd.spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+pub(crate) fn holding() -> Option<&'static str> {
+    HOLDING.with(|h| h.get())
+}
+
+pub(crate) fn held_by<R>(key: Option<&'static str>, f: impl FnOnce() -> R) -> R {
+    let was = HOLDING.with(|h| h.replace(key));
+    let out = f();
+    HOLDING.with(|h| h.set(was));
+    out
+}
+
 pub(crate) fn hold(key: Option<&'static str>) {
     if let Some(k) = key {
         HELD.with(|r| r.borrow_mut().entry(k).or_default().clear());
@@ -3669,12 +3691,7 @@ fn notify_os(goal: &str, reason: AttentionReason, note: Option<&str>) {
     {
         let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
         let script = format!("display notification {} with title {}", quote(what), quote(goal));
-        let _ = std::process::Command::new("osascript")
-            .args(["-e", &script])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        detached(std::process::Command::new("osascript").args(["-e", &script]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()));
     }
     #[cfg(not(target_os = "macos"))]
     {
