@@ -97,6 +97,7 @@ impl Hub {
         t.landed = r.landed;
         t.link = r.link;
         t.changes = r.changes;
+        t.shots = r.shots;
         t.tokens = r.tokens;
         t.proof_cost_usd = r.proof_cost_usd;
         t.attempts = r.attempts;

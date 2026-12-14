@@ -184,16 +184,19 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
         }
         match tessel_remote::connect(home, &host, "tessel-hub").await {
             Ok(mut c) => {
+                let kept = kept_dir(home, task);
                 misses = 0;
                 let client = Arc::new(c.client);
                 links.lock().unwrap().insert(at.worker.clone(), client.clone());
+                    bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
                 if let Ok(Response::Tasks { tasks }) = client.request(Request::TaskList).await
-                    && let Some(t) = tasks.into_iter().find(|t| t.id == at.remote)
+                    && let Some(mut t) = tasks.into_iter().find(|t| t.id == at.remote)
                 {
                     let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
                 }
                 while let Some(ev) = c.events.recv().await {
-                    if let Event::TaskUpdated { task: t } = ev
+                        bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
+                    if let Event::TaskUpdated { task: mut t } = ev
                         && t.id == at.remote
                     {
                         let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
@@ -208,6 +211,64 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
             }
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
+pub fn kept_dir(home: &Path, task: &str) -> PathBuf {
+    home.join("shots").join("kept").join(task)
+}
+
+pub const KEPT_DAYS: u64 = 30;
+
+pub fn sweep_kept(home: &Path, now: u64, task: impl Fn(&str) -> Option<(bool, u64)>) {
+    let Ok(dirs) = std::fs::read_dir(home.join("shots").join("kept")) else { return };
+    for d in dirs.flatten() {
+        let id = d.file_name().to_string_lossy().into_owned();
+        let stale = match task(&id) {
+            None => true,
+            Some((finished, at)) => finished && now.saturating_sub(at) > KEPT_DAYS * 86_400_000,
+        };
+        if stale {
+            let _ = std::fs::remove_dir_all(d.path());
+        }
+    }
+}
+
+async fn shot_from(client: &Client, path: String) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    match client.request(Request::Shot { path }).await {
+        Ok(Response::Shot { png, .. }) => base64::engine::general_purpose::STANDARD.decode(png).ok(),
+        _ => None,
+    }
+}
+
+fn kept_name(path: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    let file = Path::new(path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| "shot.png".into());
+    format!("{:012x}-{file}", h.finish() & 0xffff_ffff_ffff)
+}
+
+pub async fn bring_home<F, Fut>(dir: &Path, t: &mut Task, fetch: F)
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Option<Vec<u8>>>,
+{
+    let mut paths: Vec<&mut String> = t.shots.iter_mut().collect();
+    paths.extend(t.options.iter_mut().flat_map(|o| o.shots.iter_mut()));
+    for path in paths {
+        if path.starts_with(&*dir.to_string_lossy()) {
+            continue;
+        }
+        let local = dir.join(kept_name(path));
+        if !local.is_file() {
+            let Some(bytes) = fetch(path.clone()).await else { continue };
+            if std::fs::create_dir_all(dir).is_err() || std::fs::write(&local, bytes).is_err() {
+                continue;
+            }
+        }
+        *path = local.to_string_lossy().into_owned();
+    }
+}
+
     }
 }
 
@@ -425,6 +486,53 @@ mod tests {
         git(&worker_repo, &["worktree", "add", "-q", "-b", "tessel/tr1-do-it", other.to_str().unwrap()]);
         std::fs::write(other.join("a.txt"), "not this one\n").unwrap();
         let wt = root.join("wt2");
+    #[tokio::test]
+    async fn a_workers_screenshots_are_copied_home_once_and_point_there() {
+        let dir = std::env::temp_dir().join(format!("tessel-kept-{}", uuid::Uuid::new_v4().simple()));
+        let mut t: Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "created_ms": 1, "updated_ms": 1,
+            "shots": ["/w/shots/s1/home.png", "/w/shots/s1/gone.png"],
+            "options": [{"label": "A", "shots": ["/w/shots/s1/option-0/home.png"]}]})).unwrap();
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fetch = |path: String| {
+            let asked = asked.clone();
+            async move {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                (!path.ends_with("gone.png")).then(|| path.into_bytes())
+            }
+        };
+        bring_home(&dir, &mut t, fetch).await;
+        assert!(t.shots[0].starts_with(&*dir.to_string_lossy()) && t.shots[0].ends_with("home.png"));
+        assert_eq!(std::fs::read_to_string(&t.shots[0]).unwrap(), "/w/shots/s1/home.png");
+        assert_eq!(t.shots[1], "/w/shots/s1/gone.png", "what couldn't be fetched keeps pointing where it was");
+        assert_ne!(t.options[0].shots[0], t.shots[0], "two files of one name stay two files");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        let mut again: Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "created_ms": 1, "updated_ms": 1, "shots": ["/w/shots/s1/home.png"]})).unwrap();
+        bring_home(&dir, &mut again, fetch).await;
+        assert_eq!(again.shots[0], t.shots[0]);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3, "a file already home isn't fetched again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kept_screenshots_go_with_their_task_a_month_after_it_finishes() {
+        let home = std::env::temp_dir().join(format!("tessel-sweep-{}", uuid::Uuid::new_v4().simple()));
+        for id in ["live", "old", "recent", "orphan"] {
+            std::fs::create_dir_all(kept_dir(&home, id)).unwrap();
+        }
+        let day = 86_400_000;
+        let now = 100 * day;
+        sweep_kept(&home, now, |id| match id {
+            "live" => Some((false, 0)),
+            "old" => Some((true, now - 31 * day)),
+            "recent" => Some((true, now - 2 * day)),
+            _ => None,
+        });
+        let left: std::collections::BTreeSet<String> = std::fs::read_dir(home.join("shots/kept")).unwrap().flatten().map(|d| d.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, ["live", "recent"].into_iter().map(String::from).collect());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
         git(&worker_repo, &["worktree", "add", "-q", "-b", "tessel/tr2-do-it", wt.to_str().unwrap()]);
         std::fs::write(wt.join("a.txt"), "two\n").unwrap();
         std::fs::write(wt.join("new.txt"), "fresh\n").unwrap();

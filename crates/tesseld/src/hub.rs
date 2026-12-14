@@ -587,6 +587,8 @@ impl Hub {
         hub.queued = queue_state::load(&hub.cfg.paths.home);
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
+        let keep: HashMap<String, (bool, Millis)> = hub.tasks.values().map(|t| (t.id.clone(), (t.state.finished(), t.updated_ms))).collect();
+        crate::workers::sweep_kept(&hub.cfg.paths.home, now_ms(), |id| keep.get(id).copied());
         let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
         for (task, at) in hub.placed.clone() {
             let _ = fleet.send(crate::workers::Cmd::Watch { task, at });
