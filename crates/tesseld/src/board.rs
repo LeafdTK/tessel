@@ -76,17 +76,25 @@ pub fn repo_root(path: &Path) -> std::path::PathBuf {
     }
 }
 
+pub fn done(t: &Task) -> bool {
+    match t.state {
+        TaskState::Dropped => true,
+        TaskState::Landed => t.landed.is_some() || t.pr.is_none(),
+        _ => false,
+    }
+}
+
 pub fn ready(tasks: &BTreeMap<String, Task>) -> Vec<String> {
     let mut out: Vec<&Task> = tasks
         .values()
-        .filter(|t| t.state == TaskState::Ready && t.deps.iter().all(|d| tasks.get(d).is_some_and(|x| matches!(x.state, TaskState::Landed | TaskState::Dropped))))
+        .filter(|t| t.state == TaskState::Ready && t.deps.iter().all(|d| tasks.get(d).is_some_and(done)))
         .collect();
     out.sort_by_key(|t| t.created_ms);
     out.into_iter().map(|t| t.id.clone()).collect()
 }
 
 pub fn blocked_by<'a>(task: &Task, tasks: &'a BTreeMap<String, Task>) -> Vec<&'a Task> {
-    task.deps.iter().filter_map(|d| tasks.get(d)).filter(|x| !matches!(x.state, TaskState::Landed | TaskState::Dropped)).collect()
+    task.deps.iter().filter_map(|d| tasks.get(d)).filter(|x| !done(x)).collect()
 }
 
 pub fn risk(p: &Proof) -> Risk {
@@ -633,6 +641,17 @@ mod tests {
         .collect();
         assert_eq!(ready(&all), vec!["a", "e"]);
         assert_eq!(blocked_by(&all["b"], &all).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["c"]);
+    }
+
+    #[test]
+    fn work_waiting_on_a_pull_request_starts_once_it_has_merged() {
+        let mut dep = task("p", TaskState::Landed, &[], 1);
+        dep.pr = Some("https://github.com/o/r/pull/1".into());
+        let mut all: BTreeMap<String, Task> = [dep, task("n", TaskState::Ready, &["p"], 2)].into_iter().map(|t| (t.id.clone(), t)).collect();
+        assert!(ready(&all).is_empty(), "a pull request that is only ready isn't on main yet");
+        assert_eq!(blocked_by(&all["n"], &all).len(), 1);
+        all.get_mut("p").unwrap().landed = Some("abc1234".into());
+        assert_eq!(ready(&all), vec!["n"]);
     }
 
     #[test]

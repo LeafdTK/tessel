@@ -82,7 +82,7 @@ impl Hub {
     }
 }
 
-const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\n";
+const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\n";
 
 async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env: &[(String, String)]) -> Result<(String, String), String> {
     if slug.is_empty() {
@@ -129,6 +129,16 @@ mod tests {
         assert!(!away(1_000_000, 1_000_000 + 19 * 60 * 1000));
         assert!(away(1_000_000, 1_000_000 + 20 * 60 * 1000));
         assert!(away(0, 10_000_000), "nobody has done anything yet: nobody is here");
+    }
+
+    #[test]
+    fn an_app_made_for_a_goal_merges_its_own_proved_work_risky_or_not() {
+        let dir = std::env::temp_dir().join(format!("tessel-goal-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(dir.join(".tessel")).unwrap();
+        std::fs::write(dir.join(".tessel/settings.toml"), GOAL_SETTINGS).unwrap();
+        let f = crate::board::factory(&dir);
+        assert!(crate::board::merges_itself(&f, false, Some(tessel_proto::task::Risk::High)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

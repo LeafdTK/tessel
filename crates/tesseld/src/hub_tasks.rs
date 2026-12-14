@@ -1760,6 +1760,7 @@ Then stop."
                 if let Some(p) = t.parent.clone() {
                     self.parent_progress(&p);
                 }
+                self.dispatch();
             }
             Ok(Ci::Closed) => {
                 self.note(id, "tessel", "its pull request was closed on GitHub without merging");
