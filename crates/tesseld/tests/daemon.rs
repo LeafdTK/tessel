@@ -3267,3 +3267,41 @@ async fn an_act_passed_on_to_a_worker_is_retried_until_it_lands_and_happens_once
     let gone = tesseld::workers::relay(|| None, "w-test", &b.id, &TaskAct::Drop, 3, Duration::from_millis(1)).await;
     assert_eq!(gone, Err("w-test isn't reachable right now".into()), "a worker that never comes back is reported, not waited on forever");
 }
+
+#[tokio::test]
+async fn a_plan_that_is_one_long_queue_goes_back_to_its_planner_before_anything_starts() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["perm_allow"]).await;
+    let repo = d.cfg.paths.home.join("app");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    let (c, _) = d.client().await;
+    let Response::Task { task: big } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Build the IDE".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    let planning = task_until(&c, &big.id, "planning", |t| t.session.is_some()).await;
+    let planner = planning.session.unwrap();
+    until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+    let assert_prompt = d.backend.written.lock().unwrap().iter().any(|l| l.contains("like a team") && l.contains("longest chain to 4"));
+    assert!(assert_prompt, "the planner is asked for a plan a team could run at once");
+
+    let mut before: Vec<String> = Vec::new();
+    for i in 0..6 {
+        let after = before.last().cloned().into_iter().collect();
+        let Response::Task { task } = c.request(Request::TaskCreate { repo: "/ignored".into(), title: format!("Step {i}"), spec: String::new(), deps: after, parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None }).await.unwrap() else { panic!() };
+        before.push(task.id);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    assert!(tasks.iter().filter(|t| before.contains(&t.id)).all(|t| t.state == TaskState::Ready), "nothing starts while the plan is still being made");
+
+    let request_id = snapshot(&c, planner).await.pending[0].request_id.clone();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: planner, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    let pushed = task_until(&c, &big.id, "sent back", |t| t.notes.iter().any(|n| n.text.starts_with("asked its planner to run more at once"))).await;
+    assert!(pushed.notes.iter().any(|n| n.text.contains("longest chain 6 of 6, at most 1 at once")), "{:?}", pushed.notes);
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("its longest chain is 6 in a row") && l.contains("op note")), "the planner is told what's wrong and how to fix it");
+    let planned = task_until(&c, &big.id, "accepted after its one round", |t| t.state == TaskState::Planned).await;
+    assert_eq!(planned.notes.iter().filter(|n| n.text.starts_with("asked its planner to run more at once")).count(), 1, "it's asked once, not forever");
+    assert!(planned.notes.iter().any(|n| n.text == "split into 6 tasks: up to 1 at once, longest chain 6"), "{:?}", planned.notes);
+}

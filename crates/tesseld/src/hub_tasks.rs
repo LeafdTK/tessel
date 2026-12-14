@@ -6,6 +6,7 @@ use tessel_proto::task::{FailureClass, Task, TaskAct, TaskEventKind as Kind, Tas
 const NOBODY: ClientId = ClientId::MAX;
 
 pub const DEFAULT_PARALLEL: u32 = 3;
+const RESHAPE: &str = "asked its planner to run more at once: ";
 pub const WORKER_PARALLEL: u32 = 8;
 
 pub(super) const PAUSED: &str = "paused";
@@ -581,9 +582,22 @@ impl Hub {
         let pooled = crate::workers::config(&self.cfg.paths.home).is_some() && !crate::workers::is_worker(&self.cfg.paths.home);
         let parallel = self.settings.parallel.unwrap_or(if pooled { WORKER_PARALLEL } else { DEFAULT_PARALLEL }) as usize;
         let mut active = self.tasks.values().filter(|t| t.state.active()).count();
+        let mut per_plan: HashMap<String, usize> = HashMap::new();
+        for t in self.tasks.values().filter(|t| t.state.active()) {
+            if let Some(p) = &t.parent {
+                *per_plan.entry(p.clone()).or_default() += 1;
+            }
+        }
         for id in board::ready(&self.tasks) {
             if active >= parallel {
                 break;
+            }
+            let plan = self.tasks.get(&id).and_then(|t| t.parent.clone());
+            if let Some(p) = &plan {
+                if per_plan.get(p).copied().unwrap_or(0) >= board::PLAN_AT_ONCE {
+                    continue;
+                }
+                *per_plan.entry(p.clone()).or_default() += 1;
             }
             match self.tasks.get(&id).and_then(|t| self.worker_for(t)) {
                 Some((image, vcpus)) => self.place(&id, image, vcpus),
@@ -743,12 +757,28 @@ impl Hub {
             return true;
         }
         if self.tasks[&id].plan {
-            let filed = self.tasks.values().filter(|t| t.parent.as_deref() == Some(id.as_str())).count();
+            let kids: Vec<&Task> = self.tasks.values().filter(|t| t.parent.as_deref() == Some(id.as_str()) && t.state != TaskState::Dropped).collect();
+            let filed = kids.len();
+            let shape = board::shape(&kids);
+            let deep = shape.is_none_or(|s| s.tasks >= 6 && s.chain > board::LONGEST_CHAIN);
+            let reshaped = self.tasks[&id].notes.iter().any(|n| n.by == "tessel" && n.text.starts_with(RESHAPE));
+            if filed > 0 && deep && !reshaped {
+                let said = shape.map_or("its tasks wait on each other in a circle".to_owned(), |s| format!("longest chain {} of {}, at most {} at once", s.chain, s.tasks, s.widest));
+                self.note(&id, "tessel", format!("{RESHAPE}{said}"));
+                self.task_saved(&id);
+                if self.tell_agent(session, board::reshape_prompt(shape)) {
+                    return true;
+                }
+            }
             if filed == 0 {
                 self.hold(&id, FailureClass::NoDiff, "the planner filed no tasks");
             } else {
-                self.note(&id, "tessel", format!("split into {filed} tasks"));
-                let _ = self.advance(&id, TaskState::Planned, Kind::Split, format!("split into {filed} tasks"));
+                let said = match shape {
+                    Some(s) => format!("split into {filed} tasks: up to {} at once, longest chain {}", s.widest, s.chain),
+                    None => format!("split into {filed} tasks, but some wait on each other in a circle"),
+                };
+                self.note(&id, "tessel", said.clone());
+                let _ = self.advance(&id, TaskState::Planned, Kind::Split, said);
             }
             self.task_saved(&id);
             self.dispatch();

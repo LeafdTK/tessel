@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tessel_proto::proof::{Proof, Verdict};
 use tessel_proto::task::{Risk, Task, TaskState};
@@ -84,10 +84,60 @@ pub fn done(t: &Task) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+    pub tasks: usize,
+    pub chain: usize,
+    pub widest: usize,
+}
+
+pub const LONGEST_CHAIN: usize = 4;
+pub const PLAN_AT_ONCE: usize = 5;
+
+pub fn shape(plan: &[&Task]) -> Option<Shape> {
+    let ids: std::collections::HashSet<&str> = plan.iter().map(|t| t.id.as_str()).collect();
+    let by_id: HashMap<&str, &Task> = plan.iter().map(|t| (t.id.as_str(), *t)).collect();
+    let mut level: HashMap<&str, usize> = HashMap::new();
+    fn depth<'a>(id: &'a str, by_id: &HashMap<&'a str, &'a Task>, ids: &std::collections::HashSet<&str>, level: &mut HashMap<&'a str, usize>, seen: &mut Vec<&'a str>) -> Option<usize> {
+        if let Some(&l) = level.get(id) {
+            return Some(l);
+        }
+        if seen.contains(&id) {
+            return None;
+        }
+        seen.push(id);
+        let t = by_id.get(id)?;
+        let mut l = 1;
+        for d in t.deps.iter().filter(|d| ids.contains(d.as_str())) {
+            l = l.max(1 + depth(d.as_str(), by_id, ids, level, seen)?);
+        }
+        seen.pop();
+        level.insert(id, l);
+        Some(l)
+    }
+    for t in plan {
+        depth(t.id.as_str(), &by_id, &ids, &mut level, &mut Vec::new())?;
+    }
+    let chain = level.values().copied().max().unwrap_or(0);
+    let widest = (1..=chain).map(|l| level.values().filter(|&&x| x == l).count()).max().unwrap_or(0);
+    Some(Shape { tasks: plan.len(), chain, widest })
+}
+
+pub fn reshape_prompt(s: Option<Shape>) -> String {
+    let what = match s {
+        None => "Some of the tasks you filed wait on each other in a circle, so none of them can ever start.".to_owned(),
+        Some(s) => format!("Your plan has {} tasks, but its longest chain is {} in a row and at most {} can run at once: nearly everything waits on something, so it'll take {} rounds of build, review and merge.", s.tasks, s.chain, s.widest, s.chain),
+    };
+    format!(
+        "{what} Nothing has started. Reshape it so most tasks run at the same time, the way a team splits work: the first task lays down what the others share (the types, the interfaces between parts, and a fake that stands in for what isn't built yet), and every other task waits only on what it truly can't be built without, usually just that first one. Aim for a longest chain of {LONGEST_CHAIN} or fewer. Change what a task waits for with tessel_task op note (id, text: why, after: the ids it should wait for, empty for none). Then stop."
+    )
+}
+
 pub fn ready(tasks: &BTreeMap<String, Task>) -> Vec<String> {
+    let planning = |t: &Task| t.parent.as_ref().and_then(|p| tasks.get(p)).is_some_and(|p| p.plan && p.state == TaskState::Running);
     let mut out: Vec<&Task> = tasks
         .values()
-        .filter(|t| t.state == TaskState::Ready && t.deps.iter().all(|d| tasks.get(d).is_some_and(done)))
+        .filter(|t| t.state == TaskState::Ready && !planning(t) && t.deps.iter().all(|d| tasks.get(d).is_some_and(done)))
         .collect();
     out.sort_by_key(|t| t.created_ms);
     out.into_iter().map(|t| t.id.clone()).collect()
@@ -314,7 +364,14 @@ Commit it, then stop. Don't run the checks: it's screenshotted next."
 pub fn plan_prompt(t: &Task) -> String {
     let mut p = format!(
         "Plan this task, don't do it: split it into as many small tasks as it takes (usually 2 to 8, at most 15), each making one change that can be checked on its own. If it's already a list of separate things, file one task per item. Read only what you need to plan well. \
-File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like. \
+The tasks run at the same time, each in its own copy of the repository, like a team. Shape the plan for that: \
+when several tasks share code, the first task lays it down: the types, the interfaces between the parts, a fake that stands in for what isn't built yet, and the acceptance checks each later task will have to pass, so the others build against it instead of waiting on each other. \
+Up to {PLAN_AT_ONCE} of a plan's tasks run at once. \
+Split by feature, not by layer, and give each task files of its own, named in its spec, so no two tasks edit the same file. \
+A task waits only on what it truly can't be built without; keep the longest chain to {LONGEST_CHAIN} or fewer (shared base, features, then whatever joins them up). \
+Every task costs about 40 minutes before any work (a fresh sandbox, a build, review, CI and merge), so don't file one smaller than about an hour of work: fold small ones together. \
+The tasks can't talk to each other, only build on what's merged: if one needs the shared interfaces changed, that's a task of its own. \
+File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like and which files it owns. \
 If the repository has no checks yet (no `verify` under [proof] in .tessel/settings.toml), the first task sets them up: a test runner, `verify` commands that run it, and a passing test of what exists then; every other task comes after it and adds the tests for what it builds, which fail without its code. \
 Don't change any files. Then stop with one line listing what you filed.\n\n{}",
         t.title
@@ -641,6 +698,37 @@ mod tests {
         .collect();
         assert_eq!(ready(&all), vec!["a", "e"]);
         assert_eq!(blocked_by(&all["b"], &all).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["c"]);
+    }
+
+    #[test]
+    fn a_plans_shape_is_its_longest_chain_and_how_many_run_at_once() {
+        let waterfall: Vec<Task> = (0..6).map(|i| task(&format!("w{i}"), TaskState::Ready, &[], i)).enumerate().map(|(i, mut t)| {
+            if i > 0 {
+                t.deps = vec![format!("w{}", i - 1)];
+            }
+            t
+        }).collect();
+        let refs: Vec<&Task> = waterfall.iter().collect();
+        assert_eq!(shape(&refs), Some(Shape { tasks: 6, chain: 6, widest: 1 }));
+        let mut team = vec![task("base", TaskState::Ready, &["done-before"], 0)];
+        team.extend((0..5).map(|i| task(&format!("f{i}"), TaskState::Ready, &["base"], 1)));
+        team.push(task("join", TaskState::Ready, &["f0", "f1", "f2", "f3", "f4"], 2));
+        let refs: Vec<&Task> = team.iter().collect();
+        assert_eq!(shape(&refs), Some(Shape { tasks: 7, chain: 3, widest: 5 }), "what's outside the plan doesn't lengthen it");
+        let circle = [task("a", TaskState::Ready, &["b"], 0), task("b", TaskState::Ready, &["a"], 0)];
+        assert_eq!(shape(&circle.iter().collect::<Vec<_>>()), None);
+    }
+
+    #[test]
+    fn a_plans_tasks_wait_until_its_planner_is_done() {
+        let mut plan = task("p", TaskState::Running, &[], 0);
+        plan.plan = true;
+        let mut kid = task("k", TaskState::Ready, &[], 1);
+        kid.parent = Some("p".into());
+        let mut all: BTreeMap<String, Task> = [plan, kid].into_iter().map(|t| (t.id.clone(), t)).collect();
+        assert!(ready(&all).is_empty(), "a plan still being made could change");
+        all.get_mut("p").unwrap().state = TaskState::Planned;
+        assert_eq!(ready(&all), vec!["k"]);
     }
 
     #[test]

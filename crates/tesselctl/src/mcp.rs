@@ -103,7 +103,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks. ops: add (title, spec, repo, after: ids, ready, plan), list, show, note (text), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner), notify (kind, text). Ids by prefix.",
+            "description": "The board's tasks. ops: add (title, spec, repo, after, ready, plan), list, show, note (text, after), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner), notify (kind, text). Ids by prefix.",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify"]},
                 "plan": {"type": "boolean"},
@@ -483,7 +483,7 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    "note" => match self.ask(Request::TaskEdit { id: s("id"), title: None, spec: None, deps: None, note: Some(s("text")) }).await? {
+                    "note" => match self.ask(Request::TaskEdit { id: s("id"), title: None, spec: None, deps: args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()), note: Some(s("text")) }).await? {
                         Response::Task { task } => format!("noted on {}", line(&task)),
                         other => anyhow::bail!("unexpected reply: {other:?}"),
                     },
