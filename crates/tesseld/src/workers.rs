@@ -342,7 +342,7 @@ wt=$(git worktree list --porcelain | awk -v b="branch refs/heads/tessel/$TASK-" 
 [ -n "$wt" ] || { echo NOTHING; exit 0; }
 cd "$wt"
 idx=$(mktemp)
-cp "$(git rev-parse --git-path index)" "$idx"
+GIT_INDEX_FILE="$idx" git read-tree HEAD
 GIT_INDEX_FILE="$idx" git add -A
 tree=$(GIT_INDEX_FILE="$idx" git write-tree)
 rm -f "$idx"
