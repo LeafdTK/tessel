@@ -43,6 +43,8 @@ pub struct Placement {
     pub remote: String,
     #[serde(default)]
     pub notes_before: usize,
+    #[serde(default)]
+    pub repo: String,
 }
 
 fn placed_path(home: &Path) -> PathBuf {
@@ -69,7 +71,14 @@ pub enum Cmd {
     Place { task: Box<Task>, image: String, vcpus: u32, notes_before: usize },
     Watch { task: String, at: Placement },
     Act { worker: String, remote: String, act: TaskAct },
-    Retire { worker: String },
+    Retire { worker: String, keep: Option<Keep> },
+}
+
+#[derive(Clone, Debug)]
+pub struct Keep {
+    pub task: String,
+    pub remote: String,
+    pub repo: String,
 }
 
 pub enum Heard {
@@ -78,6 +87,7 @@ pub enum Heard {
     Mirrored { task: String, remote: Box<Task> },
     ActFailed { task: String, why: String },
     Gone { task: String },
+    Kept { task: String, at: String },
 }
 
 type Links = Arc<Mutex<HashMap<String, Arc<Client>>>>;
@@ -96,7 +106,7 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                     let watch = tokio::spawn(async move {
                         match place(&home, &task, &image, vcpus).await {
                             Ok(remote) => {
-                                let at = Placement { worker: worker_name(&task.id), remote, notes_before };
+                                let at = Placement { worker: worker_name(&task.id), remote, notes_before, repo: task.repo.clone() };
                                 let _ = hub.send(HubMsg::Fleet(Heard::Placed { task: task.id.clone(), at: at.clone() }));
                                 watch(&home, &task.id, &at, &hub, &links).await;
                             }
@@ -129,13 +139,16 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                         }
                     });
                 }
-                Cmd::Retire { worker } => {
+                Cmd::Retire { worker, keep } => {
                     if let Some(w) = watching.remove(&worker) {
                         w.abort();
                     }
                     links.lock().unwrap().remove(&worker);
-                    let home = home.clone();
+                    let (home, hub) = (home.clone(), hub.clone());
                     tokio::spawn(async move {
+                        if let Some(k) = keep {
+                            keep_work(&home, &worker, &k, &hub).await;
+                        }
                         if let Err(e) = retire(&home, &worker).await {
                             eprintln!("tesseld: retiring {worker}: {e:#}");
                         }
@@ -160,6 +173,9 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
             return;
         }
         if misses >= UNANSWERED {
+            if !at.repo.is_empty() {
+                keep_work(home, &at.worker, &Keep { task: task.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }, hub).await;
+            }
             if let Err(e) = retire(home, &at.worker).await {
                 eprintln!("tesseld: retiring {} that stopped answering: {e:#}", at.worker);
             }
@@ -194,6 +210,78 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
         tokio::time::sleep(Duration::from_secs(10)).await;
     }
 }
+
+pub fn kept_ref(task: &str) -> String {
+    format!("refs/tessel/kept/{task}")
+}
+
+async fn keep_work(home: &Path, worker: &str, k: &Keep, hub: &mpsc::UnboundedSender<HubMsg>) {
+    match keep_from(home, worker, k).await {
+        Ok(Some(at)) => {
+            let _ = hub.send(HubMsg::Fleet(Heard::Kept { task: k.task.clone(), at }));
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("tesseld: keeping the work in {worker}: {e:#}"),
+    }
+}
+
+async fn keep_from(home: &Path, worker: &str, k: &Keep) -> anyhow::Result<Option<String>> {
+    let sb = Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false };
+    let acct = Account::load(home, &sb)?;
+    let Some(now) = acct.now(worker).await? else { return Ok(None) };
+    if now.status != "running" {
+        return Ok(None);
+    }
+    let (code, out) = acct.run(&now.session, "sh", &["-c", BUNDLE_WORK], &[("REPO", k.repo.as_str()), ("TASK", k.remote.as_str())]).await?;
+    anyhow::ensure!(code == 0, "bundling it: {}", out.trim().lines().last().unwrap_or("it failed"));
+    take_bundle(Path::new(&k.repo), &out, &k.remote, &k.task).await
+}
+
+pub async fn take_bundle(repo: &Path, printed: &str, remote: &str, task: &str) -> anyhow::Result<Option<String>> {
+    let Some(b64) = printed.split_once("BUNDLE\n").map(|(_, b)| b.trim().to_owned()).filter(|b| !b.is_empty()) else { return Ok(None) };
+    let dir = std::env::temp_dir().join(format!("tessel-kept-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir)?;
+    let (text, bundle) = (dir.join("b64"), dir.join("work.bundle"));
+    std::fs::write(&text, b64)?;
+    let decoded = tokio::process::Command::new("sh").arg("-c").arg("base64 -d < \"$1\" > \"$2\"").arg("sh").arg(&text).arg(&bundle).output().await?;
+    anyhow::ensure!(decoded.status.success(), "decoding the bundle: {}", String::from_utf8_lossy(&decoded.stderr).trim());
+    let _ = tokio::process::Command::new("git").arg("-C").arg(repo).args(["fetch", "-q", "origin"]).output().await;
+    let to = kept_ref(task);
+    let fetched = tokio::process::Command::new("git").arg("-C").arg(repo).arg("fetch").arg("-q").arg(&bundle).arg(format!("+{}:{to}", kept_ref(remote))).output().await?;
+    let _ = std::fs::remove_dir_all(&dir);
+    anyhow::ensure!(fetched.status.success(), "fetching the bundle: {}", String::from_utf8_lossy(&fetched.stderr).trim());
+    Ok(Some(to))
+}
+
+pub const BUNDLE_WORK: &str = r#"set -e
+cd "$REPO"
+wt=$(git worktree list --porcelain | awk -v b="branch refs/heads/tessel/$TASK-" 'index($0, "worktree ") == 1 { w = substr($0, 10) } index($0, b) == 1 { print w }' | head -n 1)
+[ -n "$wt" ] || { echo NOTHING; exit 0; }
+cd "$wt"
+idx=$(mktemp)
+cp "$(git rev-parse --git-path index)" "$idx"
+GIT_INDEX_FILE="$idx" git add -A
+tree=$(GIT_INDEX_FILE="$idx" git write-tree)
+rm -f "$idx"
+if [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+  c=$(git rev-parse HEAD)
+else
+  c=$(git -c user.name=tessel -c user.email=tessel@users.noreply.github.com commit-tree "$tree" -p HEAD -m "tessel: work kept from its sandbox")
+fi
+git update-ref "refs/tessel/kept/$TASK" "$c"
+base=$(git merge-base "$c" origin/HEAD 2>/dev/null || git merge-base "$c" origin/main 2>/dev/null || true)
+f=$(mktemp)
+if [ -n "$base" ] && [ "$base" != "$c" ]; then
+  git bundle create "$f" "refs/tessel/kept/$TASK" "^$base" >/dev/null 2>&1
+else
+  git bundle create "$f" "refs/tessel/kept/$TASK" >/dev/null 2>&1
+fi
+echo BUNDLE
+base64 < "$f" | tr -d '
+'
+echo
+rm -f "$f"
+"#;
 
 async fn exists(home: &Path, host: &Host) -> bool {
     let Some(sb) = host.vercel.clone() else { return true };
@@ -315,12 +403,49 @@ mod tests {
         assert_eq!(Config { vcpus: 4, images: HashMap::new() }.image_for("/r/x"), None);
     }
 
+    #[tokio::test]
+    async fn work_left_in_a_worker_comes_back_with_its_uncommitted_and_new_files() {
+        let root = std::env::temp_dir().join(format!("tessel-keep-{}", uuid::Uuid::new_v4().simple()));
+        let (origin, worker_repo, hub_repo) = (root.join("origin"), root.join("worker"), root.join("hub"));
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        std::fs::write(origin.join("a.txt"), "one\n").unwrap();
+        git(&origin, &["add", "."]);
+        git(&origin, &["commit", "-qm", "start"]);
+        for to in [&worker_repo, &hub_repo] {
+            let out = std::process::Command::new("git").args(["clone", "-q"]).arg(&origin).arg(to).output().unwrap();
+            assert!(out.status.success());
+        }
+        let other = root.join("wt1");
+        git(&worker_repo, &["worktree", "add", "-q", "-b", "tessel/tr1-do-it", other.to_str().unwrap()]);
+        std::fs::write(other.join("a.txt"), "not this one\n").unwrap();
+        let wt = root.join("wt2");
+        git(&worker_repo, &["worktree", "add", "-q", "-b", "tessel/tr2-do-it", wt.to_str().unwrap()]);
+        std::fs::write(wt.join("a.txt"), "two\n").unwrap();
+        std::fs::write(wt.join("new.txt"), "fresh\n").unwrap();
+        let out = std::process::Command::new("sh").arg("-c").arg(BUNDLE_WORK).env("REPO", &worker_repo).env("TASK", "tr2").output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+        let kept = take_bundle(&hub_repo, &printed, "tr2", "thub").await.unwrap().expect("something was kept");
+        assert_eq!(kept, "refs/tessel/kept/thub");
+        assert_eq!(git(&hub_repo, &["show", &format!("{kept}:a.txt")]), "two", "the uncommitted edit came back");
+        assert_eq!(git(&hub_repo, &["show", &format!("{kept}:new.txt")]), "fresh", "and the new file");
+        let none = std::process::Command::new("sh").arg("-c").arg(BUNDLE_WORK).env("REPO", &worker_repo).env("TASK", "tzz").output().unwrap();
+        assert!(String::from_utf8_lossy(&none.stdout).contains("NOTHING"), "a task with no worktree keeps nothing");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn placements_survive_a_restart() {
         let dir = std::env::temp_dir().join(format!("tessel-placed-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut p = HashMap::new();
-        p.insert("t1".to_owned(), Placement { worker: "w-t1".into(), remote: "tab".into(), notes_before: 2 });
+        p.insert("t1".to_owned(), Placement { worker: "w-t1".into(), remote: "tab".into(), notes_before: 2, repo: "/r".into() });
         save_placed(&dir, &p);
         assert_eq!(load_placed(&dir), p);
         let _ = std::fs::remove_dir_all(dir);

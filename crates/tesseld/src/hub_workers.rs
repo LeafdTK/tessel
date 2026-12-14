@@ -65,6 +65,11 @@ impl Hub {
                     self.task_saved(&task);
                 }
             }
+            Heard::Kept { task, at } => {
+                let repo = self.tasks.get(&task).map(|t| t.repo.clone()).unwrap_or_default();
+                self.note(&task, "tessel", format!("its work from the sandbox is kept in {repo} at {at} (git log {at})"));
+                self.record(&task, Kind::Recovered, format!("kept its sandbox's work at {at}"));
+            }
             Heard::ActFailed { task, why } => {
                 if let Some(id) = self.placed.iter().find(|(_, at)| at.remote == task).map(|(id, _)| id.clone()) {
                     self.note(&id, "tessel", format!("couldn't pass that on: {why}"));
@@ -117,8 +122,9 @@ impl Hub {
         }
         let done = matches!(to, TaskState::Dropped) || (to == TaskState::Landed && (landed.is_some() || pr.is_some()));
         if done {
+            let keep = (to == TaskState::Dropped).then(|| crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
             if let Some(fleet) = &self.fleet {
-                let _ = fleet.send(Cmd::Retire { worker: at.worker.clone() });
+                let _ = fleet.send(Cmd::Retire { worker: at.worker.clone(), keep });
             }
             self.placed.remove(id);
             crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
