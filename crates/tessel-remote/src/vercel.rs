@@ -24,6 +24,8 @@ use std::time::Duration;
 const LEASE: Duration = Duration::from_secs(10 * 60);
 const RENEW: Duration = Duration::from_secs(4 * 60);
 
+const API_LIMIT_S: u64 = 60;
+
 /// a sandbox the host lives in.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Sandbox {
@@ -124,7 +126,7 @@ impl Account {
     }
 
     /// one call to the api: the token goes to curl in a file only its owner reads, never in an argument.
-    async fn call(&self, method: &str, path: &str, body: Option<Vec<u8>>, content_type: &str, extra: &[(&str, &str)]) -> anyhow::Result<(u16, Vec<u8>)> {
+    async fn call(&self, method: &str, path: &str, body: Option<Vec<u8>>, content_type: &str, extra: &[(&str, &str)], limit: u64) -> anyhow::Result<(u16, Vec<u8>)> {
         let dir = std::env::temp_dir().join(format!("tessel-vercel-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let cfg = dir.join(format!("{:x}.cfg", rand_u64()));
@@ -138,7 +140,7 @@ impl Account {
         let sep = if path.contains('?') { '&' } else { '?' };
         let url = format!("https://api.vercel.com{path}{sep}teamId={}", self.team);
         let mut cmd = tokio::process::Command::new("curl");
-        cmd.args(["-sS", "-m", "900", "-K"]).arg(&cfg).args(["-X", method, "-w", "\n%{http_code}", "-H", &format!("Content-Type: {content_type}")]);
+        cmd.args(["-sS", "-m", &limit.to_string(), "-K"]).arg(&cfg).args(["-X", method, "-w", "\n%{http_code}", "-H", &format!("Content-Type: {content_type}")]);
         if body.is_some() {
             cmd.args(["--data-binary", "@-"]);
         }
@@ -166,7 +168,10 @@ impl Account {
 
     async fn api(&self, method: &str, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
         let body = body.map(|b| serde_json::to_vec(&b)).transpose()?.or_else(|| (method == "POST").then(|| b"{}".to_vec()));
-        let (code, text) = self.call(method, path, body, "application/json", &[]).await?;
+        let (code, text) = match self.call(method, path, body.clone(), "application/json", &[], API_LIMIT_S).await {
+            Ok(r) => r,
+            Err(_) => self.call(method, path, body, "application/json", &[], API_LIMIT_S).await?,
+        };
         let v: Value = serde_json::from_slice(&text).unwrap_or(Value::Null);
         if code >= 400 || code == 0 {
             let why = v["error"]["message"].as_str().or(v["message"].as_str()).map(str::to_owned).unwrap_or_else(|| String::from_utf8_lossy(&text).chars().take(300).collect());
@@ -325,7 +330,7 @@ impl Account {
     pub async fn run(&self, session: &str, command: &str, args: &[&str], env: &[(&str, &str)]) -> anyhow::Result<(i64, String)> {
         let env: serde_json::Map<String, Value> = env.iter().map(|(k, v)| ((*k).to_owned(), Value::String((*v).to_owned()))).collect();
         let body = json!({"command": command, "args": args, "env": env, "wait": true, "logs": true});
-        let (code, text) = self.call("POST", &format!("/v2/sandboxes/sessions/{session}/cmd"), Some(serde_json::to_vec(&body)?), "application/json", &[]).await?;
+        let (code, text) = self.call("POST", &format!("/v2/sandboxes/sessions/{session}/cmd"), Some(serde_json::to_vec(&body)?), "application/json", &[], 900).await?;
         anyhow::ensure!(code < 400, "vercel said {code}: {}", String::from_utf8_lossy(&text).chars().take(300).collect::<String>());
         let (mut out, mut exit) = (String::new(), None);
         for line in text.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
