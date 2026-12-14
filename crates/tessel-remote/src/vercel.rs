@@ -272,6 +272,14 @@ impl Account {
     }
 
     pub async fn create_from(&self, name: &str, vcpus: u32, snapshot: &str) -> anyhow::Result<Session> {
+        self.fork(name, vcpus, snapshot, false, LEASE).await
+    }
+
+    pub async fn image_from(&self, name: &str, vcpus: u32, snapshot: &str, timeout: Duration) -> anyhow::Result<Session> {
+        self.fork(name, vcpus, snapshot, true, timeout).await
+    }
+
+    async fn fork(&self, name: &str, vcpus: u32, snapshot: &str, persistent: bool, timeout: Duration) -> anyhow::Result<Session> {
         let v = self
             .api(
                 "POST",
@@ -280,10 +288,10 @@ impl Account {
                     "name": name,
                     "projectId": self.project,
                     "ports": [crate::ws::PORT],
-                    "timeout": LEASE.as_millis() as u64,
+                    "timeout": timeout.as_millis() as u64,
                     "runtime": "node24",
                     "resources": {"vcpus": vcpus, "memory": vcpus * 2048},
-                    "persistent": false,
+                    "persistent": persistent,
                     "source": {"type": "snapshot", "snapshotId": snapshot},
                 })),
             )

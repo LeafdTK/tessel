@@ -1767,6 +1767,7 @@ Then stop."
                     task.link = crate::ship::web_url(&task.repo).map(|u| format!("{u}/commit/{landed}"));
                 }
                 self.note(id, "tessel", "Merged on GitHub.");
+                self.maybe_warm(&t.repo, true);
                 self.record_fact(id, Fact::new(Kind::Merged, format!("its pull request was merged on GitHub ({landed})")).extra(serde_json::json!({"sha": landed})));
                 self.grade_landed(id);
                 if let Some(p) = t.parent.clone() {

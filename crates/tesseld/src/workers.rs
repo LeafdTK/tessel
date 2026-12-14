@@ -33,6 +33,27 @@ pub fn config(home: &Path) -> Option<Config> {
     serde_json::from_slice(&std::fs::read(home.join("workers.json")).ok()?).ok()
 }
 
+pub fn use_image(home: &Path, repo: &str, image: &str) -> anyhow::Result<Option<String>> {
+    let mut cfg = config(home).ok_or_else(|| anyhow::anyhow!("there's no workers.json"))?;
+    let old = cfg.images.insert(repo.to_owned(), image.to_owned());
+    std::fs::write(home.join("workers.json"), serde_json::to_vec_pretty(&cfg)?)?;
+    Ok(old)
+}
+
+pub const WARM_EVERY: Duration = Duration::from_secs(60 * 60);
+
+pub fn wants_warm(image: &str, last: Option<std::time::Instant>, now: std::time::Instant, merged: bool) -> bool {
+    match last {
+        Some(at) => merged && now.duration_since(at) >= WARM_EVERY,
+        None => !image.starts_with("warm-") || merged,
+    }
+}
+
+pub fn warm_name(repo: &str, now_ms: u64) -> String {
+    let slug: String = Path::new(repo).file_name().map(|f| f.to_string_lossy().to_ascii_lowercase()).unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric()).take(20).collect();
+    format!("warm-{slug}-{:x}", now_ms / 60_000)
+}
+
 pub fn is_worker(home: &Path) -> bool {
     home.join("worker").is_file()
 }
@@ -72,6 +93,7 @@ pub enum Cmd {
     Watch { task: String, at: Placement },
     Act { worker: String, remote: String, act: TaskAct },
     Retire { worker: String, keep: Option<Keep> },
+    Warm { repo: String, image: String, vcpus: u32 },
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +110,8 @@ pub enum Heard {
     ActFailed { task: String, why: String },
     Gone { task: String },
     Kept { task: String, at: String },
+    Warmed { repo: String, image: String, secs: u64 },
+    WarmFailed { repo: String, why: String },
 }
 
 type Links = Arc<Mutex<HashMap<String, Arc<Client>>>>;
@@ -133,6 +157,32 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                         let tries = relay(link, &worker, &remote, &act, ACT_TRIES, ACT_RETRY).await;
                         if let Err(why) = tries {
                             let _ = hub.send(HubMsg::Fleet(Heard::ActFailed { task: remote, why }));
+                        }
+                    });
+                }
+                Cmd::Warm { repo, image, vcpus } => {
+                    let (home, hub) = (home.clone(), hub.clone());
+                    tokio::spawn(async move {
+                        let began = std::time::Instant::now();
+                        match warm(&home, &repo, &image, vcpus).await {
+                            Ok(made) => {
+                                match use_image(&home, &repo, &made) {
+                                    Ok(Some(old)) if old.starts_with("warm-") && old != made => {
+                                        if let Ok(acct) = Account::load(&home, &Sandbox { name: old.clone(), team: None, project: None, vcpus, path: None, persistent: true }) {
+                                            let _ = acct.remove(&old).await;
+                                        }
+                                    }
+                                    Ok(_) => {}
+                                    Err(e) => {
+                                        let _ = hub.send(HubMsg::Fleet(Heard::WarmFailed { repo, why: format!("{e:#}") }));
+                                        return;
+                                    }
+                                }
+                                let _ = hub.send(HubMsg::Fleet(Heard::Warmed { repo, image: made, secs: began.elapsed().as_secs() }));
+                            }
+                            Err(e) => {
+                                let _ = hub.send(HubMsg::Fleet(Heard::WarmFailed { repo, why: format!("{e:#}") }));
+                            }
                         }
                     });
                 }
@@ -452,6 +502,70 @@ async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
     Account::load(home, &sb)?.remove(&sb.name).await
 }
 
+const WARM_FOR: Duration = Duration::from_secs(60 * 60);
+
+async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Result<String> {
+    let name = warm_name(repo, crate::hub::now_ms());
+    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true })?;
+    let base = acct.snapshot_of(image).await?;
+    acct.remove(&name).await?;
+    let made = acct.image_from(&name, vcpus, &base, WARM_FOR).await?;
+    let built = async {
+        let gh = std::fs::read_to_string(home.join("remote").join("gh-token")).unwrap_or_default().trim().to_owned();
+        let url = crate::board::git(Path::new(repo), &["remote", "get-url", "origin"]).unwrap_or_default();
+        let env = [("GHT", gh.as_str()), ("REPO", repo), ("URL", url.trim())];
+        acct.start(&made.id, "sh", &["-c", WARM], &env).await?;
+        let deadline = std::time::Instant::now() + WARM_FOR - Duration::from_secs(5 * 60);
+        loop {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let (_, out) = acct.run(&made.id, "sh", &["-c", "cat \"$HOME/.cache/tessel-warm\" 2>/dev/null"], &[]).await?;
+            match out.trim() {
+                "" => anyhow::ensure!(std::time::Instant::now() < deadline, "the build took over 55 minutes"),
+                "0" => return Ok(()),
+                code => anyhow::bail!("the build stopped with {code}: see $HOME/.cache/tessel-warm.log there"),
+            }
+        }
+    };
+    if let Err(e) = built.await {
+        let _ = acct.remove(&name).await;
+        return Err(e);
+    }
+    acct.stop(&made.id).await?;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        if let Ok(snap) = acct.snapshot_of(&name).await
+            && snap != base
+        {
+            return Ok(name);
+        }
+    }
+    let _ = acct.remove(&name).await;
+    anyhow::bail!("vercel took no snapshot of {name} in 10 minutes")
+}
+
+const WARM: &str = r#"mkdir -p "$HOME/.cache"
+rm -f "$HOME/.cache/tessel-warm"
+(
+set -e
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+export CARGO_TARGET_DIR="$HOME/.cache/tessel-target"
+auth() { git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GHT; }; f" "$@"; }
+if [ ! -d "$REPO/.git" ]; then
+  mkdir -p "$(dirname "$REPO")"
+  GH_TOKEN="$GHT" gh repo clone "$URL" "$REPO"
+fi
+cd "$REPO"
+auth fetch -q origin
+git checkout -q --detach origin/HEAD 2>/dev/null || git checkout -q --detach origin/main
+if [ -f Cargo.toml ]; then
+  cargo build --workspace --all-targets || true
+  cargo test --workspace --no-run || true
+fi
+if [ -x .tessel/warm.sh ]; then ./.tessel/warm.sh || true; fi
+) > "$HOME/.cache/tessel-warm.log" 2>&1
+echo $? > "$HOME/.cache/tessel-warm"
+"#;
+
 const MAKE_WORKER: &str = r#"set -e
 umask 077
 t="$HOME/.tessel"
@@ -464,7 +578,10 @@ rm -rf "$t/mentions"
 if [ ! -d "$REPO/.git" ] && [ -n "$URL" ]; then
   mkdir -p "$(dirname "$REPO")"
   GH_TOKEN="$GHT" gh repo clone "$URL" "$REPO"
+elif [ -d "$REPO/.git" ]; then
+  git -C "$REPO" -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GHT; }; f" fetch -q origin || true
 fi
+export CARGO_TARGET_DIR="$HOME/.cache/tessel-target"
 TESSEL_HOME="$t" PATH="$t/bin:$HOME/.local/bin:$PATH" "$t/bin/tesselctl" daemon restart --now >/dev/null 2>&1 || true
 "#;
 
@@ -512,6 +629,58 @@ mod tests {
         assert_eq!(again.shots[0], t.shots[0]);
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3, "a file already home isn't fetched again");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_repo_is_warmed_once_at_first_then_after_merges_at_most_hourly() {
+        let now = std::time::Instant::now();
+        assert!(wants_warm("orcharddev", None, now, false), "the first worker for a repo starts its warm image");
+        assert!(!wants_warm("warm-mooring-1", None, now, false), "one already made isn't made again on a restart");
+        assert!(wants_warm("warm-mooring-1", None, now, true));
+        assert!(!wants_warm("warm-mooring-1", Some(now), now, true), "not twice in an hour");
+        assert!(wants_warm("warm-mooring-1", Some(now - WARM_EVERY), now, true));
+        assert!(!wants_warm("warm-mooring-1", Some(now - WARM_EVERY), now, false), "nothing merged, nothing to warm");
+        assert_eq!(warm_name("/home/v/apps/Mooring_IDE", 120_000), "warm-mooringide-2");
+    }
+
+    #[test]
+    fn a_warm_image_replaces_the_repos_own_and_leaves_the_rest() {
+        let home = std::env::temp_dir().join(format!("tessel-warmcfg-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("workers.json"), r#"{"vcpus": 4, "images": {"*": "orcharddev"}}"#).unwrap();
+        assert_eq!(use_image(&home, "/apps/mooring", "warm-mooring-1").unwrap(), None);
+        assert_eq!(use_image(&home, "/apps/mooring", "warm-mooring-2").unwrap().as_deref(), Some("warm-mooring-1"));
+        let cfg = config(&home).unwrap();
+        assert_eq!((cfg.image_for("/apps/mooring").as_deref(), cfg.image_for("/apps/other").as_deref()), (Some("warm-mooring-2"), Some("orcharddev")));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_warm_script_brings_the_repo_to_main_runs_its_own_warm_step_and_says_it_finished() {
+        let root = std::env::temp_dir().join(format!("tessel-warmsh-{}", uuid::Uuid::new_v4().simple()));
+        let (origin, home) = (root.join("origin"), root.join("home"));
+        let repo = home.join("apps/app");
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        std::fs::create_dir_all(origin.join(".tessel")).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        std::fs::write(origin.join(".tessel/warm.sh"), "#!/bin/sh\necho warmed > \"$HOME/.cache/ran\"\n").unwrap();
+        std::fs::set_permissions(origin.join(".tessel/warm.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-qm", "start"]);
+        std::fs::create_dir_all(repo.parent().unwrap()).unwrap();
+        git(&root, &["clone", "-q", origin.to_str().unwrap(), repo.to_str().unwrap()]);
+        std::fs::write(origin.join("new.txt"), "later\n").unwrap();
+        git(&origin, &["add", "-A"]);
+        git(&origin, &["commit", "-qm", "later"]);
+        let out = std::process::Command::new("sh").arg("-c").arg(WARM).env("HOME", &home).env("REPO", &repo).env("GHT", "").env("URL", "").output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(std::fs::read_to_string(home.join(".cache/tessel-warm")).unwrap().trim(), "0", "{}", std::fs::read_to_string(home.join(".cache/tessel-warm.log")).unwrap_or_default());
+        assert!(repo.join("new.txt").is_file(), "it builds what's on main now, not what the image had");
+        assert_eq!(std::fs::read_to_string(home.join(".cache/ran")).unwrap().trim(), "warmed");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

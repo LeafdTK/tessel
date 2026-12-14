@@ -11,6 +11,21 @@ impl Hub {
         Some((cfg.image_for(&t.repo)?, cfg.vcpus))
     }
 
+    pub(super) fn maybe_warm(&mut self, repo: &str, merged: bool) {
+        if self.fleet.is_none() || crate::workers::is_worker(&self.cfg.paths.home) || self.warming.contains(repo) {
+            return;
+        }
+        let Some(cfg) = crate::workers::config(&self.cfg.paths.home) else { return };
+        let Some(image) = cfg.image_for(repo) else { return };
+        if !crate::workers::wants_warm(&image, self.warmed_at.get(repo).copied(), std::time::Instant::now(), merged) {
+            return;
+        }
+        self.warming.insert(repo.to_owned());
+        if let Some(fleet) = &self.fleet {
+            let _ = fleet.send(Cmd::Warm { repo: repo.to_owned(), image, vcpus: cfg.vcpus });
+        }
+    }
+
     pub(super) fn place(&mut self, id: &str, image: String, vcpus: u32) {
         if self.advance(id, TaskState::Running, Kind::Dispatched, format!("dispatched: making a {vcpus}-CPU worker from {image}")).is_err() {
             return;
@@ -25,6 +40,7 @@ impl Hub {
         if let Some(fleet) = &self.fleet {
             let _ = fleet.send(Cmd::Place { task: Box::new(sent), image, vcpus, notes_before: t.notes.len() });
         }
+        self.maybe_warm(&t.repo, false);
     }
 
     pub(super) fn placed_act(&mut self, id: &str, act: &TaskAct) -> Option<Result<Response, RpcError>> {
@@ -69,6 +85,16 @@ impl Hub {
                 let repo = self.tasks.get(&task).map(|t| t.repo.clone()).unwrap_or_default();
                 self.note(&task, "tessel", format!("its work from the sandbox is kept in {repo} at {at} (git log {at})"));
                 self.record(&task, Kind::Recovered, format!("kept its sandbox's work at {at}"));
+            }
+            Heard::Warmed { repo, image, secs } => {
+                eprintln!("tesseld: workers for {repo} now start from {image}, built in {} min", secs / 60);
+                self.warming.remove(&repo);
+                self.warmed_at.insert(repo, std::time::Instant::now());
+            }
+            Heard::WarmFailed { repo, why } => {
+                eprintln!("tesseld: couldn't warm an image for {repo}: {why}");
+                self.warming.remove(&repo);
+                self.warmed_at.insert(repo, std::time::Instant::now());
             }
             Heard::ActFailed { task, why } => {
                 if let Some(id) = self.placed.iter().find(|(_, at)| at.remote == task).map(|(id, _)| id.clone()) {
@@ -117,6 +143,10 @@ impl Hub {
             let title = self.tasks.get(id).map(|t| t.title.clone()).unwrap_or_default();
             self.github_says(id, format!("Opened {url}"));
             self.slack_says(id, format!("Opened <{url}|a pull request> for {title}. It's tested and waiting for your review."));
+        }
+        if landed.is_some() && had_landed.is_none() {
+            let repo = self.tasks.get(id).map(|t| t.repo.clone()).unwrap_or_default();
+            self.maybe_warm(&repo, true);
         }
         if let Some(sha) = landed.clone().filter(|_| had_landed.is_none() && pr.is_none()) {
             self.slack_says(id, format!("Landed it ({}).", &sha[..sha.len().min(7)]));
