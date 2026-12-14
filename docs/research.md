@@ -50,6 +50,26 @@ Value first, then cost. Each item names the apps it comes from.
 12. **Other agents over ACP** (Tern, T3, Conductor, Agent Orchestrator).
 13. **Phone and push from the hub** (Tern, T3, Agent Orchestrator).
 
+## What got built
+
+| | What it does now | Commit |
+|---|---|---|
+| 1 | A retired worker's branch, uncommitted and new files included, is bundled into `refs/tessel/kept/<task>` on the hub before the sandbox is deleted. | 0e9415c |
+| 2 | A task that hits a usage limit waits for the reset plus a minute, shows "back in 2 h 14 min", and carries on. Waiting doesn't count as a try. | aa8b3f8 |
+| 3 | Reviews, comments, conflicts and failed checks on an open PR go back to the task's agent as one message, deduped, at most 10 times. If the worker is gone, a follow-up task works on the PR's branch. | 0d79481 |
+| 4 | Agents call `notify` with review or blocked and one line. Now shows the line, and the agent is told its last message is the answer. | e1c7641 |
+| 5 | A message sent while the agent works waits above the field. You can edit it back or remove it, it's delivered one turn at a time, and it survives a restart. | 4f0fb8e |
+| 6 | Later on anything that needs you: 1 hour, tomorrow 9:00 or next week. It comes back early if the agent asks again or the task moves on. | 0037cfc |
+| 7 | A worker's screenshots are copied to the hub as they appear, so they still show after the sandbox is deleted. They're dropped 30 days after the task finishes. | 8edb4a8 |
+| 8 | An act sent to a worker (land, change, answer) is retried for 5 minutes with one id, and the worker does it once. A refusal isn't retried. | e881b66 |
+
+Not built yet:
+- **9, worker images an agent sets up.** One image covers every repo today. This is worth building when a second repo needs its own.
+- **10, preview links.** Vercel fixes a sandbox's open ports when it's created, so this belongs with screenshots of the real running app, not on its own.
+- **11, evals for the prompts.** These need a set of bad runs to test against. The replay of the factory post-mortem PRs is that set; build them together.
+- **12, other agents over ACP.** The reducer speaks Claude's stream only, and that's the only agent in use.
+- **13, phone and push.** Slack already reaches the phone. A native app is its own project.
+
 Skipped:
 - Tern's workplane, Carly and Luau plugins, and Agent Orchestrator's kanban look: a look, or a feature that doesn't serve the measure.
 - Speculative worktrees and side chats: worth it later, not before the above.
