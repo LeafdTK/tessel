@@ -551,7 +551,7 @@ mod tests {
             tokens: None,
             week_share: None,
             also: Vec::new(),
-            outcome: None,
+            outcome: None, snoozed: None,
             created_ms: at,
             updated_ms: at,
         }

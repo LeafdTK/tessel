@@ -56,7 +56,7 @@ fn session(n: u128, goal: &str, state: RunState, attention: Option<AttentionReas
         asking: None,
         run: None,
         origin: None,
-        queued: Vec::new(),
+        queued: Vec::new(), snoozed_until: None,
         proof: None,
         last_seq: 5,
         created_ms: n as u64,
@@ -2926,7 +2926,7 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     rig.settle(cx);
     let t = |id: &str, state: TaskState, deps: &[&str], session: Option<SessionId>| Task {
         id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: deps.iter().map(|d| (*d).to_owned()).collect(),
-        parent: None, session, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.25, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, created_ms: 1, updated_ms: 1,
+        parent: None, session, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.25, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed: None, created_ms: 1, updated_ms: 1,
     };
     rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![
         Task { changes: vec![tessel_proto::task::FileStat { path: "src/login.rs".into(), added: 3, removed: 1 }], ..t("t1", TaskState::Review, &[], Some(a.id)) },
@@ -3039,7 +3039,7 @@ fn surfaces_bind_to_live_work(cx: &mut TestAppContext) {
     a.updated_ms = crate::shell::now_ms();
     let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch::default());
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.factory", &json!({"on": true}), window, cx))).unwrap().unwrap();
-    let t = |id: &str, state: TaskState| Task { id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.25, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, created_ms: 1, updated_ms: 1 };
+    let t = |id: &str, state: TaskState| Task { id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.25, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed: None, created_ms: 1, updated_ms: 1 };
     rig.feed(cx, vec![
         UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("t1", TaskState::Review), t("t2", TaskState::Landed), t("t3", TaskState::Running)] }) },
         UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: tessel_proto::views::Metrics { landed: 4, review: 1, escaped: 1, cost_per_landed: 0.42, spend: vec![(crate::shell::now_ms() - 60_000, 1.5), (crate::shell::now_ms() - 40 * 86_400_000, 900.0)], ..Default::default() } }) },
@@ -3071,7 +3071,7 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
     rig.settle(cx);
     let t = |id: &str, state: TaskState, parent: Option<&str>| Task {
         id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: vec![], parent: parent.map(str::to_owned), session: Some(a.id),
-        notes: vec![], plan: parent.is_none() && state == TaskState::Planned, attempts: 0, proof_cost_usd: 0.0, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, created_ms: 1, updated_ms: 1,
+        notes: vec![], plan: parent.is_none() && state == TaskState::Planned, attempts: 0, proof_cost_usd: 0.0, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed: None, created_ms: 1, updated_ms: 1,
     };
     rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![
         t("big", TaskState::Planned, None), t("k1", TaskState::Landed, Some("big")), t("k2", TaskState::Running, Some("big")),
@@ -3149,7 +3149,7 @@ fn the_factory_board_lists_the_work_and_its_actions_run_from_the_palette(cx: &mu
     exec(&mut rig, cx, "app.factory", serde_json::json!({"on": true})).unwrap();
     let t = |id: &str, state: TaskState| Task {
         id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state, deps: vec![], parent: None, session: Some(a.id),
-        notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.0, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: (state == TaskState::Review).then(|| "Which way?".to_owned()), summary: None, changes: vec![tessel_proto::task::FileStat { path: "src/a.rs".into(), added: 3, removed: 1 }], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, created_ms: 1, updated_ms: 1,
+        notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.0, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: (state == TaskState::Review).then(|| "Which way?".to_owned()), summary: None, changes: vec![tessel_proto::task::FileStat { path: "src/a.rs".into(), added: 3, removed: 1 }], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed: None, created_ms: 1, updated_ms: 1,
     };
     rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("rev1", TaskState::Review), t("run1", TaskState::Running), t("que1", TaskState::Ready)] }) }]);
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
@@ -3224,4 +3224,47 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
         [Cmd::Ask { req: tessel_proto::Request::ProfileSet { profile }, .. }] => assert!(profile.links.is_empty()),
         other => panic!("{other:?}"),
     }
+}
+
+#[gpui_kit::test]
+fn later_hides_what_needs_you_until_its_time_and_wake_brings_it_back(cx: &mut TestAppContext) {
+    use tessel_proto::task::{Snoozed, Task, TaskAct, TaskState};
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let dir = layout_dir("factory-later");
+    let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
+    let exec = |rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
+    exec(&mut rig, cx, "app.factory", serde_json::json!({"on": true})).unwrap();
+    let t = |id: &str, snoozed: Option<Snoozed>| Task {
+        id: id.into(), title: format!("Task {id}"), spec: String::new(), repo: "/work/api".into(), state: TaskState::Review, deps: vec![], parent: None, session: None,
+        notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.0, budget_usd: None, risk: None, landed: None, pr: None, issue: None, attachments: vec![], land: None, ask: Some("Which way?".into()), summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed, created_ms: 1, updated_ms: 1,
+    };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("rev1", None), t("rev2", None)] }) }]);
+    exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    rig.settle(cx);
+    rig.asked();
+    let snoozes = |rig: &mut Rig| rig.asked().into_iter().filter_map(|c| match c {
+        Cmd::Ask { req: tessel_proto::Request::TaskAct { id, act: TaskAct::Snooze { until_ms } }, .. } => Some((id, until_ms)),
+        _ => None,
+    }).collect::<Vec<_>>();
+
+    rig.click(cx, "later-rev1");
+    assert!(rig.exists(cx, "later-rev1-0") && !rig.exists(cx, "later-rev2-0"), "Later offers its times on that one only");
+    rig.click(cx, "later-rev1-0");
+    let now = crate::shell::now_ms();
+    match snoozes(&mut rig).as_slice() {
+        [(id, Some(until))] => assert!(id == "rev1" && (now + 3_500_000..now + 3_700_000).contains(until), "an hour from now: {until}"),
+        other => panic!("{other:?}"),
+    }
+
+    let held = Snoozed { until_ms: now + 3_600_000, on: String::new() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("rev1", Some(held)), t("rev2", None)] }) }]);
+    assert!(!rig.exists(cx, "stage-task-rev1") && rig.exists(cx, "stage-task-rev2"), "a snoozed ask leaves Needs you");
+    assert!(rig.exists(cx, "now-snoozed") && !rig.exists(cx, "now-wake-rev1"), "it is counted, not shown");
+    rig.click(cx, "now-snoozed");
+    rig.click(cx, "now-wake-rev1");
+    assert_eq!(snoozes(&mut rig), [("rev1".to_owned(), None)], "Wake brings it back now");
+
+    let gone = Snoozed { until_ms: now.saturating_sub(1), on: String::new() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![t("rev1", Some(gone)), t("rev2", None)] }) }]);
+    assert!(rig.exists(cx, "stage-task-rev1"), "a snooze that has run out is back on its own");
 }

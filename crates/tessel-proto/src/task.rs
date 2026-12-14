@@ -63,6 +63,13 @@ pub struct TaskNote {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snoozed {
+    pub until_ms: Millis,
+    #[serde(default)]
+    pub on: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
@@ -132,6 +139,8 @@ pub struct Task {
     pub also: Vec<Also>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Outcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed: Option<Snoozed>,
     pub created_ms: Millis,
     pub updated_ms: Millis,
 }
@@ -318,6 +327,7 @@ pub enum TaskAct {
     Pr { url: String },
     Outcome { kind: String, why: String },
     Mark { kind: String, why: String },
+    Snooze { until_ms: Option<Millis> },
     #[serde(other)]
     Unknown,
 }

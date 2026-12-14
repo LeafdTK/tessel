@@ -1,3 +1,4 @@
+use super::later::{asleep_session, asleep_task, until_label, Later};
 use super::stage::{needs_split, short_id, stuck};
 use super::*;
 use gpui_kit::component::Icon;
@@ -184,10 +185,19 @@ impl Shell {
         let card = |id: SharedString| v_flex().id(id).test_support().w_full().gap(theme::z(8.)).px(theme::z(16.)).py(theme::z(14.)).mb(theme::z(10.)).rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(p.raised);
 
         let mut needs: Vec<AnyElement> = Vec::new();
-        let stalled: Vec<&Task> = self.now_tasks(&[TaskState::Planned]).into_iter().filter(|t| self.plan_stalled(t)).collect();
-        let asking = self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)).count();
-        let told: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.asking.is_none() && !self.task_session(s.id) && told_you(s)).collect();
-        let compact = self.now_tasks(&[TaskState::Review]).len() + stalled.len() + asking + told.len() > CARDS_UNTIL;
+        let review: Vec<&Task> = self.now_tasks(&[TaskState::Review]).into_iter().filter(|t| !asleep_task(t, now)).collect();
+        let stalled: Vec<&Task> = self.now_tasks(&[TaskState::Planned]).into_iter().filter(|t| self.plan_stalled(t) && !asleep_task(t, now)).collect();
+        let asking_sessions: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id) && !asleep_session(s, now)).collect();
+        let told: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.asking.is_none() && !self.task_session(s.id) && told_you(s) && !asleep_session(s, now)).collect();
+        let compact = review.len() + stalled.len() + asking_sessions.len() + told.len() > CARDS_UNTIL;
+        let mut asleep: Vec<(Later, String, String, u64)> = Vec::new();
+        for t in self.now_tasks(&[TaskState::Review, TaskState::Planned]).into_iter().filter(|t| asleep_task(t, now) && (t.state == TaskState::Review || self.plan_stalled(t))) {
+            asleep.push((Later::Task(t.id.clone()), t.id.clone(), t.title.clone(), t.snoozed.as_ref().map_or(0, |z| z.until_ms)));
+        }
+        for s in self.model.sessions.iter().filter(|s| (s.asking.is_some() || told_you(s)) && !self.task_session(s.id) && asleep_session(s, now)) {
+            asleep.push((Later::Session(s.id), s.id.to_string(), s.goal.clone(), s.snoozed_until.unwrap_or(0)));
+        }
+        asleep.sort_by_key(|(.., until)| *until);
         let need_row = |key: String, title: String, lead: String, at: u64, tone: Hsla, first: bool| {
             h_flex()
                 .id(SharedString::from(key))
@@ -206,7 +216,7 @@ impl Shell {
                 .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(at, now)))
         };
         let mut needs_total = 0usize;
-        for t in self.now_tasks(&[TaskState::Review]) {
+        for t in review {
             needs_total += 1;
             if needs.len() >= NEEDS_SHOWN {
                 continue;
@@ -214,7 +224,7 @@ impl Shell {
             if compact {
                 let id = t.id.clone();
                 let lead = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0;
-                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), lead, t.updated_ms, if stuck(t) { p.failed } else { p.blocked }, needs.is_empty()).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), lead, t.updated_ms, if stuck(t) { p.failed } else { p.blocked }, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
                 continue;
             }
             let (lead, more) = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0);
@@ -247,7 +257,7 @@ impl Shell {
             if !more.is_empty() {
                 c = c.child(div().pl(theme::z(15.)).set(Type::Subheadline).text_color(p.secondary).line_clamp(2).text_ellipsis().child(inline(&more, &p)));
             }
-            let mut foot = h_flex().pl(theme::z(15.)).pt(theme::z(4.)).gap(theme::z(16.)).items_center().child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t))));
+            let mut foot = h_flex().pl(theme::z(15.)).pt(theme::z(4.)).gap(theme::z(16.)).items_center().child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t)))).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx));
             if let Some(answers) = self.stage_answers(t, 0, false, true, cx) {
                 foot = foot.child(div().flex_shrink_0().child(answers));
             }
@@ -260,7 +270,7 @@ impl Shell {
             }
             if compact {
                 let id = t.id.clone();
-                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), self.doing(t), t.updated_ms, p.blocked, needs.is_empty()).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), self.doing(t), t.updated_ms, p.blocked, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
                 continue;
             }
             let id = t.id.clone();
@@ -288,6 +298,7 @@ impl Shell {
                             .gap(theme::z(8.))
                             .items_center()
                             .child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t))))
+                            .child(self.later_el(Later::Task(t.id.clone()), &t.id, cx))
                             .child(small(format!("now-plan-drop-{id}"), "Drop", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.act_task(&drop, TaskAct::Drop, cx))))
                             .child(small(format!("now-plan-start-{id}"), "Start them", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| {
                                 for k in &drafts {
@@ -308,7 +319,7 @@ impl Shell {
             let note = a.and_then(|a| a.note.clone()).unwrap_or_default();
             let tone = if a.is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) { p.blocked } else { p.info };
             if compact {
-                needs.push(need_row(format!("now-told-{}", s.id), s.goal.clone(), note, a.map_or(s.created_ms, |a| a.since_ms), tone, needs.is_empty()).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                needs.push(need_row(format!("now-told-{}", s.id), s.goal.clone(), note, a.map_or(s.created_ms, |a| a.since_ms), tone, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx)).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
                 continue;
             }
             let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
@@ -331,6 +342,7 @@ impl Shell {
                             .gap(theme::z(8.))
                             .items_center()
                             .child(div().flex_1().min_w_0().child(self.trail(self.session_hops(s))))
+                            .child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx))
                             .child(small(format!("now-done-{}", s.id), "Done", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| {
                                 this.cmd(Cmd::MarkSeen { session: seen, seq: last });
                                 cx.notify();
@@ -383,7 +395,7 @@ impl Shell {
         if decided_total > DECIDED_SHOWN {
             decided_card = decided_card.child(div().pt(theme::z(6.)).pb(theme::z(4.)).set(Type::Subheadline).text_color(p.tertiary).child(format!("{} more", decided_total - DECIDED_SHOWN)));
         }
-        for s in self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)) {
+        for s in asking_sessions {
             needs_total += 1;
             if needs.len() >= NEEDS_SHOWN {
                 continue;
@@ -391,7 +403,7 @@ impl Shell {
             if compact {
                 let open = s.id;
                 let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
-                needs.push(need_row(format!("now-open-{}", s.id), s.goal.clone(), what, s.activity_since_ms.unwrap_or(s.created_ms), p.blocked, needs.is_empty()).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                needs.push(need_row(format!("now-open-{}", s.id), s.goal.clone(), what, s.activity_since_ms.unwrap_or(s.created_ms), p.blocked, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx)).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
                 continue;
             }
             let (yes, no, open) = (s.id, s.id, s.id);
@@ -416,6 +428,7 @@ impl Shell {
                             .gap(theme::z(8.))
                             .items_center()
                             .child(div().flex_1().min_w_0().child(self.trail(self.session_hops(s))))
+                            .child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx))
                             .child(small(format!("now-deny-{}", s.id), "Deny", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(no, false, cx))))
                             .child(small(format!("now-allow-{}", s.id), "Approve", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(yes, true, cx)))),
                     )
@@ -525,6 +538,9 @@ impl Shell {
                 col = col.child(more("now-more-needs", needs_total - NEEDS_SHOWN, "need you", super::stage::RunsFilter::Needs, cx));
             }
         }
+        if !asleep.is_empty() {
+            col = col.child(self.asleep_el(asleep, needs_total == 0, cx));
+        }
         if decided_total > 0 {
             let keep_all = all_keys.clone();
             col = col
@@ -562,6 +578,63 @@ impl Shell {
             col = col.child(div().pt(theme::z(28.)).pb(theme::z(10.)).set(Type::Body).text_color(p.secondary).child("Nothing needs you, and nothing is running."));
         }
         col.child(foot).into_any_element()
+    }
+}
+
+impl Shell {
+    fn asleep_el(&self, asleep: Vec<(Later, String, String, u64)>, alone: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let local = chrono::Local::now();
+        let n = asleep.len();
+        let col = v_flex().w_full().when(alone, |d| d.pt(theme::z(20.))).child(
+            h_flex()
+                .id("now-snoozed")
+                .test_support()
+                .py(theme::z(6.))
+                .gap(theme::z(6.))
+                .items_center()
+                .cursor_pointer()
+                .set(Type::Subheadline)
+                .text_color(p.secondary)
+                .hover(|d| d.text_color(p.label))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_snoozed = !this.show_snoozed;
+                    cx.notify();
+                }))
+                .child(Icon::empty().path("icons/clock.svg").size(theme::z(12.)))
+                .child(format!("{n} snoozed")),
+        );
+        if !self.show_snoozed {
+            return col.into_any_element();
+        }
+        let mut rows = v_flex().w_full().mt(theme::z(4.)).px(theme::z(16.)).py(theme::z(4.)).rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(p.raised);
+        for (i, (what, key, title, until)) in asleep.into_iter().enumerate() {
+            rows = rows.child(
+                h_flex()
+                    .id(SharedString::from(format!("now-asleep-{key}")))
+                    .test_support()
+                    .w_full()
+                    .gap(theme::z(12.))
+                    .py(theme::z(6.))
+                    .px(theme::z(4.))
+                    .items_center()
+                    .when(i > 0, |d| d.border_t_1().border_color(p.separator.opacity(0.6)))
+                    .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.tertiary))
+                    .child(div().flex_1().min_w_0().set(Type::Body).text_color(p.secondary).truncate().child(title))
+                    .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(until_label(until, local)))
+                    .child(
+                        theme::button(&p, SharedString::from(format!("now-wake-{key}")), "Wake", None, theme::ButtonKind::Ghost)
+                            .h(theme::z(26.))
+                            .px(theme::z(10.))
+                            .text_size(theme::z(13.))
+                            .rounded(theme::z(13.))
+                            .text_color(p.secondary)
+                            .test_support()
+                            .on_click(cx.listener(move |this, _, _, cx| this.snooze(&what, None, cx))),
+                    ),
+            );
+        }
+        col.child(rows).into_any_element()
     }
 }
 

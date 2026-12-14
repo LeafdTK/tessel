@@ -67,6 +67,9 @@ impl Hub {
     pub(super) fn task_saved(&mut self, id: &str) {
         let Some(t) = self.tasks.get_mut(id) else { return };
         t.updated_ms = now_ms();
+        if t.snoozed.as_ref().is_some_and(|z| z.on != snooze::task_mark(t)) {
+            t.snoozed = None;
+        }
         let t = t.clone();
         let events = self.unsaved_events.remove(id).unwrap_or_default();
         if let Ok(body) = serde_json::to_string(&t) {
@@ -183,7 +186,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None,
+            outcome: None, snoozed: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -477,6 +480,7 @@ impl Hub {
                 self.tasks.get_mut(id).unwrap().cleared = true;
                 self.record(id, Kind::Cleared, "cleared off the board");
             }
+            TaskAct::Snooze { until_ms } => return self.snooze_task(id, until_ms),
             TaskAct::Unknown => return Err(RpcError::new(ErrorCode::Invalid, "tessel doesn't know that")),
         }
         if let Some(t) = self.tasks.get_mut(id)

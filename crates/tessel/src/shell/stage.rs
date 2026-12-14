@@ -231,8 +231,9 @@ impl Shell {
                 .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
+        let now = super::now_ms();
         let needs = self.stage_list(&[TaskState::Review]);
-        let need_count = needs.len() + self.model.sessions.iter().filter(|s| (s.asking.is_some() || super::now::told_you(s)) && !self.tasks.iter().any(|t| t.session == Some(s.id))).count();
+        let need_count = needs.iter().filter(|t| !super::later::asleep_task(t, now)).count() + self.model.sessions.iter().filter(|s| (s.asking.is_some() || super::now::told_you(s)) && !super::later::asleep_session(s, now) && !self.tasks.iter().any(|t| t.session == Some(s.id))).count();
         let issues = self.board_issues.as_ref().and_then(|(_, got)| got.as_ref().ok()).map_or(0, |v| v.len());
         let nav = v_flex()
             .flex_shrink_0()

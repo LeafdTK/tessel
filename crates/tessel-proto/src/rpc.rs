@@ -9,7 +9,7 @@
 //!   the detail of one.
 
 use crate::{
-    Item, ItemId, PermissionDecision, PermissionRequest, RequestId, Seq, SessionId, SessionSnapshot,
+    Item, ItemId, Millis, PermissionDecision, PermissionRequest, RequestId, Seq, SessionId, SessionSnapshot,
     SessionSummary,
 };
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,10 @@ pub enum Request {
         session: SessionId,
         index: usize,
         text: String,
+    },
+    SessionSnooze {
+        session: SessionId,
+        until_ms: Option<Millis>,
     },
     /// switch the model for the rest of the session (an alias like `sonnet`, or a full id).
     SessionSetModel {

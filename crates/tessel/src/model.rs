@@ -270,7 +270,8 @@ impl Model {
     /// sessions that want you, the one that has waited longest first.
     /// "blocked on you" always comes before "finished": one is holding work up.
     pub fn attention_queue(&self) -> Vec<&SessionSummary> {
-        let mut q: Vec<_> = self.sessions.iter().filter(|s| s.attention.is_some()).collect();
+        let now = crate::shell::now_ms();
+        let mut q: Vec<_> = self.sessions.iter().filter(|s| s.attention.is_some() && !crate::shell::later::asleep_session(s, now)).collect();
         q.sort_by_key(|s| {
             let a = s.attention.as_ref().unwrap();
             let blocked = matches!(a.reason, AttentionReason::NeedsPermission | AttentionReason::NeedsInput);
@@ -647,7 +648,7 @@ mod tests {
             asking: None,
             run: None,
             origin: None,
-            queued: Vec::new(),
+            queued: Vec::new(), snoozed_until: None,
             proof: None,
             last_seq: 1,
             created_ms: n as u64,

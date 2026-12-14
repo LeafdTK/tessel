@@ -42,7 +42,7 @@ fn summary() -> SessionSummary {
         cost_usd: 0.0,
         trace: vec![],
         asking: None,
-        run: None, origin: None, queued: Vec::new(), proof: None,
+        run: None, origin: None, queued: Vec::new(), snoozed_until: None, proof: None,
         last_seq: 7,
         created_ms: 1,
         updated_ms: 2,

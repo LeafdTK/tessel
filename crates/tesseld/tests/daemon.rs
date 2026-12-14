@@ -3175,7 +3175,8 @@ async fn a_change_the_slack_agent_wants_is_put_to_the_thread_and_only_a_named_pe
 #[tokio::test]
 async fn what_you_send_while_it_works_waits_its_turn_and_can_be_taken_back() {
     let d = Daemon::start(&["perm_allow"]).await;
-    let (c, _) = d.client().await;
+    let (c, mut ev) = d.client().await;
+    subscribe(&c, true, None).await;
     let s = create(&c, &d.cwd(), Some("please write the file")).await;
     until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
 
@@ -3183,6 +3184,7 @@ async fn what_you_send_while_it_works_waits_its_turn_and_can_be_taken_back() {
         let sent = c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: text.into(), attachments: vec![], queue: true }).await.unwrap();
         assert_eq!(sent, Response::Ack);
     }
+    events_until(&mut ev, "the queue in a live update", |e| matches!(e, Event::SessionUpdated { summary } if summary.queued.len() == 3)).await;
     let held = until(&c, s.id, "three queued", |s| s.queued.len() == 3).await;
     assert_eq!(held.queued, ["keep it short", "drop this one", "then say done"]);
     let users = |snap: &SessionSnapshot| snap.items.iter().filter_map(|i| match &i.body { ItemBody::User { text, .. } => Some(text.clone()), _ => None }).collect::<Vec<_>>();
@@ -3199,4 +3201,38 @@ async fn what_you_send_while_it_works_waits_its_turn_and_can_be_taken_back() {
 
     until(&c, s.id, "the queue drained", |s| s.queued.is_empty()).await;
     assert_eq!(users(&snapshot(&c, s.id).await), ["please write the file", "keep it short", "then say done"], "each goes when the turn before it ends, in order");
+}
+
+#[tokio::test]
+async fn a_snoozed_ask_waits_until_its_time_and_comes_back_early_when_the_agent_asks_again() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["perm_allow"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("please write the file")).await;
+    until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
+
+    let later = now_ms() + 3_600_000;
+    c.request(Request::SessionSnooze { session: s.id, until_ms: Some(later) }).await.unwrap();
+    until(&c, s.id, "snoozed", |s| s.snoozed_until == Some(later)).await;
+    assert!(std::fs::read_to_string(d.cfg.paths.home.join("snoozed.json")).unwrap().contains(&later.to_string()), "a snooze outlives a restart");
+    c.request(Request::SessionSnooze { session: s.id, until_ms: None }).await.unwrap();
+    until(&c, s.id, "woken by hand", |s| s.snoozed_until.is_none()).await;
+
+    c.request(Request::SessionSnooze { session: s.id, until_ms: Some(later) }).await.unwrap();
+    until(&c, s.id, "snoozed again", |s| s.snoozed_until.is_some()).await;
+    let request_id = snapshot(&c, s.id).await.pending[0].request_id.clone();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: s.id, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    let done = until(&c, s.id, "finished", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    assert_eq!(done.snoozed_until, None, "something new from the agent is not hidden by an old snooze");
+
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: d.cwd(), title: "Tidy".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    let Response::Task { task: held } = c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Snooze { until_ms: Some(later) } }).await.unwrap() else { panic!() };
+    assert_eq!(held.snoozed.map(|z| z.until_ms), Some(later));
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop }).await.unwrap();
+    let moved = task_until(&c, &task.id, "dropped", |t| t.state == TaskState::Dropped).await;
+    assert_eq!(moved.snoozed, None, "a task that moved on isn't snoozed any more");
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }

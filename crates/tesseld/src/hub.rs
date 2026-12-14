@@ -287,6 +287,7 @@ pub struct Hub {
     acted_ms: u64,
     pr_followed: HashMap<String, crate::prwatch::Followed>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
+    snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
     fleet: Option<mpsc::UnboundedSender<crate::workers::Cmd>>,
@@ -446,6 +447,7 @@ impl Hub {
             acted_ms: 0,
             pr_followed: Default::default(),
             queued: Default::default(),
+            snoozed: Default::default(),
             pr_polled: Default::default(),
             auto_decided: Default::default(),
             fleet: None,
@@ -583,6 +585,7 @@ impl Hub {
         }
         hub.pr_followed = crate::prwatch::load(&hub.cfg.paths.home);
         hub.queued = queue_state::load(&hub.cfg.paths.home);
+        hub.snoozed = snooze::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
         let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
         for (task, at) in hub.placed.clone() {
@@ -1759,6 +1762,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.unqueue(session, index, &text);
                 Ok(Response::Ack)
             }
+            Request::SessionSnooze { session, until_ms } => self.snooze_session(session, until_ms),
             Request::SessionNotify { session, kind, text } => self.apply(session, Input::Notify { blocked: kind.trim() == "blocked", text }).map(|_| Response::Ack),
             Request::Presence => Ok(Response::Presence { here: self.here(), idle_ms: now_ms().saturating_sub(self.acted_ms) }),
             Request::Decided { id, text } => self.decided(&id, text),
@@ -2935,10 +2939,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     /// tell subscribers about a session's summary, but only if it changed.
     fn publish_summary(&mut self, session: SessionId, now: Millis) {
-        let origin = self.origin_of(session);
+        let Some(summary) = self.sessions.get(&session).map(|l| l.state.summary(now)) else { return };
+        let summary = self.stamp(summary);
         let Some(live) = self.sessions.get_mut(&session) else { return };
-        let mut summary = live.state.summary(now);
-        summary.origin = origin;
         if live.last_summary.as_ref() == Some(&summary) {
             return;
         }
@@ -3717,6 +3720,8 @@ mod goals_state;
 
 #[path = "hub_queue.rs"]
 mod queue_state;
+#[path = "hub_snooze.rs"]
+mod snooze;
 
 #[path = "hub_triggers.rs"]
 mod triggers_state;
