@@ -86,8 +86,8 @@ impl Hub {
                 self.note(&task, "tessel", format!("its work from the sandbox is kept in {repo} at {at} (git log {at})"));
                 self.record(&task, Kind::Recovered, format!("kept its sandbox's work at {at}"));
             }
-            Heard::Warmed { repo, image, secs } => {
-                eprintln!("tesseld: workers for {repo} now start from {image}, built in {} min", secs / 60);
+            Heard::Warmed { repo, image, secs, said } => {
+                eprintln!("tesseld: workers for {repo} now start from {image}, made in {} min: {said}", secs / 60);
                 self.warming.remove(&repo);
                 self.warmed_at.insert(repo, std::time::Instant::now());
             }

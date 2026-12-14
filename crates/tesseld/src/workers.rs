@@ -110,7 +110,7 @@ pub enum Heard {
     ActFailed { task: String, why: String },
     Gone { task: String },
     Kept { task: String, at: String },
-    Warmed { repo: String, image: String, secs: u64 },
+    Warmed { repo: String, image: String, secs: u64, said: String },
     WarmFailed { repo: String, why: String },
 }
 
@@ -165,7 +165,7 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                     tokio::spawn(async move {
                         let began = std::time::Instant::now();
                         match warm(&home, &repo, &image, vcpus).await {
-                            Ok(made) => {
+                            Ok((made, said)) => {
                                 match use_image(&home, &repo, &made) {
                                     Ok(Some(old)) if old.starts_with("warm-") && old != made => {
                                         if let Ok(acct) = Account::load(&home, &Sandbox { name: old.clone(), team: None, project: None, vcpus, path: None, persistent: true }) {
@@ -178,7 +178,7 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                                         return;
                                     }
                                 }
-                                let _ = hub.send(HubMsg::Fleet(Heard::Warmed { repo, image: made, secs: began.elapsed().as_secs() }));
+                                let _ = hub.send(HubMsg::Fleet(Heard::Warmed { repo, image: made, secs: began.elapsed().as_secs(), said }));
                             }
                             Err(e) => {
                                 let _ = hub.send(HubMsg::Fleet(Heard::WarmFailed { repo, why: format!("{e:#}") }));
@@ -504,7 +504,7 @@ async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
 
 const WARM_FOR: Duration = Duration::from_secs(60 * 60);
 
-async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Result<String> {
+async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Result<(String, String)> {
     let name = warm_name(repo, crate::hub::now_ms());
     let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true })?;
     let base = acct.snapshot_of(image).await?;
@@ -521,22 +521,29 @@ async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Resul
             let (_, out) = acct.run(&made.id, "sh", &["-c", "cat \"$HOME/.cache/tessel-warm\" 2>/dev/null"], &[]).await?;
             match out.trim() {
                 "" => anyhow::ensure!(std::time::Instant::now() < deadline, "the build took over 55 minutes"),
-                "0" => return Ok(()),
+                "0" => {
+                    let (_, sum) = acct.run(&made.id, "sh", &["-c", "cat \"$HOME/.cache/tessel-warm.sum\" 2>/dev/null"], &[]).await?;
+                    let (_, tail) = acct.run(&made.id, "sh", &["-c", "tail -n 40 \"$HOME/.cache/tessel-warm.log\" 2>/dev/null"], &[]).await?;
+                    return warm_said(&sum, &tail).map_err(|e| anyhow::anyhow!(e));
+                }
                 code => anyhow::bail!("the build stopped with {code}: see $HOME/.cache/tessel-warm.log there"),
             }
         }
     };
-    if let Err(e) = built.await {
-        let _ = acct.remove(&name).await;
-        return Err(e);
-    }
+    let said = match built.await {
+        Ok(said) => said,
+        Err(e) => {
+            let _ = acct.remove(&name).await;
+            return Err(e);
+        }
+    };
     acct.stop(&made.id).await?;
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_secs(10)).await;
         if let Ok(snap) = acct.snapshot_of(&name).await
             && snap != base
         {
-            return Ok(name);
+            return Ok((name, said));
         }
     }
     let _ = acct.remove(&name).await;
@@ -557,14 +564,27 @@ fi
 cd "$REPO"
 auth fetch -q origin
 git checkout -q --detach origin/HEAD 2>/dev/null || git checkout -q --detach origin/main
+: > "$HOME/.cache/tessel-warm.sum"
 if [ -f Cargo.toml ]; then
-  cargo build --workspace --all-targets || true
-  cargo test --workspace --no-run || true
+  cargo build --workspace --all-targets --keep-going && b=0 || b=$?
+  cargo test --workspace --no-run --keep-going && t=0 || t=$?
+  echo "cargo build $b, test build $t" >> "$HOME/.cache/tessel-warm.sum"
 fi
-if [ -x .tessel/warm.sh ]; then ./.tessel/warm.sh || true; fi
+if [ -x .tessel/warm.sh ]; then ./.tessel/warm.sh && w=0 || w=$?; echo "warm.sh $w" >> "$HOME/.cache/tessel-warm.sum"; fi
+echo "built $(du -sm "$CARGO_TARGET_DIR" 2>/dev/null | cut -f1) MB" >> "$HOME/.cache/tessel-warm.sum"
 ) > "$HOME/.cache/tessel-warm.log" 2>&1
 echo $? > "$HOME/.cache/tessel-warm"
 "#;
+
+pub fn warm_said(sum: &str, log_tail: &str) -> Result<String, String> {
+    let said = sum.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(", ");
+    let mb = sum.lines().find_map(|l| l.trim().strip_prefix("built ")?.strip_suffix(" MB")?.trim().parse::<u64>().ok()).unwrap_or(0);
+    let failed = sum.lines().any(|l| l.contains("cargo build ") && !l.contains("cargo build 0,"));
+    if failed && mb < 200 {
+        return Err(format!("{said}: {}", log_tail.lines().rev().find(|l| l.contains("error")).unwrap_or(log_tail.lines().last().unwrap_or("")).trim()));
+    }
+    Ok(said)
+}
 
 const MAKE_WORKER: &str = r#"set -e
 umask 077
@@ -644,6 +664,15 @@ mod tests {
     }
 
     #[test]
+    fn a_warm_build_says_what_it_built_and_one_that_built_nothing_is_a_failure() {
+        assert_eq!(warm_said("cargo build 0, test build 0\nbuilt 2400 MB\n", ""), Ok("cargo build 0, test build 0, built 2400 MB".into()));
+        assert_eq!(warm_said("cargo build 101, test build 101\nbuilt 1800 MB\n", "").map(|s| s.contains("101")), Ok(true), "most of it built: still worth starting from");
+        let bad = warm_said("cargo build 101, test build 101\nbuilt 3 MB\n", "Compiling objc2\nerror: objc2 only builds for Apple targets\n   Compiling x");
+        assert_eq!(bad, Err("cargo build 101, test build 101, built 3 MB: error: objc2 only builds for Apple targets".into()));
+        assert_eq!(warm_said("warm.sh 0\nbuilt 0 MB\n", ""), Ok("warm.sh 0, built 0 MB".into()), "a repo that isn't Rust isn't judged by its target");
+    }
+
+    #[test]
     fn a_warm_image_replaces_the_repos_own_and_leaves_the_rest() {
         let home = std::env::temp_dir().join(format!("tessel-warmcfg-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&home).unwrap();
@@ -680,6 +709,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.join(".cache/tessel-warm")).unwrap().trim(), "0", "{}", std::fs::read_to_string(home.join(".cache/tessel-warm.log")).unwrap_or_default());
         assert!(repo.join("new.txt").is_file(), "it builds what's on main now, not what the image had");
         assert_eq!(std::fs::read_to_string(home.join(".cache/ran")).unwrap().trim(), "warmed");
+        let sum = std::fs::read_to_string(home.join(".cache/tessel-warm.sum")).unwrap();
+        assert!(sum.contains("warm.sh 0") && sum.contains("built "), "{sum}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
