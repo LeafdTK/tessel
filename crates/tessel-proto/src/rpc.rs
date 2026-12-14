@@ -294,6 +294,11 @@ pub enum Request {
         text: String,
     },
     Presence,
+    SessionNotify {
+        session: SessionId,
+        kind: String,
+        text: String,
+    },
     Decided {
         id: String,
         text: String,

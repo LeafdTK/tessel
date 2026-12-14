@@ -186,7 +186,8 @@ impl Shell {
         let mut needs: Vec<AnyElement> = Vec::new();
         let stalled: Vec<&Task> = self.now_tasks(&[TaskState::Planned]).into_iter().filter(|t| self.plan_stalled(t)).collect();
         let asking = self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)).count();
-        let compact = self.now_tasks(&[TaskState::Review]).len() + stalled.len() + asking > CARDS_UNTIL;
+        let told: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.asking.is_none() && !self.task_session(s.id) && told_you(s)).collect();
+        let compact = self.now_tasks(&[TaskState::Review]).len() + stalled.len() + asking + told.len() > CARDS_UNTIL;
         let need_row = |key: String, title: String, lead: String, at: u64, tone: Hsla, first: bool| {
             h_flex()
                 .id(SharedString::from(key))
@@ -293,6 +294,48 @@ impl Shell {
                                     this.act_task(k, TaskAct::Ready, cx);
                                 }
                             }))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        for s in told {
+            needs_total += 1;
+            if needs.len() >= NEEDS_SHOWN {
+                continue;
+            }
+            let (open, seen, last) = (s.id, s.id, s.last_seq);
+            let a = s.attention.as_ref();
+            let note = a.and_then(|a| a.note.clone()).unwrap_or_default();
+            let tone = if a.is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) { p.blocked } else { p.info };
+            if compact {
+                needs.push(need_row(format!("now-told-{}", s.id), s.goal.clone(), note, a.map_or(s.created_ms, |a| a.since_ms), tone, needs.is_empty()).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                continue;
+            }
+            let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
+            needs.push(
+                card(SharedString::from(format!("now-told-{}", s.id)))
+                    .child(
+                        h_flex()
+                            .gap(theme::z(8.))
+                            .items_center()
+                            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(tone))
+                            .child(div().min_w_0().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).truncate().child(s.goal.clone()))
+                            .child(div().flex_1())
+                            .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(a.map_or(s.created_ms, |a| a.since_ms), now))),
+                    )
+                    .child(div().pl(theme::z(15.)).set(Type::Body).text_color(p.label).line_clamp(2).text_ellipsis().child(inline(&note, &p)))
+                    .child(
+                        h_flex()
+                            .pl(theme::z(15.))
+                            .pt(theme::z(4.))
+                            .gap(theme::z(8.))
+                            .items_center()
+                            .child(div().flex_1().min_w_0().child(self.trail(self.session_hops(s))))
+                            .child(small(format!("now-done-{}", s.id), "Done", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| {
+                                this.cmd(Cmd::MarkSeen { session: seen, seq: last });
+                                cx.notify();
+                            })))
+                            .child(small(format!("now-open-{}", s.id), "Open", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx)))),
                     )
                     .into_any_element(),
             );
@@ -570,6 +613,10 @@ fn kept_path() -> std::path::PathBuf {
 
 pub(crate) fn load_kept() -> HashSet<String> {
     std::fs::read(kept_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub(crate) fn told_you(s: &SessionSummary) -> bool {
+    s.attention.as_ref().is_some_and(|a| a.note.as_deref().is_some_and(|n| !n.trim().is_empty()) && matches!(a.reason, tessel_proto::AttentionReason::Blocked | tessel_proto::AttentionReason::Finished))
 }
 
 pub(crate) fn decision_key(task: &str, at_ms: u64) -> String {

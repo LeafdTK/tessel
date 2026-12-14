@@ -41,7 +41,7 @@ fn session(n: u128, goal: &str, state: RunState, attention: Option<AttentionReas
         },
         activity_since_ms: Some(1),
         run_state: state,
-        attention: attention.map(|reason| Attention { reason, since_ms: 1, seq: 1 }),
+        attention: attention.map(|reason| Attention { reason, since_ms: 1, seq: 1, note: None }),
         warm: true,
         background_tasks: 0,
         model: None,

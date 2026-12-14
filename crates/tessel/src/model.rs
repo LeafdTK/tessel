@@ -632,7 +632,7 @@ mod tests {
             run_state: RunState::Idle,
             activity: None,
             activity_since_ms: None,
-            attention: attention.map(|(reason, since_ms)| Attention { reason, since_ms, seq: 1 }),
+            attention: attention.map(|(reason, since_ms)| Attention { reason, since_ms, seq: 1, note: None }),
             warm: false,
             background_tasks: 0,
             model: None,

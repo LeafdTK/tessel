@@ -55,6 +55,7 @@ pub enum Input {
     Answered { request_id: RequestId, decision: PermissionDecision },
     /// a client has looked at the session up to `seq`.
     MarkSeen { seq: Seq },
+    Notify { blocked: bool, text: String },
     SetGoal { goal: String },
     Agent(AgentEvent),
     /// the agent wrote something we don't turn into an event. still proof of life.
@@ -140,6 +141,7 @@ pub struct SessionState {
     starting: bool,
     alive: bool,
     errored: bool,
+    notified: bool,
     /// `Some(reset)` while the agent says we're over a usage limit.
     limited: Option<Option<i64>>,
     last_output_ms: Millis,
@@ -211,6 +213,7 @@ impl SessionState {
             starting: false,
             alive: false,
             errored: false,
+            notified: false,
             limited: None,
             last_output_ms: created,
             trace: [0; TRACE_BUCKETS],
@@ -658,9 +661,19 @@ impl SessionState {
                     self.sync_blocked_attention(now);
                 }
             }
+            Input::Notify { blocked, text } => {
+                if !self.notified {
+                    self.notified = true;
+                    self.raise(if blocked { AttentionReason::Blocked } else { AttentionReason::Finished }, now);
+                    if let Some(a) = self.attention.as_mut() {
+                        a.note = Some(text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect());
+                    }
+                    fx.summary_changed = true;
+                }
+            }
             Input::MarkSeen { seq } => {
                 if let Some(a) = &self.attention
-                    && matches!(a.reason, AttentionReason::Finished | AttentionReason::Errored)
+                    && matches!(a.reason, AttentionReason::Finished | AttentionReason::Errored | AttentionReason::Blocked)
                     && a.seq <= seq
                 {
                     self.attention = None;
@@ -907,6 +920,10 @@ impl SessionState {
     fn begin_turn(&mut self, now: Millis) {
         self.turn_open = true;
         self.errored = false;
+        self.notified = false;
+        if matches!(self.attention, Some(Attention { reason: AttentionReason::Blocked, .. })) {
+            self.attention = None;
+        }
         self.last_output_ms = now;
     }
 
@@ -1090,9 +1107,9 @@ impl SessionState {
             Some(a) if rank(a.reason) > rank(reason) => {}
             Some(a) if rank(a.reason) == rank(reason) => {
                 // one kind of "blocked" turning into the other: same wait, keep its start.
-                self.attention = Some(Attention { reason, since_ms: a.since_ms, seq: self.seq });
+                self.attention = Some(Attention { reason, since_ms: a.since_ms, seq: self.seq, note: None });
             }
-            _ => self.attention = Some(Attention { reason, since_ms: now, seq: self.seq }),
+            _ => self.attention = Some(Attention { reason, since_ms: now, seq: self.seq, note: None }),
         }
     }
 
@@ -1116,7 +1133,7 @@ impl SessionState {
 
 fn rank(r: AttentionReason) -> u8 {
     match r {
-        AttentionReason::NeedsPermission | AttentionReason::NeedsInput => 3,
+        AttentionReason::NeedsPermission | AttentionReason::NeedsInput | AttentionReason::Blocked => 3,
         AttentionReason::Errored => 2,
         AttentionReason::Finished => 1,
         AttentionReason::Unknown => 0,

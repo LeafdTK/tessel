@@ -45,6 +45,7 @@ pub enum AttentionReason {
     NeedsInput,
     Finished,
     Errored,
+    Blocked,
     #[serde(other)]
     Unknown,
 }
@@ -56,6 +57,8 @@ pub struct Attention {
     pub since_ms: Millis,
     /// seq at which it was raised. `MarkSeen` with a seq >= this clears it.
     pub seq: Seq,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// the trace covers this many buckets...

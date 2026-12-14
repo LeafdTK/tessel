@@ -1747,6 +1747,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TaskAct { id, act } => self.task_act(&id, act),
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
             Request::Foreman { repo, text } => self.foreman(repo, text),
+            Request::SessionNotify { session, kind, text } => self.apply(session, Input::Notify { blocked: kind.trim() == "blocked", text }).map(|_| Response::Ack),
             Request::Presence => Ok(Response::Presence { here: self.here(), idle_ms: now_ms().saturating_sub(self.acted_ms) }),
             Request::Decided { id, text } => self.decided(&id, text),
             Request::RepoCreate { name, owner } => {

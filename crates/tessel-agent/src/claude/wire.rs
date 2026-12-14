@@ -47,6 +47,7 @@ pub const TOOLS_NOTE: &str = "\n\nThis app is tessel, and you have its tools. Us
 - Check UI you build with tessel_browser. The person may point at parts of the page: each arrives as a picked_element note with its selector and, in a dev build, its source file. Go to that source first.\n\
 - Start servers on this workspace's ports, $TESSEL_PORT to $TESSEL_PORT+9, never a fixed one. Its setup and run buttons live in .tessel/settings.toml.\n\
 - Leave the window as the person arranged it unless they ask.\n\
+- The person reads only your last message of a turn, so make it the answer. When they need to look (something to review) or you're blocked on them, call tessel_task op notify once with kind review or blocked and one line saying what.\n\
 A one-line answer stays a line.";
 
 pub const TASK_NOTE: &str = "\n\nThis chat is a task from the board, in a workspace of its own. Make the whole change, commit it with a message in the repository's style, then stop with one line saying what you did. tessel checks your work when you stop (don't run tessel_prove yourself) and lands it after review.";

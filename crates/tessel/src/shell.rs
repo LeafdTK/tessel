@@ -1132,7 +1132,7 @@ impl Shell {
             }
             UiEvent::Session(summary) => {
                 self.run_updated(&summary);
-                let (goal, reason) = (summary.goal.clone(), summary.attention.as_ref().map(|a| a.reason));
+                let (goal, reason, note) = (summary.goal.clone(), summary.attention.as_ref().map(|a| a.reason), summary.attention.as_ref().and_then(|a| a.note.clone()));
                 let is_open = self.model.open.as_ref().is_some_and(|o| o.id == summary.id);
                 // a turn ending is when its changes are worth another look.
                 let was_busy = self.model.summary(summary.id).is_some_and(|s| s.run_state.is_busy());
@@ -1156,7 +1156,7 @@ impl Shell {
                 if is_open && self.window_active {
                     self.mark_open_seen();
                 } else if newly && let Some(reason) = reason {
-                    notify_os(&goal, reason);
+                    notify_os(&goal, reason, note.as_deref());
                 }
             }
             UiEvent::Removed(id) => {
@@ -1477,7 +1477,7 @@ impl Shell {
             return;
         }
         let Some(s) = self.model.open_summary() else { return };
-        if matches!(s.attention.as_ref().map(|a| a.reason), Some(AttentionReason::Finished | AttentionReason::Errored)) {
+        if matches!(s.attention.as_ref().map(|a| a.reason), Some(AttentionReason::Finished | AttentionReason::Errored | AttentionReason::Blocked)) {
             self.cmd(Cmd::MarkSeen { session: s.id, seq: s.last_seq });
         }
     }
@@ -1737,7 +1737,7 @@ impl Shell {
         let s = &mut self.model.sessions[turn % n];
         s.attention = match s.attention.take() {
             Some(_) => None,
-            None => Some(tessel_proto::Attention { reason: AttentionReason::Finished, since_ms: now_ms(), seq: s.last_seq }),
+            None => Some(tessel_proto::Attention { reason: AttentionReason::Finished, since_ms: now_ms(), seq: s.last_seq, note: None }),
         };
         self.reflow_sidebar();
         cx.notify();
@@ -3646,14 +3646,16 @@ pub(crate) fn tool_parts(tool: &str, input: &serde_json::Value) -> (&'static str
 }
 
 /// a system notification, for when tessel isn't the app in front.
-fn notify_os(goal: &str, reason: AttentionReason) {
-    let what = match reason {
+fn notify_os(goal: &str, reason: AttentionReason, note: Option<&str>) {
+    let plain = match reason {
         AttentionReason::NeedsPermission => "Needs your permission",
         AttentionReason::NeedsInput => "Asked you a question",
         AttentionReason::Finished => "Finished",
         AttentionReason::Errored => "Stopped with an error",
+        AttentionReason::Blocked => "Is blocked on you",
         AttentionReason::Unknown => return,
     };
+    let what = note.filter(|n| !n.trim().is_empty()).unwrap_or(plain);
     if std::env::var_os("TESSEL_NO_NOTIFY").is_some() || cfg!(test) {
         return;
     }

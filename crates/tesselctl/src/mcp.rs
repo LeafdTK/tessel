@@ -103,9 +103,9 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks. ops: add (title, spec, repo, after: ids, ready, plan: split first), list, show, note (text), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner: new private repo). Ids by prefix.",
+            "description": "The board's tasks. ops: add (title, spec, repo, after: ids, ready, plan), list, show, note (text), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner), notify (kind, text). Ids by prefix.",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "kind": {"type": "string"},
@@ -446,6 +446,14 @@ impl Server {
                         };
                         match answer {
                             Response::Settings { settings } => serde_json::to_string_pretty(&settings)?,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
+                    "notify" => {
+                        let session = self.session.ok_or_else(|| anyhow::anyhow!("notify is for an agent in a tessel session"))?;
+                        let kind = if s("kind").trim() == "blocked" { "blocked" } else { "review" };
+                        match self.ask(Request::SessionNotify { session, kind: kind.into(), text: s("text") }).await? {
+                            Response::Ack => "told them".to_owned(),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }

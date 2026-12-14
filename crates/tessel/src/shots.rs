@@ -28,7 +28,7 @@ fn chat(n: u128, goal: &str, state: RunState, cost: f64, proof: Option<Proof>) -
         parent: None,
         activity: (state == RunState::Working).then(|| "running cargo test".into()),
         activity_since_ms: Some(now() - 40_000),
-        attention: (state == RunState::Idle).then(|| Attention { reason: AttentionReason::Finished, since_ms: now() - 60_000, seq: 1 }),
+        attention: (state == RunState::Idle).then(|| Attention { reason: AttentionReason::Finished, since_ms: now() - 60_000, seq: 1, note: None }),
         run_state: state,
         warm: true,
         background_tasks: 0,
@@ -242,7 +242,14 @@ fn sessions(shot: Option<&Path>) -> Vec<SessionSummary> {
         chat(3, "Retry failed webhooks with backoff", RunState::Idle, 0.44, None),
         chat(4, "Add a sitemap", RunState::Idle, 0.12, None),
         slack_answer(),
+        blocked_chat(),
     ]
+}
+
+fn blocked_chat() -> SessionSummary {
+    let mut s = chat(7, "Move billing webhooks to the queue", RunState::Idle, 0.18, None);
+    s.attention = Some(Attention { reason: AttentionReason::Blocked, since_ms: now() - 8 * 60_000, seq: 1, note: Some("Blocked: the webhook tests need a Stripe test key in `.env`, and there isn't one.".into()) });
+    s
 }
 
 const INFRA: &str = "https://hackclub.slack.com/archives/C0INFRA/p1765500000";

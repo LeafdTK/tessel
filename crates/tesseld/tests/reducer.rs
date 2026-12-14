@@ -899,3 +899,20 @@ fn a_tool_call_streams_its_input_as_it_is_written_then_settles_on_the_whole_of_i
 fn close_partial(input: &Value) -> Value {
     tessel_proto::activity::close_partial_json(input.as_str().unwrap_or_default()).unwrap_or_default()
 }
+
+#[test]
+fn an_agent_says_once_a_turn_why_it_needs_you_and_its_next_turn_clears_it() {
+    let (mut s, now) = run("plain");
+    s.apply(Input::MarkSeen { seq: s.seq }, now + 1);
+    assert_eq!(s.attention, None);
+    s.apply(Input::Notify { blocked: true, text: "needs a   Stripe test key".into() }, now + 2);
+    let a = s.attention.clone().unwrap();
+    assert_eq!((a.reason, a.note.as_deref()), (AttentionReason::Blocked, Some("needs a Stripe test key")));
+    s.apply(Input::Notify { blocked: false, text: "something else".into() }, now + 3);
+    assert_eq!(s.attention.as_ref().and_then(|a| a.note.as_deref()), Some("needs a Stripe test key"), "once a turn");
+    s.apply(Input::UserSent { item_id: ItemId::from("u9"), text: "here it is".into(), attachments: vec![] }, now + 4);
+    assert!(!matches!(s.attention, Some(tessel_proto::Attention { reason: AttentionReason::Blocked, .. })), "the next turn moves on from it");
+    s.apply(Input::Notify { blocked: false, text: "ready to review".into() }, now + 6);
+    let a = s.attention.clone().unwrap();
+    assert_eq!((a.reason, a.note.as_deref()), (AttentionReason::Finished, Some("ready to review")), "and a new turn can say something new");
+}
