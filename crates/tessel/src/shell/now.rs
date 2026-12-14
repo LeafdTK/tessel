@@ -184,7 +184,38 @@ impl Shell {
         let card = |id: SharedString| v_flex().id(id).test_support().w_full().gap(theme::z(8.)).px(theme::z(16.)).py(theme::z(14.)).mb(theme::z(10.)).rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(p.raised);
 
         let mut needs: Vec<AnyElement> = Vec::new();
+        let stalled: Vec<&Task> = self.now_tasks(&[TaskState::Planned]).into_iter().filter(|t| self.plan_stalled(t)).collect();
+        let asking = self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)).count();
+        let compact = self.now_tasks(&[TaskState::Review]).len() + stalled.len() + asking > CARDS_UNTIL;
+        let need_row = |key: String, title: String, lead: String, at: u64, tone: Hsla, first: bool| {
+            h_flex()
+                .id(SharedString::from(key))
+                .test_support()
+                .w_full()
+                .gap(theme::z(12.))
+                .py(theme::z(9.))
+                .px(theme::z(4.))
+                .items_center()
+                .when(!first, |d| d.border_t_1().border_color(p.separator.opacity(0.6)))
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(tone))
+                .child(div().w(theme::z(260.)).flex_shrink_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title))
+                .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).truncate().child(lead.replace('`', "")))
+                .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(at, now)))
+        };
+        let mut needs_total = 0usize;
         for t in self.now_tasks(&[TaskState::Review]) {
+            needs_total += 1;
+            if needs.len() >= NEEDS_SHOWN {
+                continue;
+            }
+            if compact {
+                let id = t.id.clone();
+                let lead = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0;
+                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), lead, t.updated_ms, if stuck(t) { p.failed } else { p.blocked }, needs.is_empty()).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                continue;
+            }
             let (lead, more) = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0);
             let id = t.id.clone();
             let mut c = card(SharedString::from(format!("now-task-{}", t.id))).child(
@@ -221,7 +252,16 @@ impl Shell {
             }
             needs.push(c.child(foot).into_any_element());
         }
-        for t in self.now_tasks(&[TaskState::Planned]).into_iter().filter(|t| self.plan_stalled(t)) {
+        for t in stalled {
+            needs_total += 1;
+            if needs.len() >= NEEDS_SHOWN {
+                continue;
+            }
+            if compact {
+                let id = t.id.clone();
+                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), self.doing(t), t.updated_ms, p.blocked, needs.is_empty()).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                continue;
+            }
             let id = t.id.clone();
             let drafts: Vec<String> = self.plan_steps(t).into_iter().filter(|k| k.state == TaskState::Draft).map(|k| k.id.clone()).collect();
             let names: Vec<String> = self.plan_steps(t).into_iter().filter(|k| k.state == TaskState::Draft).map(|k| k.title.clone()).collect();
@@ -257,49 +297,60 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        let mut decided: Vec<AnyElement> = Vec::new();
-        for t in self.tasks.iter().filter(|t| self.in_board(&t.repo) && !t.cleared) {
-            for n in t.notes.iter().filter(|n| n.by == "decided" && !self.decisions_kept.contains(&decision_key(&t.id, n.at_ms))) {
-                let key = decision_key(&t.id, n.at_ms);
-                let (keep, change) = (key.clone(), t.id.clone());
-                let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
-                decided.push(
-                    card(SharedString::from(format!("now-decided-{key}")))
-                        .child(
-                            h_flex()
-                                .gap(theme::z(8.))
-                                .items_center()
-                                .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.info))
-                                .child(div().min_w_0().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).truncate().child(t.title.clone()))
-                                .child(div().flex_1())
-                                .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(n.at_ms, now))),
-                        )
-                        .child(div().pl(theme::z(15.)).set(Type::Body).text_color(p.label).line_clamp(3).text_ellipsis().child(inline(&n.text, &p)))
-                        .child(
-                            h_flex()
-                                .pl(theme::z(15.))
-                                .pt(theme::z(4.))
-                                .gap(theme::z(8.))
-                                .items_center()
-                                .child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t))))
-                                .child(small(format!("now-change-{key}"), "Change", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| {
-                                    this.changing_task = Some(change.clone());
-                                    this.task_change.update(cx, |s, cx| s.focus(window, cx));
-                                    this.open_task(change.clone(), cx);
-                                })))
-                                .child(small(format!("now-keep-{key}"), "Keep", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| {
-                                    this.decisions_kept.insert(keep.clone());
-                                    if let Ok(b) = serde_json::to_vec(&this.decisions_kept) {
-                                        let _ = std::fs::write(kept_path(), b);
-                                    }
-                                    cx.notify();
-                                }))),
-                        )
-                        .into_any_element(),
-                );
-            }
+        let mut open_decisions: Vec<(&Task, &tessel_proto::task::TaskNote)> = self
+            .tasks
+            .iter()
+            .filter(|t| self.in_board(&t.repo) && !t.cleared)
+            .flat_map(|t| t.notes.iter().filter(|n| n.by == "decided").map(move |n| (t, n)))
+            .filter(|(t, n)| !self.decisions_kept.contains(&decision_key(&t.id, n.at_ms)))
+            .collect();
+        open_decisions.sort_by_key(|(_, n)| std::cmp::Reverse(n.at_ms));
+        let decided_total = open_decisions.len();
+        let all_keys: Vec<String> = open_decisions.iter().map(|(t, n)| decision_key(&t.id, n.at_ms)).collect();
+        let mut decided_card = card(SharedString::from("now-decided")).gap(theme::z(0.)).py(theme::z(4.));
+        for (i, (t, n)) in open_decisions.iter().take(DECIDED_SHOWN).enumerate() {
+            let key = decision_key(&t.id, n.at_ms);
+            let (keep, change) = (key.clone(), t.id.clone());
+            let quiet = |id: String, label: &'static str| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Ghost).h(theme::z(26.)).px(theme::z(10.)).text_size(theme::z(13.)).rounded(theme::z(13.)).text_color(p.secondary).test_support();
+            decided_card = decided_card.child(
+                h_flex()
+                    .id(SharedString::from(format!("now-decided-{key}")))
+                    .test_support()
+                    .w_full()
+                    .gap(theme::z(12.))
+                    .py(theme::z(4.))
+                    .px(theme::z(4.))
+                    .items_center()
+                    .when(i > 0, |d| d.border_t_1().border_color(p.separator.opacity(0.6)))
+                    .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.info))
+                    .child(div().w(theme::z(220.)).flex_shrink_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
+                    .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).truncate().child(n.text.replace('`', "")))
+                    .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(n.at_ms, now)))
+                    .child(quiet(format!("now-change-{key}"), "Change").on_click(cx.listener(move |this, _, window, cx| {
+                        this.changing_task = Some(change.clone());
+                        this.task_change.update(cx, |s, cx| s.focus(window, cx));
+                        this.open_task(change.clone(), cx);
+                    })))
+                    .child(quiet(format!("now-keep-{key}"), "Keep").on_click(cx.listener(move |this, _, _, cx| {
+                        this.keep_decisions([keep.clone()]);
+                        cx.notify();
+                    }))),
+            );
+        }
+        if decided_total > DECIDED_SHOWN {
+            decided_card = decided_card.child(div().pt(theme::z(6.)).pb(theme::z(4.)).set(Type::Subheadline).text_color(p.tertiary).child(format!("{} more", decided_total - DECIDED_SHOWN)));
         }
         for s in self.model.sessions.iter().filter(|s| s.asking.is_some() && !self.task_session(s.id)) {
+            needs_total += 1;
+            if needs.len() >= NEEDS_SHOWN {
+                continue;
+            }
+            if compact {
+                let open = s.id;
+                let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
+                needs.push(need_row(format!("now-open-{}", s.id), s.goal.clone(), what, s.activity_since_ms.unwrap_or(s.created_ms), p.blocked, needs.is_empty()).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                continue;
+            }
             let (yes, no, open) = (s.id, s.id, s.id);
             let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
             let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
@@ -354,13 +405,23 @@ impl Shell {
                 .child(div().w(theme::z(44.)).flex_shrink_0().flex().justify_end().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(since, now)))
         };
         let mut running: Vec<AnyElement> = Vec::new();
-        for t in self.now_tasks(&BUSY).into_iter().filter(|t| !self.plan_stalled(t)) {
+        let mut running_total = 0usize;
+        let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|p| self.tasks.iter().any(|x| &x.id == p && x.state == TaskState::Planned));
+        for t in self.now_tasks(&BUSY).into_iter().filter(|t| !self.plan_stalled(t) && !under_plan(t)) {
+            running_total += 1;
+            if running.len() >= RUNNING_SHOWN {
+                continue;
+            }
             let id = t.id.clone();
             let doing = self.stage_doing(t);
             let mono = doing.contains(' ') && doing.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
             running.push(lane(SharedString::from(format!("stage-task-{}", t.id)), t.title.clone(), self.task_hops(t), doing, t.updated_ms, mono, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
         }
         for s in self.model.sessions.iter().filter(|s| s.run_state == tessel_proto::RunState::Working && s.asking.is_none() && !self.task_session(s.id)) {
+            running_total += 1;
+            if running.len() >= RUNNING_SHOWN {
+                continue;
+            }
             let open = s.id;
             let doing = s.activity.clone().unwrap_or_else(|| "Working".into());
             running.push(lane(SharedString::from(format!("now-run-{}", s.id)), s.goal.clone(), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), false, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
@@ -398,14 +459,59 @@ impl Shell {
             );
 
         let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.ask_el(cx));
-        if !needs.is_empty() {
-            col = col.child(head("Needs you", needs.len())).children(needs);
+        let more = |id: &'static str, n: usize, what: &'static str, filter: super::stage::RunsFilter, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .test_support()
+                .py(theme::z(6.))
+                .cursor_pointer()
+                .set(Type::Subheadline)
+                .text_color(p.secondary)
+                .hover(|d| d.text_color(p.label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.runs_filter = filter;
+                    this.stage_pick_now(Some("all".into()));
+                    cx.notify();
+                }))
+                .child(format!("{n} more {what}"))
+        };
+        if needs_total > 0 {
+            col = col.child(head("Needs you", needs_total));
+            col = if compact { col.child(card(SharedString::from("now-needs")).gap(theme::z(0.)).py(theme::z(4.)).children(needs)) } else { col.children(needs) };
+            if needs_total > NEEDS_SHOWN {
+                col = col.child(more("now-more-needs", needs_total - NEEDS_SHOWN, "need you", super::stage::RunsFilter::Needs, cx));
+            }
         }
-        if !decided.is_empty() {
-            col = col.child(head("Decided for you", decided.len())).children(decided);
+        if decided_total > 0 {
+            let keep_all = all_keys.clone();
+            col = col
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_end()
+                        .child(head("Decided for you", decided_total))
+                        .child(div().flex_1())
+                        .child(
+                            theme::button(&p, "now-keep-all", "Keep All", None, theme::ButtonKind::Ghost)
+                                .mb(theme::z(6.))
+                                .h(theme::z(28.))
+                                .px(theme::z(12.))
+                                .text_size(theme::z(13.))
+                                .text_color(p.secondary)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.keep_decisions(keep_all.clone());
+                                    cx.notify();
+                                }))
+                                .test_support(),
+                        ),
+                )
+                .child(decided_card);
         }
-        if !running.is_empty() {
-            col = col.child(head("Running", running.len())).children(running);
+        if running_total > 0 {
+            col = col.child(head("Running", running_total)).children(running);
+            if running_total > RUNNING_SHOWN {
+                col = col.child(more("now-more-running", running_total - RUNNING_SHOWN, "running", super::stage::RunsFilter::Running, cx));
+            }
         }
         if self.tasks.is_empty() && self.model.sessions.is_empty() {
             col = col.child(div().pt(theme::z(28.)).set(Type::Body).text_color(p.secondary).child("Nothing yet. Ask above, mention @tessel in Slack, or on a GitHub issue."));
@@ -442,6 +548,20 @@ pub(crate) fn inline(text: &str, p: &Palette) -> StyledText {
         }
     }
     StyledText::new(out).with_highlights(marks)
+}
+
+const NEEDS_SHOWN: usize = 6;
+const CARDS_UNTIL: usize = 3;
+const DECIDED_SHOWN: usize = 5;
+const RUNNING_SHOWN: usize = 8;
+
+impl Shell {
+    pub(crate) fn keep_decisions(&mut self, keys: impl IntoIterator<Item = String>) {
+        self.decisions_kept.extend(keys);
+        if let Ok(b) = serde_json::to_vec(&self.decisions_kept) {
+            let _ = std::fs::write(kept_path(), b);
+        }
+    }
 }
 
 fn kept_path() -> std::path::PathBuf {

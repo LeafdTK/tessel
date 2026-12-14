@@ -3053,10 +3053,11 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
         t("big", TaskState::Planned, None), t("k1", TaskState::Landed, Some("big")), t("k2", TaskState::Running, Some("big")),
         t("draft", TaskState::Draft, None), t("rev", TaskState::Review, None),
     ] }) }]);
-    assert!(rig.exists(cx, "stage-task-big") && rig.exists(cx, "stage-task-k2"), "a task being split is at work, with its parts");
+    assert!(rig.exists(cx, "stage-task-big") && !rig.exists(cx, "stage-task-k2"), "Now shows a plan as one line with how far it got, not every step");
     assert_eq!(rig.shell.read_with(cx, |s, _| s.tasks.iter().filter(|x| x.parent.as_deref() == Some("big")).count()), 2);
     rig.asked();
     rig.click(cx, "stage-all");
+    assert!(rig.exists(cx, "board-row-big") && rig.exists(cx, "board-row-k2") && rig.exists(cx, "board-row-k1"), "Runs has its steps, under it");
     rig.click(cx, "board-row-draft");
     rig.click(cx, "task-plan-draft");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act: TaskAct::Plan } } if id == "draft")));

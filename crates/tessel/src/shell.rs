@@ -28,7 +28,7 @@ mod palette;
 mod panel;
 mod proof;
 mod board;
-mod stage;
+pub(crate) mod stage;
 pub(crate) mod part;
 mod select;
 mod slack;
@@ -348,6 +348,8 @@ pub struct Shell {
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
     pub(crate) account: Option<tessel_proto::Account>,
     pub(crate) talk_input: Entity<InputState>,
+    pub(crate) runs_query: Entity<InputState>,
+    pub(crate) runs_filter: stage::RunsFilter,
     pub(crate) talk_focus: bool,
     pub(crate) factory_said: Option<(bool, String)>,
     pub(crate) foreman: Option<SessionId>,
@@ -530,6 +532,7 @@ impl Shell {
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask tessel to build, fix or find something"));
+        let runs_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
 
         // the `/` and `@` menus get their keys before the message box does:
         // here bindings (return sends, arrows move) run ahead of key listeners.
@@ -556,6 +559,11 @@ impl Shell {
             cx.subscribe_in(&task_title, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, secondary } = ev {
                     this.add_task(*secondary, window, cx);
+                }
+            }),
+            cx.subscribe_in(&runs_query, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -857,6 +865,8 @@ impl Shell {
             checkup: None,
             account: None,
             talk_input,
+            runs_query,
+            runs_filter: stage::RunsFilter::Active,
             talk_focus: false,
             factory_said: None,
             foreman: None,

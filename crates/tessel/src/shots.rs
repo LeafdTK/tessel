@@ -164,6 +164,29 @@ fn tasks(swatches: bool) -> Vec<Task> {
     ]
 }
 
+fn many() -> Vec<Task> {
+    let base = tasks(false);
+    let mut out = Vec::new();
+    for n in 0..40 {
+        for t in &base {
+            let mut t = t.clone();
+            t.id = format!("{}{n:02}", t.id);
+            t.updated_ms = t.updated_ms.saturating_sub(n as u64 * 600_000);
+            for note in &mut t.notes {
+                note.at_ms = note.at_ms.saturating_sub(n as u64 * 600_000);
+            }
+            out.push(t);
+        }
+    }
+    out.push(task("tplan1", "Build the New Year countdown page", TaskState::Planned, None, None, None, None, None));
+    for (i, (title, state)) in [("Set up checks and write the goal spec", TaskState::Landed), ("Pure countdown logic", TaskState::Landed), ("Page markup", TaskState::Running), ("Base styling", TaskState::Ready), ("Live ticking and the New Year switch", TaskState::Ready), ("Check the page against the spec", TaskState::Ready)].into_iter().enumerate() {
+        let mut c = task(&format!("tstep{i}"), title, state, None, None, None, if state == TaskState::Landed { Some("1a2b3c4") } else { None }, None);
+        c.parent = Some("tplan1".into());
+        out.push(c);
+    }
+    out
+}
+
 fn failing() -> Task {
     let mut t = task("td4e7", "Test bypass headers through handleProxyRequest and /auth/protect/check", TaskState::Review, Some(2), None, None, None, None);
     t.failure = Some(tessel_proto::task::FailureClass::VerifyFailed);
@@ -330,6 +353,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-many-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-decided", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-asked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -401,6 +426,8 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
                 result: Ok(Response::Tasks {
                     tasks: if screen.name.ends_with("-empty") {
                         Vec::new()
+                    } else if screen.name.starts_with("board-many") {
+                        many()
                     } else if screen.name == "board-decided" {
                         tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
                     } else {
@@ -462,6 +489,9 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         if screen.name == "board-map" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("map".into()));
+        }
+        if screen.name == "board-many-all" {
+            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("all".into()));
         }
         if screen.name == "board-all" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("all".into()));
