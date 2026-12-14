@@ -98,6 +98,7 @@ pub enum HubMsg {
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Fleet(crate::workers::Heard),
     TaskNamed { id: String, was: String, title: String },
+    PrFeedback { task: String, result: Result<Option<crate::prwatch::Feedback>, String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
@@ -284,6 +285,8 @@ pub struct Hub {
     ci_polled: HashMap<String, std::time::Instant>,
     placed: HashMap<String, crate::workers::Placement>,
     acted_ms: u64,
+    pr_followed: HashMap<String, crate::prwatch::Followed>,
+    pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
     fleet: Option<mpsc::UnboundedSender<crate::workers::Cmd>>,
     ci_busy: HashSet<String>,
@@ -440,6 +443,8 @@ impl Hub {
             ci_polled: Default::default(),
             placed: Default::default(),
             acted_ms: 0,
+            pr_followed: Default::default(),
+            pr_polled: Default::default(),
             auto_decided: Default::default(),
             fleet: None,
             ci_busy: Default::default(),
@@ -574,6 +579,7 @@ impl Hub {
             }
             hub.name_task(&id);
         }
+        hub.pr_followed = crate::prwatch::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
         let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
         for (task, at) in hub.placed.clone() {
@@ -884,6 +890,7 @@ impl Hub {
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
             HubMsg::Fleet(heard) => self.fleet_heard(heard),
+            HubMsg::PrFeedback { task, result } => self.pr_feedback(task, result),
             HubMsg::TaskNamed { id, was, title } => {
                 if self.tasks.get(&id).is_some_and(|t| t.title == was) {
                     self.tasks.get_mut(&id).unwrap().title = title;

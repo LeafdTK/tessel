@@ -26,6 +26,7 @@ pub mod profile;
 pub mod mentions;
 pub mod support;
 pub mod proof;
+pub mod prwatch;
 pub mod rules;
 pub mod projects;
 pub mod paths;

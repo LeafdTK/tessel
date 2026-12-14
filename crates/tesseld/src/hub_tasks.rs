@@ -1668,6 +1668,58 @@ Then stop."
         });
     }
 
+    fn poll_pr_feedback(&mut self) {
+        if crate::workers::is_worker(&self.cfg.paths.home) {
+            return;
+        }
+        let due: Vec<(String, String, String)> = self
+            .tasks
+            .values()
+            .filter(|t| t.state == TaskState::Landed && t.landed.is_none() && !t.cleared)
+            .filter(|t| self.pr_followed.get(&t.id).is_none_or(|f| f.wakes < crate::prwatch::MAX_WAKES))
+            .filter(|t| self.pr_polled.get(&t.id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(OPEN_PR_POLL_S)))
+            .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?)))
+            .collect();
+        for (id, repo, url) in due {
+            self.pr_polled.insert(id.clone(), std::time::Instant::now());
+            let seen = self.pr_followed.get(&id).map(|f| f.seen.clone()).unwrap_or_default();
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                let result = crate::prwatch::read(std::path::Path::new(&repo), &url, &seen).await;
+                let _ = tx.send(HubMsg::PrFeedback { task: id, result });
+            });
+        }
+    }
+
+    pub(super) fn pr_feedback(&mut self, id: String, result: Result<Option<crate::prwatch::Feedback>, String>) {
+        let Ok(Some(f)) = result else { return };
+        let Some(t) = self.tasks.get(&id).cloned() else { return };
+        let followed = self.pr_followed.entry(id.clone()).or_default();
+        followed.seen.extend(f.ids.iter().cloned());
+        followed.wakes += 1;
+        let last = followed.wakes >= crate::prwatch::MAX_WAKES;
+        crate::prwatch::save(&self.cfg.paths.home, &self.pr_followed);
+        let live = t.session.is_some_and(|s| self.sessions.contains_key(&s));
+        if live && self.task_act(&id, TaskAct::Change { text: f.text.clone() }).is_ok() {
+            self.note(&id, "tessel", format!("new feedback on PR #{} went to its agent", f.number));
+        } else {
+            let spec = format!("{}\n\nThe task that opened it:\n{}", f.text, t.spec);
+            if let Ok(Response::Task { task }) = self.task_create(t.repo.clone(), format!("Address feedback on PR #{}", f.number), spec, Vec::new(), None, true, t.budget_usd, false) {
+                if let Some(n) = self.tasks.get_mut(&task.id) {
+                    n.land = Some(format!("branch:{}", f.head));
+                    n.source = t.pr.clone();
+                    n.filed_by = t.filed_by;
+                }
+                self.task_saved(&task.id);
+                self.note(&id, "tessel", format!("new feedback on PR #{} went to {}", f.number, task.id));
+            }
+        }
+        if last {
+            self.note(&id, "tessel", format!("that's {} rounds of feedback on its PR: it stops following it now", crate::prwatch::MAX_WAKES));
+        }
+        self.record(&id, Kind::Changed, format!("feedback on PR #{} passed on", f.number));
+    }
+
     fn poll_open_prs(&mut self) {
         let due: Vec<(String, String, String)> = self
             .tasks
@@ -2083,6 +2135,7 @@ Then stop."
 
     pub(super) fn tasks_tick(&mut self) {
         self.poll_ci();
+        self.poll_pr_feedback();
         self.poll_issues();
         self.poll_mentions();
         self.factory_tick();
