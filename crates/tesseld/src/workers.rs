@@ -129,12 +129,9 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                 Cmd::Act { worker, remote, act } => {
                     let (hub, links) = (hub.clone(), links.clone());
                     tokio::spawn(async move {
-                        let client = links.lock().unwrap().get(&worker).cloned();
-                        let result = match client {
-                            Some(c) => c.request(Request::TaskAct { id: remote.clone(), act }).await.map(|_| ()).map_err(|e| e.to_string()),
-                            None => Err(format!("{worker} isn't reachable right now")),
-                        };
-                        if let Err(why) = result {
+                        let link = || links.lock().unwrap().get(&worker).cloned();
+                        let tries = relay(link, &worker, &remote, &act, ACT_TRIES, ACT_RETRY).await;
+                        if let Err(why) = tries {
                             let _ = hub.send(HubMsg::Fleet(Heard::ActFailed { task: remote, why }));
                         }
                     });
@@ -184,21 +181,21 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
         }
         match tessel_remote::connect(home, &host, "tessel-hub").await {
             Ok(mut c) => {
-                let kept = kept_dir(home, task);
                 misses = 0;
                 let client = Arc::new(c.client);
                 links.lock().unwrap().insert(at.worker.clone(), client.clone());
-                    bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
+                let kept = kept_dir(home, task);
                 if let Ok(Response::Tasks { tasks }) = client.request(Request::TaskList).await
                     && let Some(mut t) = tasks.into_iter().find(|t| t.id == at.remote)
                 {
+                    bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
                     let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
                 }
                 while let Some(ev) = c.events.recv().await {
-                        bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
                     if let Event::TaskUpdated { task: mut t } = ev
                         && t.id == at.remote
                     {
+                        bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
                         let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
                     }
                 }
@@ -211,8 +208,36 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
             }
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+}
+
 pub fn kept_dir(home: &Path, task: &str) -> PathBuf {
     home.join("shots").join("kept").join(task)
+}
+
+const ACT_TRIES: u32 = 30;
+const ACT_RETRY: Duration = Duration::from_secs(10);
+
+pub async fn relay(link: impl Fn() -> Option<Arc<Client>>, worker: &str, remote: &str, act: &TaskAct, tries: u32, wait: Duration) -> Result<(), String> {
+    let cmd_id = uuid::Uuid::new_v4();
+    let mut why = format!("{worker} isn't reachable right now");
+    for attempt in 0..tries {
+        if attempt > 0 {
+            tokio::time::sleep(wait).await;
+        }
+        let Some(c) = link() else { continue };
+        let once = c.request(Request::TaskActOnce { cmd_id, id: remote.to_owned(), act: act.clone() });
+        match tokio::time::timeout(Duration::from_secs(60), once).await {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(tessel_client::ClientError::Rpc(e))) if e.message.contains("does not know that request") => {
+                return c.request(Request::TaskAct { id: remote.to_owned(), act: act.clone() }).await.map(drop).map_err(|e| e.to_string());
+            }
+            Ok(Err(tessel_client::ClientError::Rpc(e))) => return Err(e.message),
+            Ok(Err(e)) => why = e.to_string(),
+            Err(_) => why = format!("{worker} didn't answer in a minute"),
+        }
+    }
+    Err(why)
 }
 
 pub const KEPT_DAYS: u64 = 30;
@@ -266,9 +291,6 @@ where
             }
         }
         *path = local.to_string_lossy().into_owned();
-    }
-}
-
     }
 }
 
@@ -465,28 +487,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn work_left_in_a_worker_comes_back_with_its_uncommitted_and_new_files() {
-        let root = std::env::temp_dir().join(format!("tessel-keep-{}", uuid::Uuid::new_v4().simple()));
-        let (origin, worker_repo, hub_repo) = (root.join("origin"), root.join("worker"), root.join("hub"));
-        let git = |dir: &Path, args: &[&str]| {
-            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
-            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).trim().to_owned()
-        };
-        std::fs::create_dir_all(&origin).unwrap();
-        git(&origin, &["init", "-q", "-b", "main"]);
-        std::fs::write(origin.join("a.txt"), "one\n").unwrap();
-        git(&origin, &["add", "."]);
-        git(&origin, &["commit", "-qm", "start"]);
-        for to in [&worker_repo, &hub_repo] {
-            let out = std::process::Command::new("git").args(["clone", "-q"]).arg(&origin).arg(to).output().unwrap();
-            assert!(out.status.success());
-        }
-        let other = root.join("wt1");
-        git(&worker_repo, &["worktree", "add", "-q", "-b", "tessel/tr1-do-it", other.to_str().unwrap()]);
-        std::fs::write(other.join("a.txt"), "not this one\n").unwrap();
-        let wt = root.join("wt2");
-    #[tokio::test]
     async fn a_workers_screenshots_are_copied_home_once_and_point_there() {
         let dir = std::env::temp_dir().join(format!("tessel-kept-{}", uuid::Uuid::new_v4().simple()));
         let mut t: Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "created_ms": 1, "updated_ms": 1,
@@ -533,6 +533,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    #[tokio::test]
+    async fn work_left_in_a_worker_comes_back_with_its_uncommitted_and_new_files() {
+        let root = std::env::temp_dir().join(format!("tessel-keep-{}", uuid::Uuid::new_v4().simple()));
+        let (origin, worker_repo, hub_repo) = (root.join("origin"), root.join("worker"), root.join("hub"));
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        std::fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        std::fs::write(origin.join("a.txt"), "one\n").unwrap();
+        git(&origin, &["add", "."]);
+        git(&origin, &["commit", "-qm", "start"]);
+        for to in [&worker_repo, &hub_repo] {
+            let out = std::process::Command::new("git").args(["clone", "-q"]).arg(&origin).arg(to).output().unwrap();
+            assert!(out.status.success());
+        }
+        let other = root.join("wt1");
+        git(&worker_repo, &["worktree", "add", "-q", "-b", "tessel/tr1-do-it", other.to_str().unwrap()]);
+        std::fs::write(other.join("a.txt"), "not this one\n").unwrap();
+        let wt = root.join("wt2");
         git(&worker_repo, &["worktree", "add", "-q", "-b", "tessel/tr2-do-it", wt.to_str().unwrap()]);
         std::fs::write(wt.join("a.txt"), "two\n").unwrap();
         std::fs::write(wt.join("new.txt"), "fresh\n").unwrap();

@@ -292,6 +292,11 @@ pub enum Request {
         id: String,
         act: crate::task::TaskAct,
     },
+    TaskActOnce {
+        cmd_id: Uuid,
+        id: String,
+        act: crate::task::TaskAct,
+    },
     TaskList,
     ClaudeToken {
         #[serde(default, skip_serializing_if = "String::is_empty")]

@@ -1758,6 +1758,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             Request::TaskEdit { id, title, spec, deps, note } => self.task_edit(&id, title, spec, deps, note),
             Request::TaskAct { id, act } => self.task_act(&id, act),
+            Request::TaskActOnce { cmd_id, id, act } => match self.done.get(&cmd_id) {
+                Some(prev) => Ok(prev.clone()),
+                None => self.task_act(&id, act).inspect(|r| self.remember(cmd_id, r.clone())),
+            },
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
             Request::Foreman { repo, text } => self.foreman(repo, text),
             Request::SessionUnqueue { session, index, text } => {
@@ -3702,7 +3706,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskEdit { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionUnqueue { .. } | Request::TaskEdit { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 

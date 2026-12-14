@@ -3236,3 +3236,34 @@ async fn a_snoozed_ask_waits_until_its_time_and_comes_back_early_when_the_agent_
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
+
+#[tokio::test]
+async fn an_act_passed_on_to_a_worker_is_retried_until_it_lands_and_happens_once() {
+    use tessel_proto::task::{TaskAct, TaskEventKind, TaskState};
+    let d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let draft = |title: &str| Request::TaskCreate { repo: d.cwd(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None };
+    let Response::Task { task: a } = c.request(draft("Tidy")).await.unwrap() else { panic!() };
+
+    let once = Request::TaskActOnce { cmd_id: Uuid::new_v4(), id: a.id.clone(), act: TaskAct::Drop };
+    let first = c.request(once.clone()).await.unwrap();
+    assert_eq!(c.request(once).await.unwrap(), first, "the same command again gets the same answer");
+    let Response::TaskEvents { events } = c.request(Request::TaskEvents { since: None, task: Some(a.id.clone()), limit: 100 }).await.unwrap() else { panic!() };
+    assert_eq!(events.iter().filter(|e| e.kind == TaskEventKind::Dropped).count(), 1, "and it happened once");
+
+    let Response::Task { task: b } = c.request(draft("Sweep")).await.unwrap() else { panic!() };
+    let (worker, _) = d.client().await;
+    let worker = Arc::new(worker);
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let link = || (asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2).then(|| worker.clone());
+    tesseld::workers::relay(link, "w-test", &b.id, &TaskAct::Drop, 5, Duration::from_millis(10)).await.expect("it got through once the link was back");
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3, "it waited out the gap instead of giving up");
+    task_until(&c, &b.id, "dropped", |t| t.state == TaskState::Dropped).await;
+
+    let tried = std::sync::atomic::AtomicUsize::new(0);
+    let refused = tesseld::workers::relay(|| { tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Some(worker.clone()) }, "w-test", &b.id, &TaskAct::Land, 5, Duration::from_millis(10)).await;
+    assert!(refused.is_err(), "landing a dropped task is refused");
+    assert_eq!(tried.load(std::sync::atomic::Ordering::SeqCst), 1, "a no is an answer: it isn't asked again");
+    let gone = tesseld::workers::relay(|| None, "w-test", &b.id, &TaskAct::Drop, 3, Duration::from_millis(1)).await;
+    assert_eq!(gone, Err("w-test isn't reachable right now".into()), "a worker that never comes back is reported, not waited on forever");
+}
