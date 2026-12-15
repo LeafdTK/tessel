@@ -7,6 +7,8 @@ const NOBODY: ClientId = ClientId::MAX;
 
 pub const DEFAULT_PARALLEL: u32 = 3;
 const RESHAPE: &str = "asked its planner to run more at once: ";
+const CONFLICTED: &str = "main moved on and its pull request conflicts with it: ";
+const REBASE: &str = "Main moved on while you worked, and your pull request now conflicts with it. That's normal when others work at the same time. Run `git fetch origin` and `git rebase origin/main` (or merge origin/main if the history makes rebasing painful), resolve each conflict keeping what both sides meant, run the checks, and commit. Don't push or open anything: when you stop, it's checked and pushed to the same pull request.";
 pub const WORKER_PARALLEL: u32 = 8;
 
 pub(super) const PAUSED: &str = "paused";
@@ -1720,13 +1722,14 @@ Then stop."
             self.note(&id, "tessel", format!("new feedback on PR #{} went to its agent", f.number));
         } else {
             let spec = format!("{}\n\nThe task that opened it:\n{}", f.text, t.spec);
-            if let Ok(Response::Task { task }) = self.task_create(t.repo.clone(), format!("Address feedback on PR #{}", f.number), spec, Vec::new(), None, true, t.budget_usd, false) {
+            if let Ok(Response::Task { task }) = self.task_create(t.repo.clone(), format!("Address feedback on PR #{}", f.number), spec, Vec::new(), None, false, t.budget_usd, false) {
                 if let Some(n) = self.tasks.get_mut(&task.id) {
                     n.land = Some(format!("branch:{}", f.head));
                     n.source = t.pr.clone();
                     n.filed_by = t.filed_by;
                 }
-                self.task_saved(&task.id);
+                let _ = self.advance(&task.id, TaskState::Ready, Kind::Ready, format!("works on PR #{}'s own branch", f.number));
+                self.dispatch();
                 self.note(&id, "tessel", format!("new feedback on PR #{} went to {}", f.number, task.id));
             }
         }
@@ -1774,6 +1777,12 @@ Then stop."
                     self.parent_progress(&p);
                 }
                 self.dispatch();
+            }
+            Ok(Ci::Passed) if drafted(&t).is_none() && !self.merge_asked.contains(id) && board::merges_itself(&board::factory(std::path::Path::new(&t.repo)), self.settings.auto_merge, t.risk) => {
+                self.merge_asked.insert(id.to_owned());
+                self.note(id, "tessel", "its pull request is green and this repository merges its own work: merging");
+                self.record(id, Kind::Merging, "its pull request is green: merging");
+                self.merge_pr(id, t.pr.clone().unwrap_or_default());
             }
             Ok(Ci::Closed) => {
                 self.note(id, "tessel", "its pull request was closed on GitHub without merging");
@@ -1914,6 +1923,19 @@ Then stop."
                     self.merge_pr(&id, t.pr.clone().unwrap_or_default());
                 } else {
                     self.pr_ready(&id, "its pull request is ready: its checks pass");
+                }
+            }
+            Ok(Ci::Conflicts) => {
+                self.merge_asked.remove(&id);
+                let rounds = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with(CONFLICTED)).count();
+                let sent = rounds < CI_ROUNDS + 1 && t.session.is_some_and(|s| self.tell_agent(s, REBASE.to_owned()));
+                if sent {
+                    self.tasks.get_mut(&id).unwrap().attempts += 1;
+                    let said = format!("{CONFLICTED}sent back to rebase onto main");
+                    self.note(&id, "tessel", said.clone());
+                    let _ = self.advance_fact(&id, TaskState::Running, Fact::new(Kind::Ci, said).failed(FailureClass::VerifyFailed));
+                } else {
+                    self.hold(&id, FailureClass::VerifyFailed, "its pull request conflicts with main and rebasing it didn't settle it: it needs a look");
                 }
             }
             Ok(Ci::Failed(failed)) => {

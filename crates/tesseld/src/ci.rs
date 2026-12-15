@@ -9,6 +9,7 @@ pub enum Ci {
     Failed(Vec<(String, String)>),
     Merged(String),
     Closed,
+    Conflicts,
 }
 
 async fn gh(dir: &Path, args: &[&str], secs: u64) -> Result<String, String> {
@@ -41,6 +42,9 @@ pub fn read(v: &serde_json::Value, required: &[String]) -> Ci {
         Some("CLOSED") => return Ci::Closed,
         _ => {}
     }
+    if v["mergeable"].as_str() == Some("CONFLICTING") {
+        return Ci::Conflicts;
+    }
     let checks = v["statusCheckRollup"].as_array().cloned().unwrap_or_default();
     let mut failed = Vec::new();
     let mut waiting = false;
@@ -70,7 +74,7 @@ pub fn read(v: &serde_json::Value, required: &[String]) -> Ci {
 }
 
 pub async fn poll(repo: &Path, url: &str, required: &[String]) -> Result<Ci, String> {
-    let out = gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,statusCheckRollup"], 60).await?;
+    let out = gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,statusCheckRollup,mergeable"], 60).await?;
     let v: serde_json::Value = serde_json::from_str(&out).map_err(|e| format!("gh's answer: {e}"))?;
     Ok(read(&v, required))
 }
@@ -122,7 +126,16 @@ pub async fn enable_auto(repo: &Path, url: &str) -> Result<(), String> {
 
 pub async fn merge(repo: &Path, url: &str, closes: Option<u64>) -> Result<Ci, String> {
     let body = closes.map(|n| format!("Closes #{n}")).unwrap_or_default();
-    gh(repo, &["pr", "merge", url, "--squash", "--body", &body], 120).await?;
+    if let Err(e) = gh(repo, &["pr", "merge", url, "--squash", "--body", &body], 120).await {
+        for _ in 0..5 {
+            match poll(repo, url, &[]).await {
+                Ok(Ci::Conflicts) => return Ok(Ci::Conflicts),
+                Ok(Ci::Merged(sha)) => return Ok(Ci::Merged(sha)),
+                _ => tokio::time::sleep(std::time::Duration::from_secs(3)).await,
+            }
+        }
+        return Err(e);
+    }
     for _ in 0..6 {
         match poll(repo, url, &[]).await {
             Ok(Ci::Merged(sha)) => return Ok(Ci::Merged(sha)),
@@ -152,6 +165,8 @@ mod tests {
         );
         assert_eq!(read(&json!({"state": "MERGED", "mergeCommit": {"oid": "abcdef123456"}})), Ci::Merged("abcdef1".into()));
         assert_eq!(read(&json!({"state": "CLOSED"})), Ci::Closed);
+        assert_eq!(read(&json!({"state": "OPEN", "mergeable": "CONFLICTING", "statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]})), Ci::Conflicts, "green checks on a branch main has moved past don't make it mergeable");
+        assert_eq!(read(&json!({"state": "OPEN", "mergeable": "UNKNOWN", "statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]})), Ci::Passed, "GitHub still working it out isn't a conflict");
         assert_eq!(run_id("https://github.com/o/r/actions/runs/123/job/9"), Some("123"));
         assert_eq!(run_id("https://vercel.com/x"), None);
     }

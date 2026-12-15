@@ -3305,3 +3305,85 @@ async fn a_plan_that_is_one_long_queue_goes_back_to_its_planner_before_anything_
     assert_eq!(planned.notes.iter().filter(|n| n.text.starts_with("asked its planner to run more at once")).count(), 1, "it's asked once, not forever");
     assert!(planned.notes.iter().any(|n| n.text == "split into 6 tasks: up to 1 at once, longest chain 6"), "{:?}", planned.notes);
 }
+
+fn auto_repo(d: &Daemon) -> PathBuf {
+    let repo = d.cfg.paths.home.join("mooring");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    repo
+}
+
+#[tokio::test]
+async fn a_pull_request_main_moved_past_goes_back_to_its_agent_to_rebase_not_to_you() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    task_until(&c, &task.id, "proved", |t| t.state == TaskState::Review).await;
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: "https://github.com/tessel-test/nope/pull/6".into() } }).await.unwrap();
+    task_until(&c, &task.id, "checking", |t| t.state == TaskState::Checking).await;
+
+    d.running.as_ref().unwrap().hub.send(HubMsg::Ci { task: task.id.clone(), result: Ok(tesseld::ci::Ci::Conflicts), why: String::new() }).unwrap();
+    let back = task_until(&c, &task.id, "sent back", |t| t.notes.iter().any(|n| n.text.starts_with("main moved on"))).await;
+    assert_ne!(back.state, TaskState::Landed, "a conflict isn't done");
+    assert!(back.landed.is_none());
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("git rebase origin/main")), "its own agent is told to rebase");
+}
+
+#[tokio::test]
+async fn feedback_on_a_pull_request_whose_worker_is_gone_is_worked_on_that_pull_requests_branch() {
+    use tessel_proto::task::TaskAct;
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    git(&repo, &["checkout", "-q", "-b", "tessel/t1-shell"]);
+    std::fs::write(repo.join("shell.txt"), "the shell\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "feat: shell"]);
+    let shell = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    let url = "https://github.com/tessel-test/nope/pull/6";
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: url.into() } }).await.unwrap();
+
+    let feedback = tesseld::prwatch::Feedback { ids: vec!["conflict".into()], text: "It conflicts with main: rebase onto it.".into(), head: "tessel/t1-shell".into(), number: 6 };
+    d.running.as_ref().unwrap().hub.send(HubMsg::PrFeedback { task: task.id.clone(), result: Ok(Some(feedback)) }).unwrap();
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    let fix = loop {
+        let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+        if let Some(f) = tasks.into_iter().find(|t| t.title == "Address feedback on PR #6" && t.session.is_some()) {
+            break f;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    drop(tasks);
+    assert_eq!((fix.land.as_deref(), fix.source.as_deref()), (Some("branch:tessel/t1-shell"), Some(url)), "it knows where it goes before it starts");
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == fix.session).unwrap().cwd);
+    assert!(std::process::Command::new("git").arg("-C").arg(&ws).args(["merge-base", "--is-ancestor", &shell, "HEAD"]).status().unwrap().success(), "it starts on the pull request's own branch, not a new one");
+}
+
+#[tokio::test]
+async fn a_green_pull_request_left_waiting_in_a_repo_that_merges_itself_gets_merged() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    task_until(&c, &task.id, "proved", |t| t.state == TaskState::Review).await;
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: "https://github.com/tessel-test/nope/pull/7".into() } }).await.unwrap();
+    task_until(&c, &task.id, "checking", |t| t.state == TaskState::Checking).await;
+    let hub = d.running.as_ref().unwrap().hub.clone();
+    hub.send(HubMsg::Ci { task: task.id.clone(), result: Err("review wanted: GitHub said no".into()), why: String::new() }).unwrap();
+    task_until(&c, &task.id, "left waiting as ready", |t| t.state == TaskState::Landed && t.landed.is_none()).await;
+
+    hub.send(HubMsg::Ci { task: task.id.clone(), result: Ok(tesseld::ci::Ci::Passed), why: String::new() }).unwrap();
+    task_until(&c, &task.id, "merging", |t| t.notes.iter().any(|n| n.text.contains("merges its own work: merging"))).await;
+    hub.send(HubMsg::Ci { task: task.id.clone(), result: Ok(tesseld::ci::Ci::Merged("abc1234".into())), why: String::new() }).unwrap();
+    let merged = task_until(&c, &task.id, "merged", |t| t.landed.is_some()).await;
+    assert_eq!(merged.landed.as_deref(), Some("abc1234"));
+}
