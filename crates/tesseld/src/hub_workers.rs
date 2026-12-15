@@ -14,6 +14,13 @@ impl Hub {
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let revive = why.starts_with(REVIVED);
         if !revive && tessel_said(&t, REPLACED).count() >= MOST_REPLACED {
+            if let Some(at) = self.placed.remove(id) {
+                crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
+                let keep = Some(crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
+                if let Some(fleet) = &self.fleet {
+                    let _ = fleet.send(Cmd::Retire { worker: at.worker.clone(), keep });
+                }
+            }
             self.hold(id, FailureClass::Infra, format!("its sandbox broke {MOST_REPLACED} times ({why}): it needs a look"));
             self.task_saved(id);
             return;
@@ -223,7 +230,8 @@ fn tessel_said<'a>(t: &'a Task, start: &str) -> impl Iterator<Item = &'a tessel_
 
 pub(super) fn broken_box(t: &Task, was: TaskState) -> Option<String> {
     let full = |s: &str| ["No space left on device", "ENOSPC", "disk is full", "disk full"].iter().any(|w| s.contains(w));
-    let recent: Vec<&str> = t.notes.iter().rev().take(4).map(|n| n.text.as_str()).collect();
+    let fresh = t.notes.iter().rposition(|n| n.by == "tessel" && (n.text.starts_with(REPLACED) || n.text.starts_with(REVIVED))).map_or(0, |i| i + 1);
+    let recent: Vec<&str> = t.notes[fresh..].iter().rev().take(4).map(|n| n.text.as_str()).collect();
     if !t.state.finished() && (t.failure == Some(FailureClass::Infra) || t.ask.as_deref().is_some_and(full) || recent.iter().any(|n| full(n))) {
         return Some(if t.ask.as_deref().is_some_and(full) || recent.iter().any(|n| full(n)) { "its sandbox ran out of disk".into() } else { "its sandbox broke".into() });
     }
@@ -288,6 +296,13 @@ mod tests {
         let mut full = task(TaskState::Review);
         full.ask = Some("couldn't land: fatal: Unable to create index.lock: No space left on device".into());
         assert_eq!(broken_box(&full, TaskState::Landing).as_deref(), Some("its sandbox ran out of disk"));
+        let mut replaced = task(TaskState::Running);
+        said(&mut replaced, "tessel", "set aside for you: couldn't land: No space left on device");
+        said(&mut replaced, "tessel", &format!("{REPLACED}its sandbox ran out of disk"));
+        said(&mut replaced, "tessel", "running in its own sandbox, w-t1");
+        assert_eq!(broken_box(&replaced, TaskState::Running), None, "the last box's full disk isn't held against the new one");
+        said(&mut replaced, "agent", "Bash failed: ENOSPC");
+        assert_eq!(broken_box(&replaced, TaskState::Running).as_deref(), Some("its sandbox ran out of disk"), "but the new one filling up is");
         let mut infra = task(TaskState::Review);
         infra.failure = Some(FailureClass::Infra);
         assert_eq!(broken_box(&infra, TaskState::Running).as_deref(), Some("its sandbox broke"));

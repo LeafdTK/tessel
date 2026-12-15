@@ -609,7 +609,7 @@ impl Hub {
         }
         prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
         if let Some(b) = &t.resume {
-            prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which broke. Its work so far is in this workspace, on {b}: read `git log` and `git status` to see where it got to, then carry on from there. Don't start over."));
+            prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which broke. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
         }
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
         let f = board::factory(std::path::Path::new(&repo));
@@ -730,6 +730,11 @@ impl Hub {
                 }
             }
             Ok(_) => {}
+            Err(e) if self.tasks.get(id).is_some_and(|t| t.resume.is_some()) && e.message.contains("worktree add failed") => {
+                let lost = self.tasks.get_mut(id).and_then(|t| t.resume.take()).unwrap_or_default();
+                self.note(id, "tessel", format!("its earlier work on {lost} never reached GitHub: starting it from main"));
+                self.start_task(id);
+            }
             Err(e) => {
                 let why = format!("couldn't make its workspace: {}", e.message);
                 if self.retry_or(id, FailureClass::Infra, &why, Retry::Start) {

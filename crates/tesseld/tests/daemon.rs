@@ -3414,5 +3414,25 @@ async fn a_task_started_again_carries_on_from_its_branch_under_the_same_name() {
     assert_eq!(started.branch.as_deref(), Some("tessel/t9-shell"), "same branch, so landing updates the same pull request");
     let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == started.session).unwrap().cwd);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), half, "its work so far is there");
-    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("already ran in another sandbox") && l.contains("Don't start over")), "and its agent is told to carry on");
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("already ran in another sandbox") && l.contains("don't start over")), "and its agent is told to carry on");
+}
+
+#[tokio::test]
+async fn a_task_whose_branch_never_reached_github_starts_fresh_instead_of_failing() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    let origin = d.cfg.paths.home.join("origin.git");
+    git(&d.cfg.paths.home, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    let main = git(&repo, &["rev-parse", "HEAD"]);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "YAML editor".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    c.request(Request::TaskEdit { id: task.id.clone(), title: None, spec: None, deps: None, note: None, resume: Some("tessel/t8dd56-land-the-yaml-editor".into()) }).await.unwrap();
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Ready }).await.unwrap();
+    let started = task_until(&c, &task.id, "a workspace", |t| t.session.is_some() || t.state == TaskState::Review).await;
+    assert!(started.session.is_some(), "it got a workspace: {:?}", started.notes);
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == started.session).unwrap().cwd);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), main, "from main, since the old branch is nowhere");
 }
