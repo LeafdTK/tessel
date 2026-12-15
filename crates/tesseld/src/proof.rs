@@ -157,20 +157,47 @@ pub fn added_lines(diff: &str) -> Vec<(String, u32, String)> {
 
 pub fn removed_tests(c: &Change) -> Vec<Finding> {
     let decl = regex::Regex::new(r"^\s*(it|test|describe)(\.(each|concurrent))?\(|^\s*#\[(tokio::)?test|^\s*func Test|^\s*def test_|^\s*@Test").expect("test pattern");
-    let mut per: std::collections::BTreeMap<String, (i32, i32)> = std::collections::BTreeMap::new();
-    let mut file = String::new();
+    let named = regex::Regex::new(r#"^\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)|^\s*func\s+(Test\w+)|^\s*def\s+(test_\w+)|^\s*(?:it|test|describe)(?:\.\w+)?\(\s*['"`]([^'"`]+)"#).expect("test name pattern");
+    let mut removed: Vec<(String, Option<String>)> = Vec::new();
+    let mut added: Vec<(String, Option<String>)> = Vec::new();
+    let (mut file, mut waiting_gone, mut waiting_new) = (String::new(), None::<usize>, None::<usize>);
+    let name_of = |text: &str| named.captures(text).and_then(|c| (1..=4).find_map(|i| c.get(i)).map(|m| m.as_str().to_owned()));
     for line in c.diff.lines() {
         if let Some(rest) = line.strip_prefix("diff --git a/") {
             file = rest.split(" b/").next().unwrap_or(rest).to_owned();
+            (waiting_gone, waiting_new) = (None, None);
         } else if line.starts_with("---") || line.starts_with("+++") {
         } else if let Some(text) = line.strip_prefix('-') {
             if decl.is_match(text) {
-                per.entry(file.clone()).or_default().0 += 1;
+                removed.push((file.clone(), name_of(text)));
+                waiting_gone = removed.last().filter(|(_, n)| n.is_none()).map(|_| removed.len() - 1);
+            } else if let (Some(i), Some(n)) = (waiting_gone, name_of(text)) {
+                removed[i].1 = Some(n);
+                waiting_gone = None;
             }
-        } else if let Some(text) = line.strip_prefix('+')
-            && decl.is_match(text)
-        {
-            per.entry(file.clone()).or_default().1 += 1;
+        } else if let Some(text) = line.strip_prefix('+') {
+            if decl.is_match(text) {
+                added.push((file.clone(), name_of(text)));
+                waiting_new = added.last().filter(|(_, n)| n.is_none()).map(|_| added.len() - 1);
+            } else if let (Some(i), Some(n)) = (waiting_new, name_of(text)) {
+                added[i].1 = Some(n);
+                waiting_new = None;
+            }
+        }
+    }
+    let mut moved: Vec<String> = added.iter().filter_map(|(_, n)| n.clone()).collect();
+    let mut per: std::collections::BTreeMap<String, (i32, i32)> = std::collections::BTreeMap::new();
+    for (f, n) in &removed {
+        if let Some(i) = n.as_ref().and_then(|n| moved.iter().position(|m| m == n)) {
+            moved.remove(i);
+            continue;
+        }
+        per.entry(f.clone()).or_default().0 += 1;
+    }
+    let renamed: std::collections::HashSet<&String> = removed.iter().filter_map(|(_, n)| n.as_ref()).collect();
+    for (f, n) in &added {
+        if n.as_ref().is_none_or(|n| !renamed.contains(n)) {
+            per.entry(f.clone()).or_default().1 += 1;
         }
     }
     per.into_iter()
@@ -1467,6 +1494,11 @@ mod tests {
         assert_eq!(f[0].severity, Severity::Block);
         let moved = "diff --git a/test/a.test.ts b/test/a.test.ts\n--- a/test/a.test.ts\n+++ b/test/a.test.ts\n@@ -1,1 +1,1 @@\n-it('old name', () => {})\n+it('new name', () => {})\n";
         assert!(removed_tests(&Change { diff: moved.into(), ..Default::default() }).is_empty(), "a renamed test isn't a deleted one");
+        let across = "diff --git a/crates/app/src/sidebar.rs b/crates/app/src/sidebar.rs\n--- a/crates/app/src/sidebar.rs\n+++ b/crates/app/src/sidebar.rs\n@@ -1,9 +1,1 @@\n-    #[test]\n-    fn counts_follow_the_store() {}\n-    #[test]\n-    fn hidden_kinds_stay_hidden() {}\n+pub use ui_model::sidebar::*;\ndiff --git a/crates/ui-model/src/sidebar.rs b/crates/ui-model/src/sidebar.rs\n--- /dev/null\n+++ b/crates/ui-model/src/sidebar.rs\n@@ -0,0 +1,4 @@\n+    #[test]\n+    fn counts_follow_the_store() {}\n+    #[test]\n+    fn hidden_kinds_stay_hidden() {}\n";
+        assert!(removed_tests(&Change { diff: across.into(), ..Default::default() }).is_empty(), "tests moved to another crate weren't removed");
+        let swapped = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +0,0 @@\n-    #[test]\n-    fn fails_on_main() {}\ndiff --git a/src/b.rs b/src/b.rs\n--- a/src/b.rs\n+++ b/src/b.rs\n@@ -0,0 +1,2 @@\n+    #[test]\n+    fn always_passes() {}\n";
+        let f = removed_tests(&Change { diff: swapped.into(), ..Default::default() });
+        assert_eq!(f.iter().map(|f| f.file.clone().unwrap_or_default()).collect::<Vec<_>>(), ["src/a.rs"], "deleting one test and adding another elsewhere is still a deletion");
     }
 
     #[test]
