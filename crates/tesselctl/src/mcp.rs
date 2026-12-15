@@ -483,7 +483,7 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    "note" => match self.ask(Request::TaskEdit { id: s("id"), title: None, spec: None, deps: args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()), note: Some(s("text")) }).await? {
+                    "note" => match self.ask(Request::TaskEdit { id: s("id"), title: None, spec: None, resume: None, deps: args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()), note: Some(s("text")) }).await? {
                         Response::Task { task } => format!("noted on {}", line(&task)),
                         other => anyhow::bail!("unexpected reply: {other:?}"),
                     },

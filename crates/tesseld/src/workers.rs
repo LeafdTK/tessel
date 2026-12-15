@@ -261,6 +261,27 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
     }
 }
 
+pub fn push_work(ws: PathBuf) {
+    tokio::spawn(async move {
+        let _ = push_now(&ws).await;
+    });
+}
+
+pub async fn push_now(ws: &Path) -> Result<String, String> {
+    let branch = crate::board::git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    if !branch.starts_with("tessel/") {
+        return Err(format!("{branch} isn't a task's own branch"));
+    }
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C").arg(ws).args(["push", "-q", "--force", "origin", &format!("HEAD:refs/heads/{branch}")]).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(120), cmd.output()).await {
+        Ok(Ok(o)) if o.status.success() => Ok(branch),
+        Ok(Ok(o)) => Err(String::from_utf8_lossy(&o.stderr).trim().to_owned()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("the push took over two minutes".into()),
+    }
+}
+
 pub fn kept_dir(home: &Path, task: &str) -> PathBuf {
     home.join("shots").join("kept").join(task)
 }
@@ -466,7 +487,7 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         spec: task.spec.clone(),
         deps: Vec::new(),
         parent: None,
-        ready: true,
+        ready: task.resume.is_none(),
         budget_usd: task.budget_usd,
         plan: false,
         from: None,
@@ -484,7 +505,13 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
             }
         };
         match c.client.request(create.clone()).await {
-            Ok(Response::Task { task }) => return Ok(task.id),
+            Ok(Response::Task { task: made }) => {
+                if let Some(b) = &task.resume {
+                    c.client.request(Request::TaskEdit { id: made.id.clone(), title: None, spec: None, deps: None, note: None, resume: Some(b.clone()) }).await.map_err(|e| anyhow::anyhow!("{name} didn't take where to carry on from: {e}"))?;
+                    c.client.request(Request::TaskAct { id: made.id.clone(), act: TaskAct::Ready }).await.map_err(|e| anyhow::anyhow!("{name} didn't start it: {e}"))?;
+                }
+                return Ok(made.id);
+            }
             Ok(other) => anyhow::bail!("{name} didn't take the task: {other:?}"),
             Err(e) => last = e.to_string(),
         }
@@ -703,6 +730,33 @@ mod tests {
         assert!(!home.join("tessel/workspaces/orchard/t1-old").exists(), "another task's workspace from the image is gone");
         assert_eq!(std::fs::read_to_string(repo.join("target/debug/warm")).unwrap(), "built", "the warm build the workspaces share stays");
         assert!(!root.join("tmp/pgdata").exists(), "what the image left in its temp folder goes too");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_workers_branch_is_pushed_after_every_turn_so_a_dead_box_loses_nothing() {
+        let root = std::env::temp_dir().join(format!("tessel-push-{}", uuid::Uuid::new_v4().simple()));
+        let (origin, ws) = (root.join("origin.git"), root.join("ws"));
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        std::fs::create_dir_all(&ws).unwrap();
+        git(&root, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        git(&ws, &["init", "-q", "-b", "main"]);
+        git(&ws, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        std::fs::write(ws.join("a.txt"), "one\n").unwrap();
+        git(&ws, &["add", "-A"]);
+        git(&ws, &["commit", "-qm", "start"]);
+        assert!(push_now(&ws).await.is_err(), "main isn't a task's branch to push");
+        git(&ws, &["checkout", "-q", "-b", "tessel/t1-shell"]);
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        git(&ws, &["commit", "-qam", "half done"]);
+        assert_eq!(push_now(&ws).await.as_deref(), Ok("tessel/t1-shell"));
+        assert_eq!(git(&origin, &["log", "-1", "--format=%s", "tessel/t1-shell"]), "half done");
+        git(&ws, &["commit", "-q", "--amend", "-m", "rewritten"]);
+        assert!(push_now(&ws).await.is_ok(), "its own branch is pushed even after a rebase rewrote it");
         let _ = std::fs::remove_dir_all(&root);
     }
 

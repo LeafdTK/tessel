@@ -287,6 +287,8 @@ pub enum Request {
         deps: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume: Option<String>,
     },
     TaskAct {
         id: String,

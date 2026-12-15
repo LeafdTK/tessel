@@ -189,7 +189,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None,
+            outcome: None, snoozed: None, branch: None, resume: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -608,6 +608,9 @@ impl Hub {
             prompt.push_str("\n\nRead AGENTS.md (and the AGENTS.md of each folder you change) before you change anything, and follow it: its generated-files steps, commit scopes and stable interfaces too.");
         }
         prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
+        if let Some(b) = &t.resume {
+            prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which broke. Its work so far is in this workspace, on {b}: read `git log` and `git status` to see where it got to, then carry on from there. Don't start over."));
+        }
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
@@ -625,10 +628,21 @@ impl Hub {
         let name = self.free_name(id, &title, &create.cwd);
         let also: Vec<String> = self.tasks.get(id).map(|t| t.also.iter().map(|a| a.repo.clone()).collect()).unwrap_or_default();
         let on_pr = self.tasks.get(id).filter(|t| t.source.as_deref().and_then(crate::mentions::thread_of).is_some_and(|(_, _, pr)| pr));
-        let base = match on_pr.and_then(|t| t.land.as_deref()).map(board::parse_land) {
+        let mut base = match on_pr.and_then(|t| t.land.as_deref()).map(board::parse_land) {
             Some(board::Land::Branch(b)) => Some(b),
             _ => None,
         };
+        let mut name = name;
+        if let Some(b) = self.tasks.get(id).and_then(|t| t.resume.clone()) {
+            let same = b.strip_prefix("tessel/").map(str::to_owned).filter(|n| board::git(std::path::Path::new(&create.cwd), &["show-ref", "--verify", "--quiet", &format!("refs/heads/tessel/{n}")]).is_none());
+            if let Some(n) = same {
+                name = n;
+            }
+            base = Some(b);
+        }
+        if let Some(t) = self.tasks.get_mut(id) {
+            t.branch = Some(format!("tessel/{name}"));
+        }
         self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, name: Some(name) }, also);
     }
 
@@ -734,6 +748,11 @@ impl Hub {
 
     pub(super) fn task_turn_ended(&mut self, session: SessionId) -> bool {
         let Some(id) = self.task_of(session) else { return false };
+        if crate::workers::is_worker(&self.cfg.paths.home)
+            && let Some(live) = self.sessions.get(&session)
+        {
+            crate::workers::push_work(std::path::PathBuf::from(&live.state.meta.cwd));
+        }
         if self.tasks[&id].state != TaskState::Running {
             return true;
         }
@@ -2174,6 +2193,7 @@ Then stop."
     }
 
     pub(super) fn tasks_tick(&mut self) {
+        self.supervise();
         self.poll_ci();
         self.poll_pr_feedback();
         self.poll_issues();

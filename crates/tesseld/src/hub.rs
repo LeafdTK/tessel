@@ -1760,7 +1760,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 };
                 made
             }
-            Request::TaskEdit { id, title, spec, deps, note } => self.task_edit(&id, title, spec, deps, note),
+            Request::TaskEdit { id, title, spec, deps, note, resume } => {
+                if let (Some(b), Some(t)) = (resume.filter(|b| !b.trim().is_empty()), self.tasks.get_mut(&id)) {
+                    t.resume = Some(b);
+                }
+                self.task_edit(&id, title, spec, deps, note)
+            }
             Request::TaskAct { id, act } => self.task_act(&id, act),
             Request::TaskActOnce { cmd_id, id, act } => match self.done.get(&cmd_id) {
                 Some(prev) => Ok(prev.clone()),

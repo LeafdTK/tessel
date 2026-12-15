@@ -3,6 +3,44 @@ use crate::workers::{Cmd, Heard};
 use tessel_proto::task::{FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskState};
 
 impl Hub {
+    pub(super) fn supervise(&mut self) {
+        let broken: Vec<(String, String)> = self.placed.keys().filter_map(|id| self.tasks.get(id)).filter_map(|t| broken_box(t, t.state).map(|why| (t.id.clone(), why))).collect();
+        for (id, why) in broken {
+            self.replace(&id, &why);
+        }
+    }
+
+    pub(super) fn replace(&mut self, id: &str, why: &str) {
+        let Some(t) = self.tasks.get(id).cloned() else { return };
+        let revive = why.starts_with(REVIVED);
+        if !revive && tessel_said(&t, REPLACED).count() >= MOST_REPLACED {
+            self.hold(id, FailureClass::Infra, format!("its sandbox broke {MOST_REPLACED} times ({why}): it needs a look"));
+            self.task_saved(id);
+            return;
+        }
+        if let Some(at) = self.placed.remove(id) {
+            crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
+            let keep = Some(crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
+            if let Some(fleet) = &self.fleet {
+                let _ = fleet.send(Cmd::Retire { worker: at.worker.clone(), keep });
+            }
+        }
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.resume = task.branch.clone();
+            task.ask = None;
+            task.failure = None;
+            task.outcome = None;
+        }
+        let said = if revive { why.to_owned() } else { format!("{REPLACED}{why}") };
+        self.note(id, "tessel", said.clone());
+        let state = self.tasks.get(id).map(|t| t.state).unwrap_or_default();
+        if matches!(state, TaskState::Landing | TaskState::Checking | TaskState::Planned) {
+            let _ = self.advance(id, TaskState::Review, Kind::Recovered, said.clone());
+        }
+        let _ = self.advance(id, TaskState::Ready, Kind::Recovered, said);
+        self.dispatch();
+    }
+
     pub(super) fn worker_for(&self, t: &Task) -> Option<(String, u32)> {
         if t.plan || self.fleet.is_none() || crate::workers::is_worker(&self.cfg.paths.home) {
             return None;
@@ -77,8 +115,7 @@ impl Hub {
                     let _ = hosts.save(&self.cfg.paths.home);
                 }
                 if self.tasks.get(&task).is_some_and(|t| !t.state.finished()) {
-                    self.hold(&task, FailureClass::Infra, format!("its sandbox {} is gone, with its work: start it again or drop it", at.worker));
-                    self.task_saved(&task);
+                    self.replace(&task, &format!("its sandbox {} stopped answering", at.worker));
                 }
             }
             Heard::Kept { task, at } => {
@@ -130,6 +167,9 @@ impl Hub {
         t.risk = r.risk;
         t.review = r.review;
         t.building = r.building;
+        if r.branch.is_some() {
+            t.branch = r.branch;
+        }
         t.state = r.state;
         let to = t.state;
         let (pr, landed, parent) = (t.pr.clone(), t.landed.clone(), t.parent.clone());
@@ -151,6 +191,10 @@ impl Hub {
         if let Some(sha) = landed.clone().filter(|_| had_landed.is_none() && pr.is_none()) {
             self.slack_says(id, format!("Landed it ({}).", &sha[..sha.len().min(7)]));
         }
+        if let Some(why) = self.tasks.get(id).and_then(|t| broken_box(t, from)) {
+            self.replace(id, &why);
+            return;
+        }
         let done = matches!(to, TaskState::Dropped) || (to == TaskState::Landed && (landed.is_some() || pr.is_some()));
         if done {
             let keep = (to == TaskState::Dropped).then(|| crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
@@ -167,6 +211,27 @@ impl Hub {
             self.dispatch();
         }
     }
+}
+
+pub(super) const REPLACED: &str = "started again in a fresh sandbox: ";
+const REVIVED: &str = "started again in a fresh sandbox after its checks dropped it: ";
+const MOST_REPLACED: usize = 3;
+
+fn tessel_said<'a>(t: &'a Task, start: &str) -> impl Iterator<Item = &'a tessel_proto::task::TaskNote> {
+    t.notes.iter().filter(move |n| n.by == "tessel" && n.text.starts_with(start))
+}
+
+pub(super) fn broken_box(t: &Task, was: TaskState) -> Option<String> {
+    let full = |s: &str| ["No space left on device", "ENOSPC", "disk is full", "disk full"].iter().any(|w| s.contains(w));
+    let recent: Vec<&str> = t.notes.iter().rev().take(4).map(|n| n.text.as_str()).collect();
+    if !t.state.finished() && (t.failure == Some(FailureClass::Infra) || t.ask.as_deref().is_some_and(full) || recent.iter().any(|n| full(n))) {
+        return Some(if t.ask.as_deref().is_some_and(full) || recent.iter().any(|n| full(n)) { "its sandbox ran out of disk".into() } else { "its sandbox broke".into() });
+    }
+    let by_you = t.notes.iter().any(|n| n.by == "you" && n.text.starts_with("drop it"));
+    if t.state == TaskState::Dropped && was != TaskState::Dropped && t.parent.is_some() && t.branch.is_some() && !by_you && tessel_said(t, REVIVED).next().is_none() {
+        return Some(format!("{REVIVED}{}", t.notes.iter().rev().find(|n| n.by == "tessel" && !n.text.starts_with("its sandbox")).map(|n| n.text.clone()).unwrap_or_default()));
+    }
+    None
 }
 
 pub(super) fn with_goal(spec: &str, goal: &str) -> String {
@@ -205,6 +270,42 @@ mod tests {
         let s = with_goal("Write the spec file.", "What: a countdown page.\nAcceptance: it ticks.");
         assert!(s.starts_with("Write the spec file."));
         assert!(s.contains("Acceptance: it ticks."));
+    }
+
+    fn task(state: TaskState) -> Task {
+        serde_json::from_value(serde_json::json!({"id": "t1", "title": "Shell", "repo": "/r", "created_ms": 1, "updated_ms": 1, "parent": "plan", "branch": "tessel/t1-shell"})).map(|mut t: Task| {
+            t.state = state;
+            t
+        }).unwrap()
+    }
+
+    fn said(t: &mut Task, by: &str, text: &str) {
+        t.notes.push(tessel_proto::task::TaskNote { at_ms: 1, by: by.into(), text: text.into() });
+    }
+
+    #[test]
+    fn a_sandbox_that_broke_is_replaced_and_a_step_its_checks_dropped_gets_one_more_go() {
+        let mut full = task(TaskState::Review);
+        full.ask = Some("couldn't land: fatal: Unable to create index.lock: No space left on device".into());
+        assert_eq!(broken_box(&full, TaskState::Landing).as_deref(), Some("its sandbox ran out of disk"));
+        let mut infra = task(TaskState::Review);
+        infra.failure = Some(FailureClass::Infra);
+        assert_eq!(broken_box(&infra, TaskState::Running).as_deref(), Some("its sandbox broke"));
+        assert_eq!(broken_box(&task(TaskState::Running), TaskState::Running), None, "a healthy one is left alone");
+
+        let mut dropped = task(TaskState::Dropped);
+        said(&mut dropped, "tessel", "the check doesn't believe it's NO ROOT CAUSE yet: it's built");
+        assert!(broken_box(&dropped, TaskState::Proving).is_some_and(|w| w.contains("NO ROOT CAUSE")), "its work on its branch gets one more go");
+        assert_eq!(broken_box(&dropped, TaskState::Dropped), None, "only when it was just dropped");
+        let mut yours = dropped.clone();
+        said(&mut yours, "you", "drop it: sent to w-t1");
+        assert_eq!(broken_box(&yours, TaskState::Proving), None, "what you dropped stays dropped");
+        let mut again = dropped.clone();
+        said(&mut again, "tessel", &format!("{REVIVED}once already"));
+        assert_eq!(broken_box(&again, TaskState::Proving), None, "one more go, not forever");
+        let mut alone = dropped.clone();
+        alone.parent = None;
+        assert_eq!(broken_box(&alone, TaskState::Proving), None, "a task you filed yourself isn't revived behind your back");
     }
 
     #[test]
