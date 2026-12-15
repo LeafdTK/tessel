@@ -205,6 +205,45 @@ async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env:
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_repo_tessel_owns_follows_its_main_unless_someone_is_working_in_it() {
+        let root = std::env::temp_dir().join(format!("tessel-current-{}", uuid::Uuid::new_v4().simple()));
+        let (origin, other, here) = (root.join("origin.git"), root.join("other"), root.join("here"));
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        std::fs::create_dir_all(&other).unwrap();
+        git(&root, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
+        git(&other, &["init", "-q", "-b", "main"]);
+        git(&other, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        std::fs::write(other.join("a.txt"), "one\n").unwrap();
+        git(&other, &["add", "-A"]);
+        git(&other, &["commit", "-qm", "one"]);
+        git(&other, &["push", "-q", "-u", "origin", "main"]);
+        git(&root, &["clone", "-q", origin.to_str().unwrap(), here.to_str().unwrap()]);
+        git(&here, &["checkout", "-q", "--detach"]);
+        std::fs::write(other.join("a.txt"), "two\n").unwrap();
+        git(&other, &["commit", "-qam", "two"]);
+        git(&other, &["push", "-q", "origin", "main"]);
+
+        bring_up_to_date(&here, None).await.unwrap();
+        assert_eq!(git(&here, &["log", "-1", "--format=%s"]), "two", "a detached checkout moves to the new main");
+
+        std::fs::write(other.join("a.txt"), "three\n").unwrap();
+        git(&other, &["commit", "-qam", "three"]);
+        git(&other, &["push", "-q", "origin", "main"]);
+        std::fs::write(here.join("wip.txt"), "mine\n").unwrap();
+        bring_up_to_date(&here, None).await.unwrap();
+        assert_eq!(git(&here, &["log", "-1", "--format=%s"]), "two", "someone's changes there: it doesn't move");
+        std::fs::remove_file(here.join("wip.txt")).unwrap();
+        git(&here, &["checkout", "-q", "-b", "experiment"]);
+        bring_up_to_date(&here, None).await.unwrap();
+        assert_eq!(git(&here, &["log", "-1", "--format=%s"]), "two", "on another branch: it doesn't move");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_repo_that_makes_its_own_calls_decides_what_would_wait_on_you_twice_at_most() {
         let mut t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Shell", "repo": "/r", "created_ms": 1, "updated_ms": 1, "state": "review"})).unwrap();
