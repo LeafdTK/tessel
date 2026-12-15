@@ -458,7 +458,7 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     let (claude, gh) = (read("claude-token"), read("gh-token"));
     let url = crate::board::git(Path::new(&task.repo), &["remote", "get-url", "origin"]).unwrap_or_default();
     let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim())];
-    let (code, out) = acct.run(&session.id, "sh", &["-c", MAKE_WORKER], &env).await?;
+    let (code, out) = acct.run(&session.id, "sh", &["-c", &script(MAKE_WORKER)], &env).await?;
     anyhow::ensure!(code == 0, "getting {name} ready: {}", out.trim().lines().last().unwrap_or("it failed"));
     let create = Request::TaskCreate {
         repo: task.repo.clone(),
@@ -514,7 +514,7 @@ async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Resul
         let gh = std::fs::read_to_string(home.join("remote").join("gh-token")).unwrap_or_default().trim().to_owned();
         let url = crate::board::git(Path::new(repo), &["remote", "get-url", "origin"]).unwrap_or_default();
         let env = [("GHT", gh.as_str()), ("REPO", repo), ("URL", url.trim())];
-        acct.start(&made.id, "sh", &["-c", WARM], &env).await?;
+        acct.start(&made.id, "sh", &["-c", &script(WARM)], &env).await?;
         let deadline = std::time::Instant::now() + WARM_FOR - Duration::from_secs(5 * 60);
         loop {
             tokio::time::sleep(Duration::from_secs(20)).await;
@@ -550,12 +550,28 @@ async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Resul
     anyhow::bail!("vercel took no snapshot of {name} in 10 minutes")
 }
 
+const SHARED_TARGET: &str = r#"cfg="$HOME/.cargo/config.toml"
+mkdir -p "$HOME/.cargo" "$HOME/.cache/tessel-target"
+touch "$cfg"
+if ! grep -q '^target-dir' "$cfg"; then
+  if grep -q '^\[build\]' "$cfg"; then
+    awk -v line="target-dir = \"$HOME/.cache/tessel-target\"" '{ print } /^\[build\]/ { print line }' "$cfg" > "$cfg.new" && mv "$cfg.new" "$cfg"
+  else
+    printf '\n[build]\ntarget-dir = "%s/.cache/tessel-target"\n' "$HOME" >> "$cfg"
+  fi
+fi"#;
+
+fn script(body: &str) -> String {
+    body.replace("SHARED_TARGET", SHARED_TARGET)
+}
+
 const WARM: &str = r#"mkdir -p "$HOME/.cache"
 rm -f "$HOME/.cache/tessel-warm"
 (
 set -e
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 export CARGO_TARGET_DIR="$HOME/.cache/tessel-target"
+SHARED_TARGET
 auth() { git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GHT; }; f" "$@"; }
 if [ ! -d "$REPO/.git" ]; then
   mkdir -p "$(dirname "$REPO")"
@@ -601,7 +617,8 @@ if [ ! -d "$REPO/.git" ] && [ -n "$URL" ]; then
 elif [ -d "$REPO/.git" ]; then
   git -C "$REPO" -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GHT; }; f" fetch -q origin || true
 fi
-export CARGO_TARGET_DIR="$HOME/.cache/tessel-target"
+SHARED_TARGET
+rm -rf "$REPO/target"
 TESSEL_HOME="$t" PATH="$t/bin:$HOME/.local/bin:$PATH" "$t/bin/tesselctl" daemon restart --now >/dev/null 2>&1 || true
 "#;
 
@@ -673,6 +690,21 @@ mod tests {
     }
 
     #[test]
+    fn the_shared_target_joins_a_cargo_config_that_has_its_own_build_section() {
+        let home = std::env::temp_dir().join(format!("tessel-cargocfg-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(home.join(".cargo")).unwrap();
+        std::fs::write(home.join(".cargo/config.toml"), "[build]\njobs = 4\n\n[net]\nretry = 3\n").unwrap();
+        for _ in 0..2 {
+            assert!(std::process::Command::new("sh").arg("-c").arg(SHARED_TARGET).env("HOME", &home).status().unwrap().success());
+        }
+        let cfg = std::fs::read_to_string(home.join(".cargo/config.toml")).unwrap();
+        assert_eq!(cfg.matches("[build]").count(), 1, "{cfg}");
+        assert_eq!(cfg.matches("target-dir").count(), 1, "running it twice adds it once: {cfg}");
+        assert!(cfg.contains("jobs = 4") && cfg.contains("retry = 3"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn a_warm_image_replaces_the_repos_own_and_leaves_the_rest() {
         let home = std::env::temp_dir().join(format!("tessel-warmcfg-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&home).unwrap();
@@ -704,11 +736,13 @@ mod tests {
         std::fs::write(origin.join("new.txt"), "later\n").unwrap();
         git(&origin, &["add", "-A"]);
         git(&origin, &["commit", "-qm", "later"]);
-        let out = std::process::Command::new("sh").arg("-c").arg(WARM).env("HOME", &home).env("REPO", &repo).env("GHT", "").env("URL", "").output().unwrap();
+        let out = std::process::Command::new("sh").arg("-c").arg(script(WARM)).env("HOME", &home).env("REPO", &repo).env("GHT", "").env("URL", "").output().unwrap();
         assert!(out.status.success());
         assert_eq!(std::fs::read_to_string(home.join(".cache/tessel-warm")).unwrap().trim(), "0", "{}", std::fs::read_to_string(home.join(".cache/tessel-warm.log")).unwrap_or_default());
         assert!(repo.join("new.txt").is_file(), "it builds what's on main now, not what the image had");
         assert_eq!(std::fs::read_to_string(home.join(".cache/ran")).unwrap().trim(), "warmed");
+        let cargo = std::fs::read_to_string(home.join(".cargo/config.toml")).unwrap();
+        assert!(cargo.contains(&format!("target-dir = \"{}/.cache/tessel-target\"", home.display())), "every build there shares one target, however it's started: {cargo}");
         let sum = std::fs::read_to_string(home.join(".cache/tessel-warm.sum")).unwrap();
         assert!(sum.contains("warm.sh 0") && sum.contains("built "), "{sum}");
         let _ = std::fs::remove_dir_all(&root);
