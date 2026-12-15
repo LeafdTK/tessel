@@ -287,6 +287,7 @@ pub struct Hub {
     acted_ms: u64,
     pr_followed: HashMap<String, crate::prwatch::Followed>,
     warming: HashSet<String>,
+    kept_current: Option<std::time::Instant>,
     warmed_at: HashMap<String, std::time::Instant>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
@@ -449,6 +450,7 @@ impl Hub {
             acted_ms: 0,
             pr_followed: Default::default(),
             warming: Default::default(),
+            kept_current: None,
             warmed_at: Default::default(),
             queued: Default::default(),
             snoozed: Default::default(),
@@ -3496,6 +3498,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     fn tick(&mut self) {
         self.tasks_tick();
         self.decide_for_away();
+        self.decide_owned();
+        self.keep_current();
         self.triggers_tick();
         let now = now_ms();
         // every half a minute, while agents run, a look at what's under them:

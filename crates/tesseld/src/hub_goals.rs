@@ -3,6 +3,49 @@ use tessel_proto::task::{TaskAct, TaskEventKind as Kind, TaskState};
 
 const AWAY_MS: u64 = 20 * 60 * 1000;
 const WAITED_MS: u64 = 10 * 60 * 1000;
+const OWN_WAIT_MS: u64 = 60 * 1000;
+const OWN_CALLS: usize = 2;
+const OWN_CALL: &str = "This repository makes its own calls, so it decided: ";
+
+pub(super) async fn bring_up_to_date(repo: &std::path::Path, token: Option<&str>) -> Result<(), String> {
+    let run = |args: Vec<String>| async move {
+        let mut cmd = tokio::process::Command::new("git");
+        cmd.arg("-C").arg(repo).args(&args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+        if let Some(t) = token {
+            cmd.env("TESSEL_GH", t);
+        }
+        match tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output()).await {
+            Ok(Ok(o)) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_owned()),
+            Ok(Ok(o)) => Err(String::from_utf8_lossy(&o.stderr).trim().to_owned()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err("git took over two minutes".into()),
+        }
+    };
+    let (remote, branch) = crate::ship::remote_main(repo).await.ok_or("no remote to follow")?;
+    let mut fetch: Vec<String> = Vec::new();
+    if token.is_some() {
+        fetch.extend(["-c", "credential.helper=", "-c", "credential.helper=!f() { echo username=x-access-token; echo password=$TESSEL_GH; }; f"].map(String::from));
+    }
+    fetch.extend(["fetch", "-q", &remote].map(String::from));
+    run(fetch).await?;
+    if !run(vec!["status".into(), "--porcelain".into()]).await?.is_empty() {
+        return Ok(());
+    }
+    let tip = format!("{remote}/{branch}");
+    match run(vec!["rev-parse".into(), "--abbrev-ref".into(), "HEAD".into()]).await?.as_str() {
+        "HEAD" => run(vec!["checkout".into(), "-q".into(), "--detach".into(), tip]).await.map(drop),
+        on if on == branch => run(vec!["merge".into(), "--ff-only".into(), "-q".into(), tip]).await.map(drop),
+        _ => Ok(()),
+    }
+}
+
+fn decides_now(t: &tessel_proto::task::Task, waited_ms: u64) -> bool {
+    t.state == TaskState::Review
+        && waited_ms >= OWN_WAIT_MS
+        && t.failure != Some(tessel_proto::task::FailureClass::Infra)
+        && (t.ask.is_some() || !t.options.is_empty() || t.failure.is_some())
+        && t.notes.iter().filter(|n| n.by == "decided" && n.text.starts_with(OWN_CALL)).count() < OWN_CALLS
+}
 
 pub(super) fn away(acted_ms: u64, now: u64) -> bool {
     now.saturating_sub(acted_ms) >= AWAY_MS
@@ -29,6 +72,44 @@ impl Hub {
         self.note(id, "decided", text.clone());
         self.record(id, Kind::Chose, format!("decided without you: {text}"));
         Ok(Response::Task { task: self.tasks[id].clone() })
+    }
+
+    pub(super) fn decide_owned(&mut self) {
+        if self.settings.paused {
+            return;
+        }
+        let now = now_ms();
+        let due: Vec<(String, String)> = self
+            .tasks
+            .values()
+            .filter(|t| decides_now(t, now.saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms))))
+            .filter(|t| crate::board::factory(std::path::Path::new(&t.repo)).decides_itself)
+            .map(|t| (t.id.clone(), t.ask.clone().unwrap_or_else(|| "it was waiting on you".into())))
+            .collect();
+        for (id, ask) in due {
+            if self.task_act(&id, TaskAct::Decide).is_ok() {
+                let asked = crate::mentions::lead(&ask);
+                self.note(&id, "decided", format!("{OWN_CALL}“{asked}”. Keep it, or tell it what to change."));
+                self.task_saved(&id);
+            }
+        }
+    }
+
+    pub(super) fn keep_current(&mut self) {
+        if self.kept_current.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(300)) {
+            return;
+        }
+        self.kept_current = Some(std::time::Instant::now());
+        let repos: std::collections::BTreeSet<String> = self.tasks.values().filter(|t| !t.state.finished()).map(|t| t.repo.clone()).collect();
+        let token = self.sign_in_env().into_iter().find(|(k, _)| k == "GH_TOKEN").map(|(_, v)| v);
+        for repo in repos.into_iter().filter(|r| crate::board::factory(std::path::Path::new(r)).decides_itself) {
+            let token = token.clone();
+            tokio::spawn(async move {
+                if let Err(e) = bring_up_to_date(std::path::Path::new(&repo), token.as_deref()).await {
+                    eprintln!("tesseld: keeping {repo} current: {e}");
+                }
+            });
+        }
     }
 
     pub(super) fn decide_for_away(&mut self) {
@@ -82,7 +163,7 @@ impl Hub {
     }
 }
 
-const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\n";
+const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\n";
 
 async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env: &[(String, String)]) -> Result<(String, String), String> {
     if slug.is_empty() {
@@ -125,6 +206,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_repo_that_makes_its_own_calls_decides_what_would_wait_on_you_twice_at_most() {
+        let mut t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Shell", "repo": "/r", "created_ms": 1, "updated_ms": 1, "state": "review"})).unwrap();
+        t.ask = Some("The reviewer still wants changes after 3 rounds: no time limit on the lookup".into());
+        assert!(!decides_now(&t, 10_000), "it lets a moment pass first");
+        assert!(decides_now(&t, OWN_WAIT_MS));
+        let mut held = t.clone();
+        held.ask = None;
+        held.failure = Some(tessel_proto::task::FailureClass::VerifyFailed);
+        assert!(decides_now(&held, OWN_WAIT_MS), "a hold on its checks is a call it makes too");
+        held.failure = Some(tessel_proto::task::FailureClass::Infra);
+        assert!(!decides_now(&held, OWN_WAIT_MS), "a broken sandbox is the supervisor's, not a call");
+        let mut twice = t.clone();
+        for _ in 0..OWN_CALLS {
+            twice.notes.push(tessel_proto::task::TaskNote { at_ms: 1, by: "decided".into(), text: format!("{OWN_CALL}x") });
+        }
+        assert!(!decides_now(&twice, OWN_WAIT_MS), "twice, then it's yours");
+        let mut running = t.clone();
+        running.state = TaskState::Running;
+        assert!(!decides_now(&running, OWN_WAIT_MS));
+    }
+
+    #[test]
     fn away_is_twenty_quiet_minutes() {
         assert!(!away(1_000_000, 1_000_000 + 19 * 60 * 1000));
         assert!(away(1_000_000, 1_000_000 + 20 * 60 * 1000));
@@ -138,6 +241,7 @@ mod tests {
         std::fs::write(dir.join(".tessel/settings.toml"), GOAL_SETTINGS).unwrap();
         let f = crate::board::factory(&dir);
         assert!(crate::board::merges_itself(&f, false, Some(tessel_proto::task::Risk::High)));
+        assert!(f.decides_itself, "and makes its own calls: nobody waits on a person for a repo tessel made");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
