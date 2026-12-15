@@ -555,7 +555,9 @@ for d in "$ws"/*/*; do
   [ -d "$d" ] || continue
   git -C "$REPO" worktree remove --force "$d" 2>/dev/null || rm -rf "$d"
 done
-git -C "$REPO" worktree prune 2>/dev/null || true"#;
+git -C "$REPO" worktree prune 2>/dev/null || true
+mark="$HOME/.tessel/worker"
+[ -f "$mark" ] && find "${TMPDIR:-/tmp}" -mindepth 1 -maxdepth 1 ! -newer "$mark" -user "$(id -u)" -exec rm -rf {} + 2>/dev/null || true"#;
 
 fn script(body: &str) -> String {
     body.replace("LEFTOVERS", LEFTOVERS)
@@ -690,13 +692,17 @@ mod tests {
         let (home, repo) = (root.join("home"), root.join("home/apps/app"));
         std::fs::create_dir_all(home.join("tessel/workspaces/orchard/t1-old/target")).unwrap();
         std::fs::write(home.join("tessel/workspaces/orchard/t1-old/target/big"), "x").unwrap();
+        std::fs::create_dir_all(root.join("tmp/pgdata")).unwrap();
+        std::fs::write(root.join("tmp/pgdata/base"), "old").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
         std::fs::create_dir_all(repo.join("target/debug")).unwrap();
         std::fs::write(repo.join("target/debug/warm"), "built").unwrap();
         assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success());
-        let out = std::process::Command::new("sh").arg("-c").arg(script(MAKE_WORKER)).env("HOME", &home).env("REPO", &repo).env("GHT", "").env("URL", "").env("CLAUDE", "").env_remove("TESSEL_WORKSPACES").output().unwrap();
+        let out = std::process::Command::new("sh").arg("-c").arg(script(MAKE_WORKER)).env("HOME", &home).env("REPO", &repo).env("GHT", "").env("URL", "").env("CLAUDE", "").env("TMPDIR", root.join("tmp")).env_remove("TESSEL_WORKSPACES").output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(!home.join("tessel/workspaces/orchard/t1-old").exists(), "another task's workspace from the image is gone");
         assert_eq!(std::fs::read_to_string(repo.join("target/debug/warm")).unwrap(), "built", "the warm build the workspaces share stays");
+        assert!(!root.join("tmp/pgdata").exists(), "what the image left in its temp folder goes too");
         let _ = std::fs::remove_dir_all(&root);
     }
 
