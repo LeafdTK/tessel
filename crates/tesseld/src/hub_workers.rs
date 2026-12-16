@@ -130,6 +130,21 @@ impl Hub {
                 self.note(&task, "tessel", format!("its work from the sandbox is kept in {repo} at {at} (git log {at})"));
                 self.record(&task, Kind::Recovered, format!("kept its sandbox's work at {at}"));
             }
+            Heard::Filed { task, remote } => {
+                let Some(t) = self.tasks.get(&task).cloned() else { return };
+                let Some(at) = self.placed.get(&task).cloned() else { return };
+                if let Some(fleet) = &self.fleet {
+                    let _ = fleet.send(Cmd::Act { worker: at.worker.clone(), remote: remote.id.clone(), act: TaskAct::Drop });
+                }
+                let spec = format!("{}\n\nFiled by the agent working on “{}” ({}).", remote.spec.trim(), t.title, t.id);
+                if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), remote.title.clone(), spec, Vec::new(), t.parent.clone(), true, remote.budget_usd, false) {
+                    self.note(&made.id, "tessel", format!("filed by {}'s agent in its sandbox, and brought here so it outlives that sandbox", t.id));
+                    self.note(&task, "tessel", format!("its agent filed “{}” ({})", made.title, made.id));
+                    self.task_saved(&made.id);
+                    self.task_saved(&task);
+                    self.dispatch();
+                }
+            }
             Heard::Warmed { repo, image, secs, said } => {
                 eprintln!("tesseld: workers for {repo} now start from {image}, made in {} min: {said}", secs / 60);
                 self.warming.remove(&repo);
@@ -321,6 +336,20 @@ mod tests {
         let mut alone = dropped.clone();
         alone.parent = None;
         assert_eq!(broken_box(&alone, TaskState::Proving), None, "a task you filed yourself isn't revived behind your back");
+    }
+
+    #[test]
+    fn what_an_agent_files_in_its_sandbox_is_brought_to_the_hub_once() {
+        let mk = |id: &str, state: TaskState| -> Task {
+            let mut t: Task = serde_json::from_value(serde_json::json!({"id": id, "title": id, "repo": "/r", "created_ms": 1, "updated_ms": 1})).unwrap();
+            t.state = state;
+            t
+        };
+        let listed = [mk("placed", TaskState::Running), mk("rerun", TaskState::Ready), mk("old", TaskState::Landed)];
+        let mut seen = std::collections::HashSet::new();
+        let got: Vec<String> = crate::workers::adopt(&listed, "placed", &mut seen).into_iter().map(|t| t.id).collect();
+        assert_eq!(got, ["rerun"], "the task it runs and finished ones stay where they are");
+        assert!(crate::workers::adopt(&listed, "placed", &mut seen).is_empty(), "and nothing is brought twice");
     }
 
     #[test]

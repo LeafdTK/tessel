@@ -111,6 +111,7 @@ pub enum Heard {
     Gone { task: String },
     Kept { task: String, at: String },
     Warmed { repo: String, image: String, secs: u64, said: String },
+    Filed { task: String, remote: Box<Task> },
     WarmFailed { repo: String, why: String },
 }
 
@@ -235,18 +236,25 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                 let client = Arc::new(c.client);
                 links.lock().unwrap().insert(at.worker.clone(), client.clone());
                 let kept = kept_dir(home, task);
-                if let Ok(Response::Tasks { tasks }) = client.request(Request::TaskList).await
-                    && let Some(mut t) = tasks.into_iter().find(|t| t.id == at.remote)
-                {
-                    bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
-                    let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
-                }
-                while let Some(ev) = c.events.recv().await {
-                    if let Event::TaskUpdated { task: mut t } = ev
-                        && t.id == at.remote
-                    {
+                let mut adopted: std::collections::HashSet<String> = std::collections::HashSet::new();
+                if let Ok(Response::Tasks { tasks }) = client.request(Request::TaskList).await {
+                    for t in adopt(&tasks, &at.remote, &mut adopted) {
+                        let _ = hub.send(HubMsg::Fleet(Heard::Filed { task: task.to_owned(), remote: Box::new(t) }));
+                    }
+                    if let Some(mut t) = tasks.into_iter().find(|t| t.id == at.remote) {
                         bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
                         let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
+                    }
+                }
+                while let Some(ev) = c.events.recv().await {
+                    let Event::TaskUpdated { task: mut t } = ev else { continue };
+                    if t.id == at.remote {
+                        bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
+                        let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
+                    } else {
+                        for t in adopt(std::slice::from_ref(&t), &at.remote, &mut adopted) {
+                            let _ = hub.send(HubMsg::Fleet(Heard::Filed { task: task.to_owned(), remote: Box::new(t) }));
+                        }
                     }
                 }
                 links.lock().unwrap().remove(&at.worker);
@@ -259,6 +267,10 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
     }
+}
+
+pub fn adopt(tasks: &[Task], placed: &str, adopted: &mut std::collections::HashSet<String>) -> Vec<Task> {
+    tasks.iter().filter(|t| t.id != placed && !t.state.finished() && !t.plan && adopted.insert(t.id.clone())).cloned().collect()
 }
 
 pub fn push_work(ws: PathBuf) {

@@ -4,8 +4,12 @@ use tessel_proto::task::{Task, TaskState};
 const KICK_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 pub(super) const STOPPED: &str = "This repository's work stopped moving";
 
+fn still_open(t: &Task) -> bool {
+    !t.state.finished() && (!t.plan || t.state == TaskState::Review)
+}
+
 pub(super) fn stalled(tasks: &[&Task], moved_ms: u64, now: u64, stall_ms: u64) -> bool {
-    let open: Vec<&&Task> = tasks.iter().filter(|t| !t.state.finished() && !t.plan).collect();
+    let open: Vec<&&Task> = tasks.iter().filter(|t| still_open(t)).collect();
     !open.is_empty() && !open.iter().any(|t| t.state.active() || t.state == TaskState::Checking) && now.saturating_sub(moved_ms) >= stall_ms
 }
 
@@ -17,7 +21,7 @@ fn line(text: &str, most: usize) -> String {
 pub(super) fn brief(repo: &str, tasks: &[&Task], minutes: u64) -> String {
     let by_id: HashMap<&str, &&Task> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
     let mut out = format!("{STOPPED}: nothing in {repo} has run or changed for {minutes} minutes, and this is what's still open.\n\n");
-    for t in tasks.iter().filter(|t| !t.state.finished() && !t.plan) {
+    for t in tasks.iter().filter(|t| still_open(t)) {
         out.push_str(&format!("- {} [{}] {}", t.id, t.state.word(), t.title));
         let waits: Vec<String> = t.deps.iter().map(|d| match by_id.get(d.as_str()) {
             Some(x) => format!("{} ({})", d, x.state.word()),
@@ -44,7 +48,7 @@ pub(super) fn brief(repo: &str, tasks: &[&Task], minutes: u64) -> String {
         out.push_str(&landed.iter().take(8).map(|t| t.title.as_str()).collect::<Vec<_>>().join("; "));
         out.push('\n');
     }
-    out.push_str("\nNobody is here to unstick it, so you do: find out why it stopped (check GitHub for what's already merged) and fix it with your tools. Drop tasks whose work is already on main, start tasks left as drafts, re-file landings for finished work that's stuck, and change what tasks wait for with op note and after. Don't ask: decide, and record each call with op decide. Then stop with one line: what was wrong and what you did.");
+    out.push_str("\nNobody is here to unstick it, so you do: find out why it stopped (check GitHub for what's already merged) and fix it with your tools. Drop tasks whose work is already on main, start tasks left as drafts, re-file landings for finished work that's stuck, and change what tasks wait for with op note and after. If a plan was set aside but everything its goal asked for is already on main, the goal is done: drop that plan, saying so, rather than filing more. Don't ask: decide, and record each call with op decide. Then stop with one line: what was wrong and what you did.");
     out
 }
 
@@ -68,7 +72,7 @@ impl Hub {
             if !stalled(tasks, moved, now, stall_ms) || !crate::board::factory(std::path::Path::new(repo)).decides_itself {
                 continue;
             }
-            let open = tasks.iter().filter(|t| !t.state.finished() && !t.plan).count();
+            let open = tasks.iter().filter(|t| still_open(t)).count();
             due.push((repo.clone(), brief(repo, tasks, now.saturating_sub(moved) / 60_000), open));
         }
         for (repo, text, open) in due {
@@ -115,6 +119,9 @@ mod tests {
         let mut plan = task("p", TaskState::Planned, &[]);
         plan.plan = true;
         assert!(!stalled(&[&plan, &landed], 0, stall, stall), "a plan waiting on its finished steps isn't work");
+        plan.state = TaskState::Review;
+        plan.ask = Some("8 of its 19 tasks landed; the rest were dropped".into());
+        assert!(stalled(&[&plan, &landed], 0, stall, stall), "but a goal set aside half done is");
     }
 
     #[test]
