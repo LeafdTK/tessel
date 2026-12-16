@@ -41,6 +41,7 @@ pub(super) async fn bring_up_to_date(repo: &std::path::Path, token: Option<&str>
 
 fn decides_now(t: &tessel_proto::task::Task, waited_ms: u64) -> bool {
     t.state == TaskState::Review
+        && !t.plan
         && waited_ms >= OWN_WAIT_MS
         && t.failure != Some(tessel_proto::task::FailureClass::Infra)
         && (t.ask.is_some() || !t.options.is_empty() || t.failure.is_some())
@@ -264,6 +265,9 @@ mod tests {
         let mut running = t.clone();
         running.state = TaskState::Running;
         assert!(!decides_now(&running, OWN_WAIT_MS));
+        let mut plan = t.clone();
+        plan.plan = true;
+        assert!(!decides_now(&plan, OWN_WAIT_MS), "deciding for a whole plan means planning it again: that's the goal's call, not a task's");
     }
 
     #[test]
