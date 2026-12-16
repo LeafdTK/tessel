@@ -54,6 +54,7 @@ pub struct Config {
     /// set once everything has been handed over: the socket path is the new daemon's now.
     pub handed_over: Arc<std::sync::atomic::AtomicBool>,
     pub slack: Option<Arc<dyn crate::slack::Api>>,
+    pub stall: Duration,
 }
 
 impl Config {
@@ -72,6 +73,7 @@ impl Config {
             lock_fd: None,
             handed_over: Default::default(),
             slack: None,
+            stall: Duration::from_secs(20 * 60),
         }
     }
 }
@@ -288,6 +290,7 @@ pub struct Hub {
     pr_followed: HashMap<String, crate::prwatch::Followed>,
     warming: HashSet<String>,
     kept_current: Option<std::time::Instant>,
+    kicked: HashMap<String, std::time::Instant>,
     warmed_at: HashMap<String, std::time::Instant>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
@@ -451,6 +454,7 @@ impl Hub {
             pr_followed: Default::default(),
             warming: Default::default(),
             kept_current: None,
+            kicked: Default::default(),
             warmed_at: Default::default(),
             queued: Default::default(),
             snoozed: Default::default(),
@@ -3500,6 +3504,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         self.decide_for_away();
         self.decide_owned();
         self.keep_current();
+        self.watch_goals();
         self.triggers_tick();
         let now = now_ms();
         // every half a minute, while agents run, a look at what's under them:
@@ -3741,6 +3746,8 @@ mod goals_state;
 mod queue_state;
 #[path = "hub_snooze.rs"]
 mod snooze;
+#[path = "hub_watch.rs"]
+mod watch;
 
 #[path = "hub_triggers.rs"]
 mod triggers_state;

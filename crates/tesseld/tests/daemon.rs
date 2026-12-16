@@ -3452,3 +3452,41 @@ async fn in_a_repo_that_makes_its_own_calls_a_dropped_dependency_doesnt_park_wha
     let moved = task_until(&c, &next.id, "carries on", |t| t.state != TaskState::Ready || t.notes.iter().any(|n| n.text.contains("was dropped"))).await;
     assert_ne!(moved.state, TaskState::Draft, "nobody is there to start it again: {:?}", moved.notes);
 }
+
+#[tokio::test]
+async fn a_repo_whose_work_stops_moving_gets_its_factory_agent_and_you_hear_about_it() {
+    let sent: Arc<std::sync::Mutex<Vec<(String, String)>>> = Arc::default();
+    let log = sent.clone();
+    let api: Arc<dyn tesseld::slack::Api> = Arc::new(move |method: &str, params: &[(&str, String)]| {
+        let text = params.iter().find(|(k, _)| *k == "text").map(|(_, v)| v.clone()).unwrap_or_default();
+        log.lock().unwrap().push((method.to_owned(), text));
+        Ok(serde_json::json!({"ok": true, "channel": {"id": "D1"}}))
+    });
+    let d = Daemon::start_with(&["plain+"], move |cfg| {
+        cfg.slack = Some(api);
+        cfg.stall = Duration::from_millis(300);
+    })
+    .await;
+    std::fs::write(d.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U0SEB"]}"#).unwrap();
+    let repo = auto_repo(&d);
+    std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\n").unwrap();
+    git(&repo, &["commit", "-qam", "chore: decide"]);
+    let (c, _) = d.client().await;
+    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None };
+    let Response::Task { task: stuck } = c.request(make("Land scale, restart, delete (PR #24)", vec![], false)).await.unwrap() else { panic!() };
+    c.request(make("Land metrics", vec![stuck.id.clone()], true)).await.unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("stopped moving")) {
+        assert!(tokio::time::Instant::now() < deadline, "its factory agent never heard");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("stopped moving") && l.contains("waits on") && l.contains("Don't ask")), "it gets the board and what to do");
+    while !sent.lock().unwrap().iter().any(|(m, _)| m == "chat.postMessage") {
+        assert!(tokio::time::Instant::now() < deadline, "nobody was told");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(sent.lock().unwrap().iter().any(|(m, t)| m == "chat.postMessage" && t.contains("stopped moving")));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(d.backend.written.lock().unwrap().iter().filter(|l| l.contains("stopped moving")).count(), 1, "once, not every tick");
+}
