@@ -3436,3 +3436,19 @@ async fn a_task_whose_branch_never_reached_github_starts_fresh_instead_of_failin
     let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == started.session).unwrap().cwd);
     assert_eq!(git(&ws, &["rev-parse", "HEAD"]), main, "from main, since the old branch is nowhere");
 }
+
+#[tokio::test]
+async fn in_a_repo_that_makes_its_own_calls_a_dropped_dependency_doesnt_park_what_waited_on_it() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n").unwrap();
+    git(&repo, &["commit", "-qam", "chore: decide"]);
+    let (c, _) = d.client().await;
+    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None };
+    let Response::Task { task: first } = c.request(make("Land scale", vec![], false)).await.unwrap() else { panic!() };
+    let Response::Task { task: next } = c.request(make("Land metrics", vec![first.id.clone()], true)).await.unwrap() else { panic!() };
+    c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop }).await.unwrap();
+    let moved = task_until(&c, &next.id, "carries on", |t| t.state != TaskState::Ready || t.notes.iter().any(|n| n.text.contains("was dropped"))).await;
+    assert_ne!(moved.state, TaskState::Draft, "nobody is there to start it again: {:?}", moved.notes);
+}

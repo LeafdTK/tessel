@@ -526,9 +526,12 @@ impl Hub {
         for w in waiting {
             let x = self.tasks.get_mut(&w).unwrap();
             x.deps.retain(|d| d != id);
+            let own = x.state == TaskState::Ready && board::factory(std::path::Path::new(&x.repo)).decides_itself;
             let said = format!("“{}”, which it waited for, was dropped", t.title);
             self.note(&w, "tessel", said.clone());
-            let _ = self.advance(&w, TaskState::Draft, Kind::Unblocked, said);
+            if !own {
+                let _ = self.advance(&w, TaskState::Draft, Kind::Unblocked, said);
+            }
         }
         if let Some(p) = t.parent.clone() {
             self.parent_progress(&p);
