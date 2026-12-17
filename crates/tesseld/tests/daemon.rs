@@ -3501,3 +3501,22 @@ async fn every_agent_in_every_repo_hears_how_the_person_wants_things_and_the_fac
     task_until(&c, &task.id, "started", |t| t.session.is_some()).await;
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Overview screen") && l.contains("Look like Linear, not Apple Music.")), "a new repo's agent already knows it");
 }
+
+#[tokio::test]
+async fn a_repo_that_makes_its_own_calls_merges_on_tessels_proof_when_github_runs_nothing() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n").unwrap();
+    git(&repo, &["commit", "-qam", "chore: decide"]);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Overview".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    task_until(&c, &task.id, "proved", |t| t.state == TaskState::Review).await;
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: "https://github.com/tessel-test/nope/pull/40".into() } }).await.unwrap();
+    task_until(&c, &task.id, "checking", |t| t.state == TaskState::Checking).await;
+    let hub = d.running.as_ref().unwrap().hub.clone();
+    hub.send(HubMsg::Ci { task: task.id.clone(), result: Err("review wanted: GitHub said no".into()), why: String::new() }).unwrap();
+    task_until(&c, &task.id, "left as ready", |t| t.state == TaskState::Landed && t.landed.is_none()).await;
+    hub.send(HubMsg::Ci { task: task.id.clone(), result: Ok(tesseld::ci::Ci::NoChecks), why: String::new() }).unwrap();
+    task_until(&c, &task.id, "merging on its own proof", |t| t.notes.iter().any(|n| n.text.starts_with("GitHub runs no checks here"))).await;
+}

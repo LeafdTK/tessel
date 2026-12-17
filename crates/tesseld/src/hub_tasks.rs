@@ -46,6 +46,13 @@ const STOPPED: &str = "stopped it to report what it found: ";
 
 const DRAFTED: &str = "shipping it as a draft pull request with what's still open: ";
 
+const OWN_PROOF: &str = "GitHub runs no checks here, and this repository makes its own calls: tessel's own proof is the gate, so it merges";
+
+fn own_proof_merges(t: &Task, everywhere: bool) -> bool {
+    let f = board::factory(std::path::Path::new(&t.repo));
+    f.decides_itself && board::merges_itself(&f, everywhere, t.risk)
+}
+
 fn drafted(t: &Task) -> Option<String> {
     for n in t.notes.iter().rev() {
         if n.by == "you" {
@@ -1806,6 +1813,12 @@ Then stop."
                 }
                 self.dispatch();
             }
+            Ok(Ci::NoChecks) if drafted(&t).is_none() && !self.merge_asked.contains(id) && own_proof_merges(&t, self.settings.auto_merge) => {
+                self.merge_asked.insert(id.to_owned());
+                self.note(id, "tessel", OWN_PROOF);
+                self.record(id, Kind::Merging, OWN_PROOF);
+                self.merge_pr(id, t.pr.clone().unwrap_or_default());
+            }
             Ok(Ci::Passed) if drafted(&t).is_none() && !self.merge_asked.contains(id) && board::merges_itself(&board::factory(std::path::Path::new(&t.repo)), self.settings.auto_merge, t.risk) => {
                 self.merge_asked.insert(id.to_owned());
                 self.note(id, "tessel", "its pull request is green and this repository merges its own work: merging");
@@ -1919,6 +1932,11 @@ Then stop."
             }
             Ok(ci) if crate::ci::wait(&ci, self.checking_ms(&t), self.merge_asked.contains(&id)) => return,
             Ok(Ci::Pending) => return,
+            Ok(Ci::NoChecks) if own_proof_merges(&t, self.settings.auto_merge) && drafted(&t).is_none() => {
+                self.note(&id, "tessel", OWN_PROOF);
+                self.record(&id, Kind::Merging, OWN_PROOF);
+                self.merge_pr(&id, t.pr.clone().unwrap_or_default());
+            }
             Ok(Ci::NoChecks) => self.pr_ready(&id, "its pull request is ready, but GitHub ran no checks on it: nothing tested it there"),
             Ok(Ci::Merging) => {
                 if self.merge_asked.insert(id.clone()) {
