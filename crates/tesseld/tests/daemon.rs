@@ -3520,3 +3520,14 @@ async fn a_repo_that_makes_its_own_calls_merges_on_tessels_proof_when_github_run
     hub.send(HubMsg::Ci { task: task.id.clone(), result: Ok(tesseld::ci::Ci::NoChecks), why: String::new() }).unwrap();
     task_until(&c, &task.id, "merging on its own proof", |t| t.notes.iter().any(|n| n.text.starts_with("GitHub runs no checks here"))).await;
 }
+
+#[tokio::test]
+async fn the_branch_a_task_records_is_the_one_its_workspace_really_got_however_long_the_title() {
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Gate: gpui hello window + headless shots.sh against the seeded harness".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    let started = task_until(&c, &task.id, "a workspace", |t| t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == started.session).unwrap().cwd);
+    assert_eq!(started.branch.as_deref(), Some(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]).as_str()), "a replacement can only carry on from a branch that exists");
+}
