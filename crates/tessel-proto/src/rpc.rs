@@ -294,6 +294,9 @@ pub enum Request {
         id: String,
         act: crate::task::TaskAct,
     },
+    Remember {
+        text: String,
+    },
     TaskActOnce {
         cmd_id: Uuid,
         id: String,

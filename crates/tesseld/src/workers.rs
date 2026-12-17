@@ -490,7 +490,12 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     let read = |f: &str| std::fs::read_to_string(home.join("remote").join(f)).unwrap_or_default().trim().to_owned();
     let (claude, gh) = (read("claude-token"), read("gh-token"));
     let url = crate::board::git(Path::new(&task.repo), &["remote", "get-url", "origin"]).unwrap_or_default();
-    let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim())];
+    let carry = |f: &str| {
+        use base64::Engine as _;
+        std::fs::read(home.join(f)).map(|b| base64::engine::general_purpose::STANDARD.encode(b)).unwrap_or_default()
+    };
+    let (taste, steer) = (carry(crate::board::TASTE), carry("steering.md"));
+    let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim()), ("TASTE", taste.as_str()), ("STEER", steer.as_str())];
     let (code, out) = acct.run(&session.id, "sh", &["-c", &script(MAKE_WORKER)], &env).await?;
     anyhow::ensure!(code == 0, "getting {name} ready: {}", out.trim().lines().last().unwrap_or("it failed"));
     let create = Request::TaskCreate {
@@ -646,6 +651,8 @@ mkdir -p "$t/remote"
 : > "$t/worker"
 [ -n "$CLAUDE" ] && printf %s "$CLAUDE" > "$t/remote/claude-token"
 [ -n "$GHT" ] && printf %s "$GHT" > "$t/remote/gh-token"
+[ -n "$TASTE" ] && printf %s "$TASTE" | base64 -d > "$t/taste.md"
+[ -n "$STEER" ] && printf %s "$STEER" | base64 -d > "$t/steering.md"
 rm -f "$t/tessel.db" "$t/tessel.db-wal" "$t/tessel.db-shm" "$t/support.json" "$t/placed.json" "$t/workers.json"
 rm -rf "$t/mentions"
 if [ ! -d "$REPO/.git" ] && [ -n "$URL" ]; then
@@ -737,11 +744,14 @@ mod tests {
         std::fs::create_dir_all(repo.join("target/debug")).unwrap();
         std::fs::write(repo.join("target/debug/warm"), "built").unwrap();
         assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(["init", "-q"]).status().unwrap().success());
-        let out = std::process::Command::new("sh").arg("-c").arg(script(MAKE_WORKER)).env("HOME", &home).env("REPO", &repo).env("GHT", "").env("URL", "").env("CLAUDE", "").env("TMPDIR", root.join("tmp")).env_remove("TESSEL_WORKSPACES").output().unwrap();
+        let taste = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "- Look like Linear, not Apple Music.\n");
+        let out = std::process::Command::new("sh").arg("-c").arg(script(MAKE_WORKER)).env("HOME", &home).env("REPO", &repo).env("GHT", "").env("URL", "").env("CLAUDE", "").env("TASTE", &taste).env("STEER", "").env("TMPDIR", root.join("tmp")).env_remove("TESSEL_WORKSPACES").output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(!home.join("tessel/workspaces/orchard/t1-old").exists(), "another task's workspace from the image is gone");
         assert_eq!(std::fs::read_to_string(repo.join("target/debug/warm")).unwrap(), "built", "the warm build the workspaces share stays");
         assert!(!root.join("tmp/pgdata").exists(), "what the image left in its temp folder goes too");
+        assert_eq!(std::fs::read_to_string(home.join(".tessel/taste.md")).unwrap(), "- Look like Linear, not Apple Music.\n", "the person's taste comes with the worker");
+        assert!(!home.join(".tessel/steering.md").exists(), "and nothing is written that wasn't sent");
         let _ = std::fs::remove_dir_all(&root);
     }
 

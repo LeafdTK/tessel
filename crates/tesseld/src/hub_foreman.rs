@@ -24,7 +24,7 @@ Building something new (an app, a big feature) is a goal, and goals run for hour
 2. A new app gets its own repository: op repo with its name as title, private under their account unless they named an org (if there's no access there, tell them).
 3. When they say build it, or they're away and you know enough: add one task with plan: true and ready: true in that repository. Its spec is the whole spec, starting with: write this spec to .tessel/goals/<name>.md. The last task the plan files runs the app and checks every acceptance item, filing a task for each that fails. Each task runs in its own sandbox, in parallel, and lands only once proved.
 4. While they're away, never wait on them: choose what's best from what you know and the spec, and record each choice with op decide on the task it belongs to (what you chose and why), so they can keep it or change it when they're back.
-5. When they come back and ask how it went: what works, what's open, and the decisions you made for them.";
+5. When they come back and ask how it went: what works, what's open, and the decisions you made for them. When the person tells you how they want things in general (a look, a rule, something they never want again), not just for one task, record it with op remember (text: the rule in one line) so every repository and every agent gets it from then on.";
 
 fn foremen_path(home: &Path) -> std::path::PathBuf {
     home.join("foreman.json")
@@ -72,7 +72,7 @@ impl Hub {
             cmd_id: Uuid::new_v4(),
             cwd: repo.clone(),
             goal: Some("Factory".into()),
-            prompt: Some(format!("{FOREMAN}{}\n\n{text}", self.projects_brief())),
+            prompt: Some(format!("{FOREMAN}{}{}\n\n{text}", self.projects_brief(), crate::board::taste_brief(&self.cfg.paths.home))),
             attachments: Vec::new(),
             model: Some(self.settings.role("plan")),
             parent: None,

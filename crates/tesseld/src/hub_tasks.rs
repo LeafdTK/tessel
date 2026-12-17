@@ -611,6 +611,7 @@ impl Hub {
             prompt.push_str("\n\nRead AGENTS.md (and the AGENTS.md of each folder you change) before you change anything, and follow it: its generated-files steps, commit scopes and stable interfaces too.");
         }
         prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
+        prompt.push_str(&board::taste_brief(&self.cfg.paths.home));
         if let Some(b) = &t.resume {
             prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which broke. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
         }
@@ -662,7 +663,7 @@ impl Hub {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), board::plan_prompt(t));
+        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}", board::plan_prompt(t), board::taste_brief(&self.cfg.paths.home)));
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),

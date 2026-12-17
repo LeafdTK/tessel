@@ -1773,6 +1773,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.task_edit(&id, title, spec, deps, note)
             }
             Request::TaskAct { id, act } => self.task_act(&id, act),
+            Request::Remember { text } => crate::board::remember(&self.cfg.paths.home, &text).map(|_| Response::Ack).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::TaskActOnce { cmd_id, id, act } => match self.done.get(&cmd_id) {
                 Some(prev) => Ok(prev.clone()),
                 None => self.task_act(&id, act).inspect(|r| self.remember(cmd_id, r.clone())),

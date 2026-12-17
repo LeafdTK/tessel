@@ -3490,3 +3490,14 @@ async fn a_repo_whose_work_stops_moving_gets_its_factory_agent_and_you_hear_abou
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(d.backend.written.lock().unwrap().iter().filter(|l| l.contains("stopped moving")).count(), 1, "once, not every tick");
 }
+
+#[tokio::test]
+async fn every_agent_in_every_repo_hears_how_the_person_wants_things_and_the_factory_can_add_to_it() {
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    let (c, _) = d.client().await;
+    assert_eq!(c.request(Request::Remember { text: "Look like Linear, not Apple Music.".into() }).await.unwrap(), Response::Ack);
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Overview screen".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None }).await.unwrap() else { panic!() };
+    task_until(&c, &task.id, "started", |t| t.session.is_some()).await;
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Overview screen") && l.contains("Look like Linear, not Apple Music.")), "a new repo's agent already knows it");
+}

@@ -406,6 +406,7 @@ when several tasks share code, the first task lays it down: the types, the inter
 Up to {PLAN_AT_ONCE} of a plan's tasks run at once. \
 Split by feature, not by layer, and give each task files of its own so no two tasks edit the same file: end each spec with a line `Owns:` and the files or folders it changes, in backticks. Two tasks that own the same files never run at once. \
 A task waits only on what it truly can't be built without; keep the longest chain to {LONGEST_CHAIN} or fewer (shared base, features, then whatever joins them up). \
+If the goal has a user interface, design comes before features: the first tasks write a short design brief (what each screen is for, what's on it and where, how it looks and feels, in the person's taste below when there is one), build the design system every other screen uses, and set up a way to take screenshots of the real app; every task that changes the interface ends with screenshots of what it changed, which its review checks against the brief. \
 Every task costs about 40 minutes before any work (a fresh sandbox, a build, review, CI and merge), so don't file one smaller than about an hour of work: fold small ones together. \
 The tasks can't talk to each other, only build on what's merged: if one needs the shared interfaces changed, that's a task of its own. \
 File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like and ends with its Owns line. \
@@ -500,6 +501,9 @@ pub struct Bar {
 
 pub fn bar(home: &Path, root: &Path, ws: &Path, shots: &[String]) -> Bar {
     let mut rubric = RUBRIC.trim().to_owned();
+    if let Some(t) = taste(home) {
+        rubric.push_str(&format!("\n\nThe person you review for adds, for every repository:\n{t}"));
+    }
     if let Some(own) = std::fs::read_to_string(root.join(REVIEW)).ok().filter(|s| !s.trim().is_empty()) {
         rubric.push_str(&format!("\n\nThis repository adds:\n{}", own.trim()));
     }
@@ -574,6 +578,30 @@ pub fn read_checked(text: &str) -> (bool, String, String) {
     let v = crate::proof::json_tail(text).unwrap_or_default();
     let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).unwrap_or("").to_owned();
     (v.get("true").and_then(serde_json::Value::as_bool).unwrap_or(false), s("why"), s("next"))
+}
+
+pub const TASTE: &str = "taste.md";
+
+pub fn taste(home: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(home.join(TASTE)).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+pub fn remember(home: &std::path::Path, text: &str) -> Result<bool, String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return Err("say what to remember".into());
+    }
+    let had = taste(home).unwrap_or_default();
+    if had.lines().any(|l| l.trim_start_matches(['-', ' ']).eq_ignore_ascii_case(&line)) {
+        return Ok(false);
+    }
+    let next = if had.is_empty() { format!("- {line}\n") } else { format!("{had}\n- {line}\n") };
+    std::fs::write(home.join(TASTE), next).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+pub fn taste_brief(home: &std::path::Path) -> String {
+    taste(home).map(|t| format!("\n\nHow the person you work for wants things, in every repository (hold your work to it; they shouldn't have to say it again):\n{t}")).unwrap_or_default()
 }
 
 pub fn steering(home: &std::path::Path) -> String {
@@ -789,6 +817,26 @@ mod tests {
         all.insert("p".into(), plan);
         assert_eq!(pick(&all, 8).len(), PLAN_AT_ONCE);
         assert_eq!(pick(&all, 3).len(), 3, "and the hub's own limit still holds");
+    }
+
+    #[test]
+    fn what_the_person_wants_is_remembered_once_and_every_reviewer_and_builder_gets_it() {
+        let home = std::env::temp_dir().join(format!("tessel-taste-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(taste_brief(&home), "", "nothing said, nothing added");
+        assert_eq!(remember(&home, "Look like Linear, not Apple Music."), Ok(true));
+        assert_eq!(remember(&home, "  look like linear,   not Apple Music. "), Ok(false), "said twice is still one rule");
+        assert_eq!(remember(&home, "No walls of text."), Ok(true));
+        assert!(remember(&home, "   ").is_err());
+        assert_eq!(taste(&home).unwrap(), "- Look like Linear, not Apple Music.\n- No walls of text.");
+        let root = home.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let bar = bar(&home, &root, &root, &[]);
+        assert!(bar.rubric.contains("for every repository") && bar.rubric.contains("No walls of text"), "the reviewer holds work to it");
+        assert!(taste_brief(&home).contains("Look like Linear") && taste_brief(&home).contains("shouldn't have to say it again"), "and builders are told it");
+        let plan = plan_prompt(&task("p", TaskState::Ready, &[], 0));
+        assert!(plan.contains("design comes before features") && plan.contains("screenshots"), "an app with a face is designed first");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

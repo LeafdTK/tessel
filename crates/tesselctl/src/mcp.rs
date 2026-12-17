@@ -46,7 +46,7 @@ tessel draws it in its own style: you pick structure and tone, not colours. Kind
         },
         {
             "name": "tessel_layout",
-            "description": "Read or replace the window layout (ui.json), only when asked. Read, change, write back; a write answers with what the checker found. Format: ui/README.md in tessel's home.",
+            "description": "Read or replace the window layout (ui.json), only when asked. A write answers with what the checker found. Format: ui/README.md in tessel's home.",
             "inputSchema": {"type": "object", "properties": {
                 "json": {"type": "object", "description": "the new ui.json; leave out to read the current one"}
             }}
@@ -103,9 +103,9 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks. ops: add (title, spec, repo, after, ready, plan), list, show, note (text, after), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner), notify (kind, text). Ids by prefix.",
+            "description": "The board's tasks. ops: add (title, spec, repo, after, ready, plan), list, show, note (text, after), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner), notify (kind, text), remember (text). Ids by prefix.",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "kind": {"type": "string"},
@@ -132,7 +132,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_ask",
-            "description": "Ask the person and wait, as a small form in the chat, instead of asking in text and ending your turn. A few fields, the likely answer first. Answers come back as JSON (field id to answer; empty fields left out).",
+            "description": "Ask the person and wait, as a small form in the chat, instead of asking in text and ending your turn. A few fields, the likely answer first. Answers come back as JSON by field id, empty ones left out.",
             "inputSchema": {"type": "object", "properties": {
                 "title": {"type": "string", "description": "the question, as a short heading"},
                 "note": {"type": "string", "description": "a line of context, if it helps"},
@@ -462,6 +462,10 @@ impl Server {
                             let mins = idle_ms / 60_000;
                             if here { format!("here (last active {mins} min ago): ask them") } else { format!("away (quiet for {mins} min): decide with what you know, and record each decision with op decide") }
                         }
+                        other => anyhow::bail!("unexpected reply: {other:?}"),
+                    },
+                    "remember" => match self.ask(Request::Remember { text: s("text") }).await? {
+                        Response::Ack => "remembered: every repository and agent gets it from now on".to_owned(),
                         other => anyhow::bail!("unexpected reply: {other:?}"),
                     },
                     "decide" => {
