@@ -36,14 +36,28 @@ const APPS: [(&str, &str); 5] = [
     ("Vivaldi", "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"),
 ];
 
+const NAMES: [(&str, &str); 6] = [
+    ("Google Chrome", "google-chrome"),
+    ("Google Chrome", "google-chrome-stable"),
+    ("Chromium", "chromium"),
+    ("Chromium", "chromium-browser"),
+    ("Brave", "brave-browser"),
+    ("Microsoft Edge", "microsoft-edge"),
+];
+
 fn platform() -> &'static str {
-    if cfg!(target_arch = "aarch64") { "mac-arm64" } else { "mac-x64" }
+    match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
+        (true, true) => "mac-arm64",
+        (true, false) => "mac-x64",
+        _ => "linux64",
+    }
 }
 
 /// where an installed Chrome for Testing's program is.
 fn installed(home: &Path) -> PathBuf {
     let p = platform();
-    home.join("browser").join(format!("chrome-{p}")).join("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
+    let dir = home.join("browser").join(format!("chrome-{p}"));
+    if p == "linux64" { dir.join("chrome") } else { dir.join("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing") }
 }
 
 /// the browser to drive: `TESSEL_BROWSER`, tessel's own, else one of the person's.
@@ -55,7 +69,9 @@ pub fn find(home: &Path) -> Option<(String, PathBuf)> {
     if own.is_file() {
         return Some(("Chrome for Testing".to_owned(), own));
     }
-    APPS.iter().map(|(n, p)| (n.to_string(), PathBuf::from(p))).find(|(_, p)| p.is_file())
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let on_path = NAMES.iter().flat_map(|(n, p)| std::env::split_paths(&path).map(move |d| (n.to_string(), d.join(p))).collect::<Vec<_>>());
+    APPS.iter().map(|(n, p)| (n.to_string(), PathBuf::from(p))).chain(on_path).find(|(_, p)| p.is_file())
 }
 
 /// download Chrome for Testing into tessel's folder. `say` hears how it's going.
@@ -69,7 +85,7 @@ pub async fn install(home: &Path, say: impl Fn(&str)) -> Result<PathBuf, String>
         .as_array()
         .and_then(|a| a.iter().find(|d| d["platform"] == platform()))
         .and_then(|d| d["url"].as_str())
-        .ok_or("there's no Chrome for Testing for this Mac")?
+        .ok_or("there's no Chrome for Testing for this computer")?
         .to_owned();
     say("Downloading Chrome for Testing (about 150 MB)");
     let zip = dir.join("chrome.zip");
