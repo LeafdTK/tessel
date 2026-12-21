@@ -87,6 +87,8 @@ pub fn worker_name(task: &str) -> String {
 }
 
 const UNANSWERED: u32 = 6;
+const HEARTBEAT: Duration = Duration::from_secs(60);
+const ANSWER: Duration = Duration::from_secs(30);
 
 pub enum Cmd {
     Place { task: Box<Task>, image: String, vcpus: u32, notes_before: usize },
@@ -232,12 +234,12 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
         }
         match tessel_remote::connect(home, &host, "tessel-hub").await {
             Ok(mut c) => {
-                misses = 0;
                 let client = Arc::new(c.client);
                 links.lock().unwrap().insert(at.worker.clone(), client.clone());
                 let kept = kept_dir(home, task);
                 let mut adopted: std::collections::HashSet<String> = std::collections::HashSet::new();
-                if let Ok(Response::Tasks { tasks }) = client.request(Request::TaskList).await {
+                if let Ok(Ok(Response::Tasks { tasks })) = tokio::time::timeout(ANSWER, client.request(Request::TaskList)).await {
+                    misses = 0;
                     for t in adopt(&tasks, &at.remote, &mut adopted) {
                         let _ = hub.send(HubMsg::Fleet(Heard::Filed { task: task.to_owned(), remote: Box::new(t) }));
                     }
@@ -246,7 +248,16 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                         let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
                     }
                 }
-                while let Some(ev) = c.events.recv().await {
+                loop {
+                    let ev = match tokio::time::timeout(HEARTBEAT, c.events.recv()).await {
+                        Ok(Some(ev)) => ev,
+                        Ok(None) => break,
+                        Err(_) if alive(&client).await => continue,
+                        Err(_) => {
+                            misses += 1;
+                            break;
+                        }
+                    };
                     let Event::TaskUpdated { task: mut t } = ev else { continue };
                     if t.id == at.remote {
                         bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
@@ -267,6 +278,10 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
     }
+}
+
+async fn alive(client: &Client) -> bool {
+    matches!(tokio::time::timeout(ANSWER, client.request(Request::TaskEvents { since: None, task: None, limit: 1 })).await, Ok(Ok(Response::TaskEvents { .. })))
 }
 
 pub fn adopt(tasks: &[Task], placed: &str, adopted: &mut std::collections::HashSet<String>) -> Vec<Task> {

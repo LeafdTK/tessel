@@ -2772,6 +2772,37 @@ async fn the_watchdog_nudges_an_agent_that_went_quiet_and_says_so() {
 }
 
 #[tokio::test]
+async fn work_on_a_worker_is_left_to_that_worker_s_own_watchdog_and_outlives_a_restart_here() {
+    use tessel_proto::task::{TaskEventKind, TaskState};
+    let mut d = Daemon::start(&["interrupt"]).await;
+    let repo = task_repo(&d, "repo", "");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "A long one", vec![], None)).await.unwrap() else { panic!() };
+    task_until(&c, &task.id, "at work", |t| t.session.is_some()).await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"quiet_secs": 1, "nudge_secs": 1}}) }).await.unwrap();
+    let logged = task_log(&c, Some(&task.id), None).await.len();
+    d.stop().await;
+    let db = rusqlite::Connection::open(d.cfg.paths.db()).unwrap();
+    let body: String = db.query_row("SELECT body FROM tasks WHERE id = ?1", [&task.id], |r| r.get(0)).unwrap();
+    let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    body["session"] = serde_json::Value::Null;
+    db.execute("UPDATE tasks SET body = ?1 WHERE id = ?2", [&body.to_string(), &task.id]).unwrap();
+    drop(db);
+    let home = &d.cfg.paths.home;
+    std::fs::write(home.join("placed.json"), serde_json::json!({ task.id.as_str(): {"worker": "w-test", "remote": "t1"} }).to_string()).unwrap();
+    let mut hosts = tessel_remote::hosts::Hosts::load(home);
+    hosts.add(serde_json::from_value(serde_json::json!({"id": "w-test", "name": "w-test", "ssh": "nobody@127.0.0.1:1"})).unwrap());
+    hosts.save(home).unwrap();
+    d.boot(&["interrupt"]).await;
+    let (c, _) = d.client().await;
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    let t = all_tasks(&c).await.into_iter().find(|t| t.id == task.id).unwrap();
+    let since = task_log(&c, Some(&task.id), None).await.split_off(logged);
+    assert_eq!(t.state, TaskState::Running, "{since:#?}");
+    assert!(!since.iter().any(|e| matches!(e.kind, TaskEventKind::Watchdog | TaskEventKind::Recovered | TaskEventKind::Dispatched)), "{since:#?}");
+}
+
+#[tokio::test]
 async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one() {
     use tessel_proto::task::{FailureClass, TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;

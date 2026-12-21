@@ -258,7 +258,7 @@ impl Hub {
             .tasks
             .values()
             .filter(|t| matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking))
-            .filter(|t| !self.shooting.contains(&t.id) && !self.redo.contains(&t.id))
+            .filter(|t| !self.shooting.contains(&t.id) && !self.redo.contains(&t.id) && !self.placed.contains_key(&t.id))
             .filter(|t| !self.after_setup.values().any(|w| w.0 == t.id))
             .filter(|t| t.session.and_then(|s| self.sessions.get(&s)).is_none_or(|l| l.state.pending().is_empty()))
             .filter(|t| self.retries.get(&t.id).is_none_or(|r| r.due.is_none()))
@@ -382,7 +382,7 @@ impl Hub {
             self.swatch_done(&id);
             self.task_saved(&id);
         }
-        let open: Vec<(String, TaskState)> = self.tasks.values().filter(|t| !t.state.finished()).map(|t| (t.id.clone(), t.state)).collect();
+        let open: Vec<(String, TaskState)> = self.tasks.values().filter(|t| !t.state.finished() && !self.placed.contains_key(&t.id)).map(|t| (t.id.clone(), t.state)).collect();
         for (id, state) in open {
             let session = self.tasks.get(&id).and_then(|t| t.session);
             let live = session.filter(|s| self.sessions.get(s).is_some_and(|l| std::path::Path::new(&l.state.meta.cwd).is_dir()));
