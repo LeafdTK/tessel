@@ -1,6 +1,6 @@
 use super::*;
 use crate::workers::{Cmd, Heard};
-use tessel_proto::task::{FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskState};
+use tessel_proto::task::{FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskState};
 
 impl Hub {
     pub(super) fn supervise(&mut self) {
@@ -168,11 +168,7 @@ impl Hub {
         let Some(at) = self.placed.get(id).cloned() else { return };
         let Some(t) = self.tasks.get_mut(id) else { return };
         let (from, had_pr, had_landed) = (t.state, t.pr.clone(), t.landed.clone());
-        let mut notes: Vec<_> = t.notes.iter().take(at.notes_before).cloned().collect();
-        notes.extend(r.notes.iter().cloned());
-        notes.extend(t.notes.iter().skip(at.notes_before).filter(|n| n.by == "you" && !r.notes.iter().any(|m| m.text == n.text)).cloned());
-        notes.sort_by_key(|n| n.at_ms);
-        t.notes = notes;
+        t.notes = both_notes(&t.notes, &r.notes, at.notes_before);
         t.summary = r.summary;
         t.ask = r.ask;
         t.outcome = r.outcome;
@@ -239,7 +235,15 @@ pub(super) const REPLACED: &str = "started again in a fresh sandbox: ";
 const REVIVED: &str = "started again in a fresh sandbox after its checks dropped it: ";
 const MOST_REPLACED: usize = 3;
 
-fn tessel_said<'a>(t: &'a Task, start: &str) -> impl Iterator<Item = &'a tessel_proto::task::TaskNote> {
+fn both_notes(ours: &[TaskNote], theirs: &[TaskNote], before: usize) -> Vec<TaskNote> {
+    let mut notes: Vec<TaskNote> = ours.iter().take(before).cloned().collect();
+    notes.extend(theirs.iter().cloned());
+    notes.extend(ours.iter().skip(before).filter(|n| (n.by == "you" || n.by == "decided") && !theirs.iter().any(|m| m.text == n.text && m.by == n.by)).cloned());
+    notes.sort_by_key(|n| n.at_ms);
+    notes
+}
+
+fn tessel_said<'a>(t: &'a Task, start: &str) -> impl Iterator<Item = &'a TaskNote> {
     t.notes.iter().filter(move |n| n.by == "tessel" && n.text.starts_with(start))
 }
 
@@ -304,6 +308,15 @@ mod tests {
 
     fn said(t: &mut Task, by: &str, text: &str) {
         t.notes.push(tessel_proto::task::TaskNote { at_ms: 1, by: by.into(), text: text.into() });
+    }
+
+    #[test]
+    fn what_was_decided_here_stays_on_a_task_its_worker_keeps_reporting_on() {
+        let note = |at_ms: u64, by: &str, text: &str| TaskNote { at_ms, by: by.into(), text: text.into() };
+        let ours = [note(1, "tessel", "making a worker"), note(3, "tessel", "in its sandbox"), note(4, "decided", "it decided: keep going"), note(5, "you", "let it decide")];
+        let theirs = [note(2, "tessel", "at work"), note(5, "you", "let it decide")];
+        let both = both_notes(&ours, &theirs, 1);
+        assert_eq!(both.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["making a worker", "at work", "it decided: keep going", "let it decide"], "so its two calls are counted, not forgotten each time the worker reports");
     }
 
     #[test]
