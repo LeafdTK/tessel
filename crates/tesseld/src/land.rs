@@ -166,6 +166,28 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
     let before = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
     git(ws, &["update-ref", &saved, before.trim()]).await.map_err(other)?;
     let pinned = git(ws, &["rev-parse", &onto]).await.map_err(other)?.trim().to_owned();
+    if let (Land::Branch(b), Some((remote, _))) = (&mode, &up)
+        && *b != main
+        && remote_has(remote, b).await
+    {
+        let head = before.trim();
+        let from = started.as_deref().map(str::trim);
+        let inside = |a: String, b: String| async move { git(ws, &["merge-base", "--is-ancestor", &a, &b]).await.is_ok() };
+        let sha = git(ws, &["rev-parse", "--short", head]).await.unwrap_or_default();
+        if from != Some(head) && inside(head.to_owned(), pinned.clone()).await {
+            return Ok(Landed::Merged { sha, said: format!("Its work is on {remote}/{b} already.") });
+        }
+        if b.starts_with("tessel/") && from == Some(pinned.as_str()) && !inside(pinned.clone(), head.to_owned()).await && inside(format!("{remote}/{main}"), head.to_owned()).await {
+            for command in verify {
+                let v = crate::proof::run_check(ws, command, None).await;
+                if !v.ok {
+                    return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
+                }
+            }
+            git(ws, &["push", &format!("--force-with-lease=refs/heads/{b}:{pinned}"), remote, &format!("HEAD:refs/heads/{b}")]).await.map_err(|e| Stuck::Blocked(format!("couldn't push to {remote}/{b}: {}", e.lines().last().unwrap_or(&e))))?;
+            return Ok(Landed::Merged { sha, said: format!("Rebased onto {main} and pushed to {remote}/{b}.") });
+        }
+    }
     git(ws, &["reset", "-q", "--hard", &pinned]).await.map_err(other)?;
     if !own.is_empty() {
         let mut pick = vec!["cherry-pick", "--allow-empty", "--keep-redundant-commits"];
@@ -487,5 +509,67 @@ mod tests {
         let Landed::Kept { branch, .. } = land(backend(), &ws, &root, "Keep", &[], Land::Keep, None, None, None, None).await.unwrap() else { panic!() };
         assert_eq!(branch, "tessel/t1");
         assert_eq!(sh(&ws, &["status", "--porcelain"]), "", "its work is committed on its own branch");
+    }
+
+    fn on_a_pull_request_s_branch() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (base, root, ws) = repo();
+        let bare = base.path().join("origin.git");
+        sh(&root, &["worktree", "remove", "--force", ws.to_str().unwrap()]);
+        sh(&root, &["branch", "-D", "tessel/t1"]);
+        sh(&root, &["checkout", "-q", "-b", "tessel/pr"]);
+        std::fs::write(root.join("b.txt"), "from the pull request\n").unwrap();
+        sh(&root, &["commit", "-q", "-am", "feat: the pull request"]);
+        sh(&root, &["checkout", "-q", "main"]);
+        sh(base.path(), &["clone", "-q", "--bare", root.to_str().unwrap(), bare.to_str().unwrap()]);
+        sh(&root, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        sh(&root, &["fetch", "-q", "origin"]);
+        sh(&root, &["branch", "-q", "-u", "origin/main", "main"]);
+        sh(&root, &["worktree", "add", "-q", "--no-track", "-b", "tessel/follow", ws.to_str().unwrap(), "origin/tessel/pr"]);
+        sh(&ws, &["update-ref", &crate::worktree::base_ref("tessel/follow"), "origin/tessel/pr"]);
+        (base, root, ws)
+    }
+
+    #[tokio::test]
+    async fn a_follow_up_whose_agent_pushed_to_the_pull_request_itself_has_landed() {
+        let (_base, root, ws) = on_a_pull_request_s_branch();
+        let to = Land::Branch("tessel/pr".into());
+        assert_eq!(land(backend(), &ws, &root, "Feedback", &[], to.clone(), None, None, None, None).await.unwrap_err(), Stuck::Nothing, "an agent that did nothing has nothing to land");
+        std::fs::write(ws.join("a.txt"), "fixed\n").unwrap();
+        sh(&ws, &["commit", "-q", "-am", "fix: the feedback"]);
+        sh(&ws, &["push", "-q", "origin", "HEAD:tessel/pr"]);
+        let Landed::Merged { said, .. } = land(backend(), &ws, &root, "Feedback", &[], to, None, None, None, None).await.unwrap() else { panic!() };
+        assert_eq!(said, "Its work is on origin/tessel/pr already.");
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_rebased_onto_main_is_pushed_over_its_old_branch_unless_someone_else_pushed() {
+        for someone in [false, true] {
+            let (base, root, ws) = on_a_pull_request_s_branch();
+            std::fs::write(root.join("b.txt"), "from main\n").unwrap();
+            sh(&root, &["commit", "-q", "-am", "feat: meanwhile"]);
+            sh(&root, &["push", "-q", "origin", "main"]);
+            sh(&ws, &["fetch", "-q", "origin"]);
+            sh(&ws, &["reset", "-q", "--hard", "origin/main"]);
+            std::fs::write(ws.join("b.txt"), "both\n").unwrap();
+            sh(&ws, &["commit", "-q", "-am", "feat: the pull request"]);
+            if someone {
+                let other = base.path().join("other");
+                sh(&root, &["worktree", "add", "-q", "--detach", other.to_str().unwrap(), "origin/tessel/pr"]);
+                std::fs::write(other.join("c.txt"), "theirs\n").unwrap();
+                sh(&other, &["add", "-A"]);
+                sh(&other, &["commit", "-q", "-m", "fix: theirs"]);
+                sh(&other, &["push", "-q", "origin", "HEAD:tessel/pr"]);
+            }
+            let landed = land(backend(), &ws, &root, "Rebase", &["test -f a.txt".into()], Land::Branch("tessel/pr".into()), None, None, None, None).await;
+            let there = sh(&root, &["ls-remote", "origin", "refs/heads/tessel/pr"]);
+            if someone {
+                assert!(landed.is_err(), "{landed:?}");
+                assert!(!there.starts_with(&sh(&ws, &["rev-parse", "HEAD"])), "what they pushed is still there");
+            } else {
+                let Landed::Merged { said, .. } = landed.unwrap() else { panic!() };
+                assert_eq!(said, "Rebased onto main and pushed to origin/tessel/pr.");
+                assert!(there.starts_with(&sh(&ws, &["rev-parse", "HEAD"])), "{there}");
+            }
+        }
     }
 }
