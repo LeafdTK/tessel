@@ -2294,6 +2294,22 @@ async fn a_finished_task_is_landed_sent_back_or_brought_to_you_by_the_final_revi
 }
 
 #[tokio::test]
+async fn a_follow_up_that_finds_nothing_to_change_closes_itself_instead_of_waiting_on_you() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "shop", "[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n");
+    git(&repo, &["branch", "tessel/pr"]);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Address feedback", vec![], Some("branch:tessel/pr"))).await.unwrap() else { panic!() };
+    let task = task_until(&c, &task.id, "asked about or closed", |t| matches!(t.state, TaskState::Review | TaskState::Dropped)).await;
+    if task.state == TaskState::Review {
+        c.request(Request::TaskAct { id: task.id.clone(), act: tessel_proto::task::TaskAct::Land }).await.unwrap();
+    }
+    let done = task_until(&c, &task.id, "closed", |t| t.state == TaskState::Dropped).await;
+    assert!(done.notes.iter().any(|n| n.text == "nothing was left to change on that branch"), "{:?}", done.notes);
+}
+
+#[tokio::test]
 async fn dropping_a_task_turns_what_waited_for_it_into_a_draft_instead_of_waiting_forever() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;

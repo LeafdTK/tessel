@@ -1646,6 +1646,15 @@ Then stop."
                     self.start_proof(s, false, false);
                 }
             }
+            Err(Stuck::Nothing) if parent.is_none() && self.tasks.get(&id).and_then(|t| t.land.as_deref()).is_some_and(|l| matches!(board::parse_land(l), board::Land::Branch(_))) => {
+                let said = "nothing was left to change on that branch";
+                self.note(&id, "tessel", said);
+                let what = self.tasks.get(&id).and_then(|t| t.summary.clone()).map(|s| crate::mentions::lead(&s)).unwrap_or_default();
+                self.github_says(&id, format!("Nothing was left to change here. {what}"));
+                if self.advance(&id, TaskState::Review, Kind::Review, said).is_ok() {
+                    let _ = self.advance(&id, TaskState::Dropped, Kind::Dropped, said);
+                }
+            }
             Err(stuck) => {
                 let (class, said, ask) = match stuck {
                     Stuck::Conflict(files) => (
