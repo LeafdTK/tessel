@@ -126,7 +126,13 @@ pub async fn enable_auto(repo: &Path, url: &str) -> Result<(), String> {
 
 pub async fn merge(repo: &Path, url: &str, closes: Option<u64>) -> Result<Ci, String> {
     let body = closes.map(|n| format!("Closes #{n}")).unwrap_or_default();
-    if let Err(e) = gh(repo, &["pr", "merge", url, "--squash", "--body", &body], 120).await {
+    let squash = ["pr", "merge", url, "--squash", "--body", &body];
+    let mut asked = gh(repo, &squash, 120).await;
+    if asked.as_ref().is_err_and(|e| e.contains("still a draft")) {
+        gh(repo, &["pr", "ready", url], 60).await?;
+        asked = gh(repo, &squash, 120).await;
+    }
+    if let Err(e) = asked {
         for _ in 0..5 {
             match poll(repo, url, &[]).await {
                 Ok(Ci::Conflicts) => return Ok(Ci::Conflicts),
