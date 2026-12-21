@@ -22,6 +22,7 @@ pub mod rpc;
 pub mod state;
 pub mod surface;
 pub mod task;
+pub mod timing;
 pub mod term;
 pub mod views;
 pub mod workspace;

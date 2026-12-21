@@ -9,6 +9,8 @@ mod shell;
 
 use anyhow::{Context, bail};
 use tessel_client::{Client, ClientError, Events};
+use tessel_proto::task::Task;
+use tessel_proto::timing::Spent;
 use tessel_proto::*;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -61,6 +63,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
   tesselctl task clear [ID…]                take finished work off the board (or just these) (it stays in your history)
   tesselctl task events [ID] [--since N] [--limit N] [--follow] [--json]
+  tesselctl task time ID [--json]
                                             what happened to the tasks (or one), as tessel logged it: every
                                             move, proof, review, landing, retry and watchdog action
   tesselctl key add NAME [--preset github|github-git] [--for HOST]… [--env VAR] [--method M]… [--path P]…
@@ -413,6 +416,7 @@ async fn run() -> anyhow::Result<()> {
     } else {
         tessel_client::connect_or_start(&home, "tesselctl").await?
     };
+    let client = std::sync::Arc::new(client);
 
     match cmd.as_str() {
         "version" => {
@@ -776,6 +780,38 @@ async fn run() -> anyhow::Result<()> {
                                 show(&entry);
                             }
                         }
+                    }
+                }
+                "time" => {
+                    let want = args.next("a task or a goal")?;
+                    let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
+                    let Some(top) = tasks.iter().find(|t| t.id == want).or_else(|| tasks.iter().find(|t| t.id.starts_with(&want))) else { bail!("no task {want}") };
+                    let mut family = vec![top];
+                    let mut i = 0;
+                    while i < family.len() {
+                        let id = family[i].id.as_str();
+                        family.extend(tasks.iter().filter(|t| t.parent.as_deref() == Some(id)));
+                        i += 1;
+                    }
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+                    let mut asked = tokio::task::JoinSet::new();
+                    for (i, t) in family.iter().enumerate() {
+                        let (client, task) = (client.clone(), Some(t.id.clone()));
+                        asked.spawn(async move { (i, client.request(Request::TaskEvents { since: None, task, limit: 10_000 }).await) });
+                    }
+                    let mut logs = vec![Vec::new(); family.len()];
+                    while let Some(got) = asked.join_next().await {
+                        let (i, reply) = got?;
+                        let Response::TaskEvents { events } = reply? else { bail!("unexpected reply") };
+                        logs[i] = events;
+                    }
+                    let spent: Vec<Spent> = logs.iter().map(|l| tessel_proto::timing::spent(l, now)).collect();
+                    let together = tessel_proto::timing::together(&logs, now);
+                    if json {
+                        let each: Vec<_> = family.iter().zip(&spent).map(|(t, s)| serde_json::json!({"id": t.id, "title": t.title, "state": t.state, "spent": s})).collect();
+                        println!("{}", serde_json::to_string_pretty(&serde_json::json!({"tasks": each, "together": together}))?);
+                    } else {
+                        print!("{}", time_table(&family, &spent, together));
                     }
                 }
                 "clear" => {
@@ -1710,6 +1746,35 @@ fn clock(ms: u64) -> String {
         return ms.to_string();
     }
     format!("{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
+fn span(ms: u64) -> String {
+    match ms / 60_000 {
+        0 if ms == 0 => "-".into(),
+        0 => "<1m".into(),
+        m if m < 60 => format!("{m}m"),
+        m => format!("{}h{:02}", m / 60, m % 60),
+    }
+}
+
+fn time_table(family: &[&Task], spent: &[Spent], together: tessel_proto::timing::Together) -> String {
+    let row = |id: &str, s: &Spent, title: &str| format!("{id:<8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>8}  {title}\n", span(s.working_ms), span(s.lost_ms), span(s.queued_ms), span(s.review_ms), span(s.checks_ms), s.starts);
+    let mut out = format!("{:<8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>8}\n", "task", "working", "lost", "queued", "review", "checks", "starts");
+    let mut all = Spent::default();
+    for (t, s) in family.iter().zip(spent) {
+        out += &row(&t.id, s, &t.title);
+        all.working_ms += s.working_ms;
+        all.lost_ms += s.lost_ms;
+        all.queued_ms += s.queued_ms;
+        all.review_ms += s.review_ms;
+        all.checks_ms += s.checks_ms;
+        all.starts += s.starts;
+    }
+    if family.len() > 1 {
+        out += &row("all", &all, "");
+    }
+    out += &format!("\n{} start to finish, {} of it with nothing running, {} at once at most\n", span(together.wall_ms), span(together.idle_ms), together.most);
+    out
 }
 
 fn event_line(e: &tessel_proto::task::TaskEvent) -> String {
