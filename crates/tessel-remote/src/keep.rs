@@ -51,7 +51,7 @@ fn hold(home: &Path) -> anyhow::Result<Option<std::fs::File>> {
 pub fn always_on(home: &Path) -> Option<Sandbox> {
     let saved = Saved::load(home);
     let me = saved.me.filter(|_| saved.always_on)?;
-    Some(Sandbox { name: me, team: saved.team, project: saved.project, vcpus: 2, path: None, persistent: true })
+    Some(Sandbox { name: me, team: saved.team, project: saved.project, vcpus: 2, path: None, persistent: true, image: None })
 }
 
 pub fn extension(now_ms: u64, started_ms: u64, timeout_ms: u64) -> Option<u64> {
@@ -136,7 +136,7 @@ pub fn relay_name(hub: &str) -> String {
 async fn relay(acct: &Account, me: &Sandbox) -> anyhow::Result<()> {
     let name = relay_name(&me.name);
     acct.remove(&name).await?;
-    let sb = Sandbox { name: name.clone(), team: me.team.clone(), project: me.project.clone(), vcpus: 1, path: None, persistent: false };
+    let sb = Sandbox { name: name.clone(), team: me.team.clone(), project: me.project.clone(), vcpus: 1, path: None, persistent: false, image: None };
     let session = acct.create_for(&sb, RELAY_FOR).await?;
     let started = start_relay(acct, me, &session.id, &name).await;
     if started.is_err() {
@@ -163,7 +163,7 @@ async fn start_relay(acct: &Account, me: &Sandbox, session: &str, name: &str) ->
 }
 
 pub async fn wake_hub(home: &Path, hub: &str, hub_home: &str, me: &str) -> anyhow::Result<()> {
-    let sb = Sandbox { name: hub.to_owned(), team: None, project: None, vcpus: 2, path: None, persistent: true };
+    let sb = Sandbox { name: hub.to_owned(), team: None, project: None, vcpus: 2, path: None, persistent: true, image: None };
     let acct = Account::load(home, &sb)?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30 * 60);
     loop {

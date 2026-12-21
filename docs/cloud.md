@@ -109,13 +109,42 @@ Answered by seb on 2026-12-12:
 - `tesselctl host keep NAME on|off` makes any sandbox host run without
   the Mac; `tesselctl remote handoff` on a kept box rolls it over now.
 
+## What a worker can run (checked 2026-12-21)
+
+Tried on throwaway sandboxes, 4 vCPUs, kernel 6.18.67:
+
+| | works | how |
+|---|---|---|
+| Docker | yes | `tesselctl docker up`, about 2 s |
+| Kubernetes (k3s) | yes: real pods, logs and exec | `tesselctl cluster up`, about 8 s |
+| A native app's window, software Vulkan | yes: Zed opened, typed in, clicked, resized | `tesselctl screen …` |
+| Chrome, with its own sandbox on | yes | `chromium` |
+| Virtual machines | no: there's no `/dev/kvm` | |
+
+Vercel documents only Docker. What k3s needs, which `cluster up` does:
+
+- The root cgroup holds processes, so it can't hand out memory limits.
+  They move into a child cgroup first, then every controller is turned on.
+- The box's own address is link-local, which k3s refuses, and the kernel
+  has no VXLAN and no dummy devices. The node gets its address on a
+  bridge, and flannel runs as `host-gw`.
+
+Workers start from `base-<hash>`: Vercel's `universal` Ubuntu image plus
+`crates/tesseld/src/base.sh` (compilers, Rust, Docker, k3s, helm, Chrome,
+a virtual screen, fonts). The hub builds it itself in about a minute when
+`workers.json` has `"images": {"*": "base"}`, and again when the script
+changes; warm images made from an older base are left behind. Workers used
+to be copies of orcharddev, which also gave each one its kubeconfig, MCP
+sign-ins and Claude history. Now they bring only instructions, skills,
+commands, agents and the git identity.
+
 ## Workers (running)
 
 - `~/.tessel/workers.json` on the hub turns them on: `{"vcpus": 4,
-  "images": {"*": "orcharddev"}}` (an image is a sandbox whose latest
+  "images": {"*": "base"}}` (an image is a sandbox whose latest
   snapshot workers start from; a repo path can have its own).
 - Each ready task gets `w-<task>`: forked from the image, given its own
-  identity (forks otherwise share orcharddev's key), the hub's binaries,
+  identity (forks otherwise share a key), the hub's binaries,
   the claude and gh tokens, and a clone of the repo if it isn't there.
   It's marked a worker, so it never listens to Slack or answers GitHub.
 - The hub files the task there, follows it live, mirrors its state,

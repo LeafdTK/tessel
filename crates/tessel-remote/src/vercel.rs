@@ -44,6 +44,16 @@ pub struct Sandbox {
     /// when it wakes). off: it starts fresh from the image every time.
     #[serde(default = "yes")]
     pub persistent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
+fn based(mut body: Value, image: Option<&str>) -> Value {
+    match image {
+        Some(i) => body["image"] = json!(i),
+        None => body["runtime"] = json!("node24"),
+    }
+    body
 }
 
 fn two() -> u32 {
@@ -304,14 +314,16 @@ impl Account {
             .api(
                 "POST",
                 "/v2/sandboxes",
-                Some(json!({
-                    "name": sb.name,
-                    "projectId": self.project,
-                    "timeout": timeout.as_millis() as u64,
-                    "runtime": "node24",
-                    "resources": {"vcpus": sb.vcpus, "memory": sb.vcpus * 2048},
-                    "persistent": sb.persistent,
-                })),
+                Some(based(
+                    json!({
+                        "name": sb.name,
+                        "projectId": self.project,
+                        "timeout": timeout.as_millis() as u64,
+                        "resources": {"vcpus": sb.vcpus, "memory": sb.vcpus * 2048},
+                        "persistent": sb.persistent,
+                    }),
+                    sb.image.as_deref(),
+                )),
             )
             .await?;
         session_of(&v)
@@ -320,15 +332,17 @@ impl Account {
     /// a new sandbox, its websocket port open to the world (behind the token).
     pub async fn create(&self, sb: &Sandbox) -> anyhow::Result<Session> {
         let body = |timeout: u64| {
-            json!({
-                "name": sb.name,
-                "projectId": self.project,
-                "ports": [crate::ws::PORT],
-                "timeout": timeout,
-                "runtime": "node24",
-                "resources": {"vcpus": sb.vcpus, "memory": sb.vcpus * 2048},
-                "persistent": sb.persistent,
-            })
+            based(
+                json!({
+                    "name": sb.name,
+                    "projectId": self.project,
+                    "ports": [crate::ws::PORT],
+                    "timeout": timeout,
+                    "resources": {"vcpus": sb.vcpus, "memory": sb.vcpus * 2048},
+                    "persistent": sb.persistent,
+                }),
+                sb.image.as_deref(),
+            )
         };
         let v = self.api("POST", "/v2/sandboxes", Some(body(LEASE.as_millis() as u64))).await?;
         session_of(&v)

@@ -17,6 +17,23 @@ pub struct Config {
     pub vcpus: u32,
     #[serde(default)]
     pub images: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub from: HashMap<String, String>,
+}
+
+const BASE: &str = include_str!("base.sh");
+const BASE_IMAGE: &str = "vercel/sandbox/universal:latest";
+const BASE_FOR: Duration = Duration::from_secs(30 * 60);
+
+pub fn base_name() -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (BASE_IMAGE, BASE).hash(&mut h);
+    format!("base-{:08x}", h.finish() as u32)
+}
+
+fn is_base(image: &str) -> bool {
+    image.starts_with("base-")
 }
 
 fn four() -> u32 {
@@ -25,7 +42,9 @@ fn four() -> u32 {
 
 impl Config {
     pub fn image_for(&self, repo: &str) -> Option<String> {
-        self.images.get(repo).or_else(|| self.images.get("*")).cloned()
+        let any = self.images.get("*").map(|i| if i == "base" { base_name() } else { i.clone() });
+        let own = self.images.get(repo).filter(|i| any.as_ref().is_none_or(|a| !is_base(a) || !i.starts_with("warm-") || self.from.get(*i) == Some(a)));
+        own.cloned().or(any)
     }
 }
 
@@ -33,9 +52,16 @@ pub fn config(home: &Path) -> Option<Config> {
     serde_json::from_slice(&std::fs::read(home.join("workers.json")).ok()?).ok()
 }
 
-pub fn use_image(home: &Path, repo: &str, image: &str) -> anyhow::Result<Option<String>> {
+pub fn use_image(home: &Path, repo: &str, image: &str, from: &str) -> anyhow::Result<Option<String>> {
     let mut cfg = config(home).ok_or_else(|| anyhow::anyhow!("there's no workers.json"))?;
     let old = cfg.images.insert(repo.to_owned(), image.to_owned());
+    let started = if is_base(from) { Some(from.to_owned()) } else { cfg.from.get(from).cloned() };
+    if let Some(old) = &old {
+        cfg.from.remove(old);
+    }
+    if let Some(b) = started {
+        cfg.from.insert(image.to_owned(), b);
+    }
     std::fs::write(home.join("workers.json"), serde_json::to_vec_pretty(&cfg)?)?;
     Ok(old)
 }
@@ -169,9 +195,9 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                         let began = std::time::Instant::now();
                         match warm(&home, &repo, &image, vcpus).await {
                             Ok((made, said)) => {
-                                match use_image(&home, &repo, &made) {
+                                match use_image(&home, &repo, &made, &image) {
                                     Ok(Some(old)) if old.starts_with("warm-") && old != made => {
-                                        if let Ok(acct) = Account::load(&home, &Sandbox { name: old.clone(), team: None, project: None, vcpus, path: None, persistent: true }) {
+                                        if let Ok(acct) = Account::load(&home, &Sandbox { name: old.clone(), team: None, project: None, vcpus, path: None, persistent: true, image: None }) {
                                             let _ = acct.remove(&old).await;
                                         }
                                     }
@@ -407,7 +433,7 @@ async fn keep_work(home: &Path, worker: &str, k: &Keep, hub: &mpsc::UnboundedSen
 }
 
 async fn keep_from(home: &Path, worker: &str, k: &Keep) -> anyhow::Result<Option<String>> {
-    let sb = Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false };
+    let sb = Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false, image: None };
     let acct = Account::load(home, &sb)?;
     let Some(now) = acct.now(worker).await? else { return Ok(None) };
     if now.status != "running" {
@@ -472,10 +498,59 @@ async fn exists(home: &Path, host: &Host) -> bool {
     }
 }
 
+async fn snapshot_for(home: &Path, acct: &Account, image: &str) -> anyhow::Result<String> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if !is_base(image) {
+        return acct.snapshot_of(image).await;
+    }
+    let _one = ONE.lock().await;
+    let made = home.join("base-image");
+    let last = std::fs::read_to_string(&made).unwrap_or_default().trim().to_owned();
+    if last == image
+        && let Ok(s) = acct.snapshot_of(image).await
+    {
+        return Ok(s);
+    }
+    eprintln!("tesseld: building {image}, what workers start from");
+    let began = std::time::Instant::now();
+    acct.remove(image).await?;
+    let sb = Sandbox { name: image.to_owned(), team: None, project: None, vcpus: 4, path: None, persistent: true, image: Some(BASE_IMAGE.to_owned()) };
+    let session = acct.create_for(&sb, BASE_FOR).await?;
+    let built = acct.run(&session.id, "bash", &["-c", BASE], &[]).await;
+    let ok = matches!(&built, Ok((0, out)) if out.trim_end().ends_with("ready"));
+    if !ok {
+        let (_, log) = acct.run(&session.id, "sh", &["-c", "tail -n 5 /tmp/tessel-base.log"], &[]).await.unwrap_or_default();
+        let _ = acct.remove(image).await;
+        let said = built.map(|(code, out)| format!("exit {code}: {}", out.trim().lines().last().unwrap_or(""))).unwrap_or_else(|e| format!("{e:#}"));
+        anyhow::bail!("couldn't build what workers start from: {said} {}", log.trim().lines().last().unwrap_or(""));
+    }
+    acct.stop(&session.id).await?;
+    let snapshot = snapshot_after(acct, image, "").await?;
+    std::fs::write(&made, image)?;
+    eprintln!("tesseld: built {image} in {} s", began.elapsed().as_secs());
+    if is_base(&last) && last != image {
+        let _ = acct.remove(&last).await;
+    }
+    Ok(snapshot)
+}
+
+async fn snapshot_after(acct: &Account, name: &str, before: &str) -> anyhow::Result<String> {
+    for _ in 0..120 {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        if let Ok(snap) = acct.snapshot_of(name).await
+            && snap != before
+        {
+            return Ok(snap);
+        }
+    }
+    let _ = acct.remove(name).await;
+    anyhow::bail!("vercel took no snapshot of {name} in 10 minutes")
+}
+
 async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Result<String> {
     let name = worker_name(&task.id);
-    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true })?;
-    let snapshot = acct.snapshot_of(image).await?;
+    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true, image: None })?;
+    let snapshot = snapshot_for(home, &acct, image).await?;
     acct.remove(&name).await?;
     let fresh = acct.create_from(&name, vcpus, &snapshot).await?;
     let (code, out) = acct.run(&fresh.id, "sh", &["-c", tessel_remote::vercel::FRESH_IDENTITY], &[]).await?;
@@ -489,7 +564,8 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     hosts.remove(&name);
     hosts.put(host.clone());
     hosts.save(home)?;
-    let opts = Options { claude: false, ..Options::default() };
+    let carry = tessel_remote::carry::Carry { claude_md: true, skills: true, commands: true, agents: true, git: true, ..Default::default() };
+    let opts = Options { claude: false, carry: Some(carry), ..Options::default() };
     let result = tessel_remote::setup::setup(home, &mut host, &opts, &mut |s| {
         if let Said::Step(s) = s {
             eprintln!("tesseld: {name}: {s}");
@@ -553,7 +629,7 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
 
 async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
     let mut hosts = Hosts::load(home);
-    let sb = hosts.get(worker).and_then(|h| h.vercel.clone()).unwrap_or(Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false });
+    let sb = hosts.get(worker).and_then(|h| h.vercel.clone()).unwrap_or(Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false, image: None });
     if hosts.remove(worker) {
         hosts.save(home)?;
     }
@@ -565,8 +641,8 @@ const WARM_FOR: Duration = Duration::from_secs(60 * 60);
 
 async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Result<(String, String)> {
     let name = warm_name(repo, crate::hub::now_ms());
-    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true })?;
-    let base = acct.snapshot_of(image).await?;
+    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true, image: None })?;
+    let base = snapshot_for(home, &acct, image).await?;
     acct.remove(&name).await?;
     let made = acct.image_from(&name, vcpus, &base, WARM_FOR).await?;
     let built = async {
@@ -597,16 +673,8 @@ async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Resul
         }
     };
     acct.stop(&made.id).await?;
-    for _ in 0..60 {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        if let Ok(snap) = acct.snapshot_of(&name).await
-            && snap != base
-        {
-            return Ok((name, said));
-        }
-    }
-    let _ = acct.remove(&name).await;
-    anyhow::bail!("vercel took no snapshot of {name} in 10 minutes")
+    snapshot_after(&acct, &name, &base).await?;
+    Ok((name, said))
 }
 
 const LEFTOVERS: &str = r#"ws="${TESSEL_WORKSPACES:-$HOME/tessel/workspaces}"
@@ -692,10 +760,28 @@ mod tests {
 
     #[test]
     fn an_image_is_the_repos_own_or_the_default() {
-        let c = Config { vcpus: 4, images: HashMap::from([("/r/orchard".into(), "orcharddev".into()), ("*".into(), "base".into())]) };
+        let c = Config { vcpus: 4, images: HashMap::from([("/r/orchard".into(), "orcharddev".into()), ("*".into(), "plain".into())]), from: HashMap::new() };
         assert_eq!(c.image_for("/r/orchard").as_deref(), Some("orcharddev"));
-        assert_eq!(c.image_for("/r/other").as_deref(), Some("base"));
-        assert_eq!(Config { vcpus: 4, images: HashMap::new() }.image_for("/r/x"), None);
+        assert_eq!(c.image_for("/r/other").as_deref(), Some("plain"));
+        assert_eq!(Config { vcpus: 4, images: HashMap::new(), from: HashMap::new() }.image_for("/r/x"), None);
+    }
+
+    #[test]
+    fn a_warm_image_made_from_an_older_base_is_left_for_the_new_one() {
+        let base = base_name();
+        assert!(base.len() == 13 && is_base(&base), "{base}");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("workers.json"), r#"{"vcpus": 4, "images": {"*": "base", "/r/old": "warm-old-1"}}"#).unwrap();
+        let c = || config(dir.path()).unwrap();
+        assert_eq!(c().image_for("/r/new"), Some(base.clone()));
+        assert_eq!(c().image_for("/r/old"), Some(base.clone()), "nobody knows what it was made from");
+        use_image(dir.path(), "/r/old", "warm-old-2", &base).unwrap();
+        assert_eq!(c().image_for("/r/old").as_deref(), Some("warm-old-2"));
+        assert_eq!(use_image(dir.path(), "/r/old", "warm-old-3", "warm-old-2").unwrap().as_deref(), Some("warm-old-2"));
+        assert_eq!(c().image_for("/r/old").as_deref(), Some("warm-old-3"), "warmed again from itself, on the same base");
+        let mut later = c();
+        later.from.insert("warm-old-3".into(), "base-00000000".into());
+        assert_eq!(later.image_for("/r/old"), Some(base));
     }
 
     #[tokio::test]
@@ -802,8 +888,8 @@ mod tests {
         let home = std::env::temp_dir().join(format!("tessel-warmcfg-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("workers.json"), r#"{"vcpus": 4, "images": {"*": "orcharddev"}}"#).unwrap();
-        assert_eq!(use_image(&home, "/apps/mooring", "warm-mooring-1").unwrap(), None);
-        assert_eq!(use_image(&home, "/apps/mooring", "warm-mooring-2").unwrap().as_deref(), Some("warm-mooring-1"));
+        assert_eq!(use_image(&home, "/apps/mooring", "warm-mooring-1", "plain").unwrap(), None);
+        assert_eq!(use_image(&home, "/apps/mooring", "warm-mooring-2", "warm-mooring-1").unwrap().as_deref(), Some("warm-mooring-1"));
         let cfg = config(&home).unwrap();
         assert_eq!((cfg.image_for("/apps/mooring").as_deref(), cfg.image_for("/apps/other").as_deref()), (Some("warm-mooring-2"), Some("orcharddev")));
         let _ = std::fs::remove_dir_all(&home);

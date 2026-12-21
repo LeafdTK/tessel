@@ -146,6 +146,9 @@ pub async fn host(home: &Path, args: &mut Args, json: bool) -> anyhow::Result<()
             {
                 sb.persistent = false;
             }
+            if let Some(sb) = host.vercel.as_mut() {
+                sb.image = args.opt("--image")?;
+            }
             let id = hosts.add(host);
             hosts.save(home)?;
             println!("added {id}");
