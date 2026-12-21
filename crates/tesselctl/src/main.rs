@@ -3,6 +3,7 @@
 //! everything the app can do goes through the same socket, so everything the
 //! app can do can be done (and tested) from here.
 
+mod machine;
 mod mcp;
 mod remote;
 mod shell;
@@ -162,7 +163,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl host add USER@HOST [--name N] [--key ~/.ssh/KEY]
                                             add one and set it up over ssh: tessel copied there,
       [--port 7731] [--no-claude]           this mac let in, its quic service started, claude installed
-  tesselctl host add --vercel NAME [--vcpus 1|2|4|8|16|32] [--fresh]
+  tesselctl host add --vercel NAME [--vcpus 1|2|4|8|16|32] [--image IMAGE] [--fresh]
                                             a dev box in a vercel sandbox (token: `secret vercel`;
                                             team and project: ~/.tessel/vercel.json). it runs while
                                             shown, stops by itself after, and keeps its disk
@@ -252,7 +253,7 @@ async fn run() -> anyhow::Result<()> {
     tessel_proto::local::move_from_photon(&tessel_proto::local::home()).map_err(anyhow::Error::msg)?;
     let mut args = Args { rest: std::env::args().skip(1).collect() };
     if args.rest.is_empty() || args.flag("--help") || args.flag("-h") {
-        println!("{HELP}");
+        println!("{HELP}\n{}", machine::HELP);
         return Ok(());
     }
     let no_start = args.flag("--no-start");
@@ -399,6 +400,13 @@ async fn run() -> anyhow::Result<()> {
         let saved = "dev boxes can be made in vercel sandboxes with it";
         println!("{}", if remove { format!("{name} key removed") } else { format!("{name} key saved; {saved}") });
         return Ok(());
+    }
+
+    match cmd.as_str() {
+        "docker" => return machine::docker(&mut args),
+        "cluster" => return machine::cluster(&mut args),
+        "screen" => return machine::screen(&mut args),
+        _ => {}
     }
 
     // a host's quic connection: held for as long as the command runs.
@@ -2019,6 +2027,7 @@ fn chrome() -> Option<std::path::PathBuf> {
     .iter()
     .map(std::path::PathBuf::from)
     .collect();
+    found.push(tessel_proto::local::home().join("browser/chrome-linux64/chrome"));
     for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] {
         if let Some(dir) = std::env::var_os("PATH") {
             found.extend(std::env::split_paths(&dir).map(|d| d.join(name)));
