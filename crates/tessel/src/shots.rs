@@ -467,6 +467,7 @@ const SCREENS: &[Screen] = &[
         launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("checks".into()), ..Default::default() },
         calls: &[("app.factory", r#"{"on": true}"#)],
     },
+    Screen { name: "chat-context", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-queued", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-limit", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-pr-failed", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
@@ -847,6 +848,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = events.send(UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback: demo::to_fix() }) });
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("fix-check-unit", cx));
+    }
+    if screen.name == "chat-context" {
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("context", cx));
     }
     if matches!(screen.name, "new-typed" | "new-starting") {
         let _ = window.update(cx, |s, window, cx| s.new_prompt.update(cx, |i, cx| i.set_value("Let people pay with a saved card", window, cx)));

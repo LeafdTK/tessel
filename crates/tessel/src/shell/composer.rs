@@ -97,6 +97,7 @@ pub(crate) fn context_percent(used: u64, window: u64) -> u32 {
 
 /// at this point the agent is close to summarising its own history to make room.
 pub(crate) const CONTEXT_WARN: u32 = 80;
+const USAGE_WARN: u32 = 80;
 
 impl Shell {
     /// a model's name as the agent presents it, or its id if we haven't been told.
@@ -553,7 +554,9 @@ impl Shell {
                         col = col.child(row("Model", this.model_name(m)));
                     }
                     col = col.child(row("Spent", format!("${:.2}", s.cost_usd)));
-                    col.child(div().pt_2().set(Type::Subheadline).text_color(p.secondary).child(format!("At {CONTEXT_WARN}% the agent starts summarising its own history to make room."))).into_any_element()
+                    col.child(div().pt_2().set(Type::Subheadline).text_color(p.secondary).child(format!("At {CONTEXT_WARN}% the agent starts summarising its own history to make room.")))
+                        .when(!this.usage.is_empty(), |d| d.child(div().my_3().h(px(1.)).bg(p.separator)).child(usage_list(&p, &this.usage)))
+                        .into_any_element()
                 })
                 .into_any_element(),
         )
@@ -565,15 +568,18 @@ impl Shell {
         let hit = self.model.open_summary().and_then(|s| s.waiting.as_ref()).and_then(|w| super::standing::limit_hit(w, &self.usage));
         let top = hit.or_else(|| self.usage.iter().max_by(|a, b| (a.status == "rejected").cmp(&(b.status == "rejected")).then(a.used.total_cmp(&b.used))))?.clone();
         let blocked = hit.is_some() || top.status == "rejected";
-        let pct = if blocked { 100 } else { (top.used * 100.0).round().clamp(0.0, 100.0) as u32 };
-        let color = if blocked || pct >= 95 { p.failed } else if pct >= 70 { p.label } else { p.secondary };
+        let pct = if blocked { 100 } else { used_percent(&top) };
+        if pct < USAGE_WARN {
+            return None;
+        }
+        let color = if blocked || pct >= 95 { p.failed } else { p.label };
         let label: SharedString = format!("{} {pct}% used{}", usage_name(&top.name), top.resets_at.map(|t| format!(", resets {}", resets(t))).unwrap_or_default()).into();
         let trigger = tool_button("usage")
             .child(
                 h_flex()
                     .gap(theme::z(6.))
                     .child(gpui_kit::component::Icon::empty().path("icons/gauge.svg").size(theme::z(14.)).text_color(color))
-                    .child(div().set(Type::Callout).text_color(if pct >= 70 || blocked { color } else { p.secondary }).child(format!("{pct}%"))),
+                    .child(div().set(Type::Callout).text_color(color).child(format!("{pct}%"))),
             )
             .tooltip(label);
         let me = cx.entity().downgrade();
@@ -586,19 +592,7 @@ impl Shell {
                     let Some(shell) = me.upgrade() else { return div().into_any_element() };
                     let this = shell.read(cx);
                     let p = this.palette.get();
-                    let mut col = v_flex().w(px(300.)).p_4().gap(px(12.)).child(div().set(Type::Headline).child("Usage limits"));
-                    for w in &this.usage {
-                        let pct = (w.used * 100.0).round().clamp(0.0, 100.0) as u32;
-                        let color = if w.status == "rejected" || pct >= 95 { p.failed } else if pct >= 70 { p.label } else { p.accent };
-                        col = col.child(
-                            v_flex()
-                                .gap(px(4.))
-                                .child(h_flex().child(div().flex_1().set(Type::Callout).child(usage_name(&w.name))).child(div().set(Type::Callout).text_color(p.secondary).child(format!("{pct}%"))))
-                                .child(div().h(px(6.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(color).w(relative((pct as f32 / 100.0).clamp(0.0, 1.0)))))
-                                .children(w.resets_at.map(|t| div().set(Type::Subheadline).text_color(p.secondary).child(format!("Resets {}", resets(t))))),
-                        );
-                    }
-                    col.child(div().set(Type::Subheadline).text_color(p.tertiary).child("For the whole account, as the agent last heard. It updates as agents work.")).into_any_element()
+                    v_flex().w(px(300.)).p_4().child(usage_list(&p, &this.usage)).into_any_element()
                 })
                 .into_any_element(),
         )
@@ -726,6 +720,26 @@ pub(crate) fn pick_face(p: &Palette, lead: impl IntoElement, name: impl Into<Sha
         .child(div().flex().flex_shrink_0().size(theme::z(16.)).items_center().justify_center().child(lead))
         .child(div().min_w_0().truncate().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(if chosen { p.label } else { p.secondary }).child(name.into()))
         .child(gpui_kit::component::Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
+}
+
+fn used_percent(w: &tessel_proto::UsageWindow) -> u32 {
+    (w.used * 100.0).round().clamp(0.0, 100.0) as u32
+}
+
+fn usage_list(p: &Palette, usage: &[tessel_proto::UsageWindow]) -> Div {
+    let mut col = v_flex().gap(px(12.)).child(div().set(Type::Headline).child("Usage limits"));
+    for w in usage {
+        let pct = used_percent(w);
+        let color = if w.status == "rejected" || pct >= 95 { p.failed } else if pct >= USAGE_WARN { p.label } else { p.accent };
+        col = col.child(
+            v_flex()
+                .gap(px(4.))
+                .child(h_flex().child(div().flex_1().set(Type::Callout).child(usage_name(&w.name))).child(div().set(Type::Callout).text_color(p.secondary).child(format!("{pct}%"))))
+                .child(div().h(px(6.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(color).w(relative(pct as f32 / 100.0))))
+                .children(w.resets_at.map(|t| div().set(Type::Subheadline).text_color(p.secondary).child(format!("Resets {}", resets(t))))),
+        );
+    }
+    col.child(div().set(Type::Subheadline).text_color(p.tertiary).child("For the whole account."))
 }
 
 const BOX_R: f32 = theme::R_CARD + 4.;

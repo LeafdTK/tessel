@@ -2573,13 +2573,17 @@ fn a_turns_changes_can_be_taken_back_and_that_undone(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_tightest_usage_limit_shows_beside_the_message_box(cx: &mut TestAppContext) {
+fn a_usage_limit_shows_beside_the_message_box_once_its_close(cx: &mut TestAppContext) {
     let a = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions(cx, a, vec![]);
     assert!(!rig.exists(cx, "usage"), "nothing heard yet: nothing shown");
     let w = |name: &str, used: f64, status: &str| tessel_proto::UsageWindow { name: name.into(), used, resets_at: Some(1_800_000_000), status: status.into() };
-    rig.feed(cx, vec![UiEvent::Usage(vec![w("five_hour", 0.42, "allowed"), w("seven_day", 0.85, "allowed_warning")], None)]);
+    rig.feed(cx, vec![UiEvent::Usage(vec![w("five_hour", 0.42, "allowed"), w("seven_day", 0.79, "allowed_warning")], None)]);
+    assert!(!rig.exists(cx, "usage"), "plenty left: the sidebar and the context ring have it");
+    rig.feed(cx, vec![UiEvent::Usage(vec![w("five_hour", 0.42, "allowed"), w("seven_day", 0.8, "allowed_warning")], None)]);
     assert!(rig.exists(cx, "usage"));
+    rig.feed(cx, vec![UiEvent::Usage(vec![w("five_hour", 0.42, "rejected"), w("seven_day", 0.3, "allowed")], None)]);
+    assert!(rig.exists(cx, "usage"), "limited");
     assert_eq!(crate::shell::composer::usage_name("five_hour"), "5-hour limit");
     assert_eq!(crate::shell::composer::usage_name("seven_day_opus"), "Weekly Opus limit");
     assert_eq!(crate::shell::composer::usage_name("monthly_cap"), "Monthly cap");
