@@ -571,6 +571,28 @@ fn the_overview_shows_every_session_and_picking_a_card_opens_it(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn the_overview_puts_who_needs_you_first_and_answers_from_the_card(cx: &mut TestAppContext) {
+    let idle = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, idle.clone(), vec![]);
+    let mut asks = session(3, "Write the docs", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
+    asks.asking = Some(RequestId::from("r9"));
+    let mut plan = session(4, "Plan it", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
+    plan.activity = Some("has a plan for you to review".into());
+    plan.attention.as_mut().unwrap().since_ms = 5;
+    rig.feed(cx, vec![UiEvent::Sessions(vec![idle, session(2, "Split auth", RunState::Idle, None), asks, plan])]);
+    rig.asked();
+    rig.click(cx, "nav-all");
+    let at = |rig: &Rig, cx: &mut TestAppContext, n: u128| cx.update_window(rig.window, |_, window, _| window.find(card(n)).bounds().origin).unwrap();
+    let (docs, planned, login) = (at(&rig, cx, 3), at(&rig, cx, 4), at(&rig, cx, 1));
+    assert!((docs.y, docs.x) < (planned.y, planned.x) && (planned.y, planned.x) < (login.y, login.x), "the longest wait comes first");
+    rig.click(cx, ElementId::from(gpui_kit::SharedString::from(format!("card-allow-{}", sid(3)))));
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Answer { session, request_id, decision: PermissionDecision::Allow { .. } }] if *session == sid(3) && request_id.0 == "r9"));
+    assert!(rig.exists(cx, card(3)), "answering keeps you on the overview");
+    rig.click(cx, ElementId::from(gpui_kit::SharedString::from(format!("card-answer-{}", sid(4)))));
+    assert!(matches!(rig.opened().as_slice(), [Cmd::Open(Some(id))] if *id == sid(4)), "a plan needs the whole chat");
+}
+
+#[gpui_kit::test]
 fn escape_leaves_the_overview_without_changing_what_is_open(cx: &mut TestAppContext) {
     let idle = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions(cx, idle, vec![]);

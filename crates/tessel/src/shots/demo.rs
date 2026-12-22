@@ -170,12 +170,15 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
             summary.run_state = RunState::NeedsPermission;
             summary.attention = attention(AttentionReason::NeedsPermission);
         }
-        "question" | "plan" => {
+        "question" => {
             summary.run_state = RunState::NeedsInput;
             summary.attention = attention(AttentionReason::NeedsInput);
-            if kind == "plan" {
-                items.push(item(7, tool("ExitPlanMode", json!({"plan": PLAN}), ToolStatus::AwaitingPermission, None)));
-            }
+        }
+        "plan" => {
+            summary.run_state = RunState::NeedsPermission;
+            summary.attention = attention(AttentionReason::NeedsPermission);
+            summary.activity = Some("has a plan for you to review".into());
+            items.push(item(7, tool("ExitPlanMode", json!({"plan": PLAN}), ToolStatus::AwaitingPermission, None)));
         }
         "failed" => {
             summary.run_state = RunState::Errored;

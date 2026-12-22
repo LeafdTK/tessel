@@ -216,8 +216,39 @@ impl Open {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Permission,
+    Plan,
+    Question,
+    Blocked,
+    Stuck,
+}
+
+pub fn wants(s: &SessionSummary) -> Option<Want> {
+    use tessel_proto::RunState;
+    let reason = s.attention.as_ref().map(|a| a.reason);
+    if s.asking.is_some() {
+        return Some(Want::Permission);
+    }
+    if s.run_state == RunState::NeedsPermission || reason == Some(AttentionReason::NeedsPermission) {
+        return Some(if s.activity.as_deref().is_some_and(|a| a.starts_with("has a plan")) { Want::Plan } else { Want::Permission });
+    }
+    if s.run_state == RunState::NeedsInput || reason == Some(AttentionReason::NeedsInput) {
+        return Some(Want::Question);
+    }
+    if reason == Some(AttentionReason::Blocked) {
+        return Some(Want::Blocked);
+    }
+    (s.run_state == RunState::Stalled).then_some(Want::Stuck)
+}
+
+pub fn wants_since(s: &SessionSummary) -> Option<Millis> {
+    s.attention.as_ref().filter(|a| matches!(a.reason, AttentionReason::NeedsPermission | AttentionReason::NeedsInput | AttentionReason::Blocked)).map(|a| a.since_ms).or(s.activity_since_ms)
+}
+
 fn waits(s: &SessionSummary) -> bool {
-    s.asking.is_some() || matches!(s.run_state, tessel_proto::RunState::NeedsPermission | tessel_proto::RunState::NeedsInput | tessel_proto::RunState::Stalled) || s.attention.as_ref().is_some_and(|a| matches!(a.reason, AttentionReason::NeedsPermission | AttentionReason::NeedsInput | AttentionReason::Blocked))
+    wants(s).is_some()
 }
 
 impl Model {
@@ -287,6 +318,19 @@ impl Model {
     pub fn waiting_on_you(&self) -> usize {
         let now = crate::shell::now_ms();
         self.sessions.iter().filter(|s| waits(s) && !crate::shell::later::asleep_session(s, now)).count()
+    }
+
+    pub fn cards(&self, rows: impl Iterator<Item = SessionId>) -> Vec<SessionId> {
+        let now = crate::shell::now_ms();
+        let mut first: Vec<&SessionSummary> = self.sessions.iter().filter(|s| waits(s) && !crate::shell::later::asleep_session(s, now)).collect();
+        first.sort_by_key(|s| (wants_since(s).unwrap_or(s.updated_ms), s.id));
+        let mut out: Vec<SessionId> = first.into_iter().map(|s| s.id).collect();
+        for id in rows {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        out
     }
 
     pub fn working(&self) -> usize {
@@ -578,7 +622,7 @@ pub struct Rect {
 }
 
 pub const CARD_MIN_W: f32 = 264.0;
-pub const CARD_H: f32 = 112.0;
+pub const CARD_H: f32 = 124.0;
 pub const CARD_GAP: f32 = 16.0;
 pub const GRID_MARGIN: f32 = 24.0;
 

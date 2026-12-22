@@ -65,7 +65,7 @@ pub(crate) use compose::{Drawer, TranscriptOpts};
 pub(crate) use panel::{Tab, Workspace};
 
 use crate::bridge::{Bridge, Cmd, UiEvent};
-use crate::model::{Change, Connection, Entry, Model, Open, Rect, SidebarLayout, ago, grid, grid_cols, grid_step, project_name};
+use crate::model::{Change, Connection, Entry, Model, Open, Rect, SidebarLayout, Want, ago, grid, grid_cols, grid_step, project_name, wants, wants_since};
 use crate::ui::Show;
 use crate::motion::{PANEL, SMOOTH, Spring, Springs, Ticker, fly};
 use crate::theme::{self, Palette, Type, Typeset as _};
@@ -1619,8 +1619,7 @@ impl Shell {
     pub fn open_overview(&mut self, cx: &mut Context<Self>) {
         self.overview = true;
         self.focus_overview = true;
-        // cards keep the sidebar's order, so each flies the shortest way.
-        self.card_order = self.shown.rows().collect();
+        self.card_order = self.model.cards(self.shown.rows());
         let open = self.model.open.as_ref().map(|o| o.id);
         self.overview_cursor = open.and_then(|id| self.card_order.iter().position(|c| *c == id)).unwrap_or(0);
         let cells = grid(self.card_order.len(), self.viewport.0, theme::TOOLBAR_H + 16.0);
@@ -1776,6 +1775,45 @@ impl Shell {
         self.error = None;
         let _ = window;
         cx.notify();
+    }
+
+    fn answer_card(&mut self, session: SessionId, allow: bool, cx: &mut Context<Self>) {
+        let Some(request_id) = self.model.summary(session).and_then(|s| s.asking.clone()) else { return };
+        let decision = if allow { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message: String::new() } };
+        self.answers.remove(&request_id);
+        self.cmd(Cmd::Answer { session, request_id, decision });
+        cx.notify();
+    }
+
+    fn card_actions(&self, s: &SessionSummary, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let want = wants(s)?;
+        let sid = s.id;
+        let small = |what: &str, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(format!("card-{what}-{sid}")), label, None, kind).test_support();
+        let row = h_flex().flex_shrink_0().gap(px(6.));
+        if want == Want::Permission && s.asking.is_some() {
+            let on = |allow: bool| {
+                cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.answer_card(sid, allow, cx);
+                })
+            };
+            let (deny, allow) = (on(false), on(true));
+            return Some(row.child(small("deny", "Deny", theme::ButtonKind::Secondary).on_click(deny)).child(small("allow", "Allow", theme::ButtonKind::Primary).on_click(allow)).into_any_element());
+        }
+        let (label, kind) = match want {
+            Want::Permission => ("Review", theme::ButtonKind::Primary),
+            Want::Plan => ("Review plan", theme::ButtonKind::Primary),
+            Want::Question | Want::Blocked => ("Answer", theme::ButtonKind::Primary),
+            Want::Stuck => ("Open", theme::ButtonKind::Secondary),
+        };
+        Some(
+            row.child(small("answer", label, kind).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.close_overview(Some(sid), cx);
+            })))
+            .into_any_element(),
+        )
     }
 
     fn answer(&mut self, request_id: RequestId, decision: PermissionDecision) {
@@ -2167,13 +2205,17 @@ impl Shell {
             let inner_w = if self.overview { card[2].target() } else { grid(1, self.viewport.0, 0.0)[0].w.max(card[2].value()) };
             let in_queue = s.attention.is_some();
             let (second, time) = row_lines(s, in_queue, now);
+            let why = card_reason(s);
+            let second = if wants(s) == Some(Want::Blocked) && why.is_some() { None } else { Some(second) };
+            let said = second.clone().or_else(|| why.clone()).unwrap_or_default();
+            let actions = self.card_actions(s, cx);
             let focused = self.overview && ix == self.overview_cursor;
             let sid = *id;
             layer = layer.child(
                 div()
                     .id(ElementId::from(SharedString::from(format!("card-{sid}"))))
                     .test_support()
-                    .aria_label(SharedString::from(format!("{}, {second}", s.goal)))
+                    .aria_label(SharedString::from(format!("{}, {said}", s.goal)))
                     .absolute()
                     .left(px(x))
                     .top(px(y))
@@ -2199,15 +2241,17 @@ impl Shell {
                                     .child(div().flex_1().overflow_hidden().set(Type::Headline).text_color(p.label).truncate().child(s.goal.clone()))
                                     .children(time.map(|t| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(t))),
                             )
-                            .child(div().pl(px(22.)).set(Type::Callout).text_color(p.secondary).line_clamp(2).child(second))
+                            .children(second.map(|t| div().pl(px(22.)).set(Type::Callout).text_color(if actions.is_some() { p.label } else { p.secondary }).truncate().child(t)))
+                            .children(why.map(|w| div().pl(px(22.)).set(Type::Subheadline).text_color(p.secondary).map(|d| if wants(s) == Some(Want::Blocked) { d.line_clamp(2).text_ellipsis() } else { d.truncate() }).child(now::inline(&w, &p))))
                             .child(div().flex_1())
                             .child(
                                 h_flex()
                                     .pl(px(22.))
                                     .gap_2()
-                                    .items_end()
+                                    .items_center()
                                     .child(div().flex_1().overflow_hidden().set(Type::Subheadline).text_color(p.tertiary).truncate().child(project_name(s)))
-                                    .when(!s.trace.is_empty(), |d| d.child(trace(&s.trace, p.secondary, 96., 16.))),
+                                    .when(actions.is_none() && !s.trace.is_empty(), |d| d.child(trace(&s.trace, p.secondary, 96., 16.)))
+                                    .children(actions),
                             ),
                     ),
             );
@@ -3282,11 +3326,17 @@ const SESSION_INDENT: f32 = 30.0;
 fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option<String>) {
     if let Some(wait) = &s.waiting {
         (format!("Usage limit until {}", standing::when(wait.until_ms, now)), None)
+    } else if let Some(want) = wants(s).filter(|w| *w != Want::Stuck) {
+        let what = match want {
+            Want::Plan => "Plan ready",
+            Want::Question => "Asked you a question",
+            Want::Blocked => "Needs you",
+            _ => "Needs permission",
+        };
+        (what.to_owned(), wants_since(s).map(|since| ago(since, now)))
     } else if in_queue {
         let a = s.attention.as_ref();
         let why = match a.map(|a| a.reason) {
-            Some(AttentionReason::NeedsPermission) => s.activity.as_deref().map(sentence).unwrap_or_else(|| "Needs permission".into()),
-            Some(AttentionReason::NeedsInput) => "Asked you a question".into(),
             Some(AttentionReason::Finished) => "Finished".into(),
             Some(AttentionReason::Errored) => "Stopped with an error".into(),
             _ => "Needs you".into(),
@@ -3312,6 +3362,15 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option
             (state, activity, _) => (activity.as_deref().map(sentence).unwrap_or_else(|| state_word(state).to_owned()), None),
         }
     }
+}
+
+fn card_reason(s: &SessionSummary) -> Option<String> {
+    match wants(s)? {
+        Want::Permission => s.activity.as_deref().map(|a| a.trim_start_matches("wants to: ").to_owned()),
+        Want::Blocked => s.attention.as_ref().and_then(|a| a.note.as_deref()).map(|n| sentence(n.trim_start_matches("Blocked:").trim())),
+        _ => None,
+    }
+    .filter(|t| !t.trim().is_empty())
 }
 
 /// the trace: how much the agent produced in each of the last sixty seconds'
