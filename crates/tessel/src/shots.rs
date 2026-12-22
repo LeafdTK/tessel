@@ -448,6 +448,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "chat-stalled", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-surfaces", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-changes", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("changes".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "panel-remarks", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("changes".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-files", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("files".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-artifacts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("artifacts".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-info", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("info".into()), ..Default::default() }, calls: &[] },
@@ -644,6 +645,19 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         if screen.name == "board-blocked" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));
+        }
+        if screen.name == "panel-remarks" {
+            use crate::shell::remarks::About;
+            use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+            let _ = window.update(&mut cx, |s, window, cx| {
+                let path = s.ws.selected.clone().unwrap_or_default();
+                let mut on = |from: usize, to: usize, text: &str| {
+                    s.remark_on(About::Chat(sid(1)), &DiffLineRange::new(path.clone(), DiffSide::Modified, from, to), window, cx);
+                    s.remarks.input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx));
+                };
+                on(14, 16, "Expired codes should say when they expired, not just that they did. Support gets asked this every week.");
+                on(19, 19, "Round down here");
+            });
         }
         if screen.name == "palette-said" {
             let said = |n: u128, by_you: bool, part: &str| tessel_proto::Said { session: sid(n), item: tessel_proto::ItemId::from("said"), at_ms: now(), by_you, part: part.into() };

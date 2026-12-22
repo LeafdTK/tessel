@@ -94,12 +94,15 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn stage_diff_el(&self, p: &Palette) -> Option<AnyElement> {
+    pub(crate) fn stage_diff_el(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.stage_diff.as_ref()?;
+        let about = super::remarks::About::Task(t.id.clone());
+        let open = matches!(t.state, TaskState::Review | TaskState::Checking);
+        let remarks = self.remarks.height(&about);
         let lines: usize = self.stage_diff_parts.iter().map(|d| d.unified.lines().count()).sum();
-        let h = (lines as f32 * 20. + self.stage_diff_parts.len() as f32 * 44. + 16.).clamp(180., 720.);
+        let h = (lines as f32 * 20. + self.stage_diff_parts.len() as f32 * 44. + 16. + remarks).clamp(180., 720.);
         Some(
-            div()
+            v_flex()
                 .id("stage-diff")
                 .test_support()
                 .w_full()
@@ -109,7 +112,8 @@ impl Shell {
                 .border_1()
                 .border_color(p.separator)
                 .bg(p.raised)
-                .child(gpui_kit::component::diff::Diff::new(state).size_full().border_0())
+                .child(div().flex_1().min_h_0().w_full().child(if open { self.remarked_diff(state, about.clone(), cx) } else { gpui_kit::component::diff::Diff::new(state).size_full().border_0() }))
+                .children(open.then(|| self.remarks_bar(about, cx)).flatten())
                 .into_any_element(),
         )
     }
@@ -548,7 +552,7 @@ impl Shell {
         if let Some(checks) = self.stage_checks(t, &p) {
             main = main.child(checks);
         }
-        if let Some(d) = self.stage_diff_el(&p) {
+        if let Some(d) = self.stage_diff_el(t, &p, cx) {
             main = main.child(v_flex().w_full().gap(theme::z(10.)).child(label(&p, "Changes")).child(d));
         } else if !t.changes.is_empty() {
             main = main.child(self.stage_files(t, &p));

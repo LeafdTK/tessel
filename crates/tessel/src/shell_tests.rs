@@ -692,6 +692,41 @@ fn the_panel_shows_what_changed_and_the_diff_of_the_file_you_pick(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn comments_stay_on_their_lines_and_go_to_the_agent_together(cx: &mut TestAppContext) {
+    use crate::shell::remarks::About;
+    use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+    let idle = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, idle.clone(), vec![]);
+    rig.press(cx, "alt-cmd-i");
+    rig.feed(cx, vec![UiEvent::Git { session: idle.id, summary: git(vec![change("src/login.rs", ChangeStatus::Modified, 1, 1)]) }]);
+    let diff = FileDiff { path: "src/login.rs".into(), old: None, new: None, unified: PATCH.into(), binary: false, truncated: false };
+    rig.feed(cx, vec![UiEvent::Diff { session: idle.id, diff }]);
+    rig.asked();
+    let about = About::Chat(idle.id);
+    let on = |rig: &mut Rig, cx: &mut TestAppContext, side: DiffSide, from: usize, to: usize| {
+        let (shell, about) = (rig.shell.clone(), about.clone());
+        cx.update_window(rig.window, |_, window, cx| shell.update(cx, |s, cx| s.remark_on(about, &DiffLineRange::new("src/login.rs", side, from, to), window, cx))).unwrap();
+        rig.settle(cx);
+    };
+    on(&mut rig, cx, DiffSide::Modified, 1, 2);
+    assert!(rig.exists(cx, "remark-writing"), "it's written on the line, not in the message box");
+    rig.typed(cx, "Name what it does");
+    rig.press(cx, "enter");
+    on(&mut rig, cx, DiffSide::Original, 2, 2);
+    rig.typed(cx, "This was fine");
+    on(&mut rig, cx, DiffSide::Modified, 3, 3);
+    rig.typed(cx, "never mind");
+    rig.press(cx, "escape");
+    assert!(!rig.exists(cx, "remark-writing"));
+    assert!(rig.asked().is_empty(), "nothing goes until you send it");
+    rig.click(cx, "remarks-send");
+    let asked = rig.asked();
+    let [Cmd::Send { text, queue: false, .. }] = asked.as_slice() else { panic!("{asked:?}") };
+    assert_eq!(text, "`src/login.rs:1-2`\nName what it does\n\n`src/login.rs:2` (as it was before)\nThis was fine");
+    assert!(!rig.exists(cx, "remarks-bar"), "and they're gone once sent");
+}
+
+#[gpui_kit::test]
 fn the_changes_refresh_when_the_agent_finishes_a_tool_but_only_while_the_panel_is_open(cx: &mut TestAppContext) {
     let working = session(1, "Fix login", RunState::Working, None);
     let mut rig = Rig::with_sessions(cx, working.clone(), vec![]);

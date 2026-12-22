@@ -7,7 +7,7 @@
 //! daemon, so it works the same when the daemon is on another machine.
 
 use super::*;
-use gpui_kit::component::diff::{Diff, DiffFile, DiffLineRange, DiffMode, DiffState};
+use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use tessel_proto::{ChangeStatus, CheckState, DirEntry, FileContent, FileDiff, GitSummary, PrStatus};
@@ -704,17 +704,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// point the next message at some lines of a diff, ready for you to say what's wrong with them.
-    pub(crate) fn comment_on(&mut self, range: &DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
-        let lines = if range.start() == range.end() { format!("{}", range.start()) } else { format!("{}-{}", range.start(), range.end()) };
-        let reference = format!("`{}:{lines}` ", range.path());
-        self.composer.update(cx, |c, cx| {
-            c.insert(reference, window, cx);
-            c.focus(window, cx);
-        });
-        cx.notify();
-    }
-
     pub(crate) fn link_folder(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.ws_session else { return };
         let pick = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some("Link".into()) });
@@ -900,6 +889,7 @@ impl Shell {
                 ChangeStatus::Deleted => ("D", "icons/square-minus.svg", p.failed),
                 ChangeStatus::Unknown => ("?", "icons/square.svg", p.tertiary),
             };
+            let remarked = self.ws_session.map(|s| self.remarks.on_file(&super::remarks::About::Chat(s), &f.path));
             let path = f.path.clone();
             list = list.child(
                 h_flex()
@@ -923,26 +913,24 @@ impl Shell {
                             .child(div().min_w_0().flex_shrink(1.0).truncate().text_color(p.tertiary).child(if dir.is_empty() { String::new() } else { format!("{dir}/") }))
                             .child(div().flex_shrink_0().max_w(relative(0.75)).truncate().text_color(p.label).child(name.to_owned())),
                     )
+                    .children(remarked.filter(|n| *n > 0).map(|n| {
+                        h_flex().flex_shrink_0().gap(px(3.)).set(Type::Subheadline).text_color(p.secondary).child(gpui_kit::component::Icon::empty().path("icons/message-square.svg").size(px(12.))).child(n.to_string())
+                    }))
                     .child(if f.binary { div().flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child("binary").into_any_element() } else { counts(f.added, f.removed).into_any_element() })
                     .child(div().w(px(10.)).flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(letter))
                     .child(div().flex_shrink_0().text_color(tint).child(gpui_kit::component::Icon::empty().path(glyph).small())),
             );
         }
-        let me = cx.entity().downgrade();
+        let about = self.ws_session.map(super::remarks::About::Chat);
         let diff: AnyElement = match (&self.ws.diff, &self.ws.diff_note) {
-            (Some(state), _) => Diff::new(state)
-                .size_full()
-                // the pane is the frame. the diff's own square border would
-                // double its edge and poke out of its rounded corners.
-                .border_0()
-                .on_add_annotation(move |range, window, cx| {
-                    let _ = me.update(cx, |this, cx| this.comment_on(range, window, cx));
-                })
-                .into_any_element(),
+            (Some(state), _) => match about.clone() {
+                Some(about) => self.remarked_diff(state, about, cx).header_visible(false).into_any_element(),
+                None => Diff::new(state).size_full().border_0().header_visible(false).into_any_element(),
+            },
             (None, Some(note)) => self.quiet(note.clone()).into_any_element(),
             (None, None) => self.quiet("Loading the diff…").into_any_element(),
         };
-        col.child(header).child(list).child(div().h(px(1.)).flex_shrink_0().bg(p.separator)).child(div().id("diff-view").test_support().aria_label("Diff").flex_1().min_h_0().overflow_hidden().child(diff))
+        col.child(header).child(list).child(div().h(px(1.)).flex_shrink_0().bg(p.separator)).child(div().id("diff-view").test_support().aria_label("Diff").flex_1().min_h_0().overflow_hidden().child(diff)).children(about.and_then(|a| self.remarks_bar(a, cx)))
     }
 
     /// is the open file shown in a pane of its own (the editor module).

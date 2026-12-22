@@ -28,6 +28,7 @@ mod setup_flow;
 mod palette;
 mod panel;
 mod proof;
+pub(crate) mod remarks;
 mod board;
 mod goal;
 pub(crate) mod stage;
@@ -308,6 +309,7 @@ pub struct Shell {
     /// a message written for what's staged, for the message box.
     git_suggestion: Option<String>,
     pub(crate) palette_ui: palette::PaletteState,
+    pub(crate) remarks: remarks::Remarks,
     /// the pointer is over the transcript's message rail.
     rail_open: bool,
     // making or cloning a project.
@@ -527,6 +529,7 @@ impl Shell {
         let rename_input = cx.new(|cx| InputState::new(window, cx));
         let browser_url = cx.new(|cx| InputState::new(window, cx).placeholder("Search or type an address"));
         let palette_ui = palette::PaletteState::new(window, cx);
+        let remarks = remarks::Remarks::new(window, cx);
         let palette_input = palette_ui.input.clone();
         let changes_search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
         let projects_home = std::env::var("TESSEL_PROJECTS").unwrap_or_else(|_| "~/tessel/projects".into());
@@ -588,6 +591,11 @@ impl Shell {
             cx.subscribe_in(&task_change, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.change_task(window, cx);
+                }
+            }),
+            cx.subscribe_in(&remarks.input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
+                    this.keep_remark(window, cx);
                 }
             }),
             cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| {
@@ -839,6 +847,7 @@ impl Shell {
             clear_new_prompt: false,
             git_suggestion: None,
             palette_ui,
+            remarks,
             rail_open: false,
             sheet: None,
             focus_sheet: false,

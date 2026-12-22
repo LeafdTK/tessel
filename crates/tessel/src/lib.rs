@@ -37,6 +37,7 @@ actions!(
         AllowPending,
         OpenSettings,
         CloseSettings,
+        CloseRemark,
         CloseSheet,
         ConfirmSheet,
         OpenPalette,
@@ -113,6 +114,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", CloseSheet, Some("Sheet")),
         KeyBinding::new("cmd-enter", ConfirmSheet, Some("Sheet")),
         KeyBinding::new("escape", CloseSettings, Some("Settings")),
+        KeyBinding::new("escape", CloseRemark, Some("Remark")),
     ]);
 }
 
