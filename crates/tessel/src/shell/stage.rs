@@ -1438,7 +1438,7 @@ impl Shell {
             .px(theme::z(40.))
             .gap(theme::z(12.))
             .items_center()
-            .child(div().flex_shrink_0().set(Type::Title).text_color(p.label).child("Conversation"))
+            .child(div().flex_shrink_0().set(Type::Title).text_color(p.label).child("Chat"))
             .when(busy, |d| d.child(theme::badge("Working", p.info)))
             .child(div().flex_1())
             .children(self.factory_said.clone().filter(|(_, s)| !s.is_empty()).map(|(ok, said)| div().max_w(theme::z(420.)).truncate().set(Type::Subheadline).text_color(if ok { p.secondary } else { p.failed }).child(said)));

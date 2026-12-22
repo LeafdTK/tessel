@@ -626,7 +626,7 @@ impl Shell {
                 let ink = if self.window_active { p.label } else { p.secondary };
                 let title = match self.views.get(pane_id) {
                     Some(v) => self.model.sessions.iter().find(|s| s.id == v.session).map_or_else(|| "Chat".to_owned(), |s| s.goal.clone()),
-                    None => self.model.open_summary().filter(|_| !self.show_new).map_or_else(|| "New session".to_owned(), |s| s.goal.clone()),
+                    None => self.model.open_summary().filter(|_| !self.show_new).map_or_else(|| "New chat".to_owned(), |s| s.goal.clone()),
                 };
                 let mut out: Vec<AnyElement> = self
                     .drawer("sidebar")
@@ -655,7 +655,7 @@ impl Shell {
                     out.extend(self.ship_button(cx));
                 }
                 if !self.drawer("sidebar").is_some_and(|d| d.open) {
-                    out.push(Button::new("toolbar-overview").ghost().small().icon(Icon::empty().path("icons/layout-grid.svg")).tooltip("All sessions").on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))).into_any_element());
+                    out.push(Button::new("toolbar-overview").ghost().small().icon(Icon::empty().path("icons/layout-grid.svg")).tooltip("All chats").on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))).into_any_element());
                 }
                 if !self.show_new && self.model.open_summary().is_some() && self.has_pane("inspector") {
                     out.push(
@@ -663,7 +663,7 @@ impl Shell {
                             .ghost()
                             .small()
                             .icon(Icon::empty().path("icons/panel-right.svg"))
-                            .tooltip("Show or hide the workspace")
+                            .tooltip("Show or hide workspace")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx)))
                             .into_any_element(),
                     );
@@ -705,7 +705,7 @@ impl Shell {
             // nor does a cluster.
             Module::Board => self.stage_el(cx),
             Module::Processes => self.procs_el(cx),
-            _ if session.is_none() => quiet("Open a session to see this."),
+            _ if session.is_none() => quiet("Open a chat to see this."),
             Module::Changes => div().size_full().child(self.changes_tab(cx)).into_any_element(),
             Module::Files => div().size_full().child(self.files_tab(cx)).into_any_element(),
             Module::Editor => self.editor_pane(cx),

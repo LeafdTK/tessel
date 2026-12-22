@@ -663,7 +663,7 @@ impl Shell {
             );
             let say = |t: &'static str| div().px(px(10.)).py_2().set(Type::Callout).text_color(p.secondary).child(t);
             match (servers.is_empty(), running) {
-                (true, true) => list = list.child(say("This session has no tool servers.")),
+                (true, true) => list = list.child(say("This chat has no tool servers.")),
                 (true, false) => list = list.child(say("They show up once the agent starts. Send a message to start it.")),
                 (false, false) => list = list.child(say("From the last time the agent ran. They connect again when it starts.")),
                 (false, true) => {}

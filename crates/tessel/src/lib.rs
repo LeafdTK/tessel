@@ -124,15 +124,15 @@ fn set_menus(cx: &mut App) {
     let menu = |name: &'static str, items: Vec<MenuItem>| Menu { name: name.into(), items, disabled: false };
     cx.set_menus(vec![
         menu("Tessel", vec![MenuItem::action("Settings…", OpenSettings), MenuItem::separator(), MenuItem::action("Quit Tessel", Quit)]),
-        menu("File", vec![MenuItem::action("New session", NewSession)]),
+        menu("File", vec![MenuItem::action("New chat", NewSession)]),
         menu(
             "View",
             vec![
                 MenuItem::action("Show or hide sidebar", ToggleSidebar),
-                MenuItem::action("Show or hide inspector", ToggleInspector),
-                MenuItem::action("All sessions", ToggleOverview),
+                MenuItem::action("Show or hide workspace", ToggleInspector),
+                MenuItem::action("All chats", ToggleOverview),
                 MenuItem::separator(),
-                MenuItem::action("Focus on this session", ToggleFocusMode),
+                MenuItem::action("Focus on this chat", ToggleFocusMode),
                 MenuItem::separator(),
                 MenuItem::action("Split pane right", SplitRight),
                 MenuItem::action("Split pane down", SplitDown),
@@ -144,9 +144,9 @@ fn set_menus(cx: &mut App) {
             ],
         ),
         menu(
-            "Session",
+            "Chat",
             vec![
-                MenuItem::action("Next session that needs you", NextAttention),
+                MenuItem::action("Next chat that needs you", NextAttention),
                 MenuItem::separator(),
                 MenuItem::action("Allow", AllowPending),
                 MenuItem::action("Stop the agent", StopAgent),

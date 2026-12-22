@@ -25,7 +25,7 @@ const ACCENTS: [(&str, &str, Option<&str>); 7] = [
 pub(crate) const SECTIONS: [(&str, &str, &str); 11] = [
     ("you", "You", "icons/circle-user-round.svg"),
     ("appearance", "Appearance", "icons/sun-moon.svg"),
-    ("conversation", "Conversation", "icons/message-square.svg"),
+    ("conversation", "Chat", "icons/message-square.svg"),
     ("models", "Models", "icons/box.svg"),
     ("terminal", "Terminal", "icons/square-terminal.svg"),
     ("agents", "Agents", "icons/bot.svg"),
@@ -412,7 +412,7 @@ impl Shell {
 
         let current = self.settings_section;
         let (title, rows) = match current {
-            "conversation" => ("Conversation", conversation_rows),
+            "conversation" => ("Chat", conversation_rows),
             "agents" => ("Agents", agents_rows),
             "models" => ("Models", v_flex().child(self.models_settings(cx))),
             "terminal" => ("Terminal", self.terminal_settings(cx)),

@@ -11,7 +11,7 @@ Built in Rust on [gpui](https://www.gpui.rs), on top of the
 
 ## What's in it
 
-- **Agents in parallel.** New session, new worktree and branch. Whatever needs you
+- **Agents in parallel.** New chat, new worktree and branch. Whatever needs you
   floats to the top of the sidebar.
 - **Workspaces that just work.** New worktrees get your `.env` files, run your setup
   script and get ten ports of their own (`$TESSEL_PORT`). Scripts live in

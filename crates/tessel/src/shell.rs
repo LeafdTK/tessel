@@ -1136,7 +1136,7 @@ impl Shell {
                     let hit = self.model.sessions.iter().find(|s| s.id.to_string().starts_with(&prefix)).map(|s| s.id);
                     match hit {
                         Some(id) => self.open(id, cx),
-                        None => self.error = Some(format!("No session starts with {prefix}.")),
+                        None => self.error = Some(format!("No chat starts with {prefix}.")),
                     }
                 }
                 if std::mem::take(&mut self.overview_on_launch) {
@@ -1909,7 +1909,7 @@ impl Shell {
             cx.notify();
         }));
         if self.shown.entries.is_empty() && self.have_sessions {
-            list = list.child(div().px_4().pt_3().set(Type::Subheadline).text_color(p.secondary).child("No sessions yet."));
+            list = list.child(div().px_4().pt_3().set(Type::Subheadline).text_color(p.secondary).child("No chats yet."));
         }
         for entry in &self.shown.entries {
             match entry {
@@ -1968,12 +1968,12 @@ impl Shell {
             .flex_shrink_0()
             .pb(px(NAV_PAD))
             .child(div().mx_2().mb(px(PICKER_GAP)).child(self.host_picker(cx)))
-            .child(nav_row("nav-new", "square-pen", "New session", self.show_new, theme::keycaps(&p, "⌘ N").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
+            .child(nav_row("nav-new", "square-pen", "New chat", self.show_new, theme::keycaps(&p, "⌘ N").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
             .child(
                 nav_row(
                     "nav-all",
                     "layout-grid",
-                    "All sessions",
+                    "All chats",
                     false,
                     theme::count_pill(&p, if needing > 0 { format!("{needing} need you") } else { self.model.sessions.len().to_string() }, needing > 0).into_any_element(),
                 )
@@ -2055,9 +2055,9 @@ impl Shell {
         let fade = self.overview_fade.value().clamp(0.0, 1.0);
         let needing = self.model.waiting_on_you();
         let title = match needing {
-            0 => "All sessions".to_owned(),
-            1 => "All sessions · 1 needs you".to_owned(),
-            n => format!("All sessions · {n} need you"),
+            0 => "All chats".to_owned(),
+            1 => "All chats · 1 needs you".to_owned(),
+            n => format!("All chats · {n} need you"),
         };
         let mut layer = div()
             .id("overview")
@@ -2116,10 +2116,10 @@ impl Shell {
                     .gap(theme::z(10.))
                     .opacity(fade)
                     .child(gpui_kit::component::Icon::empty().path("icons/layout-grid.svg").size(theme::z(24.)).text_color(p.tertiary))
-                    .child(div().set(Type::Headline).text_color(p.label).child("No sessions yet"))
-                    .child(div().set(Type::Callout).text_color(p.secondary).child("Every session you start shows here, the ones that need you first."))
+                    .child(div().set(Type::Headline).text_color(p.label).child("No chats yet"))
+                    .child(div().set(Type::Callout).text_color(p.secondary).child("The ones that need you come first."))
                     .child(
-                        theme::button(&p, "overview-new", "New session", Some("square-pen"), theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| {
+                        theme::button(&p, "overview-new", "New chat", Some("square-pen"), theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| {
                             this.close_overview(None, cx);
                             if let Err(e) = this.exec("session.new", &serde_json::json!({}), window, cx) {
                                 this.error = Some(e);
@@ -2263,7 +2263,7 @@ impl Shell {
                     .flex_wrap()
                     .gap_2()
                     .child(picker)
-                    .child(theme::tray(&p).child(segment("in-place", "In place", !worktree, false)).child(segment("worktree-toggle", "New worktree", worktree, true)))
+                    .child(theme::tray(&p).child(segment("in-place", "In place", !worktree, false)).child(segment("worktree-toggle", "New workspace", worktree, true)))
                     .when(!self.teaching, |d| d.child(self.new_model_chip(cx)))
                     .child(div().flex_1().min_w(px(0.)))
                     .child(
@@ -2280,7 +2280,7 @@ impl Shell {
                             None => "Start".to_owned(),
                             Some(t) => {
                                 let secs = t.elapsed().as_secs();
-                                let what = if worktree { "Making a worktree" } else { "Starting" };
+                                let what = if worktree { "Making a workspace" } else { "Starting" };
                                 if secs >= 2 { format!("{what}… {secs}s") } else { format!("{what}…") }
                             }
                         };
@@ -2301,7 +2301,7 @@ impl Shell {
                 .child(card.child(div().px_1().set(Type::Subheadline).text_color(p.secondary).child(match (&folder, worktree) {
                     (None, _) => "Pick a project, or open a new one, for it to work in.".to_owned(),
                     (Some(f), false) if plain => format!("Works directly in {}. It isn't a git repository, so it can't have a workspace of its own.", projects::tilde(f)),
-                    (Some(_), true) => "A workspace of its own: a new branch and folder. Your checkout is untouched.".to_owned(),
+                    (Some(_), true) => "A new branch and folder. Your checkout is untouched.".to_owned(),
                     (Some(f), false) => format!("Works directly in {}.", projects::tilde(f)),
                 })))
                 .children(workflow_cards),
@@ -2369,7 +2369,7 @@ impl Shell {
                             .gap(px(8.))
                             .set(Type::Callout)
                             .child(mark(Mark::Check(p.finished)))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.label).child(if text.contains("[Subagent hand-back]") || !text.trim_start().starts_with("Another") { "Subagent" } else { "Another session" }))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.label).child(if text.contains("[Subagent hand-back]") || !text.trim_start().starts_with("Another") { "Subagent" } else { "Another chat" }))
                             .child(div().text_color(p.secondary).child("reported back")),
                     )
                     .child(div().ml(px(6.)).pl(px(14.)).border_l_1().border_color(p.separator).set(Type::Callout).text_color(p.secondary).line_clamp(6).child(report))

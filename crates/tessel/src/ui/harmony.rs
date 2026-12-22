@@ -76,7 +76,7 @@ pub fn harmonize(ui: &mut Ui) -> Report {
         r.warnings.push("there is no \"input\", so there is no way to message the agent".into());
     }
     if !conversation && !nodes.iter().any(|n| n.kind == Kind::Transcript) {
-        r.warnings.push("there is no \"transcript\", so the conversation can't be seen".into());
+        r.warnings.push("there is no \"transcript\", so the chat can't be seen".into());
     }
     if nodes.iter().any(|n| [n.style.bg, n.style.color, n.style.border_color, n.style.hover].into_iter().flatten().any(|p| matches!(p, Paint::Color(_)))) {
         r.warnings.push("some colours are hex values. they don't follow light and dark or the theme; colour roles (\"raised\", \"muted\", \"accent/20\") do".into());

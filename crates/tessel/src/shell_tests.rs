@@ -1958,12 +1958,12 @@ fn the_palette_finds_a_command_by_a_few_letters_and_runs_it(cx: &mut TestAppCont
     let mut rig = Rig::with_sessions(cx, idle, vec![]);
     rig.press(cx, "cmd-k");
     assert!(rig.exists(cx, "palette"));
-    rig.typed(cx, "sessions");
+    rig.typed(cx, "chats");
     assert!(rig.exists(cx, "palette-0"));
-    // the session list: the top hit is the "All sessions" command; arrows move, return runs.
+    // the session list: the top hit is the "All chats" command; arrows move, return runs.
     rig.press(cx, "enter");
     assert!(!rig.exists(cx, "palette"), "running closes it");
-    assert!(rig.shell.read_with(cx, |s, _| s.overview_for_test()), "and All sessions opened");
+    assert!(rig.shell.read_with(cx, |s, _| s.overview_for_test()), "and All chats opened");
     rig.press(cx, "escape");
 
     // sessions are in it too.

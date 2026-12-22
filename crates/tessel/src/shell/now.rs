@@ -169,7 +169,7 @@ impl Shell {
                         this.stage_pick_now(Some("talk".into()));
                         cx.notify();
                     }))
-                    .child("Open conversation"),
+                    .child("Open chat"),
             );
             col = col.child(ex);
         }

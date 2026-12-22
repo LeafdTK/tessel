@@ -18,7 +18,7 @@ pub(crate) enum Scope {
     Look,
 }
 
-const SCOPES: [(Scope, &str); 5] = [(Scope::All, "All"), (Scope::Commands, "Commands"), (Scope::Sessions, "Sessions"), (Scope::Files, "Files"), (Scope::Look, "Look")];
+const SCOPES: [(Scope, &str); 5] = [(Scope::All, "All"), (Scope::Commands, "Commands"), (Scope::Sessions, "Chats"), (Scope::Files, "Files"), (Scope::Look, "Look")];
 
 pub(crate) struct PaletteState {
     pub(crate) open: bool,
@@ -44,7 +44,7 @@ impl PaletteState {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         Self {
             open: false,
-            input: cx.new(|cx| InputState::new(window, cx).placeholder("Search commands, sessions, files and themes")),
+            input: cx.new(|cx| InputState::new(window, cx).placeholder("Search commands, chats, files and themes")),
             scope: Scope::All,
             selected: 0,
             focus_pending: false,

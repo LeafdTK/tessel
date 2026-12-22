@@ -126,7 +126,7 @@ impl Shell {
                 .items_center()
                 .invisible()
                 .group_hover(group.clone(), |s| s.visible())
-                .child(Button::new(SharedString::from(format!("project-{title}-new"))).ghost().small().rounded(px(5.5)).icon(Icon::empty().path("icons/plus.svg")).tooltip("New session here").on_click(cx.listener(move |this, _, window, cx| {
+                .child(Button::new(SharedString::from(format!("project-{title}-new"))).ghost().small().rounded(px(5.5)).icon(Icon::empty().path("icons/plus.svg")).tooltip("New chat here").on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     // a workspace of its own unless asked otherwise (a plain folder can't have one).
                     this.new_worktree = true;
@@ -155,18 +155,18 @@ impl Shell {
                             let (f1, f2, f3, f4, f5, n) = (folder.clone(), folder.clone(), folder.clone(), folder.clone(), folder.clone(), name.clone());
                             theme::float_list(&p)
                                 .w(px(240.))
-                                .child(theme::float_item(&p, "project-menu-new", Some("plus"), "New session, in place", None, false).on_click(act(Box::new(move |this, w, cx| {
+                                .child(theme::float_item(&p, "project-menu-new", Some("plus"), "New chat, in place", None, false).on_click(act(Box::new(move |this, w, cx| {
                                     this.new_worktree = false;
                                     this.start_in(f1.clone(), w, cx);
                                 }))))
-                                .child(theme::float_item(&p, "project-menu-worktree", Some("git-branch"), "New session in a worktree", None, false).on_click(act(Box::new(move |this, w, cx| {
+                                .child(theme::float_item(&p, "project-menu-worktree", Some("git-branch"), "New chat in a new workspace", None, false).on_click(act(Box::new(move |this, w, cx| {
                                     this.new_worktree = true;
                                     this.start_in(f2.clone(), w, cx);
                                 }))))
                                 .child(theme::float_sep(&p))
                                 .child(theme::float_item(&p, "project-menu-finder", Some("folder-open"), "Open in Finder", None, false).on_click(act(Box::new(move |_, _, _| reveal(&f3)))))
                                 .child(theme::float_item(&p, "project-menu-copy", Some("copy"), "Copy path", None, false).on_click(act(Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(f4.clone()))))))
-                                .child(theme::float_item(&p, "project-menu-fold", Some(if folded { "eye" } else { "eye-off" }), if folded { "Show its sessions" } else { "Hide its sessions" }, None, false).on_click(act(Box::new(move |this, _, cx| this.toggle_project(&n, cx)))))
+                                .child(theme::float_item(&p, "project-menu-fold", Some(if folded { "eye" } else { "eye-off" }), if folded { "Show its chats" } else { "Hide its chats" }, None, false).on_click(act(Box::new(move |this, _, cx| this.toggle_project(&n, cx)))))
                                 .when(empty, |d| {
                                     d.child(theme::float_sep(&p)).child(
                                         theme::float_item(&p, "project-menu-forget", Some("x"), "Remove from the sidebar", None, false)
@@ -247,14 +247,14 @@ impl Shell {
                         )
                         .child(theme::float_sep(&p))
                         .child(theme::float_item(&p, "session-menu-finder", Some("folder-open"), "Open in Finder", None, false).on_click(act(Box::new(move |_, _, _| reveal(&f)), true)))
-                        .child(theme::float_item(&p, "session-menu-copy", Some("copy"), "Copy session id", None, false).on_click(act(Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(sid.to_string()))), true)))
+                        .child(theme::float_item(&p, "session-menu-copy", Some("copy"), "Copy chat ID", None, false).on_click(act(Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(sid.to_string()))), true)))
                         .child(theme::float_item(&p, "session-menu-workflow", Some("workflow"), "Make this a workflow", None, false).on_click(act(Box::new(move |this, _, cx| {
                             this.make_workflow_from(sid);
                             cx.notify();
                         }), true)))
                         .child(theme::float_sep(&p))
                         .child(
-                            theme::float_danger(&p, SharedString::from(format!("session-{sid}-delete")), Some("trash"), if armed { "Click again to delete" } else { "Delete session" }, armed.then_some("It stays in Recently Deleted for 30 days"))
+                            theme::float_danger(&p, SharedString::from(format!("session-{sid}-delete")), Some("trash"), if armed { "Click again to delete" } else { "Delete chat" }, armed.then_some("It stays in Recently Deleted for 30 days"))
                                 .on_click(act(Box::new(move |this, _, cx| this.delete(sid, cx)), armed)),
                         )
                         .into_any_element()

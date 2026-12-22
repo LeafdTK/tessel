@@ -32,10 +32,10 @@ pub const PRESETS: [(&str, &str); 4] = [
 
 /// the layouts offered by name, as people see them: name, title, what it is.
 pub const LAYOUTS: [(&str, &str, &str); 4] = [
-    ("default", "Studio", "The conversation, with the workspace beside it"),
-    ("focus", "Focus", "Only the conversation"),
-    ("tiles", "Tiles", "The conversation, a terminal and git"),
-    ("rail", "Rail", "Sessions as a pane beside the conversation"),
+    ("default", "Studio", "The chat, with its workspace beside it"),
+    ("focus", "Focus", "Only the chat"),
+    ("tiles", "Tiles", "The chat, a terminal and git"),
+    ("rail", "Rail", "Chats as a pane beside the open one"),
 ];
 
 pub fn preset(name: &str) -> Option<&'static str> {
@@ -1152,14 +1152,14 @@ impl Action {
     pub fn tooltip(&self) -> String {
         match self {
             Action::Toggle(id) => format!("Show or hide {}", sentence(id)),
-            Action::NewSession => "New session".into(),
-            Action::Overview => "All sessions".into(),
+            Action::NewSession => "New chat".into(),
+            Action::Overview => "All chats".into(),
             Action::Stop => "Stop the agent".into(),
             Action::Send => "Send".into(),
             Action::Attach => "Attach images or PDFs".into(),
-            Action::Next => "Next session that needs you".into(),
+            Action::Next => "Next chat that needs you".into(),
             Action::Allow => "Allow".into(),
-            Action::Focus => "Focus on this session".into(),
+            Action::Focus => "Focus on this chat".into(),
             Action::Customize => "Customize this window…".into(),
             Action::Settings => "Settings".into(),
         }
@@ -1356,8 +1356,8 @@ const RETIRED_MODULES: [&str; 3] = ["views", "home", "kubernetes"];
 
 /// name, module, title, lucide icon, what it is.
 pub const MODULES: [(&str, Module, &str, &str, &str); 16] = [
-    ("conversation", Module::Conversation, "Conversation", "message-square", "Talk to the agent"),
-    ("sessions", Module::Sessions, "Sessions", "list", "Every chat, waiting ones first"),
+    ("conversation", Module::Conversation, "Chat", "message-square", "Talk to the agent"),
+    ("sessions", Module::Sessions, "Chats", "list", "Every chat, waiting ones first"),
     ("workspace", Module::Workspace, "Workspace", "panels-top-left", "Changes, files and checks in tabs"),
     ("changes", Module::Changes, "Changes", "git-compare", "What changed, with diffs"),
     ("files", Module::Files, "Files", "folder", "Browse and edit the folder"),

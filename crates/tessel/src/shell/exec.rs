@@ -245,8 +245,8 @@ impl Shell {
                 let (before, draft) = match arg(args, "before") {
                     None => (None, None),
                     Some(item) => {
-                        let open = self.model.open_of(id).ok_or("open the session first")?;
-                        let found = open.items().iter().find(|i| i.id.as_str() == item).ok_or_else(|| format!("no message {item} in this session"))?;
+                        let open = self.model.open_of(id).ok_or("open the chat first")?;
+                        let found = open.items().iter().find(|i| i.id.as_str() == item).ok_or_else(|| format!("no message {item} in this chat"))?;
                         let ItemBody::User { text, .. } = &found.body else { return Err(format!("{item} isn't a message of yours")) };
                         (Some(found.id.clone()), Some(text.clone()))
                     }
@@ -256,7 +256,7 @@ impl Shell {
             }
             "session.retry" => {
                 let id = self.session_arg(args)?;
-                let open = self.model.open_of(id).ok_or("open the session first")?;
+                let open = self.model.open_of(id).ok_or("open the chat first")?;
                 let text = super::last_said(open).map(|(_, t)| t).ok_or("there's no message of yours to send again")?;
                 if let Some(model) = arg(args, "model") {
                     self.cmd(Cmd::SetModel { session: id, model: model.to_owned() });
@@ -509,7 +509,7 @@ impl Shell {
                     }
                     self.ws_session = Some(id);
                 }
-                let Some(session) = self.ws_session else { return Err("open a session first: files are in its folder".into()) };
+                let Some(session) = self.ws_session else { return Err("open a chat first: files are in its folder".into()) };
                 let num = |k: &str| args.get(k).and_then(Value::as_u64).map(|n| n as u32);
                 if let Some(line) = num("line") {
                     self.file_caret = Some((session, path.clone(), line, num("col").unwrap_or(1)));
@@ -801,14 +801,14 @@ impl Shell {
     fn session_arg(&self, args: &Value) -> Result<SessionId, String> {
         match arg(args, "session") {
             Some(s) => self.find_session(s),
-            None => self.model.open_summary().map(|s| s.id).ok_or_else(|| "no session is open; name one with \"session\"".into()),
+            None => self.model.open_summary().map(|s| s.id).ok_or_else(|| "no chat is open; name one with \"session\"".into()),
         }
     }
 
     /// a session by `@open`, an id prefix, or part of its name.
     pub(crate) fn find_session(&self, what: &str) -> Result<SessionId, String> {
         if what == "@open" {
-            return self.model.open_summary().map(|s| s.id).ok_or_else(|| "no session is open".into());
+            return self.model.open_summary().map(|s| s.id).ok_or_else(|| "no chat is open".into());
         }
         let by_id: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.id.to_string().starts_with(what)).collect();
         if by_id.len() == 1 {
@@ -818,8 +818,8 @@ impl Shell {
         let by_name: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.goal.to_lowercase().contains(&lower)).collect();
         match by_name.as_slice() {
             [one] => Ok(one.id),
-            [] if by_id.is_empty() => Err(format!("no session matches \"{what}\"")),
-            _ => Err(format!("\"{what}\" matches more than one session; use more of its id")),
+            [] if by_id.is_empty() => Err(format!("no chat matches \"{what}\"")),
+            _ => Err(format!("\"{what}\" matches more than one chat; use more of its id")),
         }
     }
 

@@ -36,25 +36,25 @@ pub static COMMANDS: &[Spec] = &[
     // the window
     c("app.palette", "Command palette", "command", Some("⌘ K"), "{}", ""),
     c("app.settings", "Settings", "settings", Some("⌘ ,"), "{}", "section?: appearance, themes, models… opens there"),
-    c("app.overview", "All sessions", "layout-grid", Some("⇧ ⌘ \\"), "{}", ""),
+    c("app.overview", "All chats", "layout-grid", Some("⇧ ⌘ \\"), "{}", ""),
     c("app.sidebar", "Show or hide the sidebar", "panel-left", Some("⌥ ⌘ S"), "{}", ""),
-    c("app.workspace", "Show or hide the workspace", "panel-right", Some("⌥ ⌘ I"), "{}", ""),
-    c("app.focus", "Focus on this session", "focus", Some("⇧ ⌘ F"), "{}", ""),
+    c("app.workspace", "Show or hide workspace", "panel-right", Some("⌥ ⌘ I"), "{}", ""),
+    c("app.focus", "Focus on this chat", "focus", Some("⇧ ⌘ F"), "{}", ""),
     // sessions
-    c("session.new", "New session", "square-pen", Some("⌘ N"), "{}", "cwd?, prompt?, worktree?: with a prompt it starts at once"),
+    c("session.new", "New chat", "square-pen", Some("⌘ N"), "{}", "cwd?, prompt?, worktree?: with a prompt it starts at once"),
     q("theme.features", "Turn on the font's alternates", "features: a list of ss01 (single-story a), ss02 (clear I l 1 0), ss03 (open 4 6 9), zero (slashed zero), tnum (even figures)"),
     q("theme.font", "Set the interface font", "font: Allo (the default), system for the Mac's own, or any installed family"),
     c("workflow.from_chat", "Make this chat a workflow", "workflow", None, "{}", "session?: the open chat if left out"),
     c("workflow.new", "New workflow", "workflow", None, "{}", ""),
     q("workflow.run", "Run a workflow", "workflow: its id or name; picked?: {input: {value, label}} runs it at once, else its form opens"),
     q("workflow.list", "The workflows on this machine", ""),
-    c("session.next", "Next session that needs you", "bell", Some("⌘ J"), "{}", ""),
+    c("session.next", "Next chat that needs you", "bell", Some("⌘ J"), "{}", ""),
     c("session.stop", "Stop the agent", "square", Some("⌘ ."), "{}", "session?"),
     c("session.allow", "Allow", "check", Some("⌘ ↩"), "{}", "session?"),
     c("composer.attach", "Attach files…", "paperclip", Some("⌘ U"), "{}", "opens the file picker; what you choose goes with the next message"),
-    q("session.open", "Open a session", "session: id prefix, @open, or part of its name"),
+    q("session.open", "Open a chat", "session: id prefix, @open, or part of its name"),
     q("session.send", "Send a message", "text, session?"),
-    q("session.rename", "Rename a session", "name, session?"),
+    q("session.rename", "Rename a chat", "name, session?"),
     q("session.delete", "Delete a session", "session"),
     q("session.model", "Change the model", "model, session?"),
     c("session.fork", "Fork to new tab", "message-square-plus", None, "{}", "workspace?: true for a new worktree; before?: a message of yours (item id), to start from just before it with it in the message box; session?. carries the conversation on, and opens it"),
@@ -81,8 +81,8 @@ pub static COMMANDS: &[Spec] = &[
     c("pane.close", "Close pane", "x", Some("⌘ W"), "{}", "pane?"),
     c("pane.pip", "Float pane as picture in picture", "minimize-2", None, "{}", "pane?, corner?: tl, tr, bl or br (default br)"),
     c("pane.dock", "Put pane back in the layout", "dock", None, "{}", "pane?"),
-    c("pane.show", "Show conversation here", "message-square", None, r#"{"module":"conversation"}"#, "module, pane?"),
-    c("pane.show", "Show sessions here", "list", None, r#"{"module":"sessions"}"#, ""),
+    c("pane.show", "Show chat here", "message-square", None, r#"{"module":"conversation"}"#, "module, pane?"),
+    c("pane.show", "Show chats here", "list", None, r#"{"module":"sessions"}"#, ""),
     c("pane.show", "Show workspace here", "panels-top-left", None, r#"{"module":"workspace"}"#, ""),
     c("pane.show", "Show changes here", "git-compare", None, r#"{"module":"changes"}"#, ""),
     c("pane.show", "Show files here", "folder", None, r#"{"module":"files"}"#, ""),
@@ -238,11 +238,11 @@ mod tests {
 
     #[test]
     fn search_prefers_word_starts_and_runs() {
-        assert!(score("sr", "Split right").unwrap() > score("sr", "Show sessions here").unwrap_or(i32::MIN));
+        assert!(score("sr", "Split right").unwrap() > score("sr", "Show chats here").unwrap_or(i32::MIN));
         assert!(score("split", "Split down").is_some());
         assert!(score("xyz", "Split right").is_none());
         assert!(score("", "anything") == Some(0));
         assert!(score("thm", "Theme: Orchard").is_some());
-        assert!(score("sessions", "All sessions").unwrap() > score("sessions", "Show sessions here").unwrap(), "whole and early wins");
+        assert!(score("chats", "All chats").unwrap() > score("chats", "Show chats here").unwrap(), "whole and early wins");
     }
 }

@@ -377,24 +377,24 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | --- | --- | --- | --- |
 | `app.palette` | Command palette | ⌘ K |  |
 | `app.settings` | Settings | ⌘ , | section?: appearance, themes, models… opens there |
-| `app.overview` | All sessions | ⇧ ⌘ \\ |  |
+| `app.overview` | All chats | ⇧ ⌘ \\ |  |
 | `app.sidebar` | Show or hide the sidebar | ⌥ ⌘ S |  |
-| `app.workspace` | Show or hide the workspace | ⌥ ⌘ I |  |
-| `app.focus` | Focus on this session | ⇧ ⌘ F |  |
-| `session.new` | New session | ⌘ N | cwd?, prompt?, worktree?: with a prompt it starts at once |
+| `app.workspace` | Show or hide workspace | ⌥ ⌘ I |  |
+| `app.focus` | Focus on this chat | ⇧ ⌘ F |  |
+| `session.new` | New chat | ⌘ N | cwd?, prompt?, worktree?: with a prompt it starts at once |
 | `theme.features` | Turn on the font's alternates |  | features: a list of ss01 (single-story a), ss02 (clear I l 1 0), ss03 (open 4 6 9), zero (slashed zero), tnum (even figures) |
 | `theme.font` | Set the interface font |  | font: Allo (the default), system for the Mac's own, or any installed family |
 | `workflow.from_chat` | Make this chat a workflow |  | session?: the open chat if left out |
 | `workflow.new` | New workflow |  |  |
 | `workflow.run` | Run a workflow |  | workflow: its id or name; picked?: {input: {value, label}} runs it at once, else its form opens |
 | `workflow.list` | The workflows on this machine |  |  |
-| `session.next` | Next session that needs you | ⌘ J |  |
+| `session.next` | Next chat that needs you | ⌘ J |  |
 | `session.stop` | Stop the agent | ⌘ . | session? |
 | `session.allow` | Allow | ⌘ ↩ | session? |
 | `composer.attach` | Attach files… | ⌘ U | opens the file picker; what you choose goes with the next message |
-| `session.open` | Open a session |  | session: id prefix, @open, or part of its name |
+| `session.open` | Open a chat |  | session: id prefix, @open, or part of its name |
 | `session.send` | Send a message |  | text, session? |
-| `session.rename` | Rename a session |  | name, session? |
+| `session.rename` | Rename a chat |  | name, session? |
 | `session.delete` | Delete a session |  | session |
 | `session.model` | Change the model |  | model, session? |
 | `session.tab` | New tab in this workspace |  | a new session in the open session's folder |
@@ -411,7 +411,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `pane.close` | Close pane | ⌘ W | pane? |
 | `pane.pip` | Float pane as picture in picture |  | pane?, corner?: tl, tr, bl or br (default br) |
 | `pane.dock` | Put pane back in the layout |  | pane? |
-| `pane.show` | Show Conversation here |  | module, pane? |
+| `pane.show` | Show chat here |  | module, pane? |
 | `files.open` | Open a file |  | path: relative to the session's folder, line?, col?, session? |
 | `files.close` | Close the open file |  |  |
 | `ui.shot` | Take a picture of the window |  | path?: where the PNG goes (a temporary file if not given) |

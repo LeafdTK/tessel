@@ -859,7 +859,7 @@ impl Shell {
             .flex_shrink_0()
             .border_b_1()
             .border_color(p.separator)
-            .child(theme::tray(&p).child(scope("all", "Uncommitted")).child(scope("session", "This session")).child(scope("turn", "Last turn")))
+            .child(theme::tray(&p).child(scope("all", "Uncommitted")).child(scope("session", "This chat")).child(scope("turn", "Last turn")))
             .child(
                 h_flex()
                     .flex_1()
@@ -876,7 +876,7 @@ impl Shell {
         if shown.is_empty() {
             return col.child(header).child(self.quiet(match self.changes_scope {
                 "turn" => "The last turn didn't change any of these files.",
-                "session" => "This session hasn't changed any of these files.",
+                "session" => "This chat hasn't changed any of these files.",
                 _ => "Nothing matches.",
             }));
         }
@@ -1322,7 +1322,7 @@ impl Shell {
     pub(crate) fn info_tab(&self, s: &SessionSummary, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
         let mut col = v_flex().id("info").size_full().overflow_y_scroll().pb_4();
-        col = col.child(self.head_row("Session", None)).child(self.fact_row("Project", project_name(s))).child(self.fact_row("Folder", s.cwd.clone()));
+        col = col.child(self.head_row("Chat", None)).child(self.fact_row("Project", project_name(s))).child(self.fact_row("Folder", s.cwd.clone()));
         if let Some(w) = &s.worktree {
             col = col.child(self.fact_row("Branch", w.branch.clone()));
         }
@@ -1374,7 +1374,7 @@ impl Shell {
         let armed = self.confirm_delete == Some(sid);
         col.child(
             h_flex().px_3().pt(px(20.)).child(
-                theme::button(&p, "delete-session", if armed { "Click again to delete" } else { "Delete session" }, Some("trash"), if armed { theme::ButtonKind::Danger } else { theme::ButtonKind::Secondary })
+                theme::button(&p, "delete-session", if armed { "Click again to delete" } else { "Delete chat" }, Some("trash"), if armed { theme::ButtonKind::Danger } else { theme::ButtonKind::Secondary })
                     .test_support()
                     .on_click(cx.listener(move |this, _, _, cx| this.delete(sid, cx))),
             ),
