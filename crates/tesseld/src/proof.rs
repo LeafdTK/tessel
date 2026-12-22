@@ -1497,7 +1497,7 @@ mod tests {
             sh(&root, &["add", "-A"]);
             sh(&root, &["commit", "-q", "-m", &format!("Someone else's work {n}")]);
         }
-        let spec = tessel_proto::WorktreeSpec { base: Some("feature".into()), name: Some("task".into()) };
+        let spec = tessel_proto::WorktreeSpec { base: Some("feature".into()), name: Some("task".into()), ..Default::default() };
         let made = crate::worktree::create(root.to_str().unwrap(), &spec, &dir.path().join("wts"), "task").await.unwrap();
         let ws = PathBuf::from(&made.path);
         std::fs::write(ws.join("mine.txt"), "mine\n").unwrap();

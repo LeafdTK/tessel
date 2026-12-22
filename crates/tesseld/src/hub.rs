@@ -1186,7 +1186,7 @@ impl Hub {
                         proto_minor: PROTO_MINOR,
                         build: self.cfg.build.clone(),
                         daemon_pid: std::process::id(),
-                        capabilities: ["worktrees", "replay-user", "handoff", "carry-turns", "task-events", "task-machine", "task-recovery", "watchdog", "failure-classes"].map(String::from).to_vec(),
+                        capabilities: ["worktrees", "replay-user", "handoff", "carry-turns", "task-events", "task-machine", "task-recovery", "watchdog", "failure-classes", "start-from"].map(String::from).to_vec(),
                         min_client_minor: tessel_proto::MIN_CLIENT_MINOR,
                     })
                 }
@@ -1574,7 +1574,7 @@ impl Hub {
                 let create = Create { cmd_id, cwd: st.meta.cwd.clone(), goal: Some(format!("{} (fork)", st.meta.goal)), prompt: None, attachments: Vec::new(), model: st.model.clone(), parent: None, fork: Some(fork), task: None, linked: Vec::new() };
                 if workspace {
                     // a worktree branched from where this one is now: its commit, not the repo's default.
-                    let spec = WorktreeSpec { base: Some("HEAD".into()), name: None };
+                    let spec = WorktreeSpec { base: Some("HEAD".into()), name: None, ..Default::default() };
                     self.make_worktree(client, id, create, spec);
                     return None;
                 }
@@ -1878,6 +1878,15 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     let result = crate::issues::open(&root).await.map(|issues| Response::IssueList { issues }).map_err(|e| RpcError::new(ErrorCode::Invalid, e));
+                    let _ = tx.send(HubMsg::Reply { client, id, result });
+                });
+                return None;
+            }
+            Request::StartList { repo } => {
+                let repo = if repo.starts_with('~') { crate::projects::expand(&repo) } else { std::path::PathBuf::from(&repo) };
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = crate::start::list(&repo).await.map(|starts| Response::StartList { starts }).map_err(|e| RpcError::new(ErrorCode::Invalid, e));
                     let _ = tx.send(HubMsg::Reply { client, id, result });
                 });
                 return None;
@@ -2572,11 +2581,29 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         self.make_worktrees(client, id, create, spec, Vec::new());
     }
 
-    fn make_worktrees(&self, client: ClientId, id: u64, mut create: Create, spec: WorktreeSpec, also: Vec<String>) {
+    fn make_worktrees(&self, client: ClientId, id: u64, mut create: Create, mut spec: WorktreeSpec, also: Vec<String>) {
         let tx = self.tx.clone();
         let root = self.cfg.paths.workspaces.clone();
-        let hint = create.goal.clone().or_else(|| create.prompt.clone()).unwrap_or_default();
+        let mut hint = create.goal.clone().or_else(|| create.prompt.clone()).unwrap_or_default();
         tokio::spawn(async move {
+            let unnamed = create.goal.as_deref().is_none_or(|g| g.trim().is_empty());
+            if let Some(which) = &spec.issue {
+                match crate::issues::to_start(Path::new(&create.cwd), which).await {
+                    Ok(issue) => {
+                        create.prompt = Some(crate::issues::first_message(&issue, create.prompt.as_deref()));
+                        hint = format!("{} {}", issue.number, issue.title);
+                        if unnamed {
+                            create.goal = Some(issue.title);
+                        }
+                        spec.issue = Some(issue.url);
+                    }
+                    Err(e) => {
+                        let result = Err(RpcError::new(ErrorCode::Invalid, e));
+                        let _ = tx.send(HubMsg::WorktreeReady { client, id, create: Box::new(create), result, setup: None });
+                        return;
+                    }
+                }
+            }
             let mut result = worktree::create(&create.cwd, &spec, &root, &hint).await;
             if result.is_ok() {
                 for repo in &also {
@@ -2592,6 +2619,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             // what it needs before anyone works in it: the checkout's ignored files, then its setup.
             let mut setup = None;
             if let Ok(made) = &result {
+                if create.goal.as_deref().is_none_or(|g| g.trim().is_empty()) && create.prompt.as_deref().is_none_or(|p| p.trim().is_empty()) {
+                    create.goal = made.title.clone();
+                }
                 let (ws, repo) = (std::path::PathBuf::from(&made.path), std::path::PathBuf::from(&made.repo));
                 let scripts = {
                     let (ws, repo) = (ws.clone(), repo.clone());

@@ -595,7 +595,7 @@ async fn a_session_can_be_given_its_own_worktree_and_is_otherwise_the_same_thing
     }
     let (c, _) = d.client().await;
     let req = |name: &str| Request::SessionCreate {
-        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some(name.into()) }),
+        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some(name.into()), ..Default::default() }),
         goal: Some("isolated".into()), prompt: Some("hi".into()), model: None, parent: None, attachments: vec![],
     };
     let Response::Session { summary: s } = c.request(req("feature-x")).await.unwrap() else { panic!() };
@@ -645,7 +645,7 @@ async fn a_deleted_workspace_comes_back_with_its_work_until_it_is_deleted_for_go
     }
     let (c, _) = d.client().await;
     let made = Request::SessionCreate {
-        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some("keep-me".into()) }),
+        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some("keep-me".into()), ..Default::default() }),
         goal: Some("half done".into()), prompt: None, model: None, parent: None, attachments: vec![],
     };
     let Response::Session { summary: s } = c.request(made).await.unwrap() else { panic!() };
@@ -1606,7 +1606,7 @@ async fn a_new_workspace_gets_its_files_its_setup_its_ports_and_its_buttons() {
     git(&repo, &["commit", "-q", "-m", "init"]);
     let (c, _) = d.client().await;
     let create = Request::SessionCreate {
-        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some("ws".into()) }),
+        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some("ws".into()), ..Default::default() }),
         goal: Some("w".into()), prompt: Some("hi".into()), model: None, parent: None, attachments: vec![],
     };
     let Response::Session { summary: s } = c.request(create).await.unwrap() else { panic!() };
@@ -1926,7 +1926,7 @@ async fn a_change_is_proved_against_the_house_rules_and_a_failed_proof_holds_the
     ]);
     let (c, _) = d.client().await;
     let req = Request::SessionCreate {
-        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some("direct".into()) }),
+        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some("direct".into()), ..Default::default() }),
         goal: Some("make deploys faster".into()), prompt: None, model: None, parent: None, attachments: vec![],
     };
     let Response::Session { summary: s } = c.request(req).await.unwrap() else { panic!() };
@@ -4613,4 +4613,292 @@ async fn an_agent_cant_allow_itself_anything_for_good() {
     let gone = tools.request(Request::AllowedRemove { cmd_id: Uuid::new_v4(), id: kept[0].id.clone() }).await;
     assert!(gone.unwrap_err().to_string().contains(only));
     d.stop().await;
+}
+
+fn fake_gh(repo: &Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    static ON_PATH: std::sync::Once = std::sync::Once::new();
+    let install = |at: &Path, text: &str| {
+        std::fs::write(at, text).unwrap();
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    ON_PATH.call_once(|| {
+        let bin = std::env::temp_dir().join(format!("tessel-fake-gh-{}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        install(&bin.join("gh"), "#!/bin/sh\nown=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/gh\"\n[ -x \"$own\" ] && exec \"$own\" \"$@\"\necho 'no such repository' >&2\nexit 1\n");
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        unsafe { std::env::set_var("PATH", path) };
+    });
+    install(&repo.join(".git/gh"), &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(git rev-parse --path-format=absolute --git-common-dir)/gh-asked\"\n{script}\n"));
+}
+
+fn gh_asked(repo: &Path) -> String {
+    std::fs::read_to_string(repo.join(".git/gh-asked")).unwrap_or_default()
+}
+
+const SIGNED_OUT: &str = "echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4";
+
+fn on_github(d: &Daemon) -> (PathBuf, PathBuf) {
+    let hub = d.cfg.paths.home.join("github.com");
+    let (origin, fork, repo, other) = (hub.join("acme/shop.git"), hub.join("ana/shop.git"), d.cfg.paths.home.join("shop"), d.cfg.paths.home.join("other"));
+    for bare in [&origin, &fork] {
+        std::fs::create_dir_all(bare).unwrap();
+        git(bare, &["init", "-q", "--bare", "-b", "main"]);
+    }
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let me = |dir: &Path| {
+        git(dir, &["config", "user.name", "t"]);
+        git(dir, &["config", "user.email", "t@example.invalid"]);
+    };
+    me(&repo);
+    let commit = |dir: &Path, file: &str, when: &str| {
+        std::fs::write(dir.join(file), format!("{file}\n")).unwrap();
+        git(dir, &["add", "-A"]);
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(["commit", "-q", "-m", &format!("feat: {file}")]).env("GIT_COMMITTER_DATE", when).output().unwrap();
+        assert!(out.status.success());
+    };
+    commit(&repo, "a.txt", "2026-01-01T00:00:00Z");
+    git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&repo, &["push", "-q", "-u", "origin", "main"]);
+    git(&repo, &["remote", "set-head", "origin", "main"]);
+    git(&d.cfg.paths.home, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
+    me(&other);
+    for (branch, file, when) in [("retries", "retry.txt", "2026-01-03T00:00:00Z"), ("tessel/theirs", "theirs.txt", "2026-01-02T00:00:00Z")] {
+        git(&other, &["checkout", "-q", "-b", branch, "main"]);
+        commit(&other, file, when);
+        git(&other, &["push", "-q", "origin", branch]);
+    }
+    git(&other, &["checkout", "-q", "-b", "patch-1", "main"]);
+    commit(&other, "patch.txt", "2026-01-04T00:00:00Z");
+    git(&other, &["push", "-q", fork.to_str().unwrap(), "main", "patch-1"]);
+    git(&other, &["push", "-q", origin.to_str().unwrap(), "patch-1:refs/pull/13/head"]);
+    (repo, origin)
+}
+
+const SHOP: &str = r#"case "$1 $2 $3" in
+"pr list "*)
+  case "$*" in *--head*) exit 0;; esac
+  echo '[{"number":12,"title":"Retry failed webhooks","url":"https://github.com/acme/shop/pull/12","headRefName":"retries","baseRefName":"main","author":{"login":"ana"},"isDraft":false,"isCrossRepository":false,"maintainerCanModify":false,"headRepositoryOwner":{"login":"acme"},"updatedAt":"2026-01-03T00:00:00Z"},{"number":13,"title":"Patch","url":"https://github.com/acme/shop/pull/13","headRefName":"patch-1","baseRefName":"main","author":{"login":"ana"},"isDraft":true,"isCrossRepository":true,"maintainerCanModify":false,"headRepositoryOwner":{"login":"ana"},"updatedAt":"2026-01-04T00:00:00Z"}]';;
+"issue list "*) echo '[{"number":9,"title":"Cart total is wrong","url":"https://github.com/acme/shop/issues/9","labels":[{"name":"bug"}]}]';;
+"issue view 9") echo '{"number":9,"title":"Cart total is wrong","url":"https://github.com/acme/shop/issues/9","body":"It is off by the tax.","state":"OPEN"}';;
+"pr view 12") echo '{"number":12,"title":"Retry failed webhooks","state":"OPEN","headRefName":"retries","baseRefName":"main","isCrossRepository":false,"headRepository":{"name":"shop"},"headRepositoryOwner":{"login":"acme"}}';;
+"pr view 13") echo '{"number":13,"title":"Patch","state":"OPEN","headRefName":"patch-1","baseRefName":"main","isCrossRepository":true,"headRepository":{"name":"shop"},"headRepositoryOwner":{"login":"ana"}}';;
+"pr view 14") echo '{"number":14,"title":"Theirs","state":"OPEN","headRefName":"tessel/theirs","baseRefName":"main","isCrossRepository":false,"headRepository":{"name":"shop"},"headRepositoryOwner":{"login":"acme"}}';;
+"pr view 15") echo '{"number":15,"title":"Old","state":"MERGED","headRefName":"old","baseRefName":"main","isCrossRepository":false}';;
+"pr view 16") echo '{"number":16,"title":"Gone","state":"OPEN","headRefName":"x","baseRefName":"main","isCrossRepository":true,"headRepository":null,"headRepositoryOwner":{"login":"ana"}}';;
+"pr view --json") echo '{"url":"https://github.com/acme/shop/pull/12","state":"OPEN"}';;
+"pr create "*) echo 'https://github.com/acme/shop/pull/20';;
+"pr merge "*) ;;
+*) echo "unexpected: $*" >&2; exit 1;;
+esac"#;
+
+fn start_from(repo: &Path, spec: WorktreeSpec, prompt: Option<&str>) -> Request {
+    Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(spec), goal: None, prompt: prompt.map(str::to_owned), model: None, parent: None, attachments: vec![] }
+}
+
+fn refused<T: std::fmt::Debug>(r: Result<T, tessel_client::ClientError>) -> RpcError {
+    match r {
+        Err(tessel_client::ClientError::Rpc(e)) => e,
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn starts(c: &Client, repo: &Path) -> Starts {
+    let Response::StartList { starts } = c.request(Request::StartList { repo: repo.to_string_lossy().into_owned() }).await.unwrap() else { panic!() };
+    starts
+}
+
+async fn delete_with_workspace(c: &Client, s: &SessionSummary) {
+    c.request(Request::SessionDelete { cmd_id: Uuid::new_v4(), session: s.id, remove_worktree: true }).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while Path::new(&s.cwd).exists() {
+        assert!(tokio::time::Instant::now() < deadline, "worktree was not removed");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    c.request(Request::SessionPurge { session: s.id }).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_a_chat_can_start_from_is_listed_and_a_signed_out_gh_is_said_not_shown_as_nothing() {
+    let d = Daemon::start(&["plain"]).await;
+    let (repo, _) = on_github(&d);
+    fake_gh(&repo, SHOP);
+    git(&repo, &["branch", "-q", "mine"]);
+    let (c, _) = d.client().await;
+    let all = starts(&c, &repo).await;
+    let names: Vec<&str> = all.branches.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names[..2], ["retries", "tessel/theirs"], "newest first, fetched just now");
+    let of = |n: &str| all.branches.iter().find(|b| b.name == n).unwrap().clone();
+    let main = of("main");
+    assert_eq!((main.default, main.local, main.remote.as_deref()), (true, true, Some("origin")));
+    assert_eq!(std::fs::canonicalize(main.checked_out.unwrap()).unwrap(), std::fs::canonicalize(&repo).unwrap());
+    assert_eq!((of("mine").local, of("mine").remote, of("mine").checked_out), (true, None, None));
+    assert_eq!((of("retries").local, of("retries").default, of("retries").subject.as_str()), (false, false, "feat: retry.txt"));
+    assert_eq!(all.prs.iter().map(|p| (p.number, p.branch.as_str(), p.author.as_str(), p.fork.as_deref(), p.edits_off)).collect::<Vec<_>>(), [(12, "retries", "ana", None, false), (13, "patch-1", "ana", Some("ana"), true)]);
+    assert_eq!((all.issues[0].number, all.github.as_deref(), all.note), (9, Some("acme/shop"), None));
+
+    fake_gh(&repo, SIGNED_OUT);
+    let out = starts(&c, &repo).await;
+    assert!(out.note.as_deref().is_some_and(|n| n.contains("gh auth login")), "{:?}", out.note);
+    assert!(out.prs.is_empty() && !out.branches.is_empty(), "the branches are still there to pick");
+    assert!(refused(c.request(start_from(&repo, WorktreeSpec { pr: Some("12".into()), ..Default::default() }, None)).await).message.contains("gh auth login"));
+
+    git(&repo, &["remote", "remove", "origin"]);
+    let alone = starts(&c, &repo).await;
+    assert_eq!((alone.github, alone.note.as_deref()), (None, Some("This repository isn't on GitHub.")));
+    assert_eq!(alone.branches.iter().map(|b| b.name.as_str()).collect::<std::collections::BTreeSet<_>>(), ["main", "mine"].into());
+    assert!(refused(c.request(Request::StartList { repo: d.cwd() }).await).message.contains("not inside a git repository"));
+}
+
+#[tokio::test]
+async fn a_chat_on_somebodys_pull_request_works_on_its_branch_and_never_deletes_or_forces_it() {
+    let d = Daemon::start(&["plain+"]).await;
+    let (repo, origin) = on_github(&d);
+    fake_gh(&repo, SHOP);
+    let (c, _) = d.client().await;
+    let on = |pr: &str| start_from(&repo, WorktreeSpec { pr: Some(pr.into()), ..Default::default() }, None);
+    let Response::Session { summary: s } = c.request(on("https://github.com/acme/shop/pull/12")).await.unwrap() else { panic!() };
+    let ws = PathBuf::from(&s.cwd);
+    assert_eq!((s.worktree.as_ref().unwrap().branch.as_str(), s.goal.as_str()), ("retries", "Retry failed webhooks"));
+    assert_eq!(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD@{upstream}"]), "origin/retries");
+    assert!(ws.join("retry.txt").exists());
+
+    let taken = refused(c.request(on("#12")).await);
+    assert!(taken.code == ErrorCode::Conflict && taken.message.contains("already checked out in") && taken.message.contains("retries"), "{taken:?}");
+    assert!(starts(&c, &repo).await.prs[0].checked_out.is_some());
+
+    std::fs::write(ws.join("more.txt"), "more\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: more"]);
+    git(&ws, &["push", "-q"]);
+    let pushed = git(&ws, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&origin, &["rev-parse", "retries"]), pushed, "a plain push updates the same pull request");
+
+    git(&ws, &["commit", "-q", "--amend", "-m", "feat: rewritten"]);
+    let ship = |step: ShipStep| Request::Ship { session: s.id, step, force: false };
+    let pr = || ShipStep::PullRequest { title: "x".into(), body: String::new(), draft: false };
+    assert!(c.request(ship(pr())).await.is_err(), "rewritten history isn't forced over theirs");
+    assert_eq!(git(&origin, &["rev-parse", "retries"]), pushed);
+    git(&ws, &["reset", "-q", "--hard", &pushed]);
+    let Response::Shipped { url, .. } = c.request(ship(pr())).await.unwrap() else { panic!() };
+    assert_eq!(url.as_deref(), Some("https://github.com/acme/shop/pull/12"));
+    assert!(!gh_asked(&repo).contains("pr create"), "it has a pull request already");
+
+    std::fs::write(repo.join("main.txt"), "main\n").unwrap();
+    git(&repo, &["add", "main.txt"]);
+    git(&repo, &["commit", "-q", "-m", "feat: main moved"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    c.request(ship(ShipStep::Update)).await.unwrap();
+    assert!(ws.join("main.txt").exists());
+    c.request(ship(ShipStep::Push)).await.unwrap();
+    git(&origin, &["merge-base", "--is-ancestor", &pushed, "retries"]);
+    let updated = git(&origin, &["rev-parse", "retries"]);
+    assert_ne!(updated, pushed, "brought up to date by adding to it, so no force is needed");
+
+    std::fs::write(ws.join("half.txt"), "half\n").unwrap();
+    delete_with_workspace(&c, &s).await;
+    assert_eq!(git(&repo, &["rev-parse", "retries"]), updated, "the branch stays");
+    assert_eq!(git(&origin, &["rev-parse", "retries"]), updated);
+
+    assert_eq!(refused(c.request(on("15")).await).message, "#15 is merged.");
+    assert!(refused(c.request(on("https://github.com/acme/else/pull/12")).await).message.contains("acme/else"));
+}
+
+#[tokio::test]
+async fn a_branch_another_tessel_made_is_still_somebody_elses() {
+    let d = Daemon::start(&["plain+"]).await;
+    let (repo, origin) = on_github(&d);
+    fake_gh(&repo, SHOP);
+    let (c, _) = d.client().await;
+    let before = git(&origin, &["rev-parse", "tessel/theirs"]);
+    let Response::Session { summary: s } = c.request(start_from(&repo, WorktreeSpec { pr: Some("14".into()), ..Default::default() }, None)).await.unwrap() else { panic!() };
+    let ws = PathBuf::from(&s.cwd);
+    git(&ws, &["commit", "-q", "--amend", "-m", "feat: rewritten"]);
+    let step = ShipStep::PullRequest { title: "x".into(), body: String::new(), draft: false };
+    assert!(c.request(Request::Ship { session: s.id, step, force: true }).await.is_err());
+    delete_with_workspace(&c, &s).await;
+    assert_eq!(git(&origin, &["rev-parse", "tessel/theirs"]), before);
+    assert_ne!(git(&repo, &["rev-parse", "tessel/theirs"]), before, "their branch here keeps what was committed");
+}
+
+#[tokio::test]
+async fn a_pull_request_from_a_fork_is_pushed_back_to_the_fork() {
+    let d = Daemon::start(&["plain+"]).await;
+    let (repo, origin) = on_github(&d);
+    fake_gh(&repo, SHOP);
+    git(&repo, &["branch", "-q", "patch-1"]);
+    let fork = d.cfg.paths.home.join("github.com/ana/shop.git");
+    let (c, _) = d.client().await;
+    let on = |n: &str| start_from(&repo, WorktreeSpec { pr: Some(n.into()), ..Default::default() }, None);
+    let Response::Session { summary: s } = c.request(on("13")).await.unwrap() else { panic!() };
+    let ws = PathBuf::from(&s.cwd);
+    assert_eq!(s.worktree.as_ref().unwrap().branch, "ana/patch-1", "a branch of yours with the same name is left alone");
+    assert!(ws.join("patch.txt").exists());
+    std::fs::write(ws.join("fix.txt"), "fix\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "fix: it"]);
+    c.request(Request::Ship { session: s.id, step: ShipStep::Push, force: false }).await.unwrap();
+    assert_eq!(git(&fork, &["rev-parse", "patch-1"]), git(&ws, &["rev-parse", "HEAD"]));
+    assert!(git(&origin, &["for-each-ref", "refs/heads/patch-1", "refs/heads/ana"]).is_empty(), "nothing lands in the main repository");
+
+    delete_with_workspace(&c, &s).await;
+    let Response::Session { summary: again } = c.request(on("13")).await.unwrap() else { panic!() };
+    assert_eq!(again.worktree.unwrap().branch, "ana/patch-1", "the same copy is picked up again");
+    assert!(refused(c.request(on("16")).await).message.contains("is gone"));
+}
+
+#[tokio::test]
+async fn a_chat_starts_on_a_branch_that_is_there_with_what_was_pushed_to_it() {
+    let d = Daemon::start(&["plain+"]).await;
+    let (repo, origin) = on_github(&d);
+    git(&repo, &["fetch", "-q"]);
+    git(&repo, &["branch", "-q", "retries", "origin/retries~1"]);
+    let (c, _) = d.client().await;
+    let on = |b: &str| start_from(&repo, WorktreeSpec { branch: Some(b.into()), ..Default::default() }, Some("carry on"));
+    let Response::Session { summary: s } = c.request(on("retries")).await.unwrap() else { panic!() };
+    let ws = PathBuf::from(&s.cwd);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), git(&origin, &["rev-parse", "retries"]), "a stale local copy catches up");
+    assert_eq!(git(&ws, &["symbolic-ref", "--short", "HEAD"]), "retries");
+    let main = refused(c.request(on("main")).await);
+    assert!(main.code == ErrorCode::Conflict && main.message.contains("main is already checked out in"), "{main:?}");
+    assert_eq!(refused(c.request(on("nope")).await).code, ErrorCode::NotFound);
+    assert_eq!(refused(c.request(on("--orphan")).await).code, ErrorCode::Invalid);
+    let both = WorktreeSpec { branch: Some("retries".into()), pr: Some("12".into()), ..Default::default() };
+    assert_eq!(refused(c.request(start_from(&repo, both, None)).await).code, ErrorCode::Invalid);
+    let Response::Session { summary: far } = c.request(on("origin/tessel/theirs")).await.unwrap() else { panic!() };
+    assert_eq!(far.worktree.unwrap().branch, "tessel/theirs", "named the way git lists it");
+    assert_eq!(list(&c).await.len(), 2, "a refused start leaves nothing behind");
+}
+
+#[tokio::test]
+async fn a_chat_from_an_issue_opens_with_it_and_shipping_closes_it() {
+    let d = Daemon::start(&["plain+"]).await;
+    let (repo, _) = on_github(&d);
+    fake_gh(&repo, SHOP);
+    let (c, _) = d.client().await;
+    let from = |typed: Option<&str>| start_from(&repo, WorktreeSpec { issue: Some("#9".into()), ..Default::default() }, typed);
+    let Response::Session { summary: s } = c.request(from(None)).await.unwrap() else { panic!() };
+    assert_eq!(s.goal, "Cart total is wrong");
+    assert!(s.worktree.as_ref().unwrap().branch.starts_with("tessel/9-cart-total-is-wrong-"), "{:?}", s.worktree);
+    let said = |snap: SessionSnapshot| snap.items.iter().find_map(|i| match &i.body { ItemBody::User { text, .. } => Some(text.clone()), _ => None }).unwrap();
+    let whole = "Issue #9: Cart total is wrong\n\nIt is off by the tax.\n\nFrom https://github.com/acme/shop/issues/9";
+    assert_eq!(said(snapshot(&c, s.id).await), whole);
+
+    let Response::Session { summary: typed } = c.request(from(Some("only the backend"))).await.unwrap() else { panic!() };
+    let text = said(snapshot(&c, typed.id).await);
+    assert!(text.starts_with("only the backend\n\n") && text.ends_with(whole), "{text}");
+
+    let ws = PathBuf::from(&s.cwd);
+    std::fs::write(ws.join("tax.txt"), "tax\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "fix: tax"]);
+    let ship = |step: ShipStep| Request::Ship { session: s.id, step, force: false };
+    c.request(ship(ShipStep::PullRequest { title: "Tax".into(), body: "Adds the tax.".into(), draft: false })).await.unwrap();
+    c.request(ship(ShipStep::MergePullRequest { squash: true })).await.unwrap();
+    let asked = gh_asked(&repo);
+    assert!(asked.contains("--body Adds the tax.\n\nCloses #9"), "{asked}");
+    assert!(asked.lines().any(|l| l.starts_with("pr merge tessel/9-") && l.ends_with("--squash --body Closes #9")), "{asked}");
+    c.request(ship(ShipStep::MergeIntoMain { squash: true, message: "fix: tax".into(), push: false })).await.unwrap();
+    assert_eq!(git(&repo, &["log", "-1", "--format=%B"]), "fix: tax\n\nCloses #9");
 }

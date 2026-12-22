@@ -15,9 +15,10 @@ pub struct Created {
     /// the repository it belongs to.
     pub repo: String,
     pub branch: String,
+    pub title: Option<String>,
 }
 
-async fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+pub(crate) async fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     git_with(dir, args, &[], timeout).await
 }
 
@@ -32,7 +33,7 @@ async fn git_with(dir: &Path, args: &[&str], env: &[(&str, &str)], timeout: Dura
     }
 }
 
-const QUICK: Duration = Duration::from_secs(10);
+pub(crate) const QUICK: Duration = Duration::from_secs(10);
 
 /// the top of the repository holding `dir`, if it's in one.
 pub async fn repo_root(dir: &str) -> Option<String> {
@@ -46,6 +47,9 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
         .await
         .map_err(|_| RpcError::new(ErrorCode::Invalid, format!("{} is not inside a git repository", cwd.display())))?;
     let repo_path = PathBuf::from(&repo);
+    if spec.branch.is_some() || spec.pr.is_some() {
+        return adopt(repo, spec, root).await;
+    }
 
     let base = match &spec.base {
         Some(b) if b != "HEAD" => remote_or_local(&repo_path, b).await,
@@ -88,7 +92,60 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
     if let Ok(start) = git(&repo_path, &["rev-parse", &format!("{base}^{{commit}}")], QUICK).await {
         let _ = git(&repo_path, &["update-ref", &base_ref(&branch), start.trim()], QUICK).await;
     }
-    Ok(Created { path: path_str, repo, branch })
+    if let Some(url) = &spec.issue
+        && let Err(e) = crate::start::for_issue(&repo_path, &branch, url).await
+    {
+        eprintln!("tesseld: noting the issue a branch is for: {e}");
+    }
+    Ok(Created { path: path_str, repo, branch, title: None })
+}
+
+async fn adopt(repo: String, spec: &WorktreeSpec, root: &Path) -> Result<Created, RpcError> {
+    let dir = PathBuf::from(&repo);
+    let found = match (&spec.branch, &spec.pr) {
+        _ if spec.base.is_some() => return Err(RpcError::new(ErrorCode::Invalid, "A base is for a new branch. Leave it out to start on one that's there.")),
+        (Some(b), None) => crate::start::on_branch(&dir, b).await?,
+        (None, Some(p)) => crate::start::on_pull(&dir, p).await?,
+        _ => return Err(RpcError::new(ErrorCode::Invalid, "Pick a branch or a pull request, not both.")),
+    };
+    let under = root.join(dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into()));
+    let path = match &spec.name {
+        Some(n) => {
+            let clean = slug(n);
+            if clean.is_empty() {
+                return Err(RpcError::new(ErrorCode::Invalid, format!("{n:?} is not a usable worktree name")));
+            }
+            under.join(clean)
+        }
+        None => {
+            let tag = &uuid::Uuid::new_v4().simple().to_string()[..5];
+            let stem = slug(&found.branch);
+            under.join(if stem.is_empty() { format!("branch-{tag}") } else { format!("{stem}-{tag}") })
+        }
+    };
+    if path.exists() {
+        return Err(RpcError::new(ErrorCode::Conflict, format!("{} already exists", path.display())));
+    }
+    std::fs::create_dir_all(&under).map_err(|e| RpcError::new(ErrorCode::Internal, format!("creating {}: {e}", under.display())))?;
+    let path_str = path.to_string_lossy().into_owned();
+    let args = match &found.track {
+        Some(t) => vec!["worktree", "add", "--track", "-b", &found.branch, &path_str, t],
+        None => vec!["worktree", "add", &path_str, &found.branch],
+    };
+    git(&dir, &args, Duration::from_secs(120)).await.map_err(|e| {
+        let taken = e.contains("already used by worktree") || e.contains("already checked out");
+        RpcError::new(if taken { ErrorCode::Conflict } else { ErrorCode::Invalid }, format!("git worktree add failed: {e}"))
+    })?;
+    if let Err(e) = crate::start::mark(&dir, &found).await {
+        let _ = remove(&repo, &path_str).await;
+        return Err(RpcError::new(ErrorCode::Internal, format!("couldn't note whose branch {} is: {e}", found.branch)));
+    }
+    if let Some(url) = &spec.issue
+        && let Err(e) = crate::start::for_issue(&dir, &found.branch, url).await
+    {
+        eprintln!("tesseld: noting the issue a branch is for: {e}");
+    }
+    Ok(Created { path: path_str, repo, branch: found.branch, title: found.title })
 }
 
 /// the remote's default branch, freshly fetched when there is a remote;
@@ -302,10 +359,10 @@ mod tests {
         run(&other, &["add", "-A"]);
         run(&other, &["commit", "-qm", "more on the branch"]);
         run(&other, &["push", "-q", "origin", "feature"]);
-        let spec = WorktreeSpec { base: Some("feature".into()), name: Some("on-the-pr".into()) };
+        let spec = WorktreeSpec { base: Some("feature".into()), name: Some("on-the-pr".into()), ..Default::default() };
         let made = create(src.to_str().unwrap(), &spec, &tmp.path().join("ws"), "").await.unwrap();
         assert!(Path::new(&made.path).join("pushed.txt").exists(), "what was pushed to the branch is there");
-        let here = create(src.to_str().unwrap(), &WorktreeSpec { base: Some("main".into()), name: Some("plain".into()) }, &tmp.path().join("ws"), "").await;
+        let here = create(src.to_str().unwrap(), &WorktreeSpec { base: Some("main".into()), name: Some("plain".into()), ..Default::default() }, &tmp.path().join("ws"), "").await;
         assert!(here.is_ok(), "a branch the remote has as well still works");
     }
 
@@ -316,7 +373,7 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         repo(&src).await;
         let root = tmp.path().join("ws");
-        let spec = WorktreeSpec { base: Some("main".into()), name: Some("Same Name".into()) };
+        let spec = WorktreeSpec { base: Some("main".into()), name: Some("Same Name".into()), ..Default::default() };
 
         let first = create(src.to_str().unwrap(), &spec, &root, "").await.unwrap();
         assert_eq!(first.branch, "tessel/same-name");
@@ -340,11 +397,11 @@ mod tests {
         let src = tmp.path().join("r");
         std::fs::create_dir_all(&src).unwrap();
         repo(&src).await;
-        let bad_base = WorktreeSpec { base: Some("no-such-branch".into()), name: None };
+        let bad_base = WorktreeSpec { base: Some("no-such-branch".into()), name: None, ..Default::default() };
         let err = create(src.to_str().unwrap(), &bad_base, &tmp.path().join("ws"), "x").await.unwrap_err();
         assert_eq!(err.code, ErrorCode::Invalid);
 
-        let bad_name = WorktreeSpec { base: None, name: Some("!!!".into()) };
+        let bad_name = WorktreeSpec { base: None, name: Some("!!!".into()), ..Default::default() };
         assert_eq!(create(src.to_str().unwrap(), &bad_name, &tmp.path().join("ws"), "x").await.unwrap_err().code, ErrorCode::Invalid);
     }
 

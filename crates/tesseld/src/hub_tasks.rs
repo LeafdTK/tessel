@@ -710,7 +710,7 @@ impl Hub {
         if let Some(t) = self.tasks.get_mut(id) {
             t.branch = Some(format!("tessel/{}", crate::worktree::slug(&name)));
         }
-        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, name: Some(name) }, also);
+        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, name: Some(name), ..Default::default() }, also);
     }
 
     fn free_name(&self, id: &str, title: &str, repo: &str) -> String {

@@ -124,13 +124,14 @@ fn every_request_round_trips() {
         Request::SessionCreate {
             cmd_id,
             cwd: "/work/repo".into(),
-            worktree: Some(WorktreeSpec { base: Some("main".into()), name: None }),
+            worktree: Some(WorktreeSpec { base: Some("main".into()), ..Default::default() }),
             goal: Some("g".into()),
             prompt: Some("p".into()),
             model: None,
             parent: Some(sid()),
             attachments: vec![],
         },
+        Request::StartList { repo: "/work/repo".into() },
         Request::SessionSend { cmd_id, session: sid(), text: "hi".into(), attachments: vec![], queue: false },
         Request::SessionInterrupt { cmd_id, session: sid() },
         Request::SessionSetGoal { cmd_id, session: sid(), goal: "g".into() },
@@ -155,6 +156,15 @@ fn every_request_round_trips() {
     for req in all {
         round_trip(&Envelope::Req { id: 1, req });
     }
+}
+
+#[test]
+fn a_worktree_asked_for_the_old_way_still_reads_and_a_new_one_says_only_what_it_was_given() {
+    let old: WorktreeSpec = serde_json::from_value(json!({"base": "main", "name": "x"})).unwrap();
+    assert_eq!(old, WorktreeSpec { base: Some("main".into()), name: Some("x".into()), ..Default::default() });
+    assert_eq!(serde_json::to_value(WorktreeSpec { pr: Some("12".into()), ..Default::default() }).unwrap(), json!({"pr": "12"}));
+    let sparse: Starts = serde_json::from_value(json!({"repo": "/r", "branches": [{"name": "main"}], "prs": [{"number": 1, "title": "t", "url": "u", "branch": "b"}]})).unwrap();
+    assert_eq!((sparse.branches[0].local, sparse.prs[0].fork.clone(), sparse.note), (false, None, None));
 }
 
 #[test]

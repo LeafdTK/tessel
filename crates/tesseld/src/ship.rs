@@ -115,9 +115,9 @@ pub fn github_repo(url: &str) -> Option<String> {
 }
 
 /// a rebase that stopped: take it back, and say which files clashed.
-async fn conflicted(dir: &Path) -> String {
+async fn conflicted(dir: &Path, doing: &str) -> String {
     let files = git(dir, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
-    let _ = git(dir, &["rebase", "--abort"]).await;
+    let _ = git(dir, &[doing, "--abort"]).await;
     let files: Vec<&str> = files.lines().filter(|l| !l.is_empty()).collect();
     format!("Conflicts in {}. Nothing was changed.", if files.is_empty() { "some files".to_owned() } else { files.join(", ") })
 }
@@ -134,18 +134,45 @@ pub async fn titled(backend: &std::sync::Arc<dyn tessel_agent::Backend>, ws: &Pa
     step
 }
 
+async fn push(ws: &Path, branch: &str, remote: &str, adopted: Option<&(String, String)>) -> Result<(), String> {
+    let Some((theirs, to)) = adopted else { return run("git", ws, &["push", "-u", remote, "HEAD"], 120).await.map(|_| ()) };
+    let refspec = format!("HEAD:{to}");
+    let mut args = vec!["push", theirs.as_str(), refspec.as_str()];
+    if !crate::start::tracks_something(ws, branch).await {
+        args.insert(1, "-u");
+    }
+    run("git", ws, &args, 120).await.map(|_| ())
+}
+
 /// do one step. what it did, in words, and a link if it made one.
 pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<(String, Option<String>), String> {
     let Home { remote, branch: main, upstream } = home(root).await;
     let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+    let adopted = crate::start::pushes_to(ws, &branch).await;
+    let closes = crate::start::closes(ws, root, &branch).await.map(|n| format!("Closes #{n}"));
+    let and_closes = |text: String| match &closes {
+        Some(c) if text.trim().is_empty() => c.clone(),
+        Some(c) if !text.lines().any(|l| l.trim() == c) => format!("{}\n\n{c}", text.trim_end()),
+        _ => text,
+    };
     match step {
         ShipStep::Push => {
-            run("git", ws, &["push", "-u", &remote, "HEAD"], 120).await?;
+            push(ws, &branch, &remote, adopted.as_ref()).await?;
             Ok((format!("Pushed {branch}."), None))
         }
         ShipStep::PullRequest { title, body, draft } => {
-            let ours = branch.starts_with("tessel/");
-            run("git", ws, &if ours { vec!["push", "--force-with-lease", "-u", &remote, "HEAD"] } else { vec!["push", "-u", &remote, "HEAD"] }, 120).await?;
+            if branch.starts_with("tessel/") && adopted.is_none() {
+                run("git", ws, &["push", "--force-with-lease", "-u", &remote, "HEAD"], 120).await?;
+            } else {
+                push(ws, &branch, &remote, adopted.as_ref()).await?;
+            }
+            if adopted.is_some()
+                && let Some(url) = crate::ci::open_pr(ws).await
+            {
+                return Ok(("Updated its open pull request.".into(), Some(url)));
+            }
+            let branch = adopted.as_ref().map_or(branch, |(_, to)| to.trim_start_matches("refs/heads/").to_owned());
+            let body = and_closes(body);
             let title = if title.trim().is_empty() { goal.to_owned() } else { title };
             let repo = github_repo(&git(ws, &["remote", "get-url", &remote]).await.unwrap_or_default());
             let mut look = vec!["pr", "list", "--head", branch.as_str(), "--state", "open", "--json", "url", "-q", ".[0].url"];
@@ -177,17 +204,22 @@ pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<
             Ok((format!("Opened a pull request into {main}."), url))
         }
         ShipStep::MergePullRequest { squash } => {
-            let mut args = vec!["pr", "merge", branch.as_str(), if squash { "--squash" } else { "--rebase" }];
+            let mut args = vec!["pr", "merge"];
+            if adopted.is_none() {
+                args.push(branch.as_str());
+            }
+            args.push(if squash { "--squash" } else { "--rebase" });
             if squash {
-                args.extend(["--body", ""]);
+                args.extend(["--body", closes.as_deref().unwrap_or_default()]);
             }
             run("gh", ws, &args, 120).await?;
             Ok((format!("Merged into {main}, {}.", if squash { "squashed" } else { "rebased" }), None))
         }
         ShipStep::Update => {
             run("git", ws, &["fetch", &remote], 120).await?;
-            if git(ws, &["rebase", "--autostash", &upstream]).await.is_err() {
-                return Err(conflicted(ws).await);
+            let (doing, args) = if adopted.is_some() { ("merge", ["merge", "--no-edit", "--autostash", upstream.as_str()].to_vec()) } else { ("rebase", ["rebase", "--autostash", upstream.as_str()].to_vec()) };
+            if git(ws, &args).await.is_err() {
+                return Err(conflicted(ws, doing).await);
             }
             Ok((format!("Up to date with {main}."), None))
         }
@@ -203,14 +235,14 @@ pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<
                 return Err("This workspace has uncommitted changes. Commit them first.".into());
             }
             if git(ws, &["rebase", &main]).await.is_err() {
-                return Err(conflicted(ws).await);
+                return Err(conflicted(ws, "rebase").await);
             }
             let ahead = git(ws, &["rev-list", "--count", &format!("{main}..HEAD")]).await?;
             if ahead.trim() == "0" {
                 return Err(format!("Nothing to merge: {branch} has nothing {main} doesn't."));
             }
             if squash {
-                let message = if message.trim().is_empty() { goal.to_owned() } else { message };
+                let message = and_closes(if message.trim().is_empty() { goal.to_owned() } else { message });
                 git(ws, &["reset", "--soft", &main]).await?;
                 git(ws, &["commit", "-q", "-m", &message]).await?;
             }

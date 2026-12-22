@@ -43,6 +43,7 @@ pub mod server;
 pub mod setup;
 pub mod ship;
 pub mod slack;
+pub mod start;
 pub mod store;
 pub mod term;
 pub mod triggers;

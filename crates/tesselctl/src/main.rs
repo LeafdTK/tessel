@@ -27,8 +27,12 @@ const HELP: &str = "tesselctl: drive the tessel daemon
       --worktree       give it a fresh git worktree of the repo at --cwd
       --base REF       branch/ref the worktree starts from
       --name NAME      worktree and branch name
+      --branch NAME    work on a branch that's there, in a worktree of its own
+      --pr PR          work on a pull request's own branch: its number or link
+      --issue ISSUE    a new branch for a GitHub issue; the first message carries the issue
       --goal TEXT      the one-line \"what is this\"
       --model MODEL
+  tesselctl starts [DIR] [--json]           what a chat can start from: branches, pull requests and issues
   tesselctl send SESSION [--queue] text...  send a message: a working agent takes it after the step it's on.
                                             --queue: once its turn ends, or the usage limit resets
   tesselctl queue SESSION [--json]          what's queued
@@ -480,7 +484,10 @@ async fn run() -> anyhow::Result<()> {
             let want_worktree = args.flag("--worktree");
             let base = args.opt("--base")?;
             let name = args.opt("--name")?;
-            let worktree = (want_worktree || base.is_some() || name.is_some()).then_some(WorktreeSpec { base, name });
+            let (branch, pr, issue) = (args.opt("--branch")?, args.opt("--pr")?, args.opt("--issue")?);
+            let from = branch.is_some() || pr.is_some() || issue.is_some();
+            anyhow::ensure!(!from || welcome.proto_minor >= 58, "the daemon is older than tesselctl: `tesselctl daemon restart` runs the new one");
+            let worktree = (want_worktree || from || base.is_some() || name.is_some()).then_some(WorktreeSpec { base, name, branch, pr, issue });
             let goal = args.opt("--goal")?;
             let model = args.opt("--model")?;
             let prompt = (!args.rest.is_empty()).then(|| args.rest.join(" "));
@@ -498,6 +505,22 @@ async fn run() -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string(&summary)?);
             } else {
                 println!("{}", summary.id);
+            }
+        }
+        "starts" => {
+            let repo = match args.rest.first() {
+                Some(d) if remote => d.clone(),
+                Some(d) => std::fs::canonicalize(d).with_context(|| format!("{d} does not exist"))?.to_string_lossy().into_owned(),
+                None if remote => "~".into(),
+                None => std::env::current_dir()?.to_string_lossy().into_owned(),
+            };
+            let Response::StartList { starts } = client.request(Request::StartList { repo }).await? else { bail!("unexpected reply") };
+            if json {
+                println!("{}", serde_json::to_string(&starts)?);
+            } else {
+                for l in start_lines(&starts) {
+                    println!("{l}");
+                }
             }
         }
         "ui" => ui(&client, &mut events, &mut args, json).await?,
@@ -1820,6 +1843,38 @@ fn run_state_word(s: &RunState) -> &'static str {
         RunState::Errored => "ERRORED",
         RunState::Unknown => "?",
     }
+}
+
+fn start_lines(s: &Starts) -> Vec<String> {
+    let mut out = vec!["branches".to_owned()];
+    for b in &s.branches {
+        let place = match (b.local, &b.remote) {
+            (true, Some(r)) => format!("here and on {r}"),
+            (true, None) => "here".into(),
+            (false, r) => format!("on {}", r.as_deref().unwrap_or("the remote")),
+        };
+        let default = if b.default { ", default" } else { "" };
+        let out_in = b.checked_out.as_ref().map(|p| format!("  checked out in {p}")).unwrap_or_default();
+        out.push(format!("  {}  ({place}{default}){out_in}", b.name));
+    }
+    if s.more {
+        out.push("  and older ones".into());
+    }
+    if !s.prs.is_empty() {
+        out.push("pull requests".into());
+    }
+    for p in &s.prs {
+        let fork = p.fork.as_ref().map(|f| if p.edits_off { format!("  from {f}'s fork, which only they can push to") } else { format!("  from {f}'s fork") }).unwrap_or_default();
+        out.push(format!("  #{:<6} {}  {} by {}{}{fork}", p.number, p.title, p.branch, p.author, if p.draft { ", draft" } else { "" }));
+    }
+    if !s.issues.is_empty() {
+        out.push("issues".into());
+    }
+    for i in &s.issues {
+        out.push(format!("  #{:<6} {}", i.number, i.title));
+    }
+    out.extend(s.note.clone());
+    out
 }
 
 fn summary_line(s: &SessionSummary) -> String {

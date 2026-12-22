@@ -383,6 +383,9 @@ pub enum Request {
     IssueList {
         repo: String,
     },
+    StartList {
+        repo: String,
+    },
     RulesFor {
         repo: String,
     },
@@ -1031,6 +1034,12 @@ pub struct WorktreeSpec {
     /// name for the worktree directory and branch. default: generated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1149,6 +1158,9 @@ pub enum Response {
     },
     IssueList {
         issues: Vec<crate::task::IssueInfo>,
+    },
+    StartList {
+        starts: crate::Starts,
     },
     Checkup {
         proof: crate::proof::Proof,

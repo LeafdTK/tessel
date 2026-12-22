@@ -206,3 +206,61 @@ pub enum ShipStep {
         push: bool,
     },
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchInfo {
+    pub name: String,
+    #[serde(default)]
+    pub local: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_out: Option<String>,
+    #[serde(default)]
+    pub updated_ms: u64,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub subject: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullInfo {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub branch: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edits_off: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_out: Option<String>,
+    #[serde(default)]
+    pub updated_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Starts {
+    pub repo: String,
+    #[serde(default)]
+    pub branches: Vec<BranchInfo>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    #[serde(default)]
+    pub prs: Vec<PullInfo>,
+    #[serde(default)]
+    pub issues: Vec<crate::task::IssueInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
