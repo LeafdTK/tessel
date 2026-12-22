@@ -50,6 +50,15 @@ pub(crate) fn line_text(p: &Palette, title: String, detail: String) -> Div {
         .when(!detail.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(detail)))
 }
 
+pub(crate) fn line_code(p: &Palette, code: String, detail: String) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(theme::z(2.))
+        .child(div().set(Type::Code).text_color(p.label).truncate().child(code))
+        .child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(detail))
+}
+
 pub(crate) fn button(p: &Palette, id: impl Into<SharedString>, label: &'static str, icon: Option<&str>, kind: ButtonKind) -> Observed<Stateful<Div>> {
     theme::button(p, id, label, icon, kind).test_support()
 }
@@ -80,6 +89,10 @@ pub(crate) fn field(p: &Palette, label: &'static str, input: impl IntoElement) -
 
 pub(crate) fn input(p: &Palette, state: &Entity<InputState>, id: impl Into<SharedString>) -> Input {
     Input::new(state).id(id.into()).small().min_h(theme::z(CONTROL_H)).rounded(theme::z(R_CONTROL)).bg(p.window).border_color(p.separator).set(Type::Body)
+}
+
+pub(crate) fn code_input(p: &Palette, state: &Entity<InputState>, id: impl Into<SharedString>) -> Input {
+    input(p, state, id).set(Type::Code)
 }
 
 pub(crate) fn badge(p: &Palette, text: &'static str) -> Div {

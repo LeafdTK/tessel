@@ -327,7 +327,7 @@ impl Shell {
     }
 
     pub(crate) fn scripts_settings(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        use super::cards::{icon_button, input};
+        use super::cards::{code_input, icon_button, input};
         use gpui_kit::component::v_flex;
         let p = self.palette.get();
         let note = |t: String| div().px_4().py_3().set(Type::Callout).text_color(p.secondary).child(t);
@@ -341,14 +341,13 @@ impl Shell {
         let mut rows = v_flex().gap(theme::z(8.)).w_full();
         for (i, r) in f.rows.iter().enumerate() {
             let default = if r.default {
-                h_flex()
+                div()
                     .id(SharedString::from(format!("script-{i}-default")))
                     .px(theme::z(12.))
-                    .gap(theme::z(6.))
                     .set(Type::Callout)
-                    .text_color(p.secondary)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.label)
                     .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("The run button starts this one").build(window, cx))
-                    .child(Icon::empty().path("icons/check.svg").size(theme::z(13.)))
                     .child("Default")
                     .into_any_element()
             } else {
@@ -369,8 +368,8 @@ impl Shell {
                 h_flex()
                     .gap(theme::z(8.))
                     .child(div().w(theme::z(104.)).flex_shrink_0().child(input(&p, &r.name, format!("script-{i}-name"))))
-                    .child(div().flex_1().min_w_0().child(input(&p, &r.command, format!("script-{i}-command"))))
-                    .child(div().w(theme::z(108.)).flex_shrink_0().child(default))
+                    .child(div().flex_1().min_w_0().child(code_input(&p, &r.command, format!("script-{i}-command"))))
+                    .child(h_flex().w(theme::z(108.)).flex_shrink_0().child(default))
                     .child(icon_button(&p, format!("script-{i}-remove"), "trash").aria_label("Remove").on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.scripts_form.as_mut()
                             && i < f.rows.len()
@@ -391,7 +390,7 @@ impl Shell {
         }))));
         let mode = if f.concurrent { "together" } else { "alone" };
         v_flex()
-            .child(self.setting_row("Setup", "", div().w(theme::z(300.)).child(input(&p, &f.setup, "scripts-setup"))))
+            .child(self.setting_row("Setup", "", div().w(theme::z(300.)).child(code_input(&p, &f.setup, "scripts-setup"))))
             .child(
                 v_flex()
                     .mx(theme::z(16.))
@@ -402,8 +401,8 @@ impl Shell {
                     .child(h_flex().gap(theme::z(8.)).child(div().flex_1().set(Type::Body).child("Run")).child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("Ports {port} to {}, as $TESSEL_PORT", port + 9))))
                     .child(rows),
             )
-            .child(self.setting_row("Clean up when removed", "", div().w(theme::z(300.)).child(input(&p, &f.archive, "scripts-archive"))))
-            .child(self.setting_row("Files to copy", "", div().w(theme::z(300.)).child(input(&p, &f.copy, "scripts-copy"))))
+            .child(self.setting_row("Clean up when removed", "", div().w(theme::z(300.)).child(code_input(&p, &f.archive, "scripts-archive"))))
+            .child(self.setting_row("Files to copy", "", div().w(theme::z(300.)).child(code_input(&p, &f.copy, "scripts-copy"))))
             .child(self.setting_row(
                 "In several workspaces",
                 "",

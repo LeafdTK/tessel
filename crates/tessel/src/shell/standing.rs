@@ -116,7 +116,7 @@ impl Shell {
         for (i, a) in self.allowed.iter().enumerate() {
             let id = a.id.clone();
             let repo = a.repo.rsplit('/').next().unwrap_or(&a.repo).to_owned();
-            body = body.child(line(&p, format!("allowed-{}", a.id), i == 0).child(row_icon(&p, "icons/square-terminal.svg")).child(line_text(&p, a.rule.rule.clone(), repo)).child(icon_button(&p, format!("allowed-rm-{}", a.id), "trash").on_click(cx.listener(move |this, _, _, cx| {
+            body = body.child(line(&p, format!("allowed-{}", a.id), i == 0).child(row_icon(&p, "icons/square-terminal.svg")).child(line_code(&p, a.rule.rule.clone(), repo)).child(icon_button(&p, format!("allowed-rm-{}", a.id), "trash").on_click(cx.listener(move |this, _, _, cx| {
                 this.cmd(Cmd::Ask { tag: "standing", req: Request::AllowedRemove { cmd_id: Uuid::new_v4(), id: id.clone() } });
                 cx.notify();
             }))));
