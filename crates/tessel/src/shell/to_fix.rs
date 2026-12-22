@@ -83,6 +83,10 @@ impl Shell {
         self.to_fix.found.as_ref().filter(|_| self.to_fix.of == Some(session)).map(|f| f.checks.iter().map(|c| c.name.clone()).collect()).unwrap_or_default()
     }
 
+    pub(crate) fn fixes_waiting(&self, session: SessionId) -> bool {
+        self.ws.pr.as_ref().is_none_or(|s| s.pr.is_some()) && self.to_fix.of == Some(session) && self.to_fix.found.as_ref().is_some_and(|f| !to_fix(f).is_empty())
+    }
+
     fn send_to_fix(&mut self, cx: &mut Context<Self>) {
         let (Some(session), Some(found)) = (self.to_fix.of, &self.to_fix.found) else { return };
         let ids: Vec<String> = to_fix(found).into_iter().map(|f| f.id).filter(|id| !self.to_fix.left_out.contains(id)).collect();
@@ -105,18 +109,14 @@ impl Shell {
         let picked = all.iter().filter(|f| !self.to_fix.left_out.contains(&f.id)).count();
         let label = if self.to_fix.sending.is_some() {
             "Sending…".to_owned()
-        } else if picked == all.len() && picked > 1 {
-            format!("Send all {picked}")
         } else if picked == 0 {
-            "Send".to_owned()
+            "Send to the agent".to_owned()
         } else {
-            format!("Send {picked}")
+            format!("Send {picked} to the agent")
         };
         let off = picked == 0 || self.to_fix.sending.is_some();
-        let send = theme::button(&p, "fix-send", label, None, theme::when(!off, ButtonKind::Secondary))
+        let send = theme::button(&p, "fix-send", label, None, theme::when(!off, ButtonKind::Primary))
             .test_support()
-            .aria_label("Send to the chat")
-            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Send to this chat's agent").build(window, cx))
             .when(!off, |b| b.on_click(cx.listener(|this, _, _, cx| this.send_to_fix(cx))));
         let mut col = v_flex().flex_shrink_0().child(self.head_row("To fix", Some(send.into_any_element())));
         for f in all {

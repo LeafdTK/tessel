@@ -1159,6 +1159,9 @@ impl Shell {
         let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
         let mut col = v_flex().id("checks").test_support().size_full().overflow_y_scroll().pb_4();
 
+        if let Some(s) = self.ws_session.filter(|s| self.fixes_waiting(*s)) {
+            col = col.children(self.to_fix_section(s, cx));
+        }
         col = col.children(self.proof_section(cx));
         col = col.children(self.house_rules_section(cx));
         col = col.child(self.head_row("Branch", None));
@@ -1207,10 +1210,6 @@ impl Shell {
             .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)));
 
         let known = self.ws_session.map(|s| self.known_failing(s)).unwrap_or_default();
-        if let Some(fix) = self.ws_session.and_then(|s| self.to_fix_section(s, cx)) {
-            col = col.child(fix);
-        }
-
         col = col.child(self.head_row("Checks", None));
         if pr.checks.is_empty() {
             col = col.child(dim("No checks have reported.".into()));
