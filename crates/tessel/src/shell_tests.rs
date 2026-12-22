@@ -3487,6 +3487,12 @@ fn watching(cx: &mut TestAppContext, scene: &str) -> Rig {
     rig
 }
 
+fn run_command(rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value) -> Result<(), String> {
+    let done = cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
+    rig.settle(cx);
+    done.map(|_| ()).map_err(|e| e.to_string())
+}
+
 fn looks(rig: &mut Rig) -> Vec<(String, bool)> {
     rig.asked().into_iter().filter_map(|c| match c {
         Cmd::Ask { tag: "goal.look", req: tessel_proto::Request::TaskLook { id, frame } } => Some((id, frame)),
@@ -3546,6 +3552,42 @@ fn a_goal_s_card_opens_its_task_and_its_task_leads_back(cx: &mut TestAppContext)
     assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("gb08"));
     rig.click(cx, "task-goal-gb08");
     assert!(rig.exists(cx, "goal-page"));
+}
+
+#[gpui_kit::test]
+fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let pick = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).unwrap_or_default();
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
+    assert!(rig.exists(cx, "map-you") && rig.exists(cx, "map-team-shop") && rig.exists(cx, "map-goal-goal-busy"));
+    rig.click(cx, "map-team-shop");
+    std::thread::sleep(Duration::from_millis(900));
+    rig.settle(cx);
+    assert!(rig.exists(cx, "team-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "agent-gb05"));
+    assert!(!rig.exists(cx, "agent-gb01"), "an agent that is done isn't working here");
+    rig.click(cx, "work-goal-goal-busy");
+    assert!(rig.exists(cx, "goal-page"));
+    rig.click(cx, "work-back");
+    assert!(rig.exists(cx, "team-page"));
+    rig.click(cx, "work-back");
+    std::thread::sleep(Duration::from_millis(900));
+    rig.settle(cx);
+    assert!(rig.exists(cx, "map-you"), "{}", pick(&rig, cx));
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "shop"})).unwrap();
+    assert!(rig.exists(cx, "team-page"));
+}
+
+#[gpui_kit::test]
+fn a_question_is_answered_from_its_lane(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    assert!(rig.exists(cx, "task-change-gb08") && !rig.exists(cx, "task-land-gb08"), "a question isn't something to land");
+    rig.asked();
+    rig.click(cx, "task-decide-gb08");
+    assert!(rig.exists(cx, "goal-page"), "answering stays on the page");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::TaskAct { id, act: tessel_proto::task::TaskAct::Decide, .. }, .. } if id == "gb08")));
+    rig.click(cx, "task-change-gb08");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.changing_task.clone()).as_deref(), Some("gb08"));
 }
 
 #[gpui_kit::test]

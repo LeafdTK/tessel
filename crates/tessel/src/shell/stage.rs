@@ -13,6 +13,7 @@ pub(crate) enum Focus<'a> {
     Now,
     Map,
     Task(&'a Task),
+    Team(&'a str),
     All,
     New,
     Issues,
@@ -40,6 +41,7 @@ impl Shell {
             Some("issues") => return Focus::Issues,
             Some("rules") => return Focus::Rules,
             Some("talk") => return Focus::Talk,
+            Some(id) if id.starts_with(super::map::TEAM) => return Focus::Team(&id[super::map::TEAM.len()..]),
             Some(id) => {
                 if let Some(t) = self.tasks.iter().find(|t| t.id == id) {
                     return Focus::Task(t);
@@ -153,8 +155,18 @@ impl Shell {
         let main = match self.stage_focus() {
             Focus::Talk => return self.talk_el(cx),
             Focus::Now => self.now_el(cx),
-            Focus::Map => return div().id("stage").test_support().size_full().child(self.map_el(cx)).into_any_element(),
-            Focus::Task(t) if self.is_goal(t) => self.goal_page(t, cx),
+            Focus::Map => {
+                let page = self.map_el(cx);
+                return self.stage_whole(page, cx);
+            }
+            Focus::Team(repo) => {
+                let page = self.team_page(repo, cx);
+                return self.stage_whole(page, cx);
+            }
+            Focus::Task(t) if self.is_goal(t) => {
+                let page = self.goal_page(t, cx);
+                return self.stage_whole(page, cx);
+            }
             Focus::Task(t) => self.stage_task(t, cx),
             Focus::All => return div().id("stage").test_support().size_full().child(self.board_list(cx)).into_any_element(),
             Focus::New => super::board::page().child(self.page_head("New task")).child(v_flex().w_full().gap(theme::z(32.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element(),
@@ -162,6 +174,10 @@ impl Shell {
             Focus::Rules => self.rules_tab(cx),
         };
         div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(main).into_any_element()
+    }
+
+    fn stage_whole(&self, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        div().id("stage").test_support().relative().size_full().min_w_0().overflow_hidden().child(super::map::placed(self.map_places.clone(), "stage".into())).child(self.zoomed(page, cx)).into_any_element()
     }
 
     pub(crate) fn stage_cached(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -218,8 +234,9 @@ impl Shell {
         let p = self.palette.get();
         let focus_id = match self.stage_focus() {
             Focus::Now => "now".into(),
-            Focus::Map => "map".into(),
-            Focus::Task(t) => t.id.clone(),
+            Focus::Map | Focus::Team(_) => "map".into(),
+            Focus::Task(t) if self.is_goal(t) => "map".into(),
+            Focus::Task(_) => "all".to_owned(),
             Focus::All => "all".into(),
             Focus::New => "new".into(),
             Focus::Issues => "issues".into(),
@@ -944,10 +961,13 @@ pub(crate) fn needs_split(ask: &str) -> (String, String) {
 }
 
 pub(crate) fn asks(t: &Task) -> bool {
-    t.options.is_empty() && t.ask.as_deref().is_some_and(|a| needs_split(a).0.trim_end().ends_with('?'))
+    t.options.is_empty() && t.ask.as_deref().is_some_and(|a| {
+        let lead = needs_split(a).0;
+        lead.trim_end().ends_with('?') || lead.contains("? ")
+    })
 }
 
-fn blocked(t: &Task) -> bool {
+pub(crate) fn blocked(t: &Task) -> bool {
     t.outcome.as_ref().is_some_and(|o| o.confirmed && o.kind == "blocked") && !t.state.finished()
 }
 

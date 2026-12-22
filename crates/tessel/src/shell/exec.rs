@@ -393,7 +393,10 @@ impl Shell {
                 let view = need(args, "view", cmd)?;
                 let pick = match view {
                     "now" | "map" | "all" | "new" | "talk" | "issues" | "rules" => view.to_owned(),
-                    other => self.find_task(other).ok_or_else(|| format!("there's no task \"{other}\": give its id, or now, all, new, talk, issues or rules"))?,
+                    other => self
+                        .find_task(other)
+                        .or_else(|| self.board_projects().into_iter().find(|r| r == other || super::projects::folder_name(r).eq_ignore_ascii_case(other)).map(|r| format!("{}{r}", super::map::TEAM)))
+                        .ok_or_else(|| format!("there's no task or project \"{other}\": give a task's id, a project's name, or now, map, all, new, talk, issues or rules"))?,
                 };
                 if !self.factory_on() {
                     self.exec("app.factory", &json!({"on": true}), window, cx)?;

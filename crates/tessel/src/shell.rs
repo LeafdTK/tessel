@@ -33,6 +33,7 @@ mod standing;
 pub(crate) mod starts;
 pub(crate) mod to_fix;
 mod board;
+pub(crate) mod face;
 mod goal;
 pub(crate) mod stage;
 pub(crate) mod part;
@@ -57,6 +58,7 @@ mod ship;
 mod visual;
 mod sidebar;
 mod surface;
+pub(crate) mod team;
 mod terminal;
 
 pub(crate) use compose::{Drawer, TranscriptOpts};
@@ -357,7 +359,8 @@ pub struct Shell {
     pub(crate) profile_fill: Option<String>,
     pub(crate) profile_found: Option<Vec<tessel_proto::profile::FoundServer>>,
     pub(crate) settings_adding: Option<&'static str>,
-    pub(crate) map_pick: Option<String>,
+    pub(crate) map_places: map::Places,
+    pub(crate) zoom: Option<map::Zoom>,
     pub(crate) keys: Option<(Vec<tessel_proto::keys::KeyInfo>, Vec<tessel_proto::keys::KeyUse>)>,
     pub(crate) task_change: Entity<InputState>,
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
@@ -887,7 +890,8 @@ impl Shell {
             profile_fill: None,
             profile_found: None,
             settings_adding: None,
-            map_pick: None,
+            map_places: Default::default(),
+            zoom: None,
             keys: None,
             task_change,
             checkup: None,
@@ -2986,7 +2990,7 @@ impl Shell {
     fn animate(&mut self, cx: &App) -> bool {
         let cards_moving = self.overview_fade.is_moving() || self.cards.values().any(|c| c.iter().any(Spring::is_moving));
         let drawers_moving = self.drawers.iter().any(|d| d.w.is_moving()) || self.panes_moving();
-        let moving = drawers_moving || self.row_fx.is_moving() || self.prompt_open.is_moving() || cards_moving;
+        let moving = drawers_moving || self.zoom.as_ref().is_some_and(|z| z.way.is_moving()) || self.row_fx.is_moving() || self.prompt_open.is_moving() || cards_moving;
         if !moving {
             self.ticker.rest();
             return false;
@@ -3001,6 +3005,9 @@ impl Shell {
         still |= self.row_fx.step(dt, reduced);
         still |= self.prompt_open.step(dt, reduced);
         still |= self.overview_fade.step(dt, reduced);
+        if let Some(z) = self.zoom.as_mut() {
+            still |= z.way.step(dt, reduced);
+        }
         for card in self.cards.values_mut() {
             for spring in card.iter_mut() {
                 still |= spring.step(dt, reduced);

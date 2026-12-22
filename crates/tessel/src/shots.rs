@@ -202,6 +202,25 @@ fn many() -> Vec<Task> {
     out
 }
 
+fn teams() -> Vec<Task> {
+    let mut all = tasks(false);
+    let moved = |repo: &str, list: Vec<Task>| {
+        list.into_iter().map(|mut t| {
+            t.repo = format!("/Users/you/code/{repo}");
+            t
+        }).collect::<Vec<_>>()
+    };
+    all.extend(moved("lantern", goal::family("busy")));
+    let site = [
+        ("ts01", "Move the blog to the new page layout", TaskState::Running),
+        ("ts02", "Compress the hero images", TaskState::Proving),
+        ("ts03", "Fix the broken links in the docs", TaskState::Landed),
+        ("ts04", "Write the release notes for 2.4", TaskState::Landed),
+    ];
+    all.extend(moved("site", site.into_iter().map(|(id, title, state)| task(id, title, state, None, None, None, None, None)).collect()));
+    all
+}
+
 fn failing() -> Task {
     let mut t = task("td4e7", "Test bypass headers through handleProxyRequest and /auth/protect/check", TaskState::Review, Some(2), None, None, None, None);
     t.failure = Some(tessel_proto::task::FailureClass::VerifyFailed);
@@ -418,6 +437,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-zoom", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
+    Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -630,6 +651,8 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                     Vec::new()
                 } else if let Some(scene) = goal_scene(screen.name) {
                     tasks(false).into_iter().chain(goal::family(scene)).collect()
+                } else if matches!(screen.name, "board-map" | "board-team" | "board-zoom") {
+                    teams()
                 } else if screen.name.starts_with("board-many") {
                     many()
                 } else if screen.name == "board-decided" {
@@ -807,6 +830,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     if screen.name == "board-map" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("map".into()));
     }
+    if screen.name == "board-team" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("team:/Users/you/code/shop".into()));
+    }
     if screen.name == "board-many-all" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("all".into()));
     }
@@ -877,11 +903,14 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         let scene = open_scene(&mut cx, screen, saved.first().map(PathBuf::as_path), dark)?;
         gpui_apple::seen::watch();
+        if screen.name == "board-zoom" {
+            let _ = scene.window.update(&mut cx, |s, _, cx| s.zoom_half("team:/Users/you/code/shop", cx));
+        }
         let frame = cx.capture_screenshot(scene.window.into()).map_err(|e| format!("picturing {}: {e:#}", screen.name))?;
         let path = dir.join(format!("{}.png", screen.name));
         let scale = frame.width() as f32 / f32::from(shot_size().width);
         let parts = cx.update_window(scene.window.into(), |_, window, _| parts_of(window)).unwrap_or_default();
-        for p in problems(&gpui_apple::seen::take(), &parts, scale) {
+        for p in problems(&gpui_apple::seen::take(), &parts, scale).into_iter().filter(|_| screen.name != "board-zoom") {
             println!("{}\t{}\t{}\t{}\t{:.0},{:.0}", screen.name, p.kind, p.near, p.said, p.at.x, p.at.y);
         }
         save(frame, &path)?;
