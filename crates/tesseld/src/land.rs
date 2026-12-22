@@ -166,7 +166,7 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         own = own_of("HEAD").await.map_err(other)?;
     }
     if own.len() as u64 > MOST_OWN {
-        return Err(Stuck::Blocked(format!("its branch carries {} commits that aren't on {onto}, far more than one task makes: land it by hand", own.len())));
+        return Err(Stuck::Blocked(format!("its branch carries {} commits that aren't on {onto}, far more than one task makes: merge it by hand", own.len())));
     }
     let before = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
     git(ws, &["update-ref", &saved, before.trim()]).await.map_err(other)?;

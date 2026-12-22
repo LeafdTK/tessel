@@ -72,6 +72,7 @@ impl Lane {
     pub(crate) fn of(t: &Task) -> Lane {
         match t.state {
             _ if super::later::asleep_task(t, now_ms()) => Lane::Todo,
+            TaskState::Running if limit_wait(t).is_some() => Lane::Todo,
             TaskState::Running | TaskState::Planned => Lane::Working,
             TaskState::Proving | TaskState::Landing | TaskState::Checking => Lane::Checking,
             TaskState::Review => Lane::Needs,
@@ -182,7 +183,7 @@ fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<
             Kind::Landed | Kind::Merged if !first("landed") => None,
             Kind::Landed if own => Some(("Goal done".to_owned(), None)),
             Kind::Landed if t.walk => Some((format!("Final check: {}", walked(&t.tried).unwrap_or_else(|| plain(d))), None)),
-            Kind::Landed | Kind::Merged => Some((format!("Landed: {}", t.title), None)),
+            Kind::Landed | Kind::Merged => Some((format!("Merged: {}", t.title), None)),
             Kind::Dropped => Some((if own { "Dropped".to_owned() } else { format!("Dropped: {}", t.title) }, None)),
             _ => None,
         };
@@ -758,7 +759,6 @@ impl Shell {
         match Lane::of(t) {
             Lane::Todo | Lane::Needs => None,
             Lane::Working if !started => None,
-            _ if limit_wait(t).is_some() => None,
             _ => Some(super::stage::age_of(self.goal_since(t), now)),
         }
     }
@@ -766,6 +766,7 @@ impl Shell {
     pub(crate) fn goal_card_line(&self, t: &Task, now: u64) -> String {
         match Lane::of(t) {
             Lane::Todo if super::later::asleep_task(t, now) => sentence(&super::later::until_label(t.snoozed.as_ref().map_or(0, |z| z.until_ms), chrono::Local::now())),
+            Lane::Todo if limit_wait(t).is_some() => limit_wait(t).unwrap_or_default(),
             Lane::Todo => {
                 let waits: Vec<&Task> = t.deps.iter().filter_map(|d| self.tasks.iter().find(|x| &x.id == d)).filter(|x| x.state != TaskState::Landed).collect();
                 match waits.as_slice() {
@@ -775,13 +776,10 @@ impl Shell {
                     [one, rest @ ..] => format!("After {} and {} more", one.title, rest.len()),
                 }
             }
-            Lane::Working if t.session.is_none() && t.worker.is_none() && limit_wait(t).is_none() => "Starting".to_owned(),
-            Lane::Working | Lane::Checking => match limit_wait(t) {
-                Some(w) => w,
-                None => match self.stage_doing(t) {
-                    doing if matches!(doing.as_str(), "Building" | "Checking" | "Working") => String::new(),
-                    doing => doing,
-                },
+            Lane::Working if t.session.is_none() && t.worker.is_none() => "Starting".to_owned(),
+            Lane::Working | Lane::Checking => match self.stage_doing(t) {
+                doing if matches!(doing.as_str(), "Building" | "Checking" | "Working") => String::new(),
+                doing => doing,
             },
             Lane::Needs if t.state == TaskState::Landed => "Ready to merge".to_owned(),
             Lane::Needs => first_sentences(&sentence(&needs_split(t.ask.as_deref().unwrap_or("It waits for you")).0), 90),
@@ -973,7 +971,7 @@ mod tests {
         assert!(busy[0].0.starts_with("Needs you: How far back should a search look by default?"), "{busy:?}");
         assert_eq!(busy.last().unwrap().0, "Goal set");
         let has = |text: &str| busy.iter().any(|l| l.0 == text);
-        assert!(has("Split into 10 tasks") && has("Planning started") && has("Landed: Read kubeconfig and list its clusters") && has("Dropped: A settings window for fonts"), "{busy:?}");
+        assert!(has("Split into 10 tasks") && has("Planning started") && has("Merged: Read kubeconfig and list its clusters") && has("Dropped: A settings window for fonts"), "{busy:?}");
         assert!(busy.iter().any(|l| l.0.starts_with("Sent back: the export breaks on empty rows") && l.1.as_deref() == Some("Export the rows on screen to CSV")), "{busy:?}");
         let done = lines("done");
         assert_eq!((done[0].0.as_str(), done[1].0.as_str()), ("Goal done", "Final check: 7 of 8 work"));

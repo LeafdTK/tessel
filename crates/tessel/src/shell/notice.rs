@@ -21,6 +21,7 @@ pub(crate) struct Notice {
     left: Duration,
     told: Option<String>,
     about: Option<(String, SessionId)>,
+    pub(crate) task: Option<String>,
     pub(crate) layout_closed: bool,
 }
 
@@ -59,6 +60,11 @@ impl Shell {
         self.error = Some(said);
     }
 
+    pub(crate) fn about_task(&self, said: String) -> String {
+        let acted = self.notice.task.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).filter(|t| self.stage_pick.as_deref() != Some(t.id.as_str()));
+        acted.map_or_else(|| said.clone(), |t| format!("{}: {said}", t.title))
+    }
+
     pub(crate) fn notice_chat(&self) -> Option<String> {
         self.model.summary(self.notice_about()?).map(|s| s.goal.clone())
     }
@@ -91,7 +97,7 @@ impl Shell {
     }
 
     pub(crate) fn notice_at(&self, home: Home, cx: &mut Context<Self>) -> Option<Div> {
-        (self.notice_home() == home).then(|| self.notices(cx)).flatten().map(|n| div().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(12.)).child(n))
+        (self.notice_home() == home).then(|| self.notices(cx)).flatten().map(|n| div().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).py(theme::z(12.)).child(n))
     }
 
     pub(crate) fn notice_over(&self, cx: &mut Context<Self>) -> Option<Div> {

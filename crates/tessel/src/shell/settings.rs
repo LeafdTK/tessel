@@ -627,7 +627,7 @@ impl Shell {
         let decisions = card(&p, "factory-decisions", "Decisions", vec![]).child(rows(v_flex().child(interrupt).child(self.setting_row(
             "When a task is done",
             "",
-            choice("land", &d.land, &words(&[("main", "Land on main"), ("pr", "Open a PR"), ("keep", "Keep the branch")]), false, std::rc::Rc::new(|v: &str| json!({"land": v})), cx),
+            choice("land", &d.land, &words(&[("main", "Merge into main"), ("pr", "Pull request"), ("keep", "Keep the branch")]), false, std::rc::Rc::new(|v: &str| json!({"land": v})), cx),
         ))));
 
         let named = |value: &str, fallback: &str| {

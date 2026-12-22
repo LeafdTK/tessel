@@ -38,7 +38,7 @@ impl Shell {
         match result {
             Ok(Response::Task { task }) => self.task_updated(task),
             Ok(_) => {}
-            Err(e) => self.error = Some(e),
+            Err(e) => self.error = Some(self.about_task(e)),
         }
     }
 
@@ -170,6 +170,7 @@ impl Shell {
 
     pub(crate) fn act_task(&mut self, id: &str, act: TaskAct, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        self.notice.task = Some(id.to_owned());
         self.cmd(Cmd::Ask { tag: "task", req: Request::TaskAct { id: id.to_owned(), act } });
         cx.notify();
     }
@@ -234,7 +235,7 @@ impl Shell {
             super::select::Select {
                 id: "board-land",
                 label,
-                options: [("main", "Land on main"), ("pr", "Open a pull request"), ("branch", "Merge into a branch"), ("keep", "Keep the branch")].iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect(),
+                options: [("main", "Merge into main"), ("pr", "Open a pull request"), ("branch", "Merge into a branch"), ("keep", "Keep the branch")].iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect(),
                 current: chosen.clone(),
                 width: Some(176.),
                 height: CONTROL,
@@ -479,7 +480,7 @@ impl Shell {
             TaskState::Running => t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.activity.clone()).map(|a| super::sentence(&a)).unwrap_or_else(|| "Building".into()),
             TaskState::Proving if t.notes.last().is_some_and(|n| n.text == "in final review") => "Final review".into(),
             TaskState::Proving => "Checking".into(),
-            TaskState::Landing => "Landing".into(),
+            TaskState::Landing => "Merging".into(),
             TaskState::Checking => "Waiting for CI".into(),
             TaskState::Planned => {
                 let kids: Vec<&Task> = self.plan_steps(t).into_iter().filter(|k| k.state != TaskState::Dropped).collect();

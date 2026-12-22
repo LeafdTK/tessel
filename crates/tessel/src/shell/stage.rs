@@ -703,7 +703,7 @@ impl Shell {
             TaskState::Review if blocked(t) => {
                 row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx));
                 if !t.changes.is_empty() {
-                    row = row.child(act("land", "Land anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    row = row.child(act("land", "Merge anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
                 }
             }
             TaskState::Review if lacks(t) => {
@@ -716,13 +716,13 @@ impl Shell {
                 row = row
                     .child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(act("land", "Land anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    .child(act("land", "Merge anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
             }
             TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
                 row = row
                     .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(act("land", "Land anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    .child(act("land", "Merge anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
             }
             TaskState::Review => {
                 row = row
@@ -789,7 +789,7 @@ impl Shell {
         }
         let nothing_to_land = t.changes.is_empty() && t.shots.is_empty();
         if t.state == TaskState::Review && !asks(t) && !blocked(t) && !nothing_to_land && t.failure.is_none() && self.problems(t).is_empty() {
-            return answer_button(&p, SharedString::from(format!("task-land-{id}")), "Land", theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| {
+            return answer_button(&p, SharedString::from(format!("task-land-{id}")), "Merge", theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.act_task(&id, TaskAct::Land, cx);
             }));
@@ -1321,7 +1321,7 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
-                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
+                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
             .when(wide(900.), |d| d.child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary)))
             .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))

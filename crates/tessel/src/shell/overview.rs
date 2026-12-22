@@ -149,9 +149,9 @@ impl Shell {
         let sid = s.id;
         let (what, time) = row_lines(s, s.attention.is_some(), now);
         let why = card_reason(s).map(|w| w.replace('`', ""));
-        let hot = lane(s, &p) == frame::Mark::Needs;
         let detail = match why {
             Some(why) if wants(s) == Some(Want::Blocked) => why,
+            Some(why) if s.asking.is_some() => why,
             Some(why) => format!("{what}: {why}"),
             None => what,
         };
@@ -170,7 +170,7 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
-                    .when(wide >= DETAIL_AT && lane(s, &p) != frame::Mark::Done, |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(if hot { p.label } else { p.secondary }).child(detail))),
+                    .when(wide >= DETAIL_AT && lane(s, &p) != frame::Mark::Done, |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(detail))),
             )
             .when(many && wide >= PROJECT_AT, |d| d.child(div().flex_shrink_0().max_w(theme::z(140.)).truncate().set(Type::Subheadline).text_color(p.secondary).child(project_name(s))))
             .children(self.card_actions(s, cx))

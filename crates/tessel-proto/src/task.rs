@@ -434,7 +434,7 @@ pub struct FileStat {
 
 pub fn land_word(land: &str) -> String {
     match land {
-        "main" | "" => "Land on main".into(),
+        "main" | "" => "Merge into main".into(),
         "pr" => "Open a pull request".into(),
         "keep" => "Keep the branch".into(),
         other => match other.strip_prefix("branch:") {

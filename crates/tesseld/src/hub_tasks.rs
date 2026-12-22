@@ -1409,11 +1409,11 @@ Then stop."
                 match decision {
                     board::Decision::Land(why) if theirs => {
                         self.tasks.get_mut(&id).unwrap().review = Some(why.clone());
-                        self.escalate(&id, None, format!("It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: {why}"));
+                        self.escalate(&id, None, format!("It touches risky code (auth, secrets, migrations or infra), so it's yours to merge. The reviewer says: {why}"));
                     }
                     board::Decision::Land(why) => self.approve(&id, why),
                     board::Decision::Ask { why, .. } if f.decides_itself && !theirs && !t.changes.is_empty() => {
-                        self.note(&id, "decided", format!("Landed with this still open: {why}"));
+                        self.note(&id, "decided", format!("Merged with this still open: {why}"));
                         self.approve(&id, why);
                     }
                     board::Decision::Ask { why, visual, .. } if self.mode() == "full" || (self.mode() == "ui" && !visual) => self.approve(&id, why),
@@ -1621,7 +1621,7 @@ Then stop."
         while let Some(id) = self.land_queue.pop_front() {
             let Some(t) = self.tasks.get(&id).filter(|t| t.state == TaskState::Landing).cloned() else { continue };
             let Some(ws) = t.session.and_then(|s| self.sessions.get(&s)).map(|l| l.state.meta.cwd.clone()) else {
-                self.hold(&id, FailureClass::EnvBlocked, "its workspace is gone, so there's nothing to land");
+                self.hold(&id, FailureClass::EnvBlocked, "its workspace is gone, so there's nothing to merge");
                 continue;
             };
             let root = std::path::PathBuf::from(&t.repo);
@@ -1802,7 +1802,7 @@ Then stop."
                         )),
                     ),
                     Stuck::Checks(out) => (FailureClass::VerifyFailed, "checks failed on top of main".to_owned(), Some(format!("On top of the main branch the checks fail:\n\n{out}\n\nRebase onto main, fix it, commit, then stop."))),
-                    Stuck::Nothing => (FailureClass::NoDiff, "there's nothing to land".to_owned(), None),
+                    Stuck::Nothing => (FailureClass::NoDiff, "there's nothing to merge".to_owned(), None),
                     Stuck::Changed => (FailureClass::Infra, "it changed after it was proved".to_owned(), None),
                     Stuck::Blocked(e) => (FailureClass::EnvBlocked, e, None),
                     Stuck::Other(e) => (FailureClass::Infra, e, None),
@@ -1812,10 +1812,10 @@ Then stop."
                     _ => false,
                 };
                 if sent {
-                    self.note(&id, "tessel", format!("couldn't land: {said}"));
-                    let _ = self.advance_fact(&id, TaskState::Running, Fact::new(Kind::SentBack, format!("couldn't land: {said}: sent back to fix")).failed(class));
-                } else if !self.retry_or(&id, class, &format!("couldn't land: {said}"), Retry::Land) {
-                    self.hold(&id, class, format!("couldn't land: {said}"));
+                    self.note(&id, "tessel", format!("couldn't merge: {said}"));
+                    let _ = self.advance_fact(&id, TaskState::Running, Fact::new(Kind::SentBack, format!("couldn't merge: {said}: sent back to fix")).failed(class));
+                } else if !self.retry_or(&id, class, &format!("couldn't merge: {said}"), Retry::Land) {
+                    self.hold(&id, class, format!("couldn't merge: {said}"));
                 }
             }
         }

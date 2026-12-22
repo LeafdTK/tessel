@@ -1082,7 +1082,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = window.update(cx, |s, _, _| s.ui_error = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).err());
     }
     if screen.name.ends_with("-notice") {
-        let _ = window.update(cx, |s, _, _| s.failed_in((!screen.name.starts_with("board")).then(|| sid(1)), "Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
+        let _ = window.update(cx, |s, _, _| s.failed_in((!screen.name.starts_with("board")).then(|| sid(1)), format!("{}Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.", if screen.name.starts_with("board") { "Show stock left on the product page: " } else { "" })));
     }
     if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
         settle(cx, &window);

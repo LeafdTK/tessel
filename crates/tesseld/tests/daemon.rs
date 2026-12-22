@@ -2617,7 +2617,7 @@ async fn in_its_own_repo_a_reviewer_with_a_question_lands_it_and_says_what_is_op
     std::fs::write(ws.join("shoot.sh"), "echo shoot\n").unwrap();
     let done = task_until(&c, &task.id, "stops moving", |t| t.state.finished() || t.state == TaskState::Review).await;
     assert_eq!(done.state, TaskState::Landed, "{:?} {:?}", done.ask, done.notes);
-    assert!(done.notes.iter().any(|n| n.by == "decided" && n.text == "Landed with this still open: It was never tried on a Mac."), "{:?}", done.notes);
+    assert!(done.notes.iter().any(|n| n.by == "decided" && n.text == "Merged with this still open: It was never tried on a Mac."), "{:?}", done.notes);
     assert!(!done.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "and nobody asks twice: {:?}", done.notes);
 }
 

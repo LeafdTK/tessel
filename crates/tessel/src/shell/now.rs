@@ -39,7 +39,7 @@ impl Shell {
         }
         match (&t.pr, &t.landed) {
             (Some(pr), _) => hops.push(Hop { icon: "git-pull-request", label: pr.rsplit('/').next().map(|n| format!("PR #{n}")).unwrap_or_else(|| "PR".into()) }),
-            (None, Some(sha)) => hops.push(Hop { icon: "git-merge", label: format!("Landed {}", short_id(sha)) }),
+            (None, Some(sha)) => hops.push(Hop { icon: "git-merge", label: format!("Merged {}", short_id(sha)) }),
             _ => {}
         }
         hops
@@ -293,7 +293,7 @@ impl Shell {
         let now = super::now_ms();
         let lead = |el: AnyElement| frame::lead(el);
         let head = |text: &'static str, icon: AnyElement, n: Option<usize>| frame::band(&p, Some(lead(icon)), text, n);
-        let more_row = |id: &'static str, text: String| frame::row(&p, id).cursor_pointer().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(div().w(theme::z(22.)).flex_shrink_0()).child(text);
+        let more_row = |id: &'static str, text: String| frame::row(&p, id).cursor_pointer().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(frame::lead(div())).child(text);
 
         let mut tasks: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).collect();
         tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
@@ -451,8 +451,8 @@ impl Shell {
         }
         let mut going = 0usize;
         let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|g| tasks.iter().any(|x| &x.id == g && self.mark_of(x) == Mark::Working));
-        for mark in [Mark::Working, Mark::Checking] {
-            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t) == mark && !under_plan(t)).collect();
+        for mark in [Mark::Working, Mark::Checking, Mark::Queued] {
+            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t) == mark && !under_plan(t) && (mark != Mark::Queued || super::board::limit_wait(t).is_some())).collect();
             let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_mark(s) == mark).collect();
             let total = mine.len() + talks.len();
             if total == 0 {
@@ -490,7 +490,7 @@ impl Shell {
         let local = chrono::Local::now();
         let open = self.show_snoozed;
         let mut col = v_flex().w_full().child(
-            frame::band(&p, Some(h_flex().w(theme::z(22.)).flex_shrink_0().justify_center().child(frame::mark(frame::Mark::Snoozed, false, &p))), frame::Mark::Snoozed.name(), Some(asleep.len()))
+            frame::band(&p, Some(frame::lead(frame::mark(frame::Mark::Snoozed, false, &p))), frame::Mark::Snoozed.name(), Some(asleep.len()))
                 .id("now-snoozed")
                 .test_support()
                 .cursor_pointer()
@@ -603,10 +603,10 @@ mod tests {
 
     #[test]
     fn a_decision_reads_as_one_short_line() {
-        let own = "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: The palette works.”. Keep it, or tell it what to change.";
+        let own = "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to merge. The reviewer says: The palette works.”. Keep it, or tell it what to change.";
         assert_eq!(decision_line(own), "Went ahead by itself. It touches risky code (auth, secrets, migrations or infra)");
-        let away = "You were away, so it decided for itself: “couldn't land: `gh` said no”. Keep it, or tell it what to change.";
-        assert_eq!(decision_line(away), "Went ahead by itself. Couldn't land: gh said no");
+        let away = "You were away, so it decided for itself: “couldn't merge: `gh` said no”. Keep it, or tell it what to change.";
+        assert_eq!(decision_line(away), "Went ahead by itself. Couldn't merge: gh said no");
         assert_eq!(decision_line("UI in GPUI (Zed's framework): drawn natively. Chose it over iced."), "UI in GPUI (Zed's framework): drawn natively");
         assert_eq!(decision_line("Decisions:\n- **Proof is local only.** No Mac"), "Decisions: - Proof is local only");
     }

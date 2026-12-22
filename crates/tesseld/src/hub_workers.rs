@@ -221,7 +221,7 @@ impl Hub {
             self.maybe_warm(&repo, true);
         }
         if let Some(sha) = landed.clone().filter(|_| had_landed.is_none() && pr.is_none() && !walk) {
-            self.slack_says(id, format!("Landed it ({}).", &sha[..sha.len().min(7)]));
+            self.slack_says(id, format!("Merged it ({}).", &sha[..sha.len().min(7)]));
         }
         if let Some(why) = self.tasks.get(id).and_then(|t| broken_box(t, from)) {
             self.replace(id, &why);
@@ -334,10 +334,10 @@ mod tests {
     #[test]
     fn a_sandbox_that_broke_is_replaced_and_a_step_its_checks_dropped_gets_one_more_go() {
         let mut full = task(TaskState::Review);
-        full.ask = Some("couldn't land: fatal: Unable to create index.lock: No space left on device".into());
+        full.ask = Some("couldn't merge: fatal: Unable to create index.lock: No space left on device".into());
         assert_eq!(broken_box(&full, TaskState::Landing).as_deref(), Some("its sandbox ran out of disk"));
         let mut replaced = task(TaskState::Running);
-        said(&mut replaced, "tessel", "set aside for you: couldn't land: No space left on device");
+        said(&mut replaced, "tessel", "set aside for you: couldn't merge: No space left on device");
         said(&mut replaced, "tessel", &format!("{REPLACED}its sandbox ran out of disk"));
         said(&mut replaced, "tessel", "running in its own sandbox, w-t1");
         assert_eq!(broken_box(&replaced, TaskState::Running), None, "the last box's full disk isn't held against the new one");
