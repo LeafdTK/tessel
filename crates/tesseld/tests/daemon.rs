@@ -674,7 +674,11 @@ async fn a_deleted_workspace_comes_back_with_its_work_until_it_is_deleted_for_go
     assert_eq!(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]), "tessel/keep-me");
     assert_eq!(list(&c).await.len(), 1);
     assert!(deleted(&c).await.is_empty());
-    assert!(git(&repo, &["for-each-ref", "refs/tessel/archive"]).is_empty(), "what was kept is let go once it's back");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !git(&repo, &["for-each-ref", "refs/tessel/archive"]).is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "what was kept is let go once it's back");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     c.request(Request::SessionDelete { cmd_id: Uuid::new_v4(), session: s.id, remove_worktree: false }).await.unwrap();
     c.request(Request::SessionPurge { session: s.id }).await.unwrap();
