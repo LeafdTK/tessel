@@ -134,7 +134,7 @@ impl Shell {
     }
 
     /// open `ui.json` in the text editor, writing the current choice first if there is no file.
-    fn open_ui_file(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_ui_file(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.ui_path.clone() else { return };
         if !path.exists() {
             let _ = std::fs::write(&path, "{ \"theme\": \"tessel\" }\n");

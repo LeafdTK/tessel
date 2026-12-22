@@ -235,7 +235,7 @@ impl Shell {
             let effort = self.model_info(model).and_then(|m| m.efforts.iter().find(|e| *e == "high").cloned());
             favs.push(FavoriteModel { model: model.to_owned(), effort, fast: false });
         } else {
-            self.error = Some(format!("{MAX_FAVORITES} favourites at most: unstar one first."));
+            self.say(format!("{MAX_FAVORITES} favourites at most: unstar one first."));
             cx.notify();
             return;
         }

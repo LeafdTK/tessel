@@ -136,8 +136,8 @@ impl Shell {
             if media_type(&path).is_none() && self.on_host() {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
                 match std::fs::metadata(&path) {
-                    Ok(m) if m.is_dir() => self.error = Some(format!("{name} is a folder: send its files, or zip it first.")),
-                    Ok(m) if m.len() > MAX_SENT => self.error = Some(format!("{name} is over {} MB, too big to send to the box.", MAX_SENT / 1_048_576)),
+                    Ok(m) if m.is_dir() => self.say(format!("{name} is a folder: send its files, or zip it first.")),
+                    Ok(m) if m.len() > MAX_SENT => self.say(format!("{name} is over {} MB, too big to send to the box.", MAX_SENT / 1_048_576)),
                     Ok(_) => match std::fs::read(&path) {
                         Ok(bytes) => {
                             use base64::Engine as _;

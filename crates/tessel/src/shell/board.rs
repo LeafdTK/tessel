@@ -78,7 +78,7 @@ impl Shell {
             return;
         }
         let Some(repo) = self.board_repo() else {
-            self.error = Some("Open a chat in the repository the task is for.".into());
+            self.say("Open a chat in the repository the task is for.");
             cx.notify();
             return;
         };
@@ -135,7 +135,7 @@ impl Shell {
                     _ => continue,
                 };
                 if image.bytes.len() as u64 > super::composer::MAX_IMAGE {
-                    self.error = Some("That image is too big to attach.".into());
+                    self.say("That image is too big to attach.");
                 } else {
                     use base64::Engine as _;
                     let n = self.board_attachments.len() + 1;
@@ -158,10 +158,10 @@ impl Shell {
                     Ok(bytes) if bytes.len() as u64 <= super::composer::MAX_IMAGE * 4 => {
                         self.board_attachments.push(Attachment { name, media_type: media.into(), data: base64::engine::general_purpose::STANDARD.encode(bytes), element: None });
                     }
-                    Ok(_) => self.error = Some(format!("{name} is too big to attach.")),
+                    Ok(_) => self.say(format!("{name} is too big to attach.")),
                     Err(e) => self.error = Some(format!("Couldn't read {name}: {e}.")),
                 },
-                None if self.on_host() => self.error = Some(format!("{name} is on this Mac, not on the box: attach pictures and PDFs, or put the file in the project.")),
+                None if self.on_host() => self.say(format!("{name} is on this Mac, not on the box: attach pictures and PDFs, or put the file in the project.")),
                 None => self.board_files.push(path.to_string_lossy().into_owned()),
             }
         }

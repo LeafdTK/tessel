@@ -649,7 +649,7 @@ impl Shell {
         let Some(session) = self.ws_session else { return };
         match &self.ws.file {
             Some(f) if f.path == path => {}
-            Some(f) if f.dirty => self.error = Some(format!("Save or revert your changes to {} first.", split_path(&f.path).0)),
+            Some(f) if f.dirty => self.say(format!("Save or revert your changes to {} first.", split_path(&f.path).0)),
             _ => {
                 self.error = None;
                 self.ws.tab = Tab::Files;
@@ -694,7 +694,7 @@ impl Shell {
 
     pub(crate) fn close_file(&mut self, cx: &mut Context<Self>) {
         match &self.ws.file {
-            Some(f) if f.dirty => self.error = Some(format!("Save or revert your changes to {} first.", split_path(&f.path).0)),
+            Some(f) if f.dirty => self.say(format!("Save or revert your changes to {} first.", split_path(&f.path).0)),
             _ => {
                 if let Some(old) = self.ws.file.take() {
                     self.file_closed(&old);

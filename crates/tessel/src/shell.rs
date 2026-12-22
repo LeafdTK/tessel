@@ -1647,7 +1647,7 @@ impl Shell {
     pub fn next_attention(&mut self, cx: &mut Context<Self>) {
         let current = self.model.open.as_ref().map(|o| o.id);
         let Some(next) = self.model.next_attention(current) else {
-            self.error = Some("Nothing else needs you.".into());
+            self.say("Nothing else needs you.");
             cx.notify();
             return;
         };
@@ -1669,7 +1669,7 @@ impl Shell {
         if let Some(s) = self.model.open_summary().filter(|s| s.run_state.is_busy()) {
             self.cmd(Cmd::Interrupt(s.id));
         } else {
-            self.error = Some("Nothing is running in this chat.".into());
+            self.say("Nothing is running in this chat.");
         }
         cx.notify();
     }
@@ -1681,7 +1681,7 @@ impl Shell {
         if let Some(id) = first {
             self.answer(id, PermissionDecision::Allow { updated_input: None });
         } else if !self.send_draft_now(cx) {
-            self.error = Some("Nothing is waiting for your approval in this chat.".into());
+            self.say("Nothing to allow in this chat.");
         }
         cx.notify();
     }
@@ -1715,7 +1715,7 @@ impl Shell {
         let authoring = self.authoring;
         let home = std::env::var("HOME").ok().filter(|_| authoring && !self.on_host());
         let Some(cwd) = self.new_folder().or(home) else {
-            self.error = Some("Choose a project for the session to work in.".into());
+            self.say("Choose a project for the chat to work in.");
             cx.notify();
             return;
         };
@@ -3141,37 +3141,13 @@ impl Shell {
             // a click outside a page takes the keyboard back from it.
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, window, cx| this.page_focus(ev.position, window, cx)))
             .children(root)
-            // a broken layout file is said over the top of everything, so no
-            // layout can hide its own mistake.
-            .when_some(self.ui_error.clone(), |d, e| {
-                d.child(
-                    h_flex().absolute().top(px(theme::TOOLBAR_H + 8.)).left_0().right_0().justify_center().child(
-                        div()
-                            .id("ui-error")
-                            .test_support()
-                            .aria_label(SharedString::from(format!("Layout error: {e}")))
-                            .max_w(px(640.))
-                            .px_3()
-                            .py_2()
-                            .rounded(px(theme::R_CARD))
-                            .border_1()
-                            .border_color(p.failed)
-                            .bg(p.window)
-                            .shadow_md()
-                            .set(Type::Callout)
-                            .text_color(p.label)
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.failed).child("ui.json didn't load. Showing the last layout that did."))
-                            .child(e),
-                    ),
-                )
-            })
             .when(show_overview, |d| d.child(self.overview_layer(now, cx)))
             .when(self.palette_ui.open, |d| d.child(self.palette_layer(window, cx)))
             .when_some(self.sheet, |d, sheet| d.child(self.sheet_layer(sheet, cx)))
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))
             .when(self.wf_form.is_some(), |d| d.child(self.workflow_layer(cx)))
-            .children(self.notice_el(cx))
+            .children(self.notice_floats().then(|| self.notices(cx)).flatten().map(|n| div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(n)))
             .child(div().absolute().size_0().child(AnyView::from(self.tick.clone())))
             // painted last: the liquid glass under the surfaces painted this frame.
             .child(canvas(|_, _, _| {}, |_, _, window, _| crate::glass::sync(view_of(window).unwrap_or(0))).absolute().size_0())

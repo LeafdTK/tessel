@@ -135,7 +135,7 @@ impl Shell {
     /// a new chat in this workspace whose job is to write its scripts.
     pub(crate) fn setup_scripts_with_ai(&mut self, cx: &mut Context<Self>) {
         let Some(cwd) = self.model.open_summary().map(|s| s.cwd.clone()) else {
-            self.error = Some("Open a chat first.".into());
+            self.say("Open a chat first.");
             cx.notify();
             return;
         };

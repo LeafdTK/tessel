@@ -35,7 +35,7 @@ impl Shell {
         let read = |e: &Entity<InputState>, cx: &Context<Self>| e.read(cx).value().trim().to_owned();
         let (name, host, env, secret) = (read(&f.name, cx), read(&f.host, cx), read(&f.env, cx), read(&f.secret, cx));
         if name.is_empty() || host.is_empty() || secret.is_empty() {
-            self.error = Some("A key needs a name, the host it's for, and its secret.".into());
+            self.say("A key needs a name, the host it's for, and its secret.");
             cx.notify();
             return;
         }

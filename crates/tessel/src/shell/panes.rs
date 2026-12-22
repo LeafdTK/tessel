@@ -1504,7 +1504,7 @@ impl Shell {
     /// made at once and opened, the cursor in its message box. no form.
     pub(crate) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(cwd) = self.model.open_summary().map(|s| s.cwd.clone()) else {
-            self.error = Some("Open a chat first.".into());
+            self.say("Open a chat first.");
             cx.notify();
             return;
         };

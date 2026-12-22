@@ -405,7 +405,7 @@ impl Shell {
             Kind::Context => self.styled(div().child(self.context_meter_el(cx)?), s).into_any_element(),
             Kind::Panes if self.factory_view && self.factory_on() => self
                 .styled(
-                    div().min_w_0().child(
+                    div().min_w_0().child(self.with_notices(
                         div()
                             .size_full()
                             .min_w_0()
@@ -432,7 +432,8 @@ impl Shell {
                                     ),
                                 )
                             }),
-                    ),
+                        cx,
+                    )),
                     s,
                 )
                 .into_any_element(),
@@ -452,7 +453,7 @@ impl Shell {
                 });
                 let node = n.clone();
                 let panes = if self.glow_on() { self.panes_el(n, now, cx) } else { self.part("panes", cx, move |s, cx| s.panes_el(&node, now_ms(), cx)) };
-                self.styled(div().relative().overflow_hidden().child(div().relative().size_full().child(panes).children(strip)), s)
+                self.styled(div().relative().overflow_hidden().child(div().relative().size_full().child(self.with_notices(panes, cx)).children(strip)), s)
                 .into_any_element()
             }
             Kind::Add => self.styled(div().flex_shrink_0().child(self.add_menu("sidebar-add", cx)), s).into_any_element(),
