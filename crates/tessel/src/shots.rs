@@ -731,6 +731,8 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = window.update(cx, |s, _, _| s.ask_to_fix(sid(1)));
         let _ = events.send(UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback: demo::to_fix() }) });
         settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("checks", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
+        settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("fix-check-unit", cx));
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("checks", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
