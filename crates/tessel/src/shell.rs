@@ -39,6 +39,7 @@ mod keys;
 mod profile;
 mod cards;
 mod now;
+mod notice;
 pub(crate) mod later;
 mod map;
 mod workflows;
@@ -446,7 +447,9 @@ pub struct Shell {
 
     ticker: Ticker,
     window_active: bool,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
+    notice: notice::Notice,
+    notice_hovered: bool,
     /// the session whose delete button has been pressed once. deleting takes two presses.
     pub(crate) confirm_delete: Option<SessionId>,
     pub(crate) deleted: Vec<tessel_proto::DeletedSession>,
@@ -723,6 +726,7 @@ impl Shell {
                 let alive = in_window(&this, cx, |this, window, cx| {
                     this.workspace_tick();
                     this.procs_tick();
+                    this.notice_tick();
                     if now_ms() / 1000 % 60 == 0 {
                         this.metrics_tick();
                     }
@@ -943,6 +947,8 @@ impl Shell {
             ticker: Ticker::default(),
             window_active: true,
             error: None,
+            notice: notice::Notice::default(),
+            notice_hovered: false,
             confirm_delete: None,
             deleted: Vec::new(),
             workflows: Vec::new(),
@@ -1630,7 +1636,11 @@ impl Shell {
     /// jump to the session that has been waiting on you longest.
     pub fn next_attention(&mut self, cx: &mut Context<Self>) {
         let current = self.model.open.as_ref().map(|o| o.id);
-        let Some(next) = self.model.next_attention(current) else { return };
+        let Some(next) = self.model.next_attention(current) else {
+            self.error = Some("Nothing else needs you.".into());
+            cx.notify();
+            return;
+        };
         match self.views.iter().find(|(_, v)| v.session == next).map(|(pane, _)| pane.clone()) {
             Some(pane) => self.focus_chat_pane(&pane, cx),
             None => self.open(next, cx),
@@ -1648,6 +1658,8 @@ impl Shell {
     pub fn stop_agent(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = self.model.open_summary().filter(|s| s.run_state.is_busy()) {
             self.cmd(Cmd::Interrupt(s.id));
+        } else {
+            self.error = Some("Nothing is running in this chat.".into());
         }
         cx.notify();
     }
@@ -1658,6 +1670,8 @@ impl Shell {
         let first = self.model.open.as_ref().and_then(|o| o.pending.iter().find(|p| !p.is_question)).map(|p| p.request_id.clone());
         if let Some(id) = first {
             self.answer(id, PermissionDecision::Allow { updated_input: None });
+        } else {
+            self.error = Some("Nothing is waiting for your approval in this chat.".into());
         }
         cx.notify();
     }
@@ -2643,7 +2657,7 @@ impl Shell {
                 move |w, cx| gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(w, cx)
             }).on_click(move |_, window, cx| {
                 me.update(cx, |this, cx| {
-                    let _ = this.exec("files.open", &serde_json::json!({"path": path}), window, cx);
+                    this.run_key("files.open", serde_json::json!({"path": path}), window, cx);
                 });
             }).test_support());
         }
@@ -2653,7 +2667,7 @@ impl Shell {
             let me = me.clone();
             row = row.child(chip(SharedString::from(format!("turn-{id}-file-more")), format!("+{} more", rest.len()), a, r).on_click(move |_, window, cx| {
                 me.update(cx, |this, cx| {
-                    let _ = this.exec("workspace.tab", &serde_json::json!({"tab": "changes"}), window, cx);
+                    this.run_key("workspace.tab", serde_json::json!({"tab": "changes"}), window, cx);
                 });
             }).test_support());
         }
@@ -3133,6 +3147,7 @@ impl Shell {
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))
             .when(self.wf_form.is_some(), |d| d.child(self.workflow_layer(cx)))
+            .children(self.notice_el(cx))
             .child(div().absolute().size_0().child(AnyView::from(self.tick.clone())))
             // painted last: the liquid glass under the surfaces painted this frame.
             .child(canvas(|_, _, _| {}, |_, _, window, _| crate::glass::sync(view_of(window).unwrap_or(0))).absolute().size_0())

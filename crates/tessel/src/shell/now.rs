@@ -102,8 +102,8 @@ impl Shell {
     }
 
     fn open_chat(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.exec("app.view", &serde_json::json!({"view": "chats"}), window, cx);
-        let _ = self.exec("session.open", &serde_json::json!({"session": id.to_string()}), window, cx);
+        self.run_key("app.view", serde_json::json!({"view": "chats"}), window, cx);
+        self.run_key("session.open", serde_json::json!({"session": id.to_string()}), window, cx);
     }
 
     fn ask_el(&self, cx: &mut Context<Self>) -> AnyElement {

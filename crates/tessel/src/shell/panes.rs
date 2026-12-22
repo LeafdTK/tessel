@@ -709,7 +709,7 @@ impl Shell {
         // a chat being loaded (just switched to) keeps the chat's own layout,
         // empty for the moment, rather than flashing the new-session card.
         if self.show_new || (self.model.open_summary().is_none() && self.awaiting.is_none()) {
-            return v_flex().size_full().children(self.error.clone().map(|e| div().px_4().py_2().set(Type::Callout).text_color(p.failed).child(e))).child(self.new_session_form(cx)).into_any_element();
+            return v_flex().size_full().child(self.new_session_form(cx)).into_any_element();
         }
         let t = self.transcript_opts;
         let _ = pane;
@@ -825,7 +825,7 @@ impl Shell {
             .size_full()
             .children(self.workspace_tabs_el(cx))
             .children(self.run_strip(cx))
-            .children(self.error.clone().map(|e| div().px_4().py_2().set(Type::Callout).text_color(p.failed).child(e)))
+            
             .children(self.shipped_el(cx))
             .child(div().flex_1().min_h_0().relative().child(self.transcript_el_for(self.scroller.clone(), session, 0., cx).size_full()).child(self.message_rail(cx)))
             .child(h_flex().justify_center().children(self.prompts_el(cx).map(|d| column().child(d))))
@@ -1499,7 +1499,11 @@ impl Shell {
     /// a new tab in the open session's workspace: a chat in the same folder,
     /// made at once and opened, the cursor in its message box. no form.
     pub(crate) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(cwd) = self.model.open_summary().map(|s| s.cwd.clone()) else { return };
+        let Some(cwd) = self.model.open_summary().map(|s| s.cwd.clone()) else {
+            self.error = Some("Open a chat first.".into());
+            cx.notify();
+            return;
+        };
         self.show_new = false;
         self.cmd(Cmd::Create { cwd, worktree: false, prompt: String::new(), attachments: Vec::new(), model: None });
         self.composer.update(cx, |c, cx| c.focus(window, cx));

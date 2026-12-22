@@ -299,8 +299,8 @@ impl Shell {
             col = col.child(
                 theme::button(&p, "map-open", "Open Chat", None, theme::ButtonKind::Secondary)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        let _ = this.exec("app.view", &serde_json::json!({"view": "chats"}), window, cx);
-                        let _ = this.exec("session.open", &serde_json::json!({"session": sid.to_string()}), window, cx);
+                        this.run_key("app.view", serde_json::json!({"view": "chats"}), window, cx);
+                        this.run_key("session.open", serde_json::json!({"session": sid.to_string()}), window, cx);
                     }))
                     .test_support(),
             );

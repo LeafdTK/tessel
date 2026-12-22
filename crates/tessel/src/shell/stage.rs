@@ -190,7 +190,7 @@ impl Shell {
                 .text_size(theme::z(13.))
                 .when(badge > 0, |d| d.child(div().text_size(theme::z(12.)).font_features(theme::tabular()).text_color(p.blocked).child(badge.to_string())))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let _ = this.exec("app.view", &serde_json::json!({"view": view}), window, cx);
+                    this.run_key("app.view", serde_json::json!({"view": view}), window, cx);
                 }))
                 .test_support()
         };

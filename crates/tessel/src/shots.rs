@@ -381,6 +381,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-resting", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-notice", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "chat-notice", launch: Launch::default, calls: &[] },
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-empty", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
@@ -571,6 +573,9 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             settle(&mut cx, &window);
             let issue = |n: u64, title: &str| tessel_proto::task::IssueInfo { number: n, title: title.into(), url: format!("https://github.com/you/shop/issues/{n}"), labels: vec![] };
             let _ = events.send(UiEvent::Answer { tag: "issues", result: Ok(Response::IssueList { issues: vec![issue(57, "Search field clips its placeholder"), issue(61, "Cart badge doesn't update after removing an item"), issue(64, "Add Apple Pay at checkout"), issue(66, "Product images load slowly on 3G")] }) });
+        }
+        if screen.name.ends_with("-notice") {
+            let _ = window.update(&mut cx, |s, _, _| s.error = Some("Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
         }
         settle(&mut cx, &window);
         let mut answered = false;

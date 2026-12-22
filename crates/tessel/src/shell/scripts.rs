@@ -134,7 +134,11 @@ impl Shell {
 
     /// a new chat in this workspace whose job is to write its scripts.
     pub(crate) fn setup_scripts_with_ai(&mut self, cx: &mut Context<Self>) {
-        let Some(cwd) = self.model.open_summary().map(|s| s.cwd.clone()) else { return };
+        let Some(cwd) = self.model.open_summary().map(|s| s.cwd.clone()) else {
+            self.error = Some("Open a chat first.".into());
+            cx.notify();
+            return;
+        };
         self.show_new = false;
         self.cmd(Cmd::Create { cwd, worktree: false, prompt: SETUP_PROMPT.to_owned(), attachments: Vec::new(), model: None });
         // what it writes shows up the next time the menu is opened.

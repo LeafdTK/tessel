@@ -206,7 +206,7 @@ impl Shell {
                 "Material",
                 "",
                 self.pictures("material", &[("solid", "Solid", pic_solid), ("glass", "Glass", pic_glass), ("felt", "Felt", pic_felt)], material, cx, |this, v, w, cx| {
-                    let _ = this.exec("theme.material", &json!({"material": v}), w, cx);
+                    this.run_key("theme.material", json!({"material": v}), w, cx);
                 }),
             ))
             .when(material == "glass", |d| {
@@ -215,7 +215,7 @@ impl Shell {
                     "Glow",
                     "An agent's work as light under the glass: amber while it works, blue when it wants you, green as it finishes.",
                     gpui_kit::component::switch::Switch::new("theme-glow").checked(on).on_click(cx.listener(move |this, on: &bool, w, cx| {
-                        let _ = this.exec("theme.glow", &json!({"on": *on}), w, cx);
+                        this.run_key("theme.glow", json!({"on": *on}), w, cx);
                     })),
                 ))
             })
@@ -223,7 +223,7 @@ impl Shell {
                 "Density",
                 "",
                 self.pictures("density", &[("islands", "Islands", pic_islands), ("compact", "Compact", pic_compact)], density, cx, |this, v, w, cx| {
-                    let _ = this.exec("theme.density", &json!({"density": v}), w, cx);
+                    this.run_key("theme.density", json!({"density": v}), w, cx);
                 }),
             ))
             .child(
@@ -603,14 +603,14 @@ impl Shell {
                 "Size",
                 "",
                 self.segmented("terminal-size", &[("11", "11"), ("12", "12"), ("13", "13"), ("14", "14"), ("16", "16")], size_name, cx, |this, v, w, cx| {
-                    let _ = this.exec("terminal.look", &json!({"size": v.parse::<f64>().unwrap_or(13.0)}), w, cx);
+                    this.run_key("terminal.look", json!({"size": v.parse::<f64>().unwrap_or(13.0)}), w, cx);
                 }),
             ))
             .child(self.setting_row(
                 "Colours",
                 "Theme follows the window. The others keep their look whatever the theme.",
                 self.segmented("terminal-colors", &[("theme", "Theme"), ("ink", "Ink"), ("paper", "Paper"), ("midnight", "Midnight")], colors, cx, |this, v, w, cx| {
-                    let _ = this.exec("terminal.look", &json!({"colors": v}), w, cx);
+                    this.run_key("terminal.look", json!({"colors": v}), w, cx);
                 }),
             ))
     }
@@ -882,7 +882,7 @@ impl Shell {
                     .font_features(crate::theme::features(&[tag.to_owned()]))
                     .child(label)
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        let _ = this.exec("theme.features", &json!({"features": next}), w, cx);
+                        this.run_key("theme.features", json!({"features": next}), w, cx);
                     })),
             );
         }
@@ -926,7 +926,7 @@ impl Shell {
                                     popover.update(cx, |st, cx| st.dismiss(window, cx));
                                     let _ = me.update(cx, |this, cx| {
                                         if interface {
-                                            let _ = this.exec("theme.font", &json!({"font": value}), window, cx);
+                                            this.run_key("theme.font", json!({"font": value}), window, cx);
                                         } else {
                                             let v = (value != crate::theme::MONO).then(|| json!(value));
                                             this.edit_ui(|f| Self::set_in(f, "theme", "mono", v), window, cx);

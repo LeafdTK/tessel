@@ -3299,3 +3299,21 @@ fn a_working_rows_ring_in_runs_turns_with_the_display_not_with_the_list(cx: &mut
     assert!(rig.exists(cx, "board-row-run1"));
     assert_eq!(crate::shell::rings_held("stage"), 2, "each working row's ring is drawn by the overlay that repaints every frame");
 }
+
+#[gpui_kit::test]
+fn what_went_wrong_shows_wherever_you_are_and_can_be_closed(cx: &mut TestAppContext) {
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix the bug", RunState::Idle, None), vec![]);
+    for (cmd, args) in [("app.factory", serde_json::json!({"on": true})), ("app.view", serde_json::json!({"view": "factory"}))] {
+        cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap().unwrap();
+        rig.settle(cx);
+    }
+    rig.shell.update(cx, |s, _| s.error = None);
+    rig.settle(cx);
+    assert!(!rig.exists(cx, "notice"));
+    rig.shell.update(cx, |s, cx| s.allow_pending(cx));
+    rig.settle(cx);
+    assert!(rig.exists(cx, "notice"), "said over the factory, not only in a chat");
+    rig.click(cx, "notice-close");
+    rig.settle(cx);
+    assert!(!rig.exists(cx, "notice"));
+}
