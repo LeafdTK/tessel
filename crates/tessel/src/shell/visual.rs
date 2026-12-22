@@ -47,7 +47,7 @@ impl Shell {
                 .ghost()
                 .small()
                 .icon(Icon::empty().path(if on { "icons/eye.svg" } else { "icons/eye-off.svg" }).text_color(if on { p.accent } else { p.secondary }))
-                .tooltip(if on { "Stop watching the agent work" } else { "Watch the agent work: its commands live in a terminal, its browser steps paced" })
+                .tooltip(if on { "Stop watching the agent" } else { "Watch the agent work" })
                 .on_click(cx.listener(move |this, _, window, cx| this.set_visual(!on, window, cx)))
                 .into_any_element(),
         )

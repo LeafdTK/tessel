@@ -160,6 +160,8 @@ impl Shell {
             Some(a) => Button::new("run-default")
                 .outline()
                 .small()
+                .h(theme::z(24.))
+                .rounded(theme::z(12.))
                 .icon(Icon::empty().path(if running { "icons/square.svg" } else { "icons/play.svg" }))
                 .child(div().set(Type::Callout).child(if running { format!("Stop {}", a.id) } else { a.id.clone() }))
                 .tooltip(if running { "Stop it" } else { "Run it in a terminal" }),
