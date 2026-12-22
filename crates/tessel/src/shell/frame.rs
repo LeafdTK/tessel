@@ -467,7 +467,7 @@ impl Shell {
                         .when(c.project, |d| d.child(super::avatar::letter(&c.label, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p)))
                         .child(div().min_w_0().truncate().child(c.label)),
                 )
-                .child(Icon::empty().path("icons/chevron-right.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary));
+                .child(Icon::empty().path("icons/chevron-right.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.secondary));
         }
         let title = place.title;
         let whole = title.clone();

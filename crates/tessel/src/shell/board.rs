@@ -619,14 +619,14 @@ impl Shell {
         };
         let how = |c: &tessel_proto::proof::Check| match c {
             tessel_proto::proof::Check::Judge => "Reviewer",
-            tessel_proto::proof::Check::Run { .. } => "Runs a command",
-            tessel_proto::proof::Check::Match { .. } => "Text search",
+            tessel_proto::proof::Check::Run { .. } => "Command",
+            tessel_proto::proof::Check::Match { .. } => "Search",
             tessel_proto::proof::Check::Look => "Screenshots",
             tessel_proto::proof::Check::Unknown => "",
         };
         let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone())).collect();
         let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone())).collect();
-        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Hidden from agents".into() } else if s.run.is_some() { "Script".into() } else { "Tester".into() }, s.path.clone())).collect();
+        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Held back".into() } else if s.run.is_some() { "Script".into() } else { "Tester".into() }, s.path.clone())).collect();
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() {
             return page.child(quiet("No rules yet".into())).into_any_element();
         }

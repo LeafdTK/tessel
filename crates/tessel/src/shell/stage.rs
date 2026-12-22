@@ -6,8 +6,8 @@ use tessel_proto::task::{Task, TaskAct, TaskState};
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 const RAIL: f32 = 300.;
-const MAT: f32 = 34.;
-const MAT_PAD: f32 = 14.;
+const MAT: f32 = theme::R_CARD;
+const MAT_PAD: f32 = 12.;
 
 pub(crate) enum Focus<'a> {
     Now,
@@ -97,7 +97,7 @@ impl Shell {
                 .test_support()
                 .w_full()
                 .h(theme::z(h))
-                .rounded(theme::z(24.))
+                .rounded(theme::z(theme::R_CARD))
                 .overflow_hidden()
                 .border_1()
                 .border_color(p.separator)
@@ -371,10 +371,10 @@ impl Shell {
         if matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking)
             && let Some(feed) = t.session.and_then(|s| self.feed_el(s, 14))
         {
-            main = main.child(v_flex().w_full().gap(theme::z(10.)).child(label(&p, "Now")).child(div().w_full().p(theme::z(16.)).rounded(theme::z(16.)).bg(p.raised).border_1().border_color(p.separator).child(feed)));
+            main = main.child(v_flex().w_full().gap(theme::z(10.)).child(label(&p, "Now")).child(div().w_full().p(theme::z(16.)).rounded(theme::z(theme::R_CARD)).bg(p.raised).border_1().border_color(p.separator).child(feed)));
         }
         if !pictures.is_empty() {
-            main = main.child(self.stage_pictures(&pictures, at, &p, cx));
+            main = main.child(self.stage_pictures(&pictures, at, swatched.then(|| t.options[shown].label.as_str()), &p, cx));
         }
         if !found.trim().is_empty() {
             let key = format!("found-{}", t.id);
@@ -455,9 +455,9 @@ impl Shell {
         }
     }
 
-    pub(super) fn stage_pictures(&self, pictures: &[String], at: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn stage_pictures(&self, pictures: &[String], at: usize, caption: Option<&str>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let shot = self.shot_src(&pictures[at]);
-        let name = std::path::Path::new(&pictures[at]).file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
+        let name = caption.map(str::to_owned).unwrap_or_else(|| std::path::Path::new(&pictures[at]).file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default());
         let mut sec = v_flex().w_full().gap(theme::z(10.)).child(h_flex().items_center().gap(theme::z(10.)).child(label(p, "Screenshots")).child(div().set(Type::Subheadline).text_color(p.tertiary).child(name)));
         sec = sec.child(
             div()
@@ -482,7 +482,7 @@ impl Shell {
                         .test_support()
                         .w(theme::z(96.))
                         .h(theme::z(60.))
-                        .rounded(theme::z(10.))
+                        .rounded(theme::z(theme::R_TILE))
                         .overflow_hidden()
                         .bg(p.fill)
                         .border_2()
@@ -514,7 +514,7 @@ impl Shell {
                 .px(theme::z(10.))
                 .gap(theme::z(7.))
                 .items_center()
-                .rounded(theme::z(14.))
+                .rounded(theme::z(theme::R_CARD))
                 .bg(if ok { p.fill } else { p.failed.opacity(0.10) })
                 .child(div().size(theme::z(7.)).rounded_full().bg(if ok { p.finished } else { p.failed }))
                 .child(div().text_size(theme::z(13.)).text_color(if ok { p.label } else { p.failed }).child(text))
@@ -532,7 +532,7 @@ impl Shell {
             .child(chips);
         for v in proof.verify.iter().filter(|v| !v.ok) {
             let tail: Vec<&str> = v.output.lines().filter(|l| !l.trim().is_empty()).rev().take(6).collect();
-            let mut out = v_flex().w_full().gap(theme::z(6.)).p(theme::z(14.)).rounded(theme::z(14.)).bg(p.failed.opacity(0.06)).border_1().border_color(p.failed.opacity(0.25));
+            let mut out = v_flex().w_full().gap(theme::z(6.)).p(theme::z(14.)).rounded(theme::z(theme::R_CARD)).bg(p.failed.opacity(0.06)).border_1().border_color(p.failed.opacity(0.25));
             out = out
                 .child(div().text_size(theme::z(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.failed).child(check_name(&v.command, v.rule.as_deref())))
                 .child(div().min_w_0().truncate().set(Type::Code).text_color(p.tertiary).child(v.command.clone()));
@@ -547,7 +547,7 @@ impl Shell {
                     .w_full()
                     .gap(theme::z(4.))
                     .p(theme::z(14.))
-                    .rounded(theme::z(14.))
+                    .rounded(theme::z(theme::R_CARD))
                     .bg(p.failed.opacity(0.06))
                     .child(div().text_size(theme::z(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.failed).child(tr.title.clone()))
                     .child(div().set(Type::Subheadline).text_color(p.secondary).child(tr.said.trim().to_owned())),
@@ -621,6 +621,7 @@ impl Shell {
         let p = self.palette.get();
         let id = t.id.clone();
         let mut row = h_flex().flex_wrap().gap(theme::z(8.)).items_center();
+        let mut looks = h_flex().w_full().flex_wrap().gap(theme::z(12.)).items_start();
         let ask = |j: String, label: &'static str, kind: theme::ButtonKind, cx: &mut Context<Self>| {
             answer_button(&p, SharedString::from(format!("task-change-{j}")), label, kind, small, cx.listener(move |this, _, window, cx| {
                 this.answer_task(&j, false, window, cx);
@@ -639,32 +640,44 @@ impl Shell {
                 for (i, o) in t.options.iter().enumerate() {
                     let on = i == shown;
                     let thumb = o.shots.first().and_then(|s| self.shot_src(s));
-                    row = row.child(
+                    looks = looks.child(
                         v_flex()
                             .id(("stage-swatch", i))
                             .test_support()
                             .aria_label(SharedString::from(o.label.clone()))
-                            .w(theme::z(176.))
-                            .p(theme::z(6.))
-                            .gap(theme::z(8.))
-                            .rounded(theme::z(22.))
-                            .border_2()
+                            .flex_1()
+                            .min_w(theme::z(168.))
+                            .max_w(theme::z(260.))
+                            .rounded(theme::z(theme::R_CARD))
+                            .overflow_hidden()
+                            .border_1()
                             .border_color(if on { p.accent } else { p.separator })
                             .cursor_pointer()
+                            .hover(|d| d.border_color(if on { p.accent } else { p.tertiary }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.stage_swatch = Some(i);
                                 this.stage_shot = 0;
                                 cx.notify();
                             }))
-                            .child(div().w_full().h(theme::z(96.)).rounded(theme::z(theme::nested(22., 6.))).overflow_hidden().bg(p.fill).when_some(thumb, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover))))
-                            .child(div().px(theme::z(6.)).pb(theme::z(4.)).text_size(theme::z(14.)).font_weight(FontWeight::MEDIUM).text_color(if on { p.label } else { p.secondary }).truncate().child(o.label.clone())),
+                            .child(div().w_full().h(theme::z(128.)).overflow_hidden().bg(p.fill).when_some(thumb, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover))))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px(theme::z(12.))
+                                    .py(theme::z(8.))
+                                    .border_t_1()
+                                    .border_color(p.separator)
+                                    .set(Type::Body)
+                                    .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                    .text_color(if on { p.label } else { p.secondary })
+                                    .truncate()
+                                    .child(o.label.clone()),
+                            ),
                     );
                 }
-                let label = format!("Choose {}", t.options[shown].label);
                 let j = id.clone();
                 row = row
-                    .child(div().w(theme::z(12.)))
-                    .child(answer_button(&p, SharedString::from(format!("task-choose-{id}")), &label, theme::ButtonKind::Primary, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: shown }, cx))))
+                    .child(answer_button(&p, SharedString::from(format!("task-choose-{id}")), "Choose this one", theme::ButtonKind::Primary, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: shown }, cx))))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
                     .child(ask(id.clone(), "Something else", theme::ButtonKind::Ghost, cx));
             }
@@ -688,7 +701,7 @@ impl Shell {
                 row = row
                     .child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(act("land", "Land as it is", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    .child(act("land", "Land anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
             }
             TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
                 row = row
@@ -721,6 +734,9 @@ impl Shell {
         if !t.state.finished() {
             let i = id.clone();
             row = row.child(answer_button(&p, SharedString::from(format!("task-drop-{id}")), "Drop", theme::ButtonKind::Ghost, small, cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))));
+        }
+        if swatched && t.state == TaskState::Review {
+            return Some(v_flex().w_full().gap(theme::z(16.)).child(looks).child(row).into_any_element());
         }
         Some(row.into_any_element())
     }
@@ -1436,7 +1452,7 @@ impl Shell {
             .child(
                 theme::button(&p, "talk-send", "Send", Some("arrow-up"), theme::when(!self.talk_input.read(cx).value().trim().is_empty(), theme::ButtonKind::Primary))
                     .h(theme::z(32.))
-                    .rounded(theme::z(16.))
+                    .rounded(theme::z(theme::R_CARD))
                     .on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx)))
                     .test_support(),
             );

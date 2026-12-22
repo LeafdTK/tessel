@@ -163,10 +163,10 @@ impl Shell {
         for r in own {
             let kind = match &r.check {
                 tessel_proto::proof::Check::Run { .. } => "Command",
-                tessel_proto::proof::Check::Match { .. } => "Text search",
+                tessel_proto::proof::Check::Match { .. } => "Search",
                 _ => "Reviewer",
             };
-            let tag = if r.holdout { format!("{kind} · hidden from the agent") } else { kind.to_owned() };
+            let tag = if r.holdout { format!("{kind} · held back") } else { kind.to_owned() };
             col = col.child(row(format!("rule-{}", r.id), r.title.clone(), tag, r.path.clone(), cx));
         }
         for k in &book.knowledge {

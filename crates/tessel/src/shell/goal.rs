@@ -472,7 +472,7 @@ impl Shell {
             let mut below: Vec<AnyElement> = [self.goal_list(goal, &kids, cx), self.goal_timeline(goal, &kids, cx), self.goal_asked(goal, cx)].into_iter().flatten().collect();
             if !goal.shots.is_empty() {
                 let p = self.palette.get();
-                below.push(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), &p, cx).into_any_element());
+                below.push(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), None, &p, cx).into_any_element());
             }
             let head = self.goal_needs(goal, cx);
             return self.work_page("goal-page", super::team::Work { head, rail, machines: self.goal_machines(goal), kids, chats: Vec::new(), below }, cx);
@@ -502,7 +502,7 @@ impl Shell {
                     .children(self.goal_board(&kids, cx).filter(|_| !over))
                     .child(h_flex().w_full().flex_wrap().items_start().gap(theme::z(24.)).children(if over { [right, left] } else { [left, right] }.into_iter().flatten()))
                     .children(self.goal_board(&kids, cx).filter(|_| over))
-                    .when(!goal.shots.is_empty(), |d| d.child(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), &p, cx))),
+                    .when(!goal.shots.is_empty(), |d| d.child(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), None, &p, cx))),
             )
             .into_any_element()
     }
