@@ -209,10 +209,17 @@ impl Shell {
         self.cmd(Cmd::Ask { tag: "board.rules", req: Request::RulesFor { repo } });
     }
 
+    pub(crate) fn map_counts(&self) -> AnyElement {
+        let p = self.palette.get();
+        let (teams, _) = self.teams();
+        let agents: usize = teams.iter().map(|t| self.team_agents(t).len()).sum();
+        div().set(Type::Subheadline).text_color(p.secondary).child([plural(teams.len(), "project"), plural(agents, "agent")].join(" · ")).into_any_element()
+    }
+
     pub(crate) fn map_el(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let (teams, quiet) = self.teams();
-        let room = self.map_w.get() - f32::from(theme::z(80.));
+        let room = self.map_w.get() - f32::from(theme::z(super::frame::GUTTER * 2.));
         let (card, gap) = (f32::from(theme::z(CARD)), f32::from(theme::z(GAP)));
         let fit = (((room + gap) / (card + gap)).floor() as usize).max(1);
         let across = fit.min(teams.len().max(1));
@@ -251,39 +258,25 @@ impl Shell {
             }
         }
 
-        let head = self
-            .page_head("Map")
-            .child(div().set(Type::Subheadline).text_color(p.secondary).child([plural(teams.len(), "project"), plural(all().count(), "agent")].join(" · ")))
-            .child(div().flex_1())
-            .child(
-                theme::button(&p, "map-new", "New task", Some("plus"), theme::ButtonKind::Secondary)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.stage_pick_now(Some("new".into()));
-                        cx.notify();
-                    }))
-                    .test_support(),
-            );
         v_flex()
             .id("map")
             .test_support()
             .relative()
             .size_full()
             .overflow_y_scroll()
-            .px(theme::z(40.))
-            .pt(theme::z(28.))
+            .px(theme::z(super::frame::GUTTER))
             .pb(theme::z(40.))
             .child(super::stage::width_of(self.map_w.clone()))
-            .child(head)
             .child(
                 v_flex()
                     .w_full()
                     .flex_shrink_0()
-                    .pt(theme::z(20.))
+                    .pt(theme::z(28.))
                     .items_center()
                     .child(self.you_card(working, asking, px(each.max(f32::from(theme::z(260.))).min(room)), cx))
                     .child(bus)
                     .child(h_flex().items_start().gap(px(gap)).children(columns.into_iter().map(|(_, c)| c)))
-                    .when(teams.is_empty(), |d| d.child(div().pt(theme::z(24.)).set(Type::Body).text_color(p.secondary).child("Nothing has run today.")))
+                    .when(teams.is_empty(), |d| d.child(div().pt(theme::z(24.)).set(Type::Body).text_color(p.secondary).child("Nothing has run today")))
                     .when(!quiet.is_empty(), |d| d.child(div().w_full().pt(theme::z(28.)).set(Type::Subheadline).text_color(p.tertiary).text_center().child(format!("Quiet today: {}", quiet_names(&quiet))))),
             )
             .into_any_element()
@@ -328,7 +321,7 @@ impl Shell {
                     .w_full()
                     .gap(theme::z(8.))
                     .items_center()
-                    .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(theme::needs(&p)))
+                    .child(super::frame::mark(super::frame::Mark::Needs, false, &p))
                     .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(title))
                     .when(asking > 1, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(theme::needs(&p)).child(format!("+{}", asking - 1)))),
                 None => h_flex().set(Type::Body).text_color(p.secondary).child("Nothing needs you"),
@@ -407,7 +400,7 @@ impl Shell {
     fn goal_node(&self, g: &Task, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let kids = self.plan_steps(g);
-        let (word, tone, live) = self.goal_state(g, &kids);
+        let (word, _, live) = self.goal_state(g, &kids);
         let steps: Vec<&&Task> = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped).collect();
         let done = steps.iter().filter(|k| Lane::of(k) == Lane::Done).count();
         let share = if steps.is_empty() { 0. } else { done as f32 / steps.len() as f32 };
@@ -436,7 +429,7 @@ impl Shell {
                     .gap(theme::z(8.))
                     .items_center()
                     .set(Type::Subheadline)
-                    .child(h_flex().w(px(8.)).justify_center().child(div().size(px(7.)).rounded_full().bg(tone)))
+                    .child(super::frame::mark(self.mark_of(g), live, &p))
                     .child(div().flex_1().min_w_0().truncate().text_color(if live { p.secondary } else { p.label }).child(word))
                     .when(!steps.is_empty(), |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.secondary).child(format!("{done} of {}", steps.len())))),
             )
@@ -490,13 +483,13 @@ fn quiet_names(names: &[String]) -> String {
 }
 
 pub(crate) fn counts(working: usize, asking: usize, p: &Palette) -> Div {
-    let one = |n: usize, word: &str, tone: Hsla, ink: Hsla| {
-        (n > 0).then(|| h_flex().gap(theme::z(6.)).items_center().child(div().size(px(7.)).rounded_full().bg(tone)).child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(ink).child(format!("{n} {word}"))))
+    let one = |n: usize, word: &str, tone: super::frame::Mark, ink: Hsla| {
+        (n > 0).then(|| h_flex().gap(theme::z(6.)).items_center().child(super::frame::mark(tone, false, p)).child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(ink).child(format!("{n} {word}"))))
     };
     h_flex()
         .gap(theme::z(14.))
         .items_center()
-        .children(one(working, "working", theme::working(p), p.secondary))
-        .children(one(asking, if asking == 1 { "needs you" } else { "need you" }, theme::needs(p), theme::needs(p)))
+        .children(one(working, "working", super::frame::Mark::Working, p.secondary))
+        .children(one(asking, if asking == 1 { "needs you" } else { "need you" }, super::frame::Mark::Needs, p.label))
         .when(working + asking == 0, |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child("Nothing running")))
 }

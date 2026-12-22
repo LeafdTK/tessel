@@ -14,7 +14,7 @@ const MEMORY: usize = 5;
 const LISTED: usize = 9;
 
 pub(crate) struct Work<'a> {
-    pub head: AnyElement,
+    pub head: Option<AnyElement>,
     pub rail: Vec<AnyElement>,
     pub kids: Vec<&'a Task>,
     pub machines: Vec<&'a Task>,
@@ -26,7 +26,7 @@ pub(crate) fn rail_part(p: &Palette, title: &'static str, side: Option<AnyElemen
         .w_full()
         .min_w_0()
         .gap(theme::z(8.))
-        .child(h_flex().w_full().h(theme::z(20.)).items_center().child(div().flex_1().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.tertiary).child(title)).children(side))
+        .child(h_flex().w_full().h(theme::z(20.)).items_center().child(super::frame::heading(p, title).flex_1()).children(side))
         .children(rows)
         .into_any_element()
 }
@@ -34,23 +34,6 @@ pub(crate) fn rail_part(p: &Palette, title: &'static str, side: Option<AnyElemen
 impl Shell {
     pub(crate) fn stage_size(&self) -> (f32, f32) {
         self.map_places.borrow().get("stage").map_or((1000., 700.), |b| (f32::from(b.size.width), f32::from(b.size.height)))
-    }
-
-    pub(crate) fn back_to(&self, id: &'static str, label: String, on: impl Fn(&mut Shell, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        h_flex()
-            .child(
-                theme::button(&p, id, label, Some("chevron-left"), theme::ButtonKind::Ghost)
-                    .h(theme::z(26.))
-                    .pl(theme::z(4.))
-                    .pr(theme::z(10.))
-                    .ml(theme::z(-6.))
-                    .max_w(theme::z(360.))
-                    .text_color(p.secondary)
-                    .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
-                    .test_support(),
-            )
-            .into_any_element()
     }
 
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
@@ -79,11 +62,11 @@ impl Shell {
                     .w_full()
                     .h(px(first))
                     .flex_shrink_0()
-                    .px(theme::z(40.))
+                    .px(theme::z(super::frame::GUTTER))
                     .pt(theme::z(20.))
                     .pb(theme::z(24.))
                     .gap(theme::z(20.))
-                    .child(head)
+                    .children(head)
                     .child(
                         h_flex()
                             .w_full()
@@ -95,8 +78,8 @@ impl Shell {
                             .child(main),
                     ),
             )
-            .when(!under.is_empty(), |d| d.child(h_flex().w_full().flex_shrink_0().flex_wrap().items_start().px(theme::z(40.)).pb(theme::z(28.)).gap(theme::z(28.)).children(under.into_iter().map(|r| div().flex_1().min_w(theme::z(RAIL)).child(r)))))
-            .when(!below.is_empty(), |d| d.child(v_flex().w_full().flex_shrink_0().px(theme::z(40.)).pb(theme::z(48.)).gap(theme::z(24.)).children(below)))
+            .when(!under.is_empty(), |d| d.child(h_flex().w_full().flex_shrink_0().flex_wrap().items_start().px(theme::z(super::frame::GUTTER)).pb(theme::z(28.)).gap(theme::z(28.)).children(under.into_iter().map(|r| div().flex_1().min_w(theme::z(RAIL)).child(r)))))
+            .when(!below.is_empty(), |d| d.child(v_flex().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pb(theme::z(48.)).gap(theme::z(24.)).children(below)))
             .into_any_element()
     }
 
@@ -124,15 +107,17 @@ impl Shell {
                     .rounded(theme::z(theme::R_CARD))
                     .border_1()
                     .border_color(if hot { ask.opacity(0.45) } else { p.separator.opacity(0.5) })
-                    .bg(if hot { ask.opacity(0.07) } else { p.fill.opacity(p.fill.a * 0.5) })
+                    .bg(if hot { ask.opacity(0.07) } else { p.fill.opacity(0.45) })
                     .overflow_hidden()
                     .child(
                         h_flex()
                             .flex_shrink_0()
                             .h(theme::z(38.))
                             .px(theme::z(12.))
+                            .gap(theme::z(8.))
                             .items_center()
-                            .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if hot { ask } else { p.label }).child(lane.name()))
+                            .child(super::frame::mark(lane.mark(), false, &p))
+                            .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(lane.name()))
                             .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(mine.len().to_string())),
                     )
                     .child(
@@ -339,44 +324,19 @@ impl Shell {
         Some(rail_part(&p, if goals.len() == 1 { "Goal" } else { "Goals" }, None, rows))
     }
 
+    pub(crate) fn team_counts(&self, repo: &str) -> AnyElement {
+        let agents = self.team_agents(&self.team_named(repo));
+        let of = |m: Mood| agents.iter().filter(|a| a.mood == m).count();
+        counts(of(Mood::Working), of(Mood::Needs), &self.palette.get()).into_any_element()
+    }
+
     pub(crate) fn team_page(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
         self.goal_watching();
         let team = self.team_named(repo);
         let agents = self.team_agents(&team);
-        let name = super::projects::folder_name(repo);
-        let working = agents.iter().filter(|a| a.mood == Mood::Working).count();
-        let asking = agents.iter().filter(|a| a.mood == Mood::Needs).count();
-        let place = repo.to_owned();
-        let head = v_flex()
-            .w_full()
-            .flex_shrink_0()
-            .gap(theme::z(6.))
-            .child(self.back_to("work-back", "Map".into(), |this, cx| this.zoom_out(cx), cx))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(12.))
-                    .items_center()
-                    .child(super::avatar::letter(&name, f32::from(theme::z(28.)), f32::from(theme::z(7.)), &p))
-                    .child(div().min_w_0().truncate().set(Type::Title).text_color(p.label).child(name))
-                    .child(counts(working, asking, &p))
-                    .child(div().flex_1())
-                    .child(
-                        theme::button(&p, "work-new", "New task", Some("plus"), theme::ButtonKind::Secondary)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.board_project = Some(place.clone());
-                                this.board_issues = None;
-                                this.stage_pick_now(Some("new".into()));
-                                cx.notify();
-                            }))
-                            .test_support(),
-                    ),
-            )
-            .into_any_element();
         let rail = [self.rail_goals(&team.goals, cx), self.rail_agents(&agents, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
         let below = self.team_chats(&team, &agents, cx).into_iter().collect();
-        self.work_page("team-page", Work { head, rail, kids: team.tasks.clone(), machines: self.team_machines(&team), below }, cx)
+        self.work_page("team-page", Work { head: None, rail, kids: team.tasks.clone(), machines: self.team_machines(&team), below }, cx)
     }
 
     fn team_chats(&self, team: &super::map::Team<'_>, agents: &[Agent], cx: &mut Context<Self>) -> Option<AnyElement> {

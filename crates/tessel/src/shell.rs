@@ -34,6 +34,7 @@ pub(crate) mod starts;
 pub(crate) mod to_fix;
 mod board;
 pub(crate) mod face;
+pub(crate) mod frame;
 mod goal;
 pub(crate) mod stage;
 pub(crate) mod part;
@@ -140,6 +141,7 @@ pub struct Shell {
     pub(crate) tick: Entity<compose::Tick>,
     pub(crate) parts: std::cell::RefCell<HashMap<&'static str, Entity<part::Part>>>,
     pub(crate) runs_w: Rc<std::cell::Cell<f32>>,
+    pub(crate) stage_w: Rc<std::cell::Cell<f32>>,
     pub(crate) map_w: Rc<std::cell::Cell<f32>>,
     pub(crate) decisions_kept: HashSet<String>,
     pub(crate) snoozing: Option<later::Later>,
@@ -1024,6 +1026,7 @@ impl Shell {
             tick: cx.new(|_| compose::Tick),
             parts: Default::default(),
             runs_w: Rc::new(std::cell::Cell::new(f32::MAX)),
+            stage_w: Rc::new(std::cell::Cell::new(f32::MAX)),
             map_w: Rc::new(std::cell::Cell::new(1000.)),
             decisions_kept: now::load_kept(),
             snoozing: None,

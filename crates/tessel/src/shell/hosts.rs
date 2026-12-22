@@ -674,9 +674,6 @@ impl Shell {
                     .h(px(PICKER_H))
                     .px(px(8.))
                     .rounded(theme::z(theme::by_height(PICKER_H)))
-                    .when(!crate::glass::liquid(), |b| b.bg(p.fill.opacity(0.6)))
-                    .border_1()
-                    .border_color(p.separator)
                     .child(
                         h_flex()
                             .w_full()

@@ -152,32 +152,38 @@ impl Shell {
                 });
             });
         }
-        let main = match self.stage_focus() {
-            Focus::Talk => return self.talk_el(cx),
-            Focus::Now => self.now_el(cx),
+        let bar = self.place_bar(cx);
+        let (above, whole, page) = match self.stage_focus() {
+            Focus::Talk => (None, true, self.talk_el(cx)),
+            Focus::Now => (None, false, self.now_el(cx)),
             Focus::Map => {
                 let page = self.map_el(cx);
-                return self.stage_whole(page, cx);
+                (None, true, self.stage_whole(page, cx))
             }
             Focus::Team(repo) => {
                 let page = self.team_page(repo, cx);
-                return self.stage_whole(page, cx);
+                (None, true, self.stage_whole(page, cx))
             }
             Focus::Task(t) if self.is_goal(t) => {
                 let page = self.goal_page(t, cx);
-                return self.stage_whole(page, cx);
+                (Some(self.goal_facts(t)), true, self.stage_whole(page, cx))
             }
-            Focus::Task(t) => self.stage_task(t, cx),
-            Focus::All => return div().id("stage").test_support().size_full().child(self.board_list(cx)).into_any_element(),
-            Focus::New => super::board::page().child(self.page_head("New task")).child(v_flex().w_full().gap(theme::z(32.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element(),
-            Focus::Issues => self.issues_tab(cx),
-            Focus::Rules => self.rules_tab(cx),
+            Focus::Task(t) => (None, true, self.stage_task(t, cx)),
+            Focus::All => (Some(self.runs_view(cx)), true, self.board_table(cx)),
+            Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(theme::z(820.)).gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
+            Focus::Issues => (None, false, self.issues_tab(cx)),
+            Focus::Rules => (None, false, self.rules_tab(cx)),
         };
-        div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(main).into_any_element()
+        let body = if whole {
+            div().flex_1().min_h_0().w_full().min_w_0().overflow_hidden().child(page).into_any_element()
+        } else {
+            div().id("stage-page").flex_1().min_h_0().w_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(page).into_any_element()
+        };
+        v_flex().id("stage").test_support().relative().size_full().min_w_0().child(width_of(self.stage_w.clone())).child(bar).children(above).child(body).into_any_element()
     }
 
     fn stage_whole(&self, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        div().id("stage").test_support().relative().size_full().min_w_0().overflow_hidden().child(super::map::placed(self.map_places.clone(), "stage".into())).child(self.zoomed(page, cx)).into_any_element()
+        div().id("stage-whole").relative().size_full().min_w_0().overflow_hidden().child(super::map::placed(self.map_places.clone(), "stage".into())).child(self.zoomed(page, cx)).into_any_element()
     }
 
     pub(crate) fn stage_cached(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -234,8 +240,9 @@ impl Shell {
         let p = self.palette.get();
         let focus_id = match self.stage_focus() {
             Focus::Now => "now".into(),
-            Focus::Map | Focus::Team(_) => "map".into(),
-            Focus::Task(t) if self.is_goal(t) => "map".into(),
+            Focus::Map => "map".into(),
+            Focus::Team(_) => "team".into(),
+            Focus::Task(t) if self.is_goal(t) => "team".into(),
             Focus::Task(_) => "all".to_owned(),
             Focus::All => "all".into(),
             Focus::New => "new".into(),
@@ -258,7 +265,7 @@ impl Shell {
         let nav_row = |id: &'static str, icon: &str, label: String, on: bool| {
             theme::side_row(&p, id, on, theme::SIDE_ROW_H)
                 .items_center()
-                .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary))
+                .child(h_flex().w(theme::z(17.)).flex_shrink_0().justify_center().child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary)))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
         let now = super::now_ms();
@@ -275,26 +282,17 @@ impl Shell {
             .child(nav_row("board-tab-issues", "circle-dot", "Issues".into(), focus_id == "issues").when(issues > 0, |d| d.child(theme::count_pill(&p, issues.to_string(), false))).on_click(pick("issues", cx)).test_support())
             .child(nav_row("board-tab-rules", "book-open", "Rules".into(), focus_id == "rules").on_click(pick("rules", cx)).test_support())
             ;
-        let mut projects = vec![(String::new(), "All projects".to_owned())];
-        projects.extend(self.board_projects().into_iter().map(|f| (f.clone(), super::projects::folder_name(&f))));
-        let project = self.board_project.clone().unwrap_or_default();
-        let project_label = projects.iter().find(|(v, _)| *v == project).map_or_else(|| "All projects".to_owned(), |(_, l)| l.clone());
-        let scope = self.select(
-            super::select::Select { id: "board-project", label: project_label, options: projects, current: project, width: None, height: theme::SIDE_ROW_H, up: false },
-            std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| {
-                this.board_project = (!value.is_empty()).then(|| value.to_owned());
-                this.board_issues = None;
-                this.board_rules = None;
-            }),
-            cx,
-        );
-        let controls = v_flex().px(theme::z(theme::SIDE_INSET)).pt(theme::z(10.)).gap(theme::z(6.)).child(scope);
+        let on = match self.stage_focus() {
+            Focus::Team(repo) => Some(repo.to_owned()),
+            Focus::Task(t) if self.is_goal(t) => Some(t.repo.clone()),
+            _ => None,
+        };
 
         v_flex()
             .id("stage-rail")
             .size_full()
             .child(nav)
-            .child(controls)
+            .children(self.project_rows(on.as_deref(), cx))
             .child(div().flex_1())
             .children(self.usage_line())
             .test_support()
@@ -357,27 +355,6 @@ impl Shell {
         let pictures: Vec<String> = if swatched { t.options[shown].shots.clone() } else { t.shots.clone() };
         let at = self.stage_shot.min(pictures.len().saturating_sub(1));
         let _ = task_state(t, &p);
-        let cost = self.task_cost(t);
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .gap(theme::z(12.))
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .flex_shrink(1.0)
-                    .gap(theme::z(6.))
-                    .child(div().set(Type::Title).line_clamp(2).text_ellipsis().text_color(p.label).child(t.title.clone()))
-                    .child(self.trail(self.task_hops(t))),
-            )
-            .child(div().flex_1())
-            .when(cost >= 0.005, |d| d.child(div().text_size(theme::z(14.)).font_features(theme::tabular()).text_color(p.tertiary).child(format!("${cost:.2}"))))
-            .child(self.stage_side_actions(t, cx))
-            .when(t.state == TaskState::Landed && t.landed.is_some() && t.pr.is_none(), |d| {
-                let id = t.id.clone();
-                d.child(answer_button(&p, SharedString::from(format!("task-clear-{id}")), "Clear", theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx))))
-            });
-
         let (status, found) = self.stage_status(t);
         let mut card_el = v_flex()
             .w_full()
@@ -463,17 +440,24 @@ impl Shell {
             main = main.child(self.stage_files(t, &p));
         }
 
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .max_w(theme::z(1240.))
-            .mx_auto()
-            .px(theme::z(40.))
-            .pt(theme::z(26.))
-            .pb(theme::z(48.))
-            .gap(theme::z(24.))
-            .child(header)
-            .child(h_flex().id(SharedString::from(format!("task-details-{}", t.id))).test_support().w_full().flex_wrap().gap_x(theme::z(36.)).gap_y(theme::z(28.)).items_start().child(main.min_w(theme::z(320.)).flex_basis(theme::z(560.))).child(self.task_rail(t)))
+        let room = self.stage_w.get();
+        let beside = room >= f32::from(theme::z(SIDE_FROM));
+        let column = v_flex().w_full().max_w(theme::z(860.)).mx_auto().px(theme::z(super::frame::GUTTER)).py(theme::z(24.)).gap(theme::z(28.)).child(main);
+        div()
+            .id(SharedString::from(format!("task-details-{}", t.id)))
+            .test_support()
+            .relative()
+            .size_full()
+            .child(if beside {
+                h_flex()
+                    .size_full()
+                    .items_stretch()
+                    .child(div().id("task-main").flex_1().min_w_0().h_full().overflow_x_hidden().overflow_y_scroll().child(column))
+                    .child(div().id("task-side").w(theme::z(SIDE_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(div().w_full().p(theme::z(super::frame::GUTTER)).child(self.task_rail(t))))
+                    .into_any_element()
+            } else {
+                div().id("task-main").size_full().overflow_x_hidden().overflow_y_scroll().child(column.child(self.task_rail(t))).into_any_element()
+            })
             .into_any_element()
     }
 
@@ -786,42 +770,37 @@ impl Shell {
         answer_button(&p, SharedString::from(format!("task-change-{id}")), label, theme::ButtonKind::Secondary, true, cx.listener(move |this, _, window, cx| this.answer_task(&id, false, window, cx)))
     }
 
-    fn stage_side_actions(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn task_acts(&self, t: &Task, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette.get();
         let id = t.id.clone();
-        let small = |id: SharedString, label: &str, on_click: Click| {
-            theme::button(&p, id, label.to_owned(), None, theme::ButtonKind::Secondary).on_click(on_click).test_support()
-        };
-        let mut row = h_flex().flex_shrink_0().gap(theme::z(8.)).items_center();
-        if let Some(goal) = t.parent.clone().filter(|g| self.tasks.iter().any(|x| &x.id == g)) {
-            row = row.child(small(SharedString::from(format!("task-goal-{id}")), "Open goal", Box::new(cx.listener(move |this, _, _, cx| {
-                this.stage_pick_now(Some(goal.clone()));
-                cx.notify();
-            }))));
-        }
+        let small = |id: String, label: &str, on_click: Click| theme::button(&p, SharedString::from(id), label.to_owned(), None, theme::ButtonKind::Secondary).on_click(on_click).test_support().into_any_element();
+        let mut out = Vec::new();
         if let Some(url) = t.pr.clone() {
-            row = row.child(small(SharedString::from(format!("task-pr-{id}")), "Pull request", Box::new(move |_, _, cx| super::open_url(cx, &url))));
+            out.push(small(format!("task-pr-{id}"), "Pull request", Box::new(move |_, _, cx| super::open_url(cx, &url))));
         }
         if let Some(url) = t.source.clone() {
-            row = row.child(small(SharedString::from(format!("task-source-{id}")), if url.contains("slack.com") { "Slack" } else { "Source" }, Box::new(move |_, _, cx| super::open_url(cx, &url))));
+            out.push(small(format!("task-source-{id}"), if url.contains("slack.com") { "Slack" } else { "Source" }, Box::new(move |_, _, cx| super::open_url(cx, &url))));
         }
         if let Some(url) = t.issue.clone() {
             let label = url.rsplit('/').next().filter(|n| n.chars().all(|c| c.is_ascii_digit())).map_or_else(|| "Issue".to_owned(), |n| format!("Issue #{n}"));
-            row = row.child(small(SharedString::from(format!("task-issue-{id}")), &label, Box::new(move |_, _, cx| super::open_url(cx, &url))));
+            out.push(small(format!("task-issue-{id}"), &label, Box::new(move |_, _, cx| super::open_url(cx, &url))));
         }
         if let Some(s) = t.session {
-            row = row.child(small(SharedString::from(format!("task-chat-{id}")), "Open chat", Box::new(cx.listener(move |this, _, _, cx| {
+            out.push(small(format!("task-chat-{id}"), "Open chat", Box::new(cx.listener(move |this, _, _, cx| {
                 this.factory_view = false;
                 this.switch_open(s, false, cx);
                 cx.notify();
             }))));
         }
-        row.into_any_element()
+        if t.state == TaskState::Landed && t.landed.is_some() && t.pr.is_none() && !t.cleared {
+            out.push(small(format!("task-clear-{id}"), "Clear", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
+        }
+        out
     }
 }
 
 fn label(p: &Palette, text: &str) -> Div {
-    div().text_size(theme::z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.tertiary).child(text.to_owned())
+    super::frame::heading(p, text.to_owned())
 }
 
 pub(crate) fn clip(text: &str, lines: usize, chars: usize) -> String {
@@ -992,16 +971,6 @@ fn task_link(t: &Task) -> Option<(String, String)> {
     }
 }
 
-fn state_mark(tone: Hsla, live: bool, p: &Palette) -> Option<Div> {
-    if tone == p.blocked || tone == p.failed || tone == p.accent || tone == p.finished {
-        Some(super::status_dot(tone, false, p))
-    } else if live {
-        Some(super::status_dot(theme::working(p), true, p))
-    } else {
-        None
-    }
-}
-
 pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
     if let Some(o) = t.outcome.as_ref().filter(|o| o.confirmed) {
         return match o.kind.as_str() {
@@ -1049,10 +1018,6 @@ pub(crate) fn width_of(seen: std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElem
     .top_0()
     .left_0()
     .size_full()
-}
-
-fn card(p: &Palette) -> Div {
-    super::cards::frame(p).min_w_0().p(theme::z(18.)).gap(theme::z(10.))
 }
 
 fn own_command(cmd: &str) -> Option<&'static str> {
@@ -1110,33 +1075,14 @@ impl RunsFilter {
     }
 }
 
-pub(crate) fn group_runs(kept: &[&Task]) -> Vec<(String, u8)> {
-    let ids: std::collections::HashSet<&str> = kept.iter().map(|t| t.id.as_str()).collect();
-    let mut out = Vec::with_capacity(kept.len());
-    for t in kept {
-        if t.parent.as_deref().is_some_and(|p| ids.contains(p)) {
-            continue;
-        }
-        out.push((t.id.clone(), 0));
-        for c in kept.iter().filter(|c| c.parent.as_deref() == Some(t.id.as_str())) {
-            out.push((c.id.clone(), 1));
-        }
-    }
-    out
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Listed {
+    Band(super::frame::Mark, usize),
+    Task(String),
 }
 
-const COLS: [(&str, Option<f32>); 8] = [("From", Some(132.)), ("Task", None), ("State", Some(112.)), ("Age", Some(48.)), ("Now", None), ("Cost", Some(76.)), ("Diff", Some(96.)), ("Link", Some(104.))];
-
-fn col(i: usize) -> Div {
-    match COLS[i].1 {
-        Some(w) => div().w(theme::z(w)).flex_shrink_0().px(theme::z(8.)),
-        None => {
-            let mut d = div().flex_1().min_w(theme::z(if COLS[i].0 == "Task" { 180. } else { 120. })).px(theme::z(8.));
-            d.style().flex_grow = Some(if COLS[i].0 == "Task" { 4. } else { 3. });
-            d
-        }
-    }
-}
+const SIDE_W: f32 = 300.;
+const SIDE_FROM: f32 = 820.;
 
 impl Shell {
     pub(crate) fn board_tasks(&self) -> Vec<&Task> {
@@ -1199,42 +1145,24 @@ impl Shell {
         self.task_tokens(t).map_or_else(|| "–".to_owned(), |n| format!("{} tok", tokens(n)))
     }
 
-    fn board_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn runs_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let paused = self.factory_paused();
-        let roomy = self.runs_w.get() >= f32::from(theme::z(560.));
-        let head = self
-            .page_head("Runs")
-            .child(div().flex_1())
-            .child(
-                theme::button(&p, "runs-new", if roomy { "New task" } else { "" }, Some("plus"), theme::ButtonKind::Secondary)
-                    .flex_shrink_0()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.stage_pick_now(Some("new".into()));
-                        cx.notify();
-                    }))
-                    .test_support(),
-            )
-            .child(
-                theme::button(&p, "board-pause", if !roomy { "" } else if paused { "Resume" } else { "Pause" }, Some(if paused { "play" } else { "pause" }), theme::ButtonKind::Secondary)
-                    .flex_shrink_0()
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_paused(!paused, window, cx)))
-                    .test_support(),
-            );
         let pool = self.runs_pool();
-        let mut chips = h_flex().gap(theme::z(4.)).items_center().flex_wrap();
+        let mut tabs = h_flex().flex_1().min_w_0().gap(theme::z(4.)).ml(theme::z(-8.)).items_center();
         for f in RunsFilter::ALL {
             let on = self.runs_filter == f;
             let n = pool.iter().filter(|t| self.runs_keeps(t, f)).count();
-            chips = chips.child(
+            tabs = tabs.child(
                 h_flex()
                     .id(SharedString::from(format!("runs-filter-{}", f.id())))
                     .test_support()
-                    .h(theme::z(28.))
-                    .px(theme::z(12.))
+                    .aria_selected(on)
+                    .flex_shrink_0()
+                    .h(theme::z(26.))
+                    .px(theme::z(8.))
                     .gap(theme::z(6.))
                     .items_center()
-                    .rounded(theme::z(14.))
+                    .rounded(theme::z(theme::R_TILE))
                     .cursor_pointer()
                     .when(on, |d| d.bg(p.selection))
                     .when(!on, |d| d.hover(|d| d.bg(p.hover)))
@@ -1242,31 +1170,22 @@ impl Shell {
                         this.runs_filter = f;
                         cx.notify();
                     }))
-                    .child(div().set(Type::Subheadline).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(if on { p.label } else { p.secondary }).child(f.label()))
-                    .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(n.to_string())),
+                    .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(if on { p.label } else { p.secondary }).child(f.label()))
+                    .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(n.to_string())),
             );
         }
         let search = h_flex()
-            .w(theme::z(220.))
+            .w(theme::z(200.))
             .flex_shrink_0()
-            .h(theme::z(30.))
-            .px(theme::z(10.))
+            .h(theme::z(28.))
+            .px(theme::z(8.))
             .gap(theme::z(6.))
             .items_center()
-            .rounded(theme::z(15.))
+            .rounded(theme::z(theme::R_TILE))
             .bg(p.fill)
-            .child(Icon::empty().path("icons/search.svg").size(theme::z(13.)).text_color(p.tertiary))
-            .child(div().flex_1().min_w_0().text_size(theme::z(13.)).child(Input::new(&self.runs_query).id("runs-search").appearance(false)));
-        let bar = h_flex().w_full().gap(theme::z(12.)).items_center().child(div().flex_1().min_w_0().child(chips)).child(search);
-        super::board::page()
-            .id("board-list")
-            .test_support()
-            .h_full()
-            .pb(theme::z(24.))
-            .child(head)
-            .child(bar)
-            .child(self.board_table(cx))
-            .into_any_element()
+            .child(Icon::empty().path("icons/search.svg").size(theme::z(13.)).text_color(p.secondary))
+            .child(div().flex_1().min_w_0().set(Type::Body).child(Input::new(&self.runs_query).id("runs-search").appearance(false)));
+        self.view_bar().child(tabs).child(search).into_any_element()
     }
 
     fn runs_pool(&self) -> Vec<&Task> {
@@ -1295,7 +1214,7 @@ impl Shell {
         }
     }
 
-    pub(crate) fn runs_rows(&self, cx: &App) -> Vec<(String, u8)> {
+    pub(crate) fn runs_rows(&self, cx: &App) -> Vec<Listed> {
         let query = self.runs_query.read(cx).value().trim().to_lowercase();
         let kept: Vec<&Task> = self
             .runs_pool()
@@ -1303,114 +1222,86 @@ impl Shell {
             .filter(|t| self.runs_keeps(t, self.runs_filter))
             .filter(|t| query.is_empty() || t.title.to_lowercase().contains(&query) || t.id.to_lowercase().starts_with(&query) || super::projects::folder_name(&t.repo).to_lowercase().contains(&query))
             .collect();
-        group_runs(&kept)
+        let mut marked: Vec<(super::frame::Mark, &Task)> = kept.into_iter().map(|t| (self.mark_of(t), t)).collect();
+        marked.sort_by_key(|(m, _)| *m);
+        let mut out = Vec::with_capacity(marked.len() + 7);
+        for part in marked.chunk_by(|a, b| a.0 == b.0) {
+            out.push(Listed::Band(part[0].0, part.len()));
+            out.extend(part.iter().map(|(_, t)| Listed::Task(t.id.clone())));
+        }
+        out
     }
 
-    fn runs_columns(&self) -> ([bool; 8], bool) {
+    fn board_row(&self, t: &Task, now: u64, cx: &mut Context<Self>) -> AnyElement {
+        use super::frame::{self, Mark};
+        let p = self.palette.get();
         let w = self.runs_w.get();
         let wide = |v: f32| w >= f32::from(theme::z(v));
-        ([true, true, true, true, wide(640.), wide(1060.), wide(940.), !wide(640.)], !wide(880.))
-    }
-
-    fn board_row(&self, t: &Task, depth: u8, now: u64, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let (show, narrow_from) = self.runs_columns();
-        let cell = |i: usize| if i == 0 && narrow_from { div().w(theme::z(36.)).flex_shrink_0().px(theme::z(8.)) } else { col(i) };
-            let (word, tone) = task_state(t, &p);
-            let quiet = if tone == p.blocked || tone == p.failed { tone } else { p.secondary };
-            let from = self.task_hops(t).into_iter().next().map(|h| {
+        let now_text = match t.state {
+            TaskState::Review => super::now::lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0.replace('`', ""),
+            TaskState::Draft => String::new(),
+            TaskState::Landed | TaskState::Dropped => self.outcome(t),
+            TaskState::Ready if !t.deps.is_empty() => format!("After {}", self.names_of(&t.deps)),
+            TaskState::Ready => self.file_wait(t).map(|(o, path)| format!("Waits for {}: both change {path}", self.names_of(&[o]))).unwrap_or_default(),
+            _ => self.stage_doing(t),
+        };
+        let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
+        let title = if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) };
+        let goal = t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)).map(|g| g.title.clone());
+        let from = self.task_hops(t).into_iter().next().filter(|h| h.icon != "user");
+        let id = t.id.clone();
+        let agent = self.agent_of(t);
+        let quiet = |text: String| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(text);
+        let link = task_link(t).map(|(text, url)| {
+            theme::button(&p, SharedString::from(format!("board-link-{}", t.id)), text, Some("git-pull-request"), theme::ButtonKind::Ghost)
+                .h(theme::z(24.))
+                .px(theme::z(8.))
+                .text_color(p.secondary)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    super::open_url(cx, &url);
+                })
+                .test_support()
+        });
+        let hot = self.mark_of(t) == Mark::Needs;
+        frame::row(&p, format!("board-row-{}", t.id))
+            .h(theme::z(frame::ROW_H))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.stage_pick_now(Some(id.clone()));
+                cx.notify();
+            }))
+            .child(self.mark_for(t))
+            .child(
                 h_flex()
+                    .flex_1()
                     .min_w_0()
-                    .gap(theme::z(6.))
+                    .gap(theme::z(10.))
                     .items_center()
-                    .child(Icon::empty().path(format!("icons/{}.svg", h.icon)).size(theme::z(13.)).text_color(p.tertiary))
-                    .when(!narrow_from, |d| d.child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(h.label)))
-            });
-            let now_text = match t.state {
-                TaskState::Review => super::now::lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0.replace('`', ""),
-                TaskState::Draft => String::new(),
-                TaskState::Landed | TaskState::Dropped => self.outcome(t),
-                TaskState::Ready if !t.deps.is_empty() => format!("After {}", t.deps.iter().map(|d| short_id(d)).collect::<Vec<_>>().join(", ")),
-                TaskState::Ready => self.file_wait(t).map(|(o, path)| format!("Waits for {}: both change {path}", short_id(&o))).unwrap_or_default(),
-                _ => self.stage_doing(t),
-            };
-            let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
-            let on = self.stage_pick.as_deref() == Some(t.id.as_str());
-            let title = if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) };
-            let id = t.id.clone();
-            let link = task_link(t).map(|(text, url)| {
-                theme::button(&p, SharedString::from(format!("board-link-{}", t.id)), text, Some("arrow-up-right"), theme::ButtonKind::Ghost)
-                    .h(theme::z(24.))
-                    .px(theme::z(8.))
-                    .text_color(p.accent)
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        super::open_url(cx, &url);
-                    })
-                    .test_support()
-            });
-            let (near, link) = if show[7] { (None, link) } else { (link, None) };
-            let row = h_flex()
-                    .id(SharedString::from(format!("board-row-{}", t.id)))
-                    .test_support()
-                    .w_full()
-                    .min_h(theme::z(44.))
-                    .py(theme::z(6.))
-                    .px(theme::z(8.))
-                    .items_center()
-                    .border_b_1()
-                    .border_color(p.separator.opacity(0.6))
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(p.selection))
-                    .when(!on, |d| d.hover(|d| d.bg(p.hover)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.stage_pick_now(Some(id.clone()));
-                        cx.notify();
-                    }))
-                    .child(cell(0).children(from))
-                    .child(
-                        col(1)
-                            .flex()
-                            .items_center()
-                            .gap(theme::z(8.))
-                            .when(depth > 0, |d| d.pl(theme::z(8. + 18. * depth as f32)).child(div().w(theme::z(10.)).h(theme::z(1.)).flex_shrink_0().bg(p.separator)))
-                            .child(div().min_w_0().truncate().set(Type::Body).font_weight(if depth > 0 { FontWeight::NORMAL } else { FontWeight::MEDIUM }).text_color(p.label).child(title)),
-                    )
-                    .child(col(2).flex().items_center().gap(theme::z(11.)).child(div().size(px(8.)).flex_shrink_0().children(state_mark(tone, self.task_live(t), &p))).child(div().truncate().set(Type::Subheadline).text_color(if quiet == p.secondary { p.label } else { quiet }).child(word)))
-                    .child(col(3).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(age(t.created_ms, now)))
-                    .when(show[4], |d| d.child(col(4).flex().items_center().gap(theme::z(4.)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text)).children(near)))
-                    .when(show[5], |d| d.child(col(5).set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.cost_text(t))))
-                    .when(show[6], |d| d.child(
-                        col(6)
-                            .child(
-                                h_flex()
-                                    .gap(theme::z(6.))
-                                    .set(Type::Subheadline)
-                                    .font_features(theme::tabular())
-                                    .when(added + removed > 0, |d| d.child(div().text_color(p.secondary).child(format!("+{added}"))).child(div().text_color(p.secondary).child(format!("−{removed}"))))
-                                    .when(added + removed == 0, |d| d.child(div().text_color(p.quaternary).child("–"))),
-                            ),
-                    ))
-                    .when(show[7], |d| d.child(col(7).children(link)))
-                    .into_any_element();
-        row
+                    .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
+                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(if hot { p.label } else { p.secondary }).child(now_text))),
+            )
+            .when(wide(760.), |d| d.children(link))
+            .when(wide(900.), |d| d.children(goal.map(|g| frame::chip(&p, None, g).max_w(theme::z(180.)).overflow_hidden().text_color(p.secondary))))
+            .when(wide(900.), |d| d.children(from.map(|h| frame::chip(&p, Some(frame::glyph(&p, h.icon)), h.label).text_color(p.secondary))))
+            .when(wide(840.), |d| d.child(h_flex().w(theme::z(76.)).flex_shrink_0().justify_end().gap(theme::z(6.)).when(added + removed > 0, |d| d.child(quiet(format!("+{added}"))).child(quiet(format!("−{removed}"))))))
+            .when(wide(1000.), |d| d.child(quiet(self.cost_text(t)).w(theme::z(64.)).flex_shrink_0().text_right()))
+            .child(super::face::face(&agent.key, theme::z(20.), agent.mood, &p))
+            .child(frame::time(&p, age(t.created_ms, now)))
+            .into_any_element()
     }
 
-    fn board_table(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn names_of(&self, ids: &[String]) -> String {
+        ids.iter().map(|id| self.tasks.iter().find(|t| &t.id == id).map_or_else(|| short_id(id), |t| t.title.clone())).collect::<Vec<_>>().join(", ")
+    }
+
+    fn board_table(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let (show, narrow_from) = self.runs_columns();
-        let cell = |i: usize| if i == 0 && narrow_from { div().w(theme::z(36.)).flex_shrink_0().px(theme::z(8.)) } else { col(i) };
-        let mut head = h_flex().w_full().flex_shrink_0().h(theme::z(34.)).px(theme::z(8.)).items_center().border_b_1().border_color(p.separator).set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.tertiary);
-        for (i, (name, _)) in COLS.iter().enumerate() {
-            if show[i] {
-                head = head.child(cell(i).truncate().child(if i == 0 && narrow_from { "" } else { *name }));
-            }
-        }
         let rows = std::rc::Rc::new(self.runs_rows(cx));
         let count = rows.len();
         let body: AnyElement = if count == 0 {
-            let empty = if self.tasks.is_empty() { "No tasks yet. Ask on Now, or start one with New task." } else { "Nothing here." };
-            div().w_full().py(theme::z(32.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child(empty).into_any_element()
+            let empty = if self.tasks.is_empty() { "No tasks yet" } else { "Nothing here" };
+            div().w_full().py(theme::z(48.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child(empty).into_any_element()
         } else {
             let list = rows.clone();
             let part = super::holding();
@@ -1419,23 +1310,24 @@ impl Shell {
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                     let now = super::now_ms();
+                    let p = this.palette.get();
                     super::held_by(part, || {
                         range
-                            .filter_map(|i| {
-                                let (id, depth) = list.get(i)?;
-                                let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
-                                Some(this.board_row(&t, *depth, now, cx))
+                            .filter_map(|i| match list.get(i)? {
+                                Listed::Band(m, n) => Some(super::frame::band(&p, Some(super::frame::mark(*m, false, &p)), m.name(), Some(*n)).h(theme::z(super::frame::ROW_H)).into_any_element()),
+                                Listed::Task(id) => {
+                                    let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
+                                    Some(this.board_row(&t, now, cx))
+                                }
                             })
                             .collect()
                     })
                 }),
             )
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .into_any_element()
         };
-        let measure = width_of(self.runs_w.clone());
-        card(&p).id("runs-card").relative().w_full().flex_1().min_h_0().p(theme::z(10.)).gap(theme::z(0.)).child(measure).child(head).child(body)
+        div().id("board-list").test_support().relative().size_full().child(width_of(self.runs_w.clone())).child(body).into_any_element()
     }
 
     fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1443,7 +1335,6 @@ impl Shell {
         let p = self.palette.get();
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
         let plain = foreman_plain;
-        let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
         let mut log = v_flex().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(40.)).py(theme::z(20.)).gap(theme::z(16.));
         if items.is_empty() {
             log = log.child(
@@ -1477,18 +1368,6 @@ impl Shell {
                 _ => {}
             }
         }
-        let head = h_flex()
-            .w_full()
-            .max_w(theme::z(820.))
-            .mx_auto()
-            .h_full()
-            .px(theme::z(40.))
-            .gap(theme::z(12.))
-            .items_center()
-            .child(div().flex_shrink_0().set(Type::Title).text_color(p.label).child("Chat"))
-            .when(busy, |d| d.child(theme::badge("Working", p.info)))
-            .child(div().flex_1())
-            .children(self.factory_said.clone().filter(|(_, s)| !s.is_empty()).map(|(ok, said)| div().max_w(theme::z(420.)).truncate().set(Type::Subheadline).text_color(if ok { p.secondary } else { p.failed }).child(said)));
         let field = h_flex()
             .w_full()
             .h(theme::z(44.))
@@ -1513,7 +1392,6 @@ impl Shell {
             .test_support()
             .size_full()
             .min_w_0()
-            .child(div().flex_shrink_0().w_full().h(theme::z(72.)).border_b_1().border_color(p.separator).child(head))
             .child(div().id("talk-log").flex_1().min_h_0().flex().flex_col().justify_end().overflow_y_scroll().child(log))
             .child(div().flex_shrink_0().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(40.)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1521,6 +1399,16 @@ impl Shell {
                 cx.notify();
             }))
             .into_any_element()
+    }
+
+    pub(crate) fn talk_said(&self) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
+        if busy {
+            return Some(h_flex().gap(theme::z(8.)).items_center().child(super::frame::mark(super::frame::Mark::Working, true, &p)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Working")).into_any_element());
+        }
+        let (ok, said) = self.factory_said.clone().filter(|(_, s)| !s.is_empty())?;
+        Some(div().max_w(theme::z(420.)).truncate().set(Type::Subheadline).text_color(if ok { p.secondary } else { p.failed }).child(said).into_any_element())
     }
 
     pub(crate) fn by_name(&self, text: &str) -> String {
@@ -1595,10 +1483,14 @@ impl Shell {
         use tessel_proto::task::TaskEventKind;
         let p = self.palette.get();
         let id = t.id.clone();
-        let row = |name: &str, value: AnyElement| h_flex().w_full().min_h(theme::z(30.)).gap(theme::z(10.)).items_center().child(div().w(theme::z(84.)).flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child(name.to_owned())).child(div().flex_1().min_w_0().child(value));
+        let row = |name: &str, value: AnyElement| h_flex().w_full().min_h(theme::z(30.)).gap(theme::z(10.)).items_center().child(div().w(theme::z(84.)).flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(name.to_owned())).child(div().flex_1().min_w_0().child(value));
         let text = |s: String, c: Hsla| div().min_w_0().truncate().set(Type::Subheadline).text_color(c).child(s).into_any_element();
         let mut facts = v_flex().w_full().gap(theme::z(2.));
-        facts = facts.child(row("Project", text(super::projects::folder_name(&t.repo), p.secondary)));
+        let (word, tone) = task_state(t, &p);
+        facts = facts.child(row("Status", text(word.to_owned(), if tone == p.blocked || tone == p.failed { tone } else { p.label })));
+        let from = self.task_hops(t).into_iter().next().map_or_else(|| "You".to_owned(), |h| h.label);
+        facts = facts.child(row("From", text(from, p.label)));
+        facts = facts.child(row("Project", text(super::projects::folder_name(&t.repo), p.label)));
         match &t.pr {
             Some(url) => {
                 let ci: Vec<&tessel_proto::task::TaskEvent> = self.task_events.iter().filter(|e| e.task_id == t.id && matches!(e.kind, TaskEventKind::Ci | TaskEventKind::OpenedPr | TaskEventKind::Merging | TaskEventKind::Merged)).collect();
@@ -1630,22 +1522,22 @@ impl Shell {
                     None if dest == "pr" => ("Pull request", "When it lands".to_owned()),
                     None => ("Lands on", dest),
                 };
-                facts = facts.child(row(name, text(value, p.secondary)));
+                facts = facts.child(row(name, text(value, p.label)));
             }
         }
         if let Some(o) = &t.outcome {
             let by = if o.confirmed { "checked" } else { "being checked" };
-            facts = facts.child(row("Outcome", text(format!("{} · {by}", super::sentence(&tessel_proto::task::outcome_word(&o.kind).to_lowercase())), p.secondary)));
+            facts = facts.child(row("Outcome", text(format!("{} · {by}", super::sentence(&tessel_proto::task::outcome_word(&o.kind).to_lowercase())), p.label)));
         }
-        facts = facts.child(row("Age", text(age(t.created_ms, super::now_ms()), p.secondary)));
+        facts = facts.child(row("Age", text(age(t.created_ms, super::now_ms()), p.label)));
         if let Some(n) = self.task_tokens(t) {
             let week = t.week_share.filter(|w| *w > 0.0).map(|w| format!(" · {:.2}% of the week", w * 100.0)).unwrap_or_default();
-            facts = facts.child(row("Tokens", text(format!("{}{week}", tokens(n)), p.secondary)));
+            facts = facts.child(row("Tokens", text(format!("{}{week}", tokens(n)), p.label)));
         }
         if !t.also.is_empty() {
-            facts = facts.child(row("Also in", text(t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "), p.secondary)));
+            facts = facts.child(row("Also in", text(t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "), p.label)));
         }
-        let mut rail = v_flex().w(theme::z(300.)).flex_shrink_0().gap(theme::z(26.)).child(facts);
+        let mut rail = v_flex().w_full().gap(theme::z(24.)).child(facts);
         if !t.spec.trim().is_empty() {
             rail = rail.child(v_flex().w_full().gap(theme::z(8.)).child(label(&p, "Asked")).child(div().set(Type::Subheadline).text_color(p.secondary).child(clip(t.spec.trim(), 10, 900))));
         }

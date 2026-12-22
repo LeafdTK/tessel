@@ -44,7 +44,7 @@ impl Shell {
                             .w_full()
                             .gap(theme::z(8.))
                             .items_center()
-                            .child(div().flex_1().min_w_0().truncate().text_left().text_size(theme::z(14.)).text_color(p.label).child(label))
+                            .child(div().flex_1().min_w_0().truncate().text_left().set(Type::Callout).text_color(p.label).child(label))
                             .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(13.)).text_color(p.secondary)),
                     ),
             )

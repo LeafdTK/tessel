@@ -70,26 +70,18 @@ impl Shell {
             .id("now-today")
             .test_support()
             .w_full()
-            .pt(theme::z(28.))
-            .gap(theme::z(6.))
-            .child(div().pb(theme::z(4.)).set(Type::Headline).text_color(p.label).child("Today"));
+            .child(super::frame::band(&p, None, "Today", None));
         for (i, row) in all.into_iter().take(SHOWN).enumerate() {
             let on = row.until.is_some();
             list = list.child(
-                h_flex()
-                    .id(SharedString::from(format!("now-event-{i}")))
-                    .test_support()
-                    .w_full()
-                    .gap(theme::z(12.))
-                    .px(theme::z(4.))
-                    .items_baseline()
+                super::frame::row(&p, format!("now-event-{i}"))
                     .child(div().w(theme::z(56.)).flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(if on { p.label } else { p.secondary }).child(row.when))
                     .child(div().flex_1().min_w_0().set(Type::Body).when(on, |d| d.font_weight(FontWeight::MEDIUM)).text_color(p.label).truncate().child(row.title))
                     .when_some(row.until, |d, until| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("Now, until {until}")))),
             );
         }
         if more > 0 {
-            list = list.child(div().px(theme::z(4.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{more} more")));
+            list = list.child(div().px(theme::z(super::frame::GUTTER)).py(theme::z(10.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{more} more")));
         }
         Some(list.into_any_element())
     }

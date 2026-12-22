@@ -60,25 +60,59 @@ impl Shell {
 
     pub(crate) fn later_el(&self, what: Later, key: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let quiet = |id: String, label: &'static str| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Ghost).text_color(p.secondary).test_support();
-        if self.snoozing.as_ref() != Some(&what) {
-            return quiet(format!("later-{key}"), "Later")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.snoozing = Some(what.clone());
-                    cx.notify();
-                }))
-                .into_any_element();
+        let open = self.snoozing.as_ref() == Some(&what);
+        let pick = what.clone();
+        let button = theme::button(&p, SharedString::from(format!("later-{key}")), "", Some("clock"), if open { theme::ButtonKind::Secondary } else { theme::ButtonKind::Ghost })
+            .w(theme::z(theme::CONTROL_H))
+            .px(px(0.))
+            .text_color(p.secondary)
+            .aria_label("Later")
+            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Later").build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.snoozing = if this.snoozing.as_ref() == Some(&pick) { None } else { Some(pick.clone()) };
+                cx.notify();
+            }))
+            .test_support();
+        let holder = div().relative().flex_shrink_0().child(button);
+        if !open {
+            return holder.into_any_element();
         }
-        let mut row = h_flex().flex_shrink_0().gap(theme::z(2.)).items_center();
+        let mut list = theme::float_list(&p);
         for (i, (label, until)) in choices(Local::now()).into_iter().enumerate() {
             let what = what.clone();
-            row = row.child(quiet(format!("later-{key}-{i}"), label).on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.snooze(&what, Some(until), cx);
-            })));
+            list = list.child(
+                theme::float_item(&p, format!("later-{key}-{i}"), None, label, None, false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.snooze(&what, Some(until), cx);
+                    }))
+                    .test_support(),
+            );
         }
-        row.into_any_element()
+        holder
+            .child(
+                gpui_kit::deferred(
+                    div()
+                        .absolute()
+                        .top(theme::z(theme::CONTROL_H + 4.))
+                        .right_0()
+                        .w(theme::z(140.))
+                        .occlude()
+                        .rounded(theme::z(theme::R_FLOAT))
+                        .border_1()
+                        .border_color(p.separator)
+                        .bg(p.raised)
+                        .shadow_lg()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.snoozing = None;
+                            cx.notify();
+                        }))
+                        .child(list),
+                )
+                .with_priority(1),
+            )
+            .into_any_element()
     }
 }
 

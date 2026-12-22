@@ -3549,7 +3549,7 @@ fn a_working_rows_ring_in_runs_turns_with_the_display_not_with_the_list(cx: &mut
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
     rig.settle(cx);
     assert!(rig.exists(cx, "board-row-run1"));
-    assert_eq!(crate::shell::rings_held("stage"), 2, "each working row's ring is drawn by the overlay that repaints every frame");
+    assert_eq!(crate::shell::rings_held("stage"), 1, "a row being worked on has a ring, drawn by the overlay that repaints every frame; one being checked has a still mark");
 }
 
 #[gpui_kit::test]

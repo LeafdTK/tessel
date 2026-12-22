@@ -70,7 +70,7 @@ fn fit(shares: Vec<f32>, room: f32, least: f32) -> Vec<f32> {
     }
     lens
 }
-pub(crate) const HEADER_H: f32 = 36.0;
+pub(crate) const HEADER_H: f32 = 40.0;
 
 /// a pane's place, as it is drawn now and where it is heading.
 pub(crate) struct PaneFx {
