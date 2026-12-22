@@ -789,24 +789,6 @@ impl Shell {
                     )
                     .child(div().pl(theme::z(4.)).child(send)),
             );
-        // what the keys do, as keys: the same caps the menus use, the words in
-        // a tone you can read at a glance without it competing with the box.
-        let hint = |keys: &str, what: &'static str| h_flex().gap(theme::z(6.)).child(theme::keycaps(&p, keys)).child(div().text_color(p.secondary).child(what));
-        // as many as fit, most useful first: the rest wrap to a line that isn't shown,
-        // so a narrow pane drops whole hints instead of cutting one in half.
-        let hints = h_flex()
-            .flex_wrap()
-            .h(theme::z(30.))
-            .overflow_hidden()
-            .px(theme::z(12.))
-            .pt(theme::z(8.))
-            .gap_x(theme::z(16.))
-            .gap_y(theme::z(8.))
-            .set(Type::Subheadline)
-            .child(hint("⏎", "send"))
-            .child(hint("⇧ ⏎", "new line"))
-            .child(hint("/", "commands"))
-            .child(hint("@", "files"));
         // while the agent works, say so right where you're looking: orchard's
         // orbiting dot, what it's doing, and for how long.
         let working = self.model.open_summary().filter(|s| !self.show_new && matches!(s.run_state, RunState::Working | RunState::Starting | RunState::Stalled)).map(|s| {
@@ -823,9 +805,8 @@ impl Shell {
             h_flex()
                 .id("working")
                 .test_support()
-                .px(theme::z(14.))
                 .pb(theme::z(8.))
-                .gap(theme::z(10.))
+                .gap(theme::z(8.))
                 .set(Type::Callout)
                 .child(if stuck { super::frame::mark(super::frame::Mark::Needs, false, &p).into_any_element() } else { live_dot(theme::working(&p), &p).into_any_element() })
                 .child(div().min_w_0().truncate().text_color(p.label).child(what))
@@ -837,13 +818,11 @@ impl Shell {
                 })
         });
         let session = self.model.open.as_ref().map(|o| o.id).or(self.awaiting).unwrap_or(SessionId(uuid::Uuid::nil()));
-        let _ = hints;
         let composer = v_flex().children(working).child(composer).pb(theme::z(8.));
         v_flex()
             .size_full()
             .children(self.workspace_tabs_el(cx))
             .children(self.run_strip(cx))
-            
             .children(self.shipped_el(cx))
             .child(div().flex_1().min_h_0().relative().child(self.transcript_el_for(self.scroller.clone(), session, 0., cx).size_full()).child(self.message_rail(cx)))
             .child(h_flex().justify_center().children(self.prompts_el(cx).map(|d| column().child(d))))

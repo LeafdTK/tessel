@@ -544,7 +544,7 @@ impl Shell {
         let palette = theme::apply(forced, &ui.theme, window, cx);
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         // three lines to start, growing with what's written; return sends, shift-return is a new line.
-        let composer = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(3, 12).submit_on_enter(true).placeholder("Ask, or tell the agent what to do…"));
+        let composer = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(3, 12).submit_on_enter(true).placeholder("Tell the agent what to do. @ for files, / for commands"));
         let new_prompt = cx.new(|cx| InputState::new(window, cx).placeholder("Describe a task"));
         let starts = starts::Picking::new(window, cx);
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
