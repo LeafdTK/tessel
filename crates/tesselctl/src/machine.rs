@@ -164,7 +164,7 @@ impl Screen {
         bail!("no window after a minute:\n{}", tail(&log))
     }
 
-    fn shot(&self, to: &Path, all: bool) -> anyhow::Result<()> {
+    fn shot(&self, to: &Path, all: bool, width: Option<u32>) -> anyhow::Result<()> {
         if let Some(d) = to.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -173,7 +173,8 @@ impl Screen {
             Some(w) if !all => vec!["-crop".into(), format!("{}x{}+0+0", w.w + w.x, w.h + w.y), "+repage".into()],
             _ => Vec::new(),
         };
-        let out = Command::new("import").env("DISPLAY", &self.display).args(["-window", "root"]).args(&crop).arg(to).output().context("imagemagick isn't here")?;
+        let smaller = width.map(|w| ["-resize".to_owned(), format!("{w}x>")]).into_iter().flatten();
+        let out = Command::new("import").env("DISPLAY", &self.display).args(["-window", "root"]).args(&crop).args(smaller).arg(to).output().context("imagemagick isn't here")?;
         ensure!(out.status.success() && to.is_file(), "couldn't take it: {}", String::from_utf8_lossy(&out.stderr).trim());
         println!("{}", to.display());
         Ok(())
@@ -228,8 +229,9 @@ pub fn screen(args: &mut Args) -> anyhow::Result<()> {
                 "windows" => s.windows().iter().for_each(|w| println!("{w}")),
                 "shot" => {
                     let all = args.flag("--all");
+                    let width = args.opt("--width")?.map(|w| w.parse::<u32>().context("--width is a number")).transpose()?;
                     let to = args.rest.first().map_or_else(|| s.dir.join("shot.png"), PathBuf::from);
-                    s.shot(&std::path::absolute(to)?, all)?;
+                    s.shot(&std::path::absolute(to)?, all, width)?;
                 }
                 "click" => {
                     let (x, y) = (n()?, n()?);

@@ -617,6 +617,9 @@ impl Hub {
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
         hub.calendar = calendar_state::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
+        for t in hub.tasks.values_mut() {
+            t.worker = hub.placed.get(&t.id).map(|at| at.worker.clone());
+        }
         let keep: HashMap<String, (bool, Millis)> = hub.tasks.values().map(|t| (t.id.clone(), (t.state.finished(), t.updated_ms))).collect();
         crate::workers::sweep_kept(&hub.cfg.paths.home, now_ms(), |id| keep.get(id).copied());
         let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
@@ -1823,6 +1826,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.task_events(client, id, since, task, limit);
                 return None;
             }
+            Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
             Request::RulesFor { repo } => {
                 let root = crate::board::repo_root(Path::new(&repo));
                 Ok(Response::Rules { rulebook: crate::rules::load_with(&root, &root, Some(&crate::rules::holdouts(&self.cfg.paths.home, &root))) })
@@ -3774,6 +3778,9 @@ mod walk;
 
 #[path = "hub_workers.rs"]
 mod workers_state;
+
+#[path = "hub_look.rs"]
+mod look_state;
 
 #[path = "hub_goals.rs"]
 mod goals_state;

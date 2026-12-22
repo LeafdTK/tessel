@@ -720,7 +720,7 @@ mod tests {
             tokens: None,
             week_share: None,
             also: Vec::new(),
-            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
             created_ms: at,
             updated_ms: at,
         }

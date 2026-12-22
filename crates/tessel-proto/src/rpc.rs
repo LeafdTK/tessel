@@ -347,6 +347,11 @@ pub enum Request {
         #[serde(default = "default_event_page")]
         limit: u32,
     },
+    TaskLook {
+        id: String,
+        #[serde(default)]
+        frame: bool,
+    },
     IssueList {
         repo: String,
     },
@@ -1080,6 +1085,9 @@ pub enum Response {
     },
     TaskEvents {
         events: Vec<crate::task::TaskEvent>,
+    },
+    TaskLook {
+        look: crate::task::TaskLook,
     },
     Foreman {
         #[serde(default, skip_serializing_if = "Option::is_none")]

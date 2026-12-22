@@ -3404,6 +3404,39 @@ async fn a_due_date_is_set_moved_and_taken_off_even_while_a_worker_has_the_task(
     assert_eq!(due(&c, None).await, None, "the date is the hub's, not the worker's");
 }
 
+#[tokio::test]
+async fn a_look_at_a_task_shows_its_command_and_a_frame_only_when_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut d = Daemon::start(&["plain"]).await;
+    let bin = d.cfg.paths.home.join("fake-tools");
+    std::fs::write(&bin, "#!/bin/sh\n[ \"$1 $2\" = \"screen shot\" ] || exit 1\necho taken >> \"$(dirname \"$0\")/taken\"\nprintf jpeg > \"$5\"\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    d.stop().await;
+    d.cfg.tools_bin = Some(bin.clone());
+    d.boot(&["plain"]).await;
+    let repo = task_repo(&d, "repo", "");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Draw it", vec![], None)).await.unwrap() else { panic!() };
+    task_until(&c, &task.id, "at work", |t| t.session.is_some()).await;
+    let look = async |c: &Client, frame: bool| {
+        let Response::TaskLook { look } = c.request(Request::TaskLook { id: task.id.clone(), frame }).await.unwrap() else { panic!() };
+        look
+    };
+    let plain = look(&c, false).await;
+    assert_eq!((plain.id.as_str(), plain.frame), (task.id.as_str(), None));
+    let taken = d.cfg.paths.home.join("taken");
+    assert!(!taken.exists(), "nothing is photographed unless someone's watching");
+    assert_eq!(look(&c, true).await.frame.as_deref(), Some("anBlZw=="));
+    std::fs::write(&bin, "#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(look(&c, true).await.frame, None, "a machine without a screen just has none");
+    assert!(c.request(Request::TaskLook { id: "nope".into(), frame: true }).await.is_err());
+
+    let (worker, _) = d.client().await;
+    let there = tesseld::workers::look(Some(Arc::new(worker)), "w-test", &task.id, false).await.unwrap();
+    assert_eq!(there.id, task.id);
+    assert!(tesseld::workers::look(None, "w-test", &task.id, false).await.is_err_and(|e| e.contains("isn't reachable")));
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }

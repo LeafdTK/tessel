@@ -97,6 +97,7 @@ impl Hub {
     pub(super) fn task_saved(&mut self, id: &str) {
         let Some(t) = self.tasks.get_mut(id) else { return };
         t.updated_ms = now_ms();
+        t.worker = self.placed.get(id).map(|at| at.worker.clone());
         if t.snoozed.as_ref().is_some_and(|z| z.on != snooze::task_mark(t)) {
             t.snoozed = None;
         }
@@ -215,7 +216,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
             created_ms: now,
             updated_ms: now,
         };

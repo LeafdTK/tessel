@@ -135,7 +135,7 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         tokens: None,
         week_share: None,
         also: Vec::new(),
-            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
         created_ms: now() - 3_600_000,
         updated_ms: now() - 60_000,
     }

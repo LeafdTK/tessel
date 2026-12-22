@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tessel_client::Client;
-use tessel_proto::task::{Task, TaskAct};
+use tessel_proto::task::{Task, TaskAct, TaskLook};
 use tessel_proto::{Event, Request, Response};
 use tessel_remote::hosts::{Host, Hosts};
 use tessel_remote::setup::{Options, Said};
@@ -120,6 +120,7 @@ pub enum Cmd {
     Place { task: Box<Task>, image: String, vcpus: u32, notes_before: usize },
     Watch { task: String, at: Placement },
     Act { worker: String, remote: String, act: TaskAct },
+    Look { worker: String, remote: String, frame: bool, answer: tokio::sync::oneshot::Sender<Result<TaskLook, String>> },
     Retire { worker: String, keep: Option<Keep> },
     Warm { repo: String, image: String, vcpus: u32 },
 }
@@ -188,6 +189,12 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                         if let Err(why) = tries {
                             let _ = hub.send(HubMsg::Fleet(Heard::ActFailed { task: remote, why }));
                         }
+                    });
+                }
+                Cmd::Look { worker, remote, frame, answer } => {
+                    let link = links.lock().unwrap().get(&worker).cloned();
+                    tokio::spawn(async move {
+                        let _ = answer.send(look(link, &worker, &remote, frame).await);
                     });
                 }
                 Cmd::Warm { repo, image, vcpus } => {
@@ -376,6 +383,18 @@ pub async fn relay(link: impl Fn() -> Option<Arc<Client>>, worker: &str, remote:
         }
     }
     Err(why)
+}
+
+const LOOK: Duration = Duration::from_secs(8);
+
+pub async fn look(link: Option<Arc<Client>>, worker: &str, remote: &str, frame: bool) -> Result<TaskLook, String> {
+    let c = link.ok_or_else(|| format!("{worker} isn't reachable right now"))?;
+    match tokio::time::timeout(LOOK, c.request(Request::TaskLook { id: remote.to_owned(), frame })).await {
+        Ok(Ok(Response::TaskLook { look })) => Ok(look),
+        Ok(Ok(_)) => Err(format!("{worker} answered something else")),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!("{worker} didn't answer in time")),
+    }
 }
 
 pub const KEPT_DAYS: u64 = 30;
