@@ -309,8 +309,8 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .set(Type::Code)
-                    .child(div().flex_shrink_0().max_w(gpui_kit::relative(0.5)).truncate().text_color(p.tertiary).child(dir))
-                    .child(div().min_w_0().truncate().text_color(p.label).child(name)),
+                    .child(div().min_w(z(7. * dir.chars().count().min(6) as f32)).flex_shrink(20.).truncate().text_color(p.tertiary).child(dir))
+                    .child(div().min_w_0().flex_shrink(1.).truncate().text_color(p.label).child(name)),
             )
             .when(f.added + f.removed > 0, |d| {
                 d.child(

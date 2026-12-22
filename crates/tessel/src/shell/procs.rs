@@ -119,6 +119,7 @@ impl Shell {
             .when(left > 0, |d| {
                 d.child(
                     theme::button(&p, "procs-stop-left", if sure { format!("Stop {left} now") } else { format!("Stop {left} {}", if left == 1 { "leftover" } else { "leftovers" }) }, Some("octagon-x"), if sure { ButtonKind::Primary } else { ButtonKind::Ghost })
+                        .when(!sure, |b| b.mr(z(-12.)))
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.procs.confirm == Some(-1) {

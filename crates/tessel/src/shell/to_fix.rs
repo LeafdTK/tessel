@@ -122,9 +122,9 @@ impl Shell {
         let label = if self.to_fix.sending.is_some() {
             "Sending…".to_owned()
         } else if picked == 0 {
-            "Send to the agent".to_owned()
+            "Fix".to_owned()
         } else {
-            format!("Send {picked} to the agent")
+            format!("Fix {picked}")
         };
         let off = picked == 0 || self.to_fix.sending.is_some();
         let send = theme::button(&p, "fix-send", label, None, theme::when(!off, ButtonKind::Primary))

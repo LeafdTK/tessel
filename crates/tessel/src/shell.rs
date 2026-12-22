@@ -2849,14 +2849,12 @@ impl Shell {
                     .children(self.always_el(ix, req, cx))
                     .child(
                         ask_foot()
-                            .child(h_flex().gap(px(6.)).set(Type::Subheadline).text_color(p.tertiary).when_some(self.keys_for("session.allow"), |d, k| d.child(theme::keycaps(&p, &k)).child("allow")))
-                            .child(div().flex_1())
                             .child(theme::button(&p, format!("deny-{ix}"), "Deny", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(deny.clone(), PermissionDecision::Deny { message: String::new() })
                             })))
                             .child(theme::button(&p, format!("allow-{ix}"), "Allow", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(allow.clone(), PermissionDecision::Allow { updated_input: None })
-                            }))),
+                            })).when_some(self.keys_for("session.allow").filter(|_| self.model.open.as_ref().and_then(|o| o.pending.iter().find(|x| !x.is_question)).is_some_and(|x| x.request_id == req.request_id)), |b, k| b.child(div().opacity(0.6).set(Type::Subheadline).child(k.split_whitespace().collect::<String>())))),
                     );
             }
             col = col.child(card);

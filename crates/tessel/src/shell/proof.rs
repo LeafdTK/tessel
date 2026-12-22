@@ -30,7 +30,7 @@ fn lead(mark: Div) -> Div {
 }
 
 pub(crate) fn check_row(id: impl Into<ElementId>, mark: Div) -> Stateful<Div> {
-    h_flex().id(id).min_h(px(28.)).px(px(EDGE)).gap_2().items_center().child(lead(mark))
+    h_flex().id(id).flex_shrink_0().min_h(px(28.)).px(px(EDGE)).gap_2().items_center().child(lead(mark))
 }
 
 fn plain_rule(id: &str) -> String {
@@ -139,7 +139,7 @@ impl Shell {
         let s = self.model.open_summary()?;
         let p = self.palette.get();
         let book = self.rulebook.as_ref().filter(|(id, _)| *id == s.id).map(|(_, b)| b);
-        let mut col = v_flex().child(
+        let mut col = v_flex().flex_shrink_0().child(
             self.head_row("House rules", Some(theme::button(&p, "rules-teach", "Add rule", None, theme::ButtonKind::Ghost).mr(px(-EDGE)).text_color(p.secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.teach(window, cx))).into_any_element())),
         );
         let Some(book) = book else { return Some(col) };
@@ -154,7 +154,7 @@ impl Shell {
                     .child(theme::button(&p, "rules-set-up", "Set up", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.set_up_rules(cx)))),
             );
         }
-        let row = |id: String, title: String, tag: String, path: String, cx: &mut Context<Self>| {
+        let row = |id: String, title: String, tag: &'static str, path: String, cx: &mut Context<Self>| {
             h_flex()
                 .id(ElementId::from(SharedString::from(id)))
                 .test_support()
@@ -165,19 +165,13 @@ impl Shell {
                 .hover(|d| d.bg(p.hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)))
                 .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(title))
-                .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(tag))
+                .when(!tag.is_empty(), |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(tag)))
         };
         for r in own {
-            let kind = match &r.check {
-                tessel_proto::proof::Check::Run { .. } => "Command",
-                tessel_proto::proof::Check::Match { .. } => "Search",
-                _ => "Reviewer",
-            };
-            let tag = if r.holdout { format!("{kind} · held back") } else { kind.to_owned() };
-            col = col.child(row(format!("rule-{}", r.id), r.title.clone(), tag, r.path.clone(), cx));
+            col = col.child(row(format!("rule-{}", r.id), r.title.clone(), if r.holdout { "Hidden from the agent" } else { "" }, r.path.clone(), cx));
         }
         for k in &book.knowledge {
-            col = col.child(row(format!("knowledge-{}", k.id), k.title.clone(), "Knowledge".into(), k.path.clone(), cx));
+            col = col.child(row(format!("knowledge-{}", k.id), k.title.clone(), "", k.path.clone(), cx));
         }
         for problem in &book.problems {
             col = col.child(div().px_3().set(Type::Subheadline).text_color(p.failed).child(problem.clone()));
@@ -364,7 +358,7 @@ impl Shell {
         let run = |label: &'static str, cx: &mut Context<Self>| {
             theme::button(&p, "proof-run", label, None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.prove(session, false, cx)))
         };
-        let mut col = v_flex();
+        let mut col = v_flex().flex_shrink_0();
         let Some(proof) = &s.proof else { return Some(col.child(head(Mark::Queued, "Not checked yet".into(), p.label).child(run("Run", cx)))) };
         if proof.verdict == Verdict::Proving {
             let stage = if proof.stage.is_empty() { "Proving…".to_owned() } else { format!("{}…", proof.stage) };
@@ -387,6 +381,10 @@ impl Shell {
             top = top.child(run("Run again", cx));
         } else {
             let main = (problems > 0 || failed) && !self.fixes_waiting(session);
+            let fix = match (problems, proof.verify.iter().filter(|v| !v.ok).count()) {
+                (0, 0) => "Send suggestions".to_owned(),
+                (0, n) | (n, _) => format!("Fix {n}"),
+            };
             top = top
                 .child(
                     theme::button(&p, "proof-run", "", Some("rotate-ccw"), theme::ButtonKind::Ghost)
@@ -398,7 +396,7 @@ impl Shell {
                         .on_click(cx.listener(move |this, _, _, cx| this.prove(session, false, cx))),
                 )
                 .child(
-                    theme::button(&p, "proof-send", if problems > 0 || failed { "Fix these" } else { "Send suggestions" }, None, if main { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary })
+                    theme::button(&p, "proof-send", fix, None, if main { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary })
                         .test_support()
                         .on_click(cx.listener(|this, _, _, cx| this.send_findings(cx))),
                 );
@@ -451,7 +449,7 @@ impl Shell {
                 .when(!t.ok && !t.said.is_empty(), |d| d.child(div().pl(px(INDENT)).pr(px(EDGE)).pb(px(6.)).set(Type::Subheadline).text_color(p.secondary).child(t.said.chars().take(600).collect::<String>())));
         }
         if !proof.shots.is_empty() {
-            let mut row = h_flex().px(px(EDGE)).py_2().gap_2().flex_wrap();
+            let mut row = h_flex().px(px(EDGE)).pt_2().pb(px(5.)).gap_2().flex_wrap();
             for (ix, path) in proof.shots.iter().enumerate() {
                 let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let local = std::path::Path::new(path).is_file();

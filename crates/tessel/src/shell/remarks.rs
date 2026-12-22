@@ -211,10 +211,16 @@ impl Shell {
 
     pub(crate) fn remarks_bar(&self, about: About, cx: &mut Context<Self>) -> Option<AnyElement> {
         let being_written = self.remarks.writing.as_ref().is_some_and(|w| w.about == about && w.id.is_none()) && !self.remarks.input.read(cx).value().trim().is_empty();
-        let n = self.remarks.of(&about).len() + usize::from(being_written);
-        if n == 0 {
-            return None;
-        }
+        let saved = self.remarks.of(&about).len();
+        let words = match (saved, being_written) {
+            (0, false) => return None,
+            (0, true) => "1 draft".to_owned(),
+            (1, false) => "1 comment".to_owned(),
+            (1, true) => "1 comment and a draft".to_owned(),
+            (n, false) => format!("{n} comments"),
+            (n, true) => format!("{n} comments and a draft"),
+        };
+        let one = saved + usize::from(being_written) == 1;
         let p = self.palette.get();
         let dropped = about.clone();
         Some(
@@ -227,8 +233,8 @@ impl Shell {
                 .gap_2()
                 .border_t_1()
                 .border_color(p.separator)
-                .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(if n == 1 { "1 comment".to_owned() } else { format!("{n} comments") }))
-                .child(theme::button(&p, "remarks-clear", if n == 1 { "Discard" } else { "Discard all" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, window, cx| {
+                .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(words))
+                .child(theme::button(&p, "remarks-clear", if one { "Discard" } else { "Discard all" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, window, cx| {
                     this.remarks.kept.remove(&dropped);
                     if this.remarks.writing.as_ref().is_some_and(|w| w.about == dropped) {
                         this.stop_remark(window, cx);

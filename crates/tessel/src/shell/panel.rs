@@ -938,8 +938,8 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .set(Type::Code)
-                            .child(div().min_w_0().flex_shrink(1.0).truncate().text_color(p.tertiary).child(if dir.is_empty() { String::new() } else { format!("{dir}/") }))
-                            .child(div().flex_shrink_0().max_w(relative(0.75)).truncate().text_color(p.label).child(name.to_owned())),
+                            .child(div().min_w(px(7. * if dir.is_empty() { 0. } else { (dir.chars().count() + 1).min(6) as f32 })).flex_shrink(20.0).truncate().text_color(p.tertiary).child(if dir.is_empty() { String::new() } else { format!("{dir}/") }))
+                            .child(div().min_w_0().flex_shrink(1.0).truncate().text_color(p.label).child(name.to_owned())),
                     )
                     .children(remarked.filter(|n| *n > 0).map(|n| {
                         h_flex().flex_shrink_0().gap(px(3.)).set(Type::Subheadline).text_color(p.secondary).child(gpui_kit::component::Icon::empty().path("icons/message-square.svg").size(px(12.))).child(n.to_string())
@@ -1171,7 +1171,7 @@ impl Shell {
     pub(crate) fn checks_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
         let line = |text: String| div().flex_shrink_0().px_3().set(Type::Callout).text_color(p.label).truncate().child(text);
-        let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
+        let dim = |text: String| div().flex_shrink_0().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
         let mut col = v_flex().id("checks").test_support().size_full().overflow_y_scroll().pb_4();
 
         if let Some(s) = self.ws_session.filter(|s| self.fixes_waiting(*s)) {
@@ -1195,7 +1195,7 @@ impl Shell {
                     said.push(format!("{ahead} ahead of {}", short_ref(base)));
                 }
                 said.push(format!("{} files, +{} −{}", g.files.len(), g.added, g.removed));
-                col = col.child(dim(said.join(" · ")));
+                col = col.child(dim(said.join(" · ")).pb(px(5.)));
             }
         }
 
@@ -1217,6 +1217,7 @@ impl Shell {
                     .id("pr-link")
                     .test_support()
                     .aria_label(SharedString::from(format!("Open pull request {}", pr.number)))
+                    .flex_shrink_0()
                     .px_3()
                     .set(Type::Callout)
                     .text_color(p.label)
@@ -1224,7 +1225,7 @@ impl Shell {
                     .on_click(move |_, _, cx| super::open_url(cx, &url))
                     .child(format!("#{} {}", pr.number, pr.title)),
             )
-            .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)));
+            .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)).pb(px(5.)));
 
         let known = self.ws_session.map(|s| self.known_failing(s)).unwrap_or_default();
         let failing = pr.checks.iter().filter(|c| c.state == CheckState::Failing).count();
@@ -1257,7 +1258,7 @@ impl Shell {
                         }
                     })
                     .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(c.name.clone()))
-                    .child(div().flex_shrink_0().set(Type::Subheadline).text_color(if c.state == CheckState::Failing { p.failed } else { p.secondary }).child(word)),
+                    .when(matches!(c.state, CheckState::Skipped | CheckState::Unknown), |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(word))),
             );
         }
         col
@@ -1317,6 +1318,7 @@ impl Shell {
 
     pub(crate) fn head_row(&self, title: &'static str, action: Option<AnyElement>) -> Div {
         h_flex()
+            .flex_shrink_0()
             .h(px(28.))
             .mt(px(14.))
             .mb(px(2.))
@@ -1329,6 +1331,7 @@ impl Shell {
     pub(crate) fn fact_row(&self, label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
         let p = self.palette.get();
         h_flex()
+            .flex_shrink_0()
             .min_h(px(26.))
             .px_3()
             .gap_3()
@@ -1355,7 +1358,7 @@ impl Shell {
             col = col.child(self.fact_row(if t.background { "Command" } else { "Subagent" }, t.description.clone()));
         }
 
-        let link = theme::button(&p, "link-folder", "Add folder", Some("plus"), theme::ButtonKind::Ghost).test_support().aria_label("Link a folder").on_click(cx.listener(|this, _, _, cx| this.link_folder(cx)));
+        let link = theme::button(&p, "link-folder", "Add folder", Some("plus"), theme::ButtonKind::Ghost).mr(px(-super::proof::EDGE)).text_color(p.secondary).test_support().aria_label("Link a folder").on_click(cx.listener(|this, _, _, cx| this.link_folder(cx)));
         col = col.child(self.head_row("Other folders", Some(link.into_any_element())));
         for (ix, dir) in s.linked_dirs.iter().enumerate() {
             let (sid, path) = (s.id, dir.clone());
