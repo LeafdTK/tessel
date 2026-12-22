@@ -112,6 +112,10 @@ impl Hub {
                 self.record(&task, Kind::Started, "running in its own sandbox");
             }
             Heard::Failed { task, why } => {
+                if self.place_again(&task, &format!("couldn't make a worker for it: {why}")) {
+                    self.task_saved(&task);
+                    return;
+                }
                 self.note(&task, "tessel", format!("couldn't make a worker for it: {why}"));
                 self.hold(&task, FailureClass::Infra, format!("couldn't make a worker for it: {why}"));
                 self.task_saved(&task);
@@ -120,10 +124,7 @@ impl Hub {
             Heard::Gone { task } => {
                 let Some(at) = self.placed.remove(&task) else { return };
                 crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
-                let mut hosts = tessel_remote::hosts::Hosts::load(&self.cfg.paths.home);
-                if hosts.remove(&at.worker) {
-                    let _ = hosts.save(&self.cfg.paths.home);
-                }
+                let _ = tessel_remote::hosts::Hosts::change(&self.cfg.paths.home, |h| h.remove(&at.worker));
                 if self.tasks.get(&task).is_some_and(|t| !t.state.finished()) {
                     self.replace(&task, &format!("its sandbox {} stopped answering", at.worker));
                 }
@@ -140,7 +141,7 @@ impl Hub {
                     let _ = fleet.send(Cmd::Act { worker: at.worker.clone(), remote: remote.id.clone(), act: TaskAct::Drop { why: String::new() } });
                 }
                 let spec = format!("{}\n\nFiled by the agent working on “{}” ({}).", remote.spec.trim(), t.title, t.id);
-                if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), remote.title.clone(), spec, Vec::new(), t.parent.clone(), true, remote.budget_usd, false, Vec::new()) {
+                if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), remote.title.clone(), spec, if remote.deps.contains(&at.remote) { vec![task.clone()] } else { Vec::new() }, t.parent.clone(), true, remote.budget_usd, false, Vec::new()) {
                     self.note(&made.id, "tessel", format!("filed by {}'s agent in its sandbox, and brought here so it outlives that sandbox", t.id));
                     self.note(&task, "tessel", format!("its agent filed “{}” ({})", made.title, made.id));
                     self.task_saved(&made.id);

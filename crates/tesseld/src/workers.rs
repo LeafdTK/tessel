@@ -1,7 +1,7 @@
 use crate::hub::HubMsg;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tessel_client::Client;
 use tessel_proto::task::{Task, TaskAct};
@@ -222,6 +222,9 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                     }
                     links.lock().unwrap().remove(&worker);
                     let (home, hub) = (home.clone(), hub.clone());
+                    if let Some(k) = &keep {
+                        KEEPING.lock().unwrap().insert(k.task.clone(), Kept::Copying);
+                    }
                     tokio::spawn(async move {
                         if let Some(k) = keep {
                             keep_work(&home, &worker, &k, &hub).await;
@@ -433,8 +436,54 @@ pub fn kept_ref(task: &str) -> String {
     format!("refs/tessel/kept/{task}")
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kept {
+    Copying,
+    Here,
+}
+
+static KEEPING: LazyLock<Mutex<HashMap<String, Kept>>> = LazyLock::new(Default::default);
+const KEEP_FOR: Duration = Duration::from_secs(120);
+
+async fn offer_kept(home: &Path, task: &Task) {
+    let Some(branch) = task.resume.as_deref() else { return };
+    let until = std::time::Instant::now() + KEEP_FOR;
+    while KEEPING.lock().unwrap().get(&task.id) == Some(&Kept::Copying) && std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    if KEEPING.lock().unwrap().remove(&task.id) != Some(Kept::Here) {
+        return;
+    }
+    if let Err(e) = push_kept(home, Path::new(&task.repo), &task.id, branch).await {
+        eprintln!("tesseld: handing {}'s work to its next sandbox: {e:#}", task.id);
+    }
+}
+
+async fn push_kept(home: &Path, repo: &Path, task: &str, branch: &str) -> anyhow::Result<bool> {
+    let git = |args: Vec<String>| {
+        let mut cmd = std::process::Command::new("git");
+        crate::projects::github_helper(&mut cmd);
+        crate::projects::github_auth(home, &mut cmd);
+        cmd.arg("-C").arg(repo).args(args).stdin(std::process::Stdio::null());
+        async move { tokio::time::timeout(KEEP_FOR, tokio::process::Command::from(cmd).kill_on_drop(true).output()).await }
+    };
+    let head = format!("refs/heads/{branch}");
+    if !crate::board::factory(repo).decides_itself && !git(vec!["ls-remote".into(), "--exit-code".into(), "origin".into(), head.clone()]).await??.status.success() {
+        return Ok(false);
+    }
+    let out = git(vec!["push".into(), "-q".into(), "origin".into(), format!("+{}:{head}", kept_ref(task))]).await??;
+    anyhow::ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(true)
+}
+
 async fn keep_work(home: &Path, worker: &str, k: &Keep, hub: &mpsc::UnboundedSender<HubMsg>) {
-    match keep_from(home, worker, k).await {
+    let kept = keep_from(home, worker, k).await;
+    if let Ok(Some(_)) = &kept {
+        KEEPING.lock().unwrap().insert(k.task.clone(), Kept::Here);
+    } else {
+        KEEPING.lock().unwrap().remove(&k.task);
+    }
+    match kept {
         Ok(Some(at)) => {
             let _ = hub.send(HubMsg::Fleet(Heard::Kept { task: k.task.clone(), at }));
         }
@@ -571,10 +620,10 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     if let Some(sb) = host.vercel.as_mut() {
         sb.persistent = false;
     }
-    let mut hosts = Hosts::load(home);
-    hosts.remove(&name);
-    hosts.put(host.clone());
-    hosts.save(home)?;
+    Hosts::change(home, |h| {
+        h.remove(&name);
+        h.put(host.clone());
+    })?;
     let carry = tessel_remote::carry::Carry { claude_md: true, permissions: true, skills: true, commands: true, agents: true, git: true, ..Default::default() };
     let opts = Options { claude: false, carry: Some(carry), ..Options::default() };
     let result = tessel_remote::setup::setup(home, &mut host, &opts, &mut |s| {
@@ -583,10 +632,9 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         }
     })
     .await;
-    let mut hosts = Hosts::load(home);
-    hosts.put(host.clone());
-    hosts.save(home)?;
+    Hosts::change(home, |h| h.put(host.clone()))?;
     result?;
+    offer_kept(home, task).await;
     let sb = host.vercel.clone().unwrap_or_default();
     let session = acct.wake(&sb).await?.ok_or_else(|| anyhow::anyhow!("{name} went away"))?;
     let read = |f: &str| std::fs::read_to_string(home.join("remote").join(f)).unwrap_or_default().trim().to_owned();
@@ -641,11 +689,12 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
 }
 
 async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
-    let mut hosts = Hosts::load(home);
-    let sb = hosts.get(worker).and_then(|h| h.vercel.clone()).unwrap_or(Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false, image: None });
-    if hosts.remove(worker) {
-        hosts.save(home)?;
-    }
+    let sb = Hosts::change(home, |h| {
+        let sb = h.get(worker).and_then(|h| h.vercel.clone());
+        h.remove(worker);
+        sb
+    })?
+    .unwrap_or(Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false, image: None });
     let _ = std::fs::remove_file(home.join("remote").join(format!("{worker}.token")));
     Account::load(home, &sb)?.remove(&sb.name).await
 }
@@ -746,7 +795,10 @@ t="$HOME/.tessel"
 mkdir -p "$t/remote"
 : > "$t/worker"
 [ -n "$CLAUDE" ] && printf %s "$CLAUDE" > "$t/remote/claude-token"
-[ -n "$GHT" ] && printf %s "$GHT" > "$t/remote/gh-token"
+if [ -n "$GHT" ]; then
+  printf %s "$GHT" > "$t/remote/gh-token"
+  git config --global credential.https://github.com.helper '!f() { test -n "$GH_TOKEN" && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f'
+fi
 [ -n "$TASTE" ] && printf %s "$TASTE" | base64 -d > "$t/taste.md"
 [ -n "$STEER" ] && printf %s "$STEER" | base64 -d > "$t/steering.md"
 rm -f "$t/tessel.db" "$t/tessel.db-wal" "$t/tessel.db-shm" "$t/support.json" "$t/placed.json" "$t/workers.json"
@@ -989,6 +1041,11 @@ mod tests {
         assert_eq!(kept, "refs/tessel/kept/thub");
         assert_eq!(git(&hub_repo, &["show", &format!("{kept}:a.txt")]), "two", "the uncommitted edit came back");
         assert_eq!(git(&hub_repo, &["show", &format!("{kept}:new.txt")]), "fresh", "and the new file");
+        assert!(!push_kept(&root, &hub_repo, "thub", "tessel/tr2-do-it").await.unwrap(), "someone else's repository gets no branch it didn't have");
+        std::fs::create_dir_all(hub_repo.join(".tessel")).unwrap();
+        std::fs::write(hub_repo.join(".tessel/settings.toml"), "[factory]\ndecide = \"self\"\n").unwrap();
+        assert!(push_kept(&root, &hub_repo, "thub", "tessel/tr2-do-it").await.unwrap());
+        assert_eq!(git(&origin, &["show", "tessel/tr2-do-it:new.txt"]), "fresh", "the next sandbox carries on from it");
         let none = std::process::Command::new("sh").arg("-c").arg(BUNDLE_WORK).env("REPO", &worker_repo).env("TASK", "tzz").output().unwrap();
         assert!(String::from_utf8_lossy(&none.stdout).contains("NOTHING"), "a task with no worktree keeps nothing");
         let _ = std::fs::remove_dir_all(&root);

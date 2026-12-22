@@ -203,7 +203,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// what was gathered, as a gzipped tarball (what travels).
 pub fn pack(dir: &Path) -> anyhow::Result<Vec<u8>> {
     let out = std::process::Command::new("tar").env("COPYFILE_DISABLE", "1").arg("-czf").arg("-").arg("-C").arg(dir).arg(".").output()?;
-    anyhow::ensure!(out.status.success(), "packing: {}", String::from_utf8_lossy(&out.stderr));
+    anyhow::ensure!(out.status.success(), "packing: {}", String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("tar failed"));
     Ok(out.stdout)
 }
 

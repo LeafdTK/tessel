@@ -48,6 +48,7 @@ pub(super) enum Retry {
     Prove(SessionId),
     Land,
     Start,
+    Place,
 }
 
 #[derive(Default)]
@@ -181,6 +182,19 @@ impl Hub {
         true
     }
 
+    pub(super) fn place_again(&mut self, id: &str, why: &str) -> bool {
+        let r = self.retries.entry(id.to_owned()).or_default();
+        if r.tries >= machine::MAX_RETRIES {
+            return false;
+        }
+        r.tries += 1;
+        let n = r.tries;
+        let wait = self.cfg.place_retry * n;
+        r.due = Some((std::time::Instant::now() + wait, Retry::Place));
+        self.record_fact(id, Fact::new(Kind::Retried, format!("{why}: trying again in {} s ({n} of {})", wait.as_secs(), machine::MAX_RETRIES)).failed(FailureClass::Infra));
+        true
+    }
+
     pub(super) fn wait_for_limit(&mut self, id: &str, session: SessionId, reset_at: Option<i64>) {
         let wait = limit_wait(now_ms(), reset_at);
         let r = self.retries.entry(id.to_owned()).or_default();
@@ -225,6 +239,11 @@ impl Hub {
                     self.pump_land();
                 }
                 Retry::Start if state == TaskState::Running && self.tasks.get(&id).is_some_and(|t| t.session.is_none()) => self.start_task(&id),
+                Retry::Place if state == TaskState::Running && !self.placed.contains_key(&id) => {
+                    let _ = self.advance(&id, TaskState::Ready, Kind::Retried, "making another worker for it");
+                    self.task_saved(&id);
+                    self.dispatch();
+                }
                 _ => {}
             }
         }

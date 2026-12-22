@@ -38,10 +38,9 @@ impl Default for Options {
 pub(crate) fn packed(opts: &Options, say: &mut (dyn FnMut(Said) + Send)) -> anyhow::Result<Option<Vec<u8>>> {
     let Some(c) = opts.carry.as_ref().filter(|c| !c.is_empty()) else { return Ok(None) };
     say(Said::Step("Bringing your Claude".into()));
-    let dir = std::env::temp_dir().join(format!("tessel-bring-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("tessel-bring-{}-{:x}", std::process::id(), crate::vercel::rand_u64()));
     let _ = std::fs::remove_dir_all(&dir);
-    crate::carry::gather(c, &dir)?;
-    let tgz = crate::carry::pack(&dir);
+    let tgz = crate::carry::gather(c, &dir).map_err(anyhow::Error::from).and_then(|_| crate::carry::pack(&dir));
     let _ = std::fs::remove_dir_all(&dir);
     let tgz = tgz?;
     say(Said::Note(format!("{:.1} MB", tgz.len() as f64 / 1_048_576.0)));

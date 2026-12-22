@@ -113,10 +113,22 @@ impl Hosts {
     pub fn save(&self, home: &Path) -> anyhow::Result<()> {
         std::fs::create_dir_all(home)?;
         let p = path(home);
-        let tmp = p.with_extension("json.tmp");
+        let tmp = p.with_extension(format!("json.{:x}.tmp", crate::vercel::rand_u64()));
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(tmp, p)?;
         Ok(())
+    }
+
+    pub fn change<T>(home: &Path, f: impl FnOnce(&mut Self) -> T) -> anyhow::Result<T> {
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _held = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let mut hosts = Self::load(home);
+        let before = hosts.clone();
+        let out = f(&mut hosts);
+        if hosts != before {
+            hosts.save(home)?;
+        }
+        Ok(out)
     }
 
     pub fn get(&self, id: &str) -> Option<&Host> {
@@ -181,6 +193,19 @@ pub fn slug(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_added_at_the_same_time_all_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|s| {
+            for i in 0..16 {
+                let home = dir.path();
+                s.spawn(move || Hosts::change(home, |h| h.put(Host::new(&format!("w{i}"), ""))).unwrap());
+            }
+        });
+        assert_eq!(Hosts::load(dir.path()).hosts.len(), 16);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left behind");
+    }
 
     #[test]
     fn hosts_keep_and_ids_stay_unique() {

@@ -41,6 +41,7 @@ pub struct Config {
     pub idle_reap: Duration,
     /// how long an interrupt gets before we stop the process outright.
     pub interrupt_grace: Duration,
+    pub place_retry: Duration,
     pub tick: Duration,
     pub watch_every: Duration,
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
@@ -64,6 +65,7 @@ impl Config {
             build: env!("CARGO_PKG_VERSION").to_owned(),
             idle_reap: Duration::from_secs(15 * 60),
             interrupt_grace: Duration::from_secs(8),
+            place_retry: Duration::from_secs(20),
             tick: Duration::from_millis(500),
             watch_every: Duration::from_secs(5),
             tools_bin: None,

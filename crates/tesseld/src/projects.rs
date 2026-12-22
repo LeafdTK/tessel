@@ -52,7 +52,7 @@ pub fn github_auth(home: &Path, cmd: &mut Command) {
 }
 
 /// git's own flags for that sign-in (only with a token to give).
-fn github_helper(cmd: &mut Command) -> &mut Command {
+pub fn github_helper(cmd: &mut Command) -> &mut Command {
     cmd.args(["-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!f() { test -n \"$GH_TOKEN\" && echo username=x-access-token && echo \"password=$GH_TOKEN\"; }; f"])
 }
 
