@@ -212,9 +212,10 @@ impl Shell {
                     }
                 })
                 .trigger(Button::new(SharedString::from(format!("session-{sid}-more"))).ghost().small().rounded(px(4.)).icon(Icon::empty().path("icons/ellipsis.svg")).tooltip("More"))
-                .content(move |_, _, cx| {
+                .content(move |_, window, cx| {
                     let popover = cx.entity();
                     let Some(shell) = me.upgrade() else { return div().into_any_element() };
+                    let writing = rename.read(cx).focus_handle(cx).is_focused(window);
                     let this = shell.read(cx);
                     let p = this.palette.get();
                     let armed = this.confirm_delete == Some(sid);
@@ -243,13 +244,32 @@ impl Shell {
                         .child(
                             h_flex()
                                 .min_h(theme::z(theme::FLOAT_ITEM_H))
-                                .px(theme::z(10.))
-                                .gap(theme::z(10.))
+                                .px(theme::z(8.))
+                                .gap(theme::z(8.))
                                 .rounded(theme::z(theme::R_FLOAT_ITEM))
                                 .bg(p.fill)
-                                .child(div().flex_shrink_0().size(theme::z(15.)).flex().items_center().justify_center().child(Icon::empty().path("icons/pencil.svg").size(theme::z(15.)).text_color(p.secondary)))
+                                .child(div().flex_shrink_0().size(theme::z(14.)).flex().items_center().justify_center().child(Icon::empty().path("icons/pencil.svg").size(theme::z(14.)).text_color(p.secondary)))
                                 // the field's own inset off: the name starts where every item's label does.
-                                .child(div().flex_1().text_size(theme::z(13.5)).child(Input::new(&rename).id(SharedString::from(format!("session-{sid}-name"))).appearance(false).px_0())),
+                                .map(|d| {
+                                    if writing {
+                                        return d.child(div().flex_1().min_w_0().text_size(theme::z(13.)).child(Input::new(&rename).id(SharedString::from(format!("session-{sid}-name"))).appearance(false).px_0()));
+                                    }
+                                    let input = rename.clone();
+                                    d.child(
+                                        div()
+                                            .id(SharedString::from(format!("session-{sid}-name")))
+                                            .test_support()
+                                            .aria_label("Rename")
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .cursor_text()
+                                            .text_size(theme::z(13.))
+                                            .text_color(p.label)
+                                            .child(goal.clone())
+                                            .on_click(move |_, window, cx| input.update(cx, |s, cx| s.focus(window, cx))),
+                                    )
+                                }),
                         )
                         .child(theme::float_sep(&p))
                         .child(theme::float_item(&p, "session-menu-finder", Some("folder-open"), "Open in Finder", None, false).on_click(act(Box::new(move |_, _, _| reveal(&f)), true)))
@@ -260,9 +280,11 @@ impl Shell {
                         }), true)))
                         .child(theme::float_sep(&p))
                         .child(
-                            theme::float_item(&p, SharedString::from(format!("session-{sid}-archive")), Some("archive"), "Archive chat", why, false)
-                                .map(|d| if why.is_some() { d.opacity(0.4) } else { d.on_click(act(Box::new(move |this, _, _| this.archive(sid, true)), true)) })
-                                .test_support(),
+                            match why {
+                                Some(why) => theme::float_off(&p, SharedString::from(format!("session-{sid}-archive")), Some("archive"), "Archive chat", why),
+                                None => theme::float_item(&p, SharedString::from(format!("session-{sid}-archive")), Some("archive"), "Archive chat", None, false).on_click(act(Box::new(move |this, _, _| this.archive(sid, true)), true)),
+                            }
+                            .test_support(),
                         )
                         .child(
                             theme::float_danger(&p, SharedString::from(format!("session-{sid}-delete")), Some("trash"), if armed { "Click again to delete" } else { "Delete chat" }, armed.then_some("It stays in Recently Deleted for 30 days"))

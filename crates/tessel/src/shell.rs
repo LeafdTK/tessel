@@ -2166,7 +2166,9 @@ impl Shell {
                     .flex_1()
                     .overflow_hidden()
                     .gap(px(2.))
-                    .child(div().when(self.menu_on == Some(sid), |d| d.pr(px(28.))).group_hover(group.clone(), |d| d.pr(px(28.))).set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if stale { p.secondary } else { p.label }).truncate().child(workspace_title))
+                    .when(self.menu_on == Some(sid), |d| d.pr(px(30.)))
+                    .group_hover(group.clone(), |d| d.pr(px(30.)))
+                    .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if stale { p.secondary } else { p.label }).truncate().child(workspace_title))
                     .child(
                         h_flex()
                             .gap(px(6.))
