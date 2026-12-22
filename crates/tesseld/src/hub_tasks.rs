@@ -72,6 +72,14 @@ fn drafted(t: &Task) -> Option<String> {
     None
 }
 
+const DOUBTED: &str = "the check doesn't believe it";
+const FINISHING: &str = "Finish: ";
+
+fn told_to_stop(t: &Task) -> bool {
+    let last = |start: &str| t.notes.iter().rposition(|n| n.by == "tessel" && n.text.starts_with(start));
+    last(STOPPED).is_some_and(|at| last(DOUBTED).is_none_or(|d| d < at))
+}
+
 fn still_drafts(kids: &[&Task]) -> Option<String> {
     let open: Vec<String> = kids.iter().filter(|t| t.outcome.is_none()).filter_map(|t| drafted(t).map(|why| format!("{}: {why}", t.title))).collect();
     (!open.is_empty()).then(|| format!("still open as draft pull requests: {}", open.join("; ")))
@@ -587,7 +595,7 @@ impl Hub {
     }
 
     fn set_aside(&mut self, id: &str, failure: Option<FailureClass>, why: String) {
-        if gives_up(failure) && self.stop_and_report(id, &why) {
+        if gives_up(failure) && (self.stop_and_report(id, &why) || self.give_up(id, &why)) {
             return;
         }
         let said = format!("set aside for you: {}", lower_first(&why));
@@ -895,11 +903,10 @@ impl Hub {
             t.summary = said;
         }
         let cost = self.sessions.get(&session).map_or(0.0, |l| l.state.cost_usd());
-        let stopped = self.tasks[&id].notes.iter().any(|n| n.text.starts_with(STOPPED));
-        if stopped && self.tasks[&id].outcome.is_none() {
+        if told_to_stop(&self.tasks[&id]) && self.tasks[&id].outcome.is_none() {
             let words = self.tasks[&id].summary.clone().unwrap_or_else(|| "it stopped without saying what it found".into());
             if let Some(task) = self.tasks.get_mut(&id) {
-                task.outcome = Some(tessel_proto::task::Outcome { kind: "no_root_cause".into(), why: words, confirmed: false });
+                task.outcome = Some(tessel_proto::task::Outcome { kind: if task.changes.is_empty() { "no_root_cause" } else { "partial" }.into(), why: words, confirmed: false });
             }
         }
         if let Some(o) = self.tasks[&id].outcome.clone().filter(|o| !o.confirmed) {
@@ -1030,7 +1037,7 @@ impl Hub {
         if deadlock && self.mode() != "me" && !self.tie_broken(id) && self.tiebreak(id, &why) {
             return;
         }
-        if gives_up(failure) && self.stop_and_report(id, &why) {
+        if gives_up(failure) && (self.stop_and_report(id, &why) || self.give_up(id, &why)) {
             return;
         }
         if self.hands_off() {
@@ -1038,6 +1045,21 @@ impl Hub {
             return;
         }
         self.bring(id, Fact::new(Kind::Escalated, why).failed(failure));
+    }
+
+    fn give_up(&mut self, id: &str, why: &str) -> bool {
+        let Some(t) = self.tasks.get(id).cloned() else { return false };
+        let stopped = t.notes.iter().any(|n| n.by == "tessel" && n.text.starts_with(STOPPED));
+        if !stopped || t.outcome.is_some() || (!t.changes.is_empty() && !self.commands_fail(id)) {
+            return false;
+        }
+        let why = lower_first(why.trim().trim_end_matches('.'));
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.outcome = Some(tessel_proto::task::Outcome { kind: "no_root_cause".into(), why: why.clone(), confirmed: true });
+        }
+        self.report_back(id, &format!("NO ROOT CAUSE: {why}"));
+        self.drop_task(id, Fact::new(Kind::SetAside, format!("no root cause found: {why}")));
+        true
     }
 
     fn stop_and_report(&mut self, id: &str, why: &str) -> bool {
@@ -1156,8 +1178,8 @@ Then stop."
         self.tasks.get_mut(&id).unwrap().proof_cost_usd += checked.cost;
         self.meter_task(&id, &checked.usage);
         if !checked.true_ {
-            let doubts = t.notes.iter().filter(|n| n.text.starts_with("the check doesn't believe it")).count();
-            let said = format!("the check doesn't believe it's {word} yet: {}", checked.why);
+            let doubts = t.notes.iter().filter(|n| n.text.starts_with(DOUBTED)).count();
+            let said = format!("{DOUBTED}'s {word} yet: {}", checked.why);
             self.note(&id, "tessel", said.clone());
             if let Some(task) = self.tasks.get_mut(&id) {
                 task.outcome = None;
@@ -1169,7 +1191,7 @@ Then stop."
                 });
             if told {
                 let _ = self.advance(&id, TaskState::Running, Kind::SentBack, said);
-            } else if stopped {
+            } else if stopped && t.changes.is_empty() {
                 if let Some(task) = self.tasks.get_mut(&id) {
                     task.outcome = Some(tessel_proto::task::Outcome { kind: "no_root_cause".into(), why: format!("{} (the check still doubts it: {})", o.why, checked.why), confirmed: true });
                 }
@@ -1187,7 +1209,7 @@ Then stop."
                 task.changes = checked.changes.clone();
             }
         }
-        let said = format!("checked: it's really {word}. {}", if checked.why.is_empty() { o.why.clone() } else { checked.why.clone() });
+        let said = format!("checked: it is {}. {}", word.to_lowercase(), if checked.why.is_empty() { o.why.clone() } else { checked.why.clone() });
         self.note(&id, "tessel", said.clone());
         self.record(&id, Kind::Review, said.clone());
         let shipped = o.kind == "partial" && !checked.changes.is_empty() && self.ship_anyway(&id, &format!("{word}: {}", o.why));
@@ -1370,6 +1392,7 @@ Then stop."
                             self.escalate(&id, Some(FailureClass::Infra), why);
                         }
                     }
+                    board::Decision::Change(why, change) if f.decides_itself && !(risky && matches!(self.mode(), "me" | "agent")) && self.tie_broken(&id) && !self.commands_fail(&id) && !t.changes.is_empty() => self.approve_with_rest(&id, &why, &change),
                     board::Decision::Change(why, _) => self.escalate(&id, Some(FailureClass::JudgeVeto), format!("The reviewer still wants changes after {}: {why}", match board::review_rounds(&t) { 1 => "1 round".to_owned(), n => format!("{n} rounds") })),
                     board::Decision::Ask { why, options, visual } => self.ask_with(&id, why, options, visual),
                 }
@@ -1378,6 +1401,19 @@ Then stop."
         self.task_saved(&id);
         self.dispatch();
         self.pump_land();
+    }
+
+    fn approve_with_rest(&mut self, id: &str, why: &str, change: &str) {
+        let Some(t) = self.tasks.get(id).cloned() else { return };
+        let left = lower_first(why.trim().trim_end_matches('.'));
+        if !t.title.starts_with(FINISHING) {
+            let spec = format!("“{}” landed with its checks passing and this still open:\n\n{}\n\nWhat to change: {}\n\nChange only that.", t.title, why.trim(), change.trim());
+            if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), format!("{FINISHING}{}", t.title), spec, vec![id.to_owned()], t.parent.clone(), true, None, false, Vec::new()) {
+                self.approve(id, format!("its checks pass; what's left is its own task ({}): {left}", made.id));
+                return;
+            }
+        }
+        self.approve(id, format!("its checks pass; still open: {left}"));
     }
 
     fn approve(&mut self, id: &str, why: String) {
@@ -2434,5 +2470,19 @@ mod tests {
         let taken = task("Import", serde_json::json!([said("tessel", format!("{DRAFTED}slow")), said("you", "fine".into())]));
         assert_eq!(still_drafts(&[&merged, &taken]), None);
         assert_eq!(still_drafts(&[&merged, &open]).as_deref(), Some("still open as draft pull requests: Export: empty rows break"));
+    }
+
+    #[test]
+    fn a_task_told_to_stop_that_is_doubted_carries_on() {
+        let task = |notes: &[String]| -> Task {
+            let notes: Vec<_> = notes.iter().map(|n| serde_json::json!({"at_ms": 1, "by": "tessel", "text": n})).collect();
+            serde_json::from_value(serde_json::json!({"id": "t", "title": "t", "repo": "/r", "state": "running", "created_ms": 1, "updated_ms": 1, "notes": notes})).unwrap()
+        };
+        let stop = format!("{STOPPED}misses zero");
+        let doubt = format!("{DOUBTED}'s partial yet: it's all there");
+        assert!(!told_to_stop(&task(&[])));
+        assert!(told_to_stop(&task(std::slice::from_ref(&stop))));
+        assert!(!told_to_stop(&task(&[stop.clone(), doubt.clone()])), "it was told to finish instead");
+        assert!(told_to_stop(&task(&[doubt, stop])));
     }
 }

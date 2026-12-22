@@ -338,6 +338,13 @@ Set \"visual\" to true only when the choice is about how something looks or read
         p.push_str(&format!("\n## What the agent says it did\n{s}\n"));
     }
     p.push_str(&format!("\n## What the checks found\n{report}\n"));
+    let before: Vec<&str> = t.notes.iter().filter(|n| n.by == "tessel").filter_map(|n| n.text.strip_prefix(SENT_BACK)).collect();
+    if !before.is_empty() {
+        p.push_str(&format!(
+            "\n## What you already sent it back for\nCheck that these are fixed. Send it back again only for one that isn't, or for something new that breaks what the task asked for in normal use. A new edge case in a test script or a helper isn't worth another round: land it and name it in \"why\".\n{}\n",
+            before.iter().map(|w| format!("- {w}")).collect::<Vec<_>>().join("\n")
+        ));
+    }
     if !bar.trail.is_empty() {
         p.push_str(&format!("\n## What the agent did, in order (its last {} steps)\nWork here that doesn't serve the task, or a long detour, is a finding: ask what it was for.\n{}\n", bar.trail.len(), bar.trail.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n")));
     }

@@ -2413,6 +2413,31 @@ async fn hands_off_nobody_is_asked_a_question_lands_and_what_would_wait_is_set_a
 }
 
 #[tokio::test]
+async fn in_its_own_repo_a_deadlock_lands_and_what_is_left_becomes_its_own_task() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[factory]\nfix_rounds = 0\nreview_rounds = 0\ndecide = \"self\"\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"autonomy": "full"}) }).await.unwrap();
+    d.backend.reviews.lock().unwrap().extend([
+        ("## The task\nFinish: Count lower".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Stops at zero.\"}\n```".to_owned()),
+        ("## The task\nCount lower".to_owned(), "```json\n{\"decision\": \"change\", \"why\": \"Misses zero.\", \"change\": \"Stop at zero.\"}\n```".to_owned()),
+    ]);
+    let Response::Task { task: lower } = c.request(new_task(&repo, "Count lower", vec![], Some("keep"))).await.unwrap() else { panic!() };
+    let first = task_until(&c, &lower.id, "gets a session", |t| t.session.is_some()).await;
+    let ws = list(&c).await.into_iter().find(|x| Some(x.id) == first.session).unwrap().cwd;
+    std::fs::write(PathBuf::from(&ws).join("lower.txt"), "one less\n").unwrap();
+
+    let landed = task_until(&c, &lower.id, "lands", |t| t.state.finished()).await;
+    assert_eq!(landed.state, TaskState::Landed, "{:?}", landed.notes);
+    assert!(landed.outcome.is_none(), "nobody said it found no cause: {:?}", landed.outcome);
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    let rest: Vec<_> = tasks.iter().filter(|t| t.title == "Finish: Count lower").collect();
+    assert_eq!(rest.len(), 1, "{tasks:?}");
+    assert!(rest[0].spec.contains("Misses zero.") && rest[0].spec.contains("Stop at zero."), "{}", rest[0].spec);
+}
+
+#[tokio::test]
 async fn a_question_without_pictures_offers_its_options_and_choosing_one_tells_the_agent() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;
