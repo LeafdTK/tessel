@@ -552,7 +552,7 @@ impl Shell {
             list = list.child(
                 frame::row(&p, format!("board-issue-row-{i}"))
                     .on_click(cx.listener(move |_, _, _, cx| super::open_url(cx, &open)))
-                    .child(lead)
+                    .child(frame::lead(lead))
                     .child(div().w(theme::z(44.)).flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("#{}", issue.number)))
                     .child(
                         div()
@@ -621,15 +621,15 @@ impl Shell {
             Some(Ok(book)) => book,
         };
         let how = |c: &tessel_proto::proof::Check| match c {
-            tessel_proto::proof::Check::Judge => "Checked by a reviewer",
-            tessel_proto::proof::Check::Run { .. } => "Checked by a command",
-            tessel_proto::proof::Check::Match { .. } => "Checked by a search",
-            tessel_proto::proof::Check::Look => "Checked in screenshots",
+            tessel_proto::proof::Check::Judge => "Reviewer",
+            tessel_proto::proof::Check::Run { .. } => "Command",
+            tessel_proto::proof::Check::Match { .. } => "Search",
+            tessel_proto::proof::Check::Look => "Screenshots",
             tessel_proto::proof::Check::Unknown => "",
         };
         let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone(), r.body.clone())).collect();
         let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone(), k.body.clone())).collect();
-        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Kept from the agents".into() } else if s.run.is_some() { "Run by a script".into() } else { "Run by a tester".into() }, s.path.clone(), if s.body.trim().is_empty() { s.run.as_ref().map(|r| format!("`{r}`")).unwrap_or_default() } else { s.body.clone() })).collect();
+        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Hidden from agents".into() } else if s.run.is_some() { "Script".into() } else { "Tester".into() }, s.path.clone(), if s.body.trim().is_empty() { s.run.as_ref().map(|r| format!("`{r}`")).unwrap_or_default() } else { s.body.clone() })).collect();
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() {
             return page.child(quiet("No rules yet".into())).into_any_element();
         }
@@ -663,7 +663,7 @@ impl Shell {
                 if open {
                     page = page.child(
                         div().w_full().px(theme::z(super::frame::GUTTER)).pb(theme::z(16.)).border_b_1().border_color(p.separator.opacity(0.7)).child(
-                            div().max_w(theme::z(720.)).set(Type::Prose).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("{key}-body")), body).selectable(true).style(theme::prose(&p))),
+                            div().max_w(theme::z(720.)).set(Type::Subheadline).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("{key}-body")), body).selectable(true).style(theme::prose(&p))),
                         ),
                     );
                 }
@@ -833,10 +833,10 @@ pub(crate) fn limit_wait(t: &Task) -> Option<String> {
     let mins = wait_minutes(when)?;
     let left = (last.at_ms + mins * 60_000).saturating_sub(super::now_ms()).div_ceil(60_000);
     Some(match (left / 60, left % 60) {
-        (0, 0) => "Waiting for the usage limit, back any moment".to_owned(),
-        (0, m) => format!("Waiting for the usage limit, back in {m} min"),
-        (h, 0) => format!("Waiting for the usage limit, back in {h} h"),
-        (h, m) => format!("Waiting for the usage limit, back in {h} h {m} min"),
+        (0, 0) => "Usage limit, back any moment".to_owned(),
+        (0, m) => format!("Usage limit, back in {m} min"),
+        (h, 0) => format!("Usage limit, back in {h} h"),
+        (h, m) => format!("Usage limit, back in {h} h {m} min"),
     })
 }
 

@@ -10,7 +10,7 @@ use tessel_proto::task::{Task, TaskAct, TaskState};
 pub(crate) const RAIL: f32 = 224.;
 const RAIL_FROM: f32 = 980.;
 const LANES_H: f32 = 240.;
-const LANE_MOST: f32 = 340.;
+const LONG_WORD: usize = 14;
 const CARDS: usize = 5;
 const DONE: usize = 4;
 const MEMORY: usize = 5;
@@ -33,6 +33,32 @@ pub(crate) fn rail_part(p: &Palette, title: &'static str, side: Option<AnyElemen
         .child(h_flex().w_full().h(theme::z(20.)).items_center().child(super::frame::heading(p, title).flex_1()).children(side))
         .children(rows)
         .into_any_element()
+}
+
+fn breakable(title: &str) -> String {
+    let long = |w: &str| w.chars().count() > LONG_WORD;
+    title
+        .split(' ')
+        .map(|w| {
+            if !long(w) {
+                return w.to_owned();
+            }
+            let mut out = String::with_capacity(w.len() + 12);
+            let mut before = ' ';
+            for c in w.chars() {
+                if before.is_lowercase() && c.is_uppercase() {
+                    out.push('\u{200b}');
+                }
+                out.push(c);
+                if matches!(c, '/' | '_' | '.') {
+                    out.push('\u{200b}');
+                }
+                before = c;
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Shell {
@@ -110,7 +136,6 @@ impl Shell {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .max_w(theme::z(LANE_MOST))
                     .rounded(theme::z(theme::R_CARD))
                     .border_1()
                     .border_color(if hot { ask.opacity(0.45) } else { p.separator.opacity(0.5) })
@@ -165,7 +190,7 @@ impl Shell {
             .border_color(p.separator)
             .cursor_pointer()
             .hover(|d| d.border_color(p.tertiary))
-            .child(div().w_full().line_clamp(4).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
+            .child(div().w_full().line_clamp(4).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(breakable(&title)))
             .child(
                 h_flex()
                     .w_full()

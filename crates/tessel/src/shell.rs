@@ -1770,12 +1770,12 @@ impl Shell {
                 })
             };
             let (deny, allow) = (on(false), on(true));
-            return Some(row.child(small("deny", "Deny", theme::ButtonKind::Secondary).on_click(deny)).child(small("allow", "Allow", theme::ButtonKind::Primary).on_click(allow)).into_any_element());
+            return Some(row.child(small("deny", "Deny", theme::ButtonKind::Ghost).on_click(deny)).child(small("allow", "Allow", theme::ButtonKind::Secondary).on_click(allow)).into_any_element());
         }
         let (label, kind) = match want {
-            Want::Permission => ("Review", theme::ButtonKind::Primary),
-            Want::Plan => ("Review plan", theme::ButtonKind::Primary),
-            Want::Question | Want::Blocked => ("Answer", theme::ButtonKind::Primary),
+            Want::Permission => ("Review", theme::ButtonKind::Secondary),
+            Want::Plan => ("Review plan", theme::ButtonKind::Secondary),
+            Want::Question | Want::Blocked => ("Answer", theme::ButtonKind::Secondary),
             Want::Stuck => ("Open", theme::ButtonKind::Secondary),
         };
         Some(

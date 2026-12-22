@@ -64,7 +64,8 @@ impl Shell {
             .size_full()
             .child(body)
             .children((!self.notice_floats()).then(|| self.notices(cx)).flatten().map(|n| {
-                h_flex().absolute().top(theme::z(BELOW_BAR)).left_0().right_0().px(theme::z(12.)).justify_center().child(
+                let low = self.factory_view && self.factory_on() && !matches!(self.stage_focus(), super::stage::Focus::Talk);
+                h_flex().absolute().map(|d| if low { d.bottom(theme::z(super::frame::GUTTER)) } else { d.top(theme::z(BELOW_BAR)) }).left_0().right_0().px(theme::z(12.)).justify_center().child(
                     div().relative().min_w_0().child(n).child(canvas(|b, _, _| super::browser::floating_at(b), |_, _, _, _| {}).absolute().inset_0()),
                 )
             }))

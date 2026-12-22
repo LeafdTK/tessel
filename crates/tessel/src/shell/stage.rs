@@ -160,7 +160,7 @@ impl Shell {
             }
             Focus::Task(t) => (Some(self.task_facts(t)), true, self.stage_task(t, cx)),
             Focus::All => (Some(self.runs_view(cx)), true, self.board_table(cx)),
-            Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(theme::z(820.)).gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
+            Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(theme::z(820.)).mx_auto().gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
             Focus::Issues => (None, false, self.issues_tab(cx)),
             Focus::Rules => (None, false, self.rules_tab(cx)),
         };
@@ -302,7 +302,7 @@ impl Shell {
         let cap = self.week_cap();
         let rests = cap.is_some_and(|c| used >= c);
         let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.label } else { p.secondary };
-        let title = "This week";
+        let title = "Weekly usage";
         let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage. Tasks rest at {:.0}%", c * 100.0));
         Some(
             v_flex()
@@ -329,9 +329,6 @@ impl Shell {
     }
 
     pub(crate) fn stage_doing(&self, t: &Task) -> String {
-        if self.factory_paused() && !self.is_goal(t) && matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking) {
-            return "Paused".to_owned();
-        }
         if let Some(i) = t.building {
             return format!("Trying option {} of {}", i + 1, t.options.len().max(i + 1));
         }
@@ -443,7 +440,7 @@ impl Shell {
                     .size_full()
                     .items_stretch()
                     .child(div().id("task-main").flex_1().min_w_0().h_full().overflow_x_hidden().overflow_y_scroll().child(column))
-                    .child(div().id("task-side").w(theme::z(SIDE_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(div().w_full().p(theme::z(super::frame::GUTTER)).children(rail)))
+                    .child(div().id("task-side").w(theme::z(SIDE_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(div().w_full().px(theme::z(super::frame::GUTTER)).py(theme::z(24.)).children(rail)))
                     .into_any_element()
             } else {
                 div().id("task-main").size_full().overflow_x_hidden().overflow_y_scroll().child(column.children(rail)).into_any_element()
@@ -572,8 +569,9 @@ impl Shell {
         if t.review.is_none() && findings.is_empty() {
             return None;
         }
-        let title = match findings.len() {
-            0 => "Review".to_owned(),
+        let title = match findings.iter().filter(|f| f.severity == Severity::Block).count() {
+            0 if findings.is_empty() => "Review".to_owned(),
+            0 => "Review notes".to_owned(),
             1 => "1 problem".to_owned(),
             n => format!("{n} problems"),
         };
@@ -738,13 +736,13 @@ impl Shell {
                 if let Some(why) = draft_reason(t).filter(|_| pr_open(t)) {
                     row = row.child(act("continue", "Finish the pull request", theme::ButtonKind::Primary, TaskAct::Change { text: format!("{}: {why}", tessel_proto::task::FINISH_PR) }, cx));
                 }
-                row = row.child(act("clear", "Clear", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
+                row = row.child(act("clear", "Hide", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
             }
             _ => {
                 row = row.child(ask(id.clone(), "Change", theme::ButtonKind::Secondary, cx));
             }
         }
-        if !t.state.finished() {
+        if !t.state.finished() && !self.is_goal(t) {
             let i = id.clone();
             row = row.child(answer_button(&p, SharedString::from(format!("task-drop-{id}")), "Drop", theme::ButtonKind::Ghost, small, cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))));
         }
@@ -819,7 +817,7 @@ impl Shell {
             }))));
         }
         if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) && !t.cleared {
-            out.push(small(format!("task-clear-{id}"), "Clear", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
+            out.push(small(format!("task-clear-{id}"), "Hide", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
         }
         out
     }
@@ -1309,7 +1307,7 @@ impl Shell {
             .py(px(0.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
-            .child(frame::mark(mark, mark == Mark::Working, &p))
+            .child(frame::lead(frame::mark(mark, mark == Mark::Working, &p)))
             .child(
                 h_flex()
                     .flex_1()
@@ -1341,7 +1339,7 @@ impl Shell {
         let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
         let title = if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) };
         let goal = t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)).map(|g| g.title.clone());
-        let from = self.task_hops(t).into_iter().next();
+        let from = self.task_hops(t).into_iter().find(|h| h.icon != "git-pull-request" || t.pr.is_none());
         let id = t.id.clone();
         let agent = self.agent_of(t);
         let quiet = |text: String| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(text);
@@ -1365,7 +1363,7 @@ impl Shell {
                 this.stage_pick_now(Some(id.clone()));
                 cx.notify();
             }))
-            .child(self.mark_for(t))
+            .child(frame::lead(self.mark_for(t)))
             .child(
                 h_flex()
                     .flex_1()
@@ -1408,7 +1406,7 @@ impl Shell {
                     super::held_by(part, || {
                         range
                             .filter_map(|i| match list.get(i)? {
-                                Listed::Band(m, n) => Some(super::frame::band(&p, Some(super::frame::mark(*m, false, &p)), m.name(), Some(*n)).into_any_element()),
+                                Listed::Band(m, n) => Some(super::frame::band(&p, Some(super::frame::lead(super::frame::mark(*m, false, &p))), m.name(), Some(*n)).into_any_element()),
                                 Listed::Task(id) => {
                                     let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
                                     Some(this.board_row(&t, now, cx))
@@ -1604,10 +1602,9 @@ impl Shell {
                     .on_click(move |_, _, cx| super::open_url(cx, &url)),
             );
         } else if let Some(sha) = &t.landed {
-            let short: String = sha.chars().take(7).collect();
-            bar = bar.child(chip(&p, Some(glyph(&p, "git-merge")), short));
+            bar = bar.child(chip(&p, Some(glyph(&p, "git-merge")), short_id(sha)));
         }
-        if let Some(from) = self.task_hops(t).into_iter().next() {
+        if let Some(from) = self.task_hops(t).into_iter().find(|h| !matches!(h.icon, "git-pull-request" | "git-merge")) {
             bar = bar.child(chip(&p, Some(glyph(&p, from.icon)), from.label));
         }
         if !t.also.is_empty() {

@@ -18,7 +18,7 @@ pub(crate) enum Scope {
     Look,
 }
 
-const SCOPES: [(Scope, &str); 5] = [(Scope::All, "All"), (Scope::Commands, "Commands"), (Scope::Sessions, "Chats"), (Scope::Files, "Files"), (Scope::Look, "Look")];
+const SCOPES: [(Scope, &str); 5] = [(Scope::All, "All"), (Scope::Commands, "Commands"), (Scope::Sessions, "Chats"), (Scope::Files, "Files"), (Scope::Look, "Themes")];
 
 pub(crate) struct PaletteState {
     pub(crate) open: bool,

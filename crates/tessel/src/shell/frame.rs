@@ -164,6 +164,10 @@ pub(crate) fn portion(share: f32, ink: Hsla) -> Div {
     )
 }
 
+pub(crate) fn lead(el: impl IntoElement) -> Div {
+    h_flex().w(theme::z(22.)).flex_shrink_0().justify_center().child(el)
+}
+
 pub(crate) fn band(p: &Palette, lead: Option<Div>, title: impl Into<SharedString>, n: Option<usize>) -> Div {
     h_flex()
         .w_full()
@@ -496,7 +500,7 @@ impl Shell {
             .h(px(super::panes::HEADER_H))
             .gap(theme::z(8.))
             .pl(px(if shut && !self.fullscreen { theme::WINDOW_BUTTONS_W + 4. } else { 12. }))
-            .pr(theme::z(12.))
+            .pr(theme::z(GUTTER))
             .border_b_1()
             .border_color(p.separator)
             .when(self.drawer("sidebar").is_some(), |d| d.child(toggle))

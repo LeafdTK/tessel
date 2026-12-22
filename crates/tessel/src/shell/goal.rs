@@ -574,9 +574,8 @@ impl Shell {
             );
         }
         match goal.state {
-            TaskState::Review => {}
             TaskState::Landed if goal.cleared => {}
-            TaskState::Landed => out.push(act("clear", "Clear", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
+            TaskState::Landed => out.push(act("clear", "Hide", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
             TaskState::Dropped => out.push(act("revive", "Start again", theme::ButtonKind::Secondary, TaskAct::Ready, cx)),
             _ => {
                 for (name, label, dropping) in [("goal-change", "Change", false), ("goal-drop", "Drop", true)] {

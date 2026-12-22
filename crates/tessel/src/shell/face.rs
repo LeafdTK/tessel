@@ -35,7 +35,7 @@ pub(crate) fn face(key: &str, size: Pixels, mood: Mood, p: &Palette) -> Div {
     let asks = theme::needs(p);
     let faded = matches!(mood, Mood::Waiting | Mood::Done);
     let base = gpui_kit::hsla(hue, if faded { 0.20 } else { 0.52 }, if dark { 0.60 } else { 0.56 }, if faded { 0.55 } else { 1.0 });
-    let tone = gpui_kit::hsla(hue, if faded { 0.20 } else { 0.58 }, if dark { 0.70 } else { 0.66 }, if faded { 0.55 } else { 1.0 });
+    let tone = gpui_kit::hsla(hue, if faded { 0.20 } else { 0.58 }, if dark { if faded { 0.64 } else { 0.70 } } else { 0.66 }, if faded { 0.55 } else { 1.0 });
     let eyes = if faded && dark { p.label.opacity(0.8) } else { gpui_kit::hsla(hue, 0.35, 0.10, if faded { 0.7 } else { 1.0 }) };
     let marks = tiles(seed);
     div().relative().size(size).flex_shrink_0().child(

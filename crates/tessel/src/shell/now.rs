@@ -237,11 +237,13 @@ impl Shell {
                     }))))
                     .child(self.act_button(format!("now-allow-{id}"), "Allow", move |this, _, cx| this.now_answer(id, true, cx), cx)),
             )
+        } else if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
+            row.child(self.act_button(format!("now-answer-{id}"), "Answer", open, cx))
         } else {
             let last = s.last_seq;
             row.child(self.act_button(
                 format!("now-done-{id}"),
-                if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) { "I've done it" } else { "Got it" },
+                "Got it",
                 move |this, _, cx| {
                     this.cmd(Cmd::MarkSeen { session: id, seq: last });
                     cx.notify();
@@ -285,7 +287,7 @@ impl Shell {
         use frame::Mark;
         let p = self.palette.get();
         let now = super::now_ms();
-        let lead = |el: AnyElement| h_flex().w(theme::z(22.)).flex_shrink_0().justify_center().child(el);
+        let lead = |el: AnyElement| frame::lead(el);
         let head = |text: &'static str, icon: AnyElement, n: Option<usize>| frame::band(&p, Some(lead(icon)), text, n);
         let more_row = |id: &'static str, text: String| frame::row(&p, id).cursor_pointer().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(div().w(theme::z(22.)).flex_shrink_0()).child(text);
 
@@ -350,7 +352,7 @@ impl Shell {
                                     .gap(theme::z(8.))
                                     .set(Type::Subheadline)
                                     .text_color(p.secondary)
-                                    .child(div().min_w_0().truncate().child(decision_line(&last.text)))
+                                    .child(div().min_w_0().line_clamp(2).text_ellipsis().child(decision_line(&last.text)))
                                     .when(notes.len() > 1, |d| d.child(div().flex_shrink_0().text_color(p.tertiary).child(format!("and {} more", notes.len() - 1)))),
                             ),
                     )
@@ -413,7 +415,7 @@ impl Shell {
                 frame::band(&p, Some(lead(Icon::empty().path("icons/pause.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), "Paused", None)
                     .id("now-paused")
                     .test_support()
-                    .child(theme::button(&p, "now-resume", "Resume", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().on_click(cx.listener(|this, _, window, cx| this.set_paused(false, window, cx)))),
+                    .child(theme::button(&p, "now-resume", "Resume", None, theme::ButtonKind::Primary).h(theme::z(26.)).test_support().on_click(cx.listener(|this, _, window, cx| this.set_paused(false, window, cx)))),
             );
         }
         if needs_total > 0 {
@@ -455,14 +457,14 @@ impl Shell {
             let mut rows: Vec<AnyElement> = Vec::new();
             for t in mine.into_iter().take(RUNNING_SHOWN) {
                 let id = t.id.clone();
-                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), self.stage_doing(t), self.goal_since(t), if self.factory_paused() { Mark::Rest } else { mark }, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
             }
             for s in talks.into_iter().take(RUNNING_SHOWN - rows.len()) {
                 let open = s.id;
                 let doing = super::sentence(s.activity.as_deref().unwrap_or("Working"));
                 rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), &s.goal, self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
             }
-            col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), None)).children(rows);
+            col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), Some(total))).children(rows);
             if total > RUNNING_SHOWN {
                 let id = if mark == Mark::Working { "now-more-running" } else { "now-more-checking" };
                 col = col.child(more_row(id, format!("Show {} more", total - RUNNING_SHOWN)).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Active, cx))));
