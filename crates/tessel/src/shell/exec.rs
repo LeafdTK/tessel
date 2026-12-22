@@ -747,10 +747,17 @@ impl Shell {
             }
 
             "ui.ls" => Ok(self.describe()),
+            "keys.set" => {
+                let name = need(args, "command", cmd)?;
+                let at = crate::shortcuts::find(name).ok_or_else(|| crate::shortcuts::unknown(name))?;
+                self.set_shortcut(at, arg(args, "keys"), window, cx)?;
+                done
+            }
             "commands.list" => Ok(Value::Array(
                 crate::commands::COMMANDS
                     .iter()
-                    .map(|s| json!({"id": s.id, "title": s.title, "keys": s.keys, "args": s.args, "preset": serde_json::from_str::<Value>(s.preset).unwrap_or_default()}))
+                    .enumerate()
+                    .map(|(at, s)| json!({"id": s.id, "name": crate::shortcuts::name(at), "title": s.title, "keys": self.ui.shortcuts.caps(at), "args": s.args, "preset": serde_json::from_str::<Value>(s.preset).unwrap_or_default()}))
                     .collect(),
             )),
             other => {

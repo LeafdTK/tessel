@@ -379,7 +379,7 @@ impl Shell {
                         .children(fav.effort.as_deref().map(|e| div().set(Type::Callout).text_color(p.tertiary).child(effort_name(e))))
                         .when(fav.fast, |d| d.child(theme::badge("Fast", p.accent)))
                         .child(div().flex_1())
-                        .child(theme::keycaps(&p, &format!("⌃ ⌘ {}", i + 1)))
+                        .child(self.keycaps_for(&format!("model.favorite:{}", i + 1)))
                         .when(on, |d| d.child(Icon::empty().path("icons/check.svg").size(theme::z(13.)).text_color(p.accent))),
                 );
             }
@@ -456,7 +456,7 @@ impl Shell {
             );
         }
         let fast = self.current_fast();
-        let row = |label: &'static str, keys: &'static str| h_flex().px(theme::z(16.)).h(theme::z(40.)).gap(theme::z(10.)).child(div().flex_1().set(Type::Body).text_color(p.label).child(label)).child(theme::keycaps(&p, keys));
+        let row = |label: &'static str, command: &str| h_flex().px(theme::z(16.)).h(theme::z(40.)).gap(theme::z(10.)).child(div().flex_1().set(Type::Body).text_color(p.label).child(label)).child(self.keycaps_for(command));
         let (me_fast, me_edit, pop_edit) = (me.clone(), me.clone(), popover.clone());
         v_flex()
             .w(theme::z(380.))
@@ -472,9 +472,9 @@ impl Shell {
             )
             .child(list)
             .child(div().h(px(1.)).bg(p.separator))
-            .when(!levels.is_empty(), |d| d.child(row("Effort", "⇧ ⌘ E").child(tray)))
+            .when(!levels.is_empty(), |d| d.child(row("Effort", "model.effort").child(tray)))
             .when(self.current_supports_fast(), |d| {
-                d.child(row("Fast", "⌥ ⌘ F").child(Switch::new("model-fast").checked(fast).on_click(move |on, _, cx| {
+                d.child(row("Fast", "model.fast").child(Switch::new("model-fast").checked(fast).on_click(move |on, _, cx| {
                     let on = *on;
                     let _ = me_fast.update(cx, |this, cx| if let Some(id) = this.open_session() { this.set_fast(id, on, cx); });
                 })))

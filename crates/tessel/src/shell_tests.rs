@@ -3842,3 +3842,134 @@ fn your_notifications_go_with_you_to_another_host(cx: &mut TestAppContext) {
     assert!(sent_settings(&mut rig).is_empty());
     assert_eq!(rig.shell.read_with(cx, |s, _| s.notify.clone()), Some(newer), "the newest choice wins");
 }
+
+fn shortcuts_rig(cx: &mut TestAppContext, name: &str, file: &str) -> (Rig, std::path::PathBuf) {
+    let path = layout_dir(name).join("ui.json");
+    std::fs::write(&path, file).unwrap();
+    let idle = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions_launched(cx, idle, vec![], Launch { ui: Some(path.clone()), ..Default::default() });
+    rig.asked();
+    (rig, path)
+}
+
+fn shortcuts_open(rig: &mut Rig, cx: &mut TestAppContext) {
+    rig.shell.update(cx, |s, cx| {
+        s.settings_section = "shortcuts";
+        s.open_settings(cx);
+    });
+    rig.settle(cx);
+}
+
+fn keys_in(path: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(path).unwrap()).unwrap()["keys"].clone()
+}
+
+fn sidebar_there(rig: &mut Rig, cx: &mut TestAppContext) -> bool {
+    rig.exists(cx, sid(2).0)
+}
+
+#[gpui_kit::test]
+fn a_shortcut_is_changed_by_pressing_it_and_put_back(cx: &mut TestAppContext) {
+    let (mut rig, path) = shortcuts_rig(cx, "keys-change", r#"{"theme": {"base": "orchard"}}"#);
+    shortcuts_open(&mut rig, cx);
+    assert!(!rig.exists(cx, eid("shortcut-reset-app.sidebar")), "nothing to put back yet");
+
+    rig.click(cx, eid("shortcut-app.sidebar"));
+    cx.update_window(rig.window, |_, window, cx| (0..3).for_each(|_| window.press("ctrl-cmd-b", cx))).unwrap();
+    rig.settle(cx);
+    assert_eq!(keys_in(&path), serde_json::json!({"app.sidebar": "ctrl-cmd-b"}));
+    assert!(sidebar_there(&mut rig, cx), "a key still held down doesn't run what it was just given to");
+    rig.press(cx, "escape");
+    assert!(!rig.exists(cx, "settings-page"));
+
+    rig.press(cx, "alt-cmd-s");
+    assert!(sidebar_there(&mut rig, cx), "the old keys do nothing now");
+    rig.press(cx, "ctrl-cmd-b");
+    assert!(!sidebar_there(&mut rig, cx), "the new ones do");
+    rig.press(cx, "ctrl-cmd-b");
+
+    let shown = |rig: &Rig, cx: &mut TestAppContext| rig.shell.read_with(cx, |s, _| s.keys_for("app.sidebar").map(|k| k.to_string()));
+    assert_eq!(shown(&rig, cx).as_deref(), Some("⌃ ⌘ B"));
+    shortcuts_open(&mut rig, cx);
+    rig.click(cx, eid("shortcut-reset-app.sidebar"));
+    assert_eq!(shown(&rig, cx).as_deref(), Some("⌥ ⌘ S"));
+    assert_eq!(keys_in(&path), serde_json::Value::Null, "only what differs is written");
+    rig.press(cx, "escape");
+    rig.press(cx, "alt-cmd-s");
+    assert!(!sidebar_there(&mut rig, cx));
+}
+
+#[gpui_kit::test]
+fn a_clash_is_refused_and_the_shortcuts_dont_fire_meanwhile(cx: &mut TestAppContext) {
+    let (mut rig, path) = shortcuts_rig(cx, "keys-clash", "{}");
+    shortcuts_open(&mut rig, cx);
+    rig.click(cx, eid("shortcut-app.overview"));
+    for keys in ["alt-cmd-s", "cmd-c", "n", "ctrl-d"] {
+        rig.press(cx, keys);
+    }
+    assert!(sidebar_there(&mut rig, cx), "recording swallows the keys");
+    assert_eq!(keys_in(&path), serde_json::Value::Null);
+    rig.press(cx, "escape");
+    assert!(rig.exists(cx, "settings-page"), "escape stops recording, not settings");
+    rig.press(cx, "alt-cmd-s");
+    assert!(!sidebar_there(&mut rig, cx), "and then the keys work again");
+    rig.press(cx, "escape");
+    assert!(!rig.exists(cx, "settings-page"));
+}
+
+#[gpui_kit::test]
+fn closing_settings_while_recording_gives_the_keys_back(cx: &mut TestAppContext) {
+    let (mut rig, _) = shortcuts_rig(cx, "keys-close", "{}");
+    shortcuts_open(&mut rig, cx);
+    rig.click(cx, eid("shortcut-app.overview"));
+    rig.click(cx, "settings-close");
+    rig.press(cx, "alt-cmd-s");
+    assert!(!sidebar_there(&mut rig, cx));
+}
+
+#[gpui_kit::test]
+fn a_command_with_no_shortcut_can_be_given_one(cx: &mut TestAppContext) {
+    let (mut rig, _) = shortcuts_rig(cx, "keys-new", r#"{"keys": {"session.archive:off": "cmd-e"}}"#);
+    rig.press(cx, "cmd-e");
+    let asked = rig.asked();
+    assert!(asked.iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::SessionArchive { on: false, .. }, .. })), "{asked:?}");
+}
+
+#[gpui_kit::test]
+fn text_editing_keys_survive_a_change(cx: &mut TestAppContext) {
+    let (mut rig, _) = shortcuts_rig(cx, "keys-text", "{}");
+    let count = |cx: &mut TestAppContext| cx.update(|cx| cx.key_bindings().borrow().bindings().len());
+    let before = count(cx);
+    let set = |rig: &mut Rig, cx: &mut TestAppContext, args: serde_json::Value| {
+        let shell = rig.shell.clone();
+        cx.update_window(rig.window, |_, window, cx| shell.update(cx, |s, cx| s.exec("keys.set", &args, window, cx))).unwrap()
+    };
+    set(&mut rig, cx, serde_json::json!({"command": "session.new", "keys": "shift-cmd-n"})).unwrap();
+    assert_eq!(count(cx), before, "one replaced, none lost or doubled");
+    let no = set(&mut rig, cx, serde_json::json!({"command": "session.next", "keys": "shift-cmd-n"})).unwrap_err();
+    assert_eq!(no, "⇧ ⌘ N is New chat");
+    set(&mut rig, cx, serde_json::json!({"command": "session.next", "keys": "cmd-n"})).unwrap();
+    let no = set(&mut rig, cx, serde_json::json!({"command": "session.new"})).unwrap_err();
+    assert_eq!(no, "⌘ N is Next chat that needs you");
+}
+
+#[gpui_kit::test]
+fn every_editing_key_of_the_text_fields_is_kept_from_shortcuts(cx: &mut TestAppContext) {
+    let _rig = Rig::new(cx);
+    let editing: Vec<String> = cx.update(|cx| {
+        cx.key_bindings()
+            .borrow()
+            .bindings()
+            .filter(|b| !b.action().name().starts_with("tessel::") && b.keystrokes().len() == 1)
+            .filter(|b| b.predicate().is_some_and(|p| p.to_string() == "Input"))
+            .map(|b| crate::shortcuts::written(b.keystrokes()[0].inner()))
+            .filter(|k| k.contains("cmd-") || k.contains("ctrl-"))
+            .collect()
+    });
+    assert!(editing.len() > 15, "{editing:?}");
+    let shortcuts = crate::shortcuts::Shortcuts::default();
+    let at = crate::shortcuts::find("session.archive").unwrap();
+    for keys in editing {
+        assert!(shortcuts.refusal(at, &keys).is_some(), "{keys} edits text");
+    }
+}

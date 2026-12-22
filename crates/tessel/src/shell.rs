@@ -55,6 +55,7 @@ mod workflows;
 mod panes;
 pub(crate) mod projects;
 mod settings;
+mod shortcuts;
 mod scripts;
 mod ship;
 mod visual;
@@ -299,6 +300,8 @@ pub struct Shell {
     pub(crate) daemon_settings: Option<tessel_proto::DaemonSettings>,
     pub(crate) notify: Option<tessel_proto::Notify>,
     time_scroll: ScrollHandle,
+    recording: Option<shortcuts::Recording>,
+    pub(crate) shortcut_search: Entity<InputState>,
     #[cfg(test)]
     pub(crate) told: Vec<(String, String, bool)>,
     /// terminals the daemon runs, as this window draws them.
@@ -547,6 +550,7 @@ impl Shell {
         let palette_ui = palette::PaletteState::new(window, cx);
         let remarks = remarks::Remarks::new(window, cx);
         let palette_input = palette_ui.input.clone();
+        let shortcut_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
         let changes_search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
         let projects_home = std::env::var("TESSEL_PROJECTS").unwrap_or_else(|_| "~/tessel/projects".into());
         let project_parent = cx.new(|cx| InputState::new(window, cx).default_value(projects_home));
@@ -578,6 +582,11 @@ impl Shell {
         let subscriptions = vec![
             menu_keys,
             // the changes list narrows as you type.
+            cx.subscribe_in(&shortcut_search, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&changes_search, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
@@ -862,6 +871,8 @@ impl Shell {
             daemon_settings: None,
             notify: None,
             time_scroll: ScrollHandle::new(),
+            recording: None,
+            shortcut_search,
             #[cfg(test)]
             told: Vec::new(),
             terms: HashMap::new(),
@@ -1024,6 +1035,7 @@ impl Shell {
             _tasks: vec![pump, clock, beat],
         };
         this.adopt_ui(ui);
+        crate::bind_shortcuts(&this.ui.shortcuts, cx);
         // pages in the window itself: the daemon is told, and their state is
         // looked at a few times a second.
         if this.native_view.is_some() {
@@ -2044,7 +2056,7 @@ impl Shell {
             .flex_shrink_0()
             .pb(px(NAV_PAD))
             .child(div().mx_2().mb(px(PICKER_GAP)).child(self.host_picker(cx)))
-            .child(nav_row("nav-new", "square-pen", "New chat", self.show_new, theme::keycaps(&p, "⌘ N").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
+            .child(nav_row("nav-new", "square-pen", "New chat", self.show_new, self.keycaps_for("session.new").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
             .child(
                 nav_row(
                     "nav-all",
@@ -3059,7 +3071,7 @@ impl Shell {
                         h_flex()
                             .gap(px(8.))
                             .pl(px(22.))
-                            .child(h_flex().gap(px(6.)).set(Type::Subheadline).text_color(p.tertiary).child(theme::keycaps(&p, "⌘ ↩")).child("allow"))
+                            .child(h_flex().gap(px(6.)).set(Type::Subheadline).text_color(p.tertiary).when_some(self.keys_for("session.allow"), |d, k| d.child(theme::keycaps(&p, &k)).child("allow")))
                             .child(div().flex_1())
                             .child(theme::button(&p, format!("deny-{ix}"), "Deny", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(deny.clone(), PermissionDecision::Deny { message: String::new() })
@@ -3299,6 +3311,7 @@ impl Shell {
                 }
             }))
             .track_focus(&self.root_focus)
+            .on_action(cx.listener(|this, run: &crate::RunCommand, window, cx| this.run_command(run.0, window, cx)))
             .on_action(cx.listener(|this, _: &crate::SplitRight, window, cx| this.split_focused_right(window, cx)))
             .on_action(cx.listener(|this, _: &crate::SplitDown, window, cx| this.split_focused_down(window, cx)))
             .on_action(cx.listener(|this, _: &crate::NewTerminal, window, cx| {

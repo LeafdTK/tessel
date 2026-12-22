@@ -38,10 +38,25 @@ quickest way to see how the pieces fit.
 | `transcript` | the transcript's options (`user`, `thoughts`, `tools`), wherever the layout put it |
 | `sessions` | the session list's options (`trace`)                                          |
 | `factory` | the software factory: proving each chat's change against the repository's rules, and the proof in Checks. off unless `true` |
+| `keys` | the shortcuts you changed: a command's name to its keys (below)                 |
 
 A file with only a `"theme"` restyles the default layout. A file with `"root"` is your
 own layout. `transcript` and `sessions` set the
 options people change most without writing a layout: `{"transcript": {"user": "left"}}`. The settings page (⌘,) writes this file too.
+
+## Shortcuts
+
+```json
+{ "keys": { "session.new": "shift-cmd-n", "pane.split:down": "ctrl-cmd-d" } }
+```
+
+Only what differs from the default is written. A name is a command's id, with what it
+is preset to after a colon where one id has several entries; `commands.list` gives each
+one's `name`. Keys are `ctrl`, `alt`, `shift` and `cmd`, then the key, joined by `-`,
+and need `cmd` or `ctrl`. Two commands can't be given the same keys, and the keys for
+editing text (⌘C, ⌘V, ⌘Z…), ⌘Q and ⌘↩ stay as they are. Keys you give a command are
+taken from the one that has them by default. Settings (⌘,) has them under Shortcuts, and
+`keys.set` changes one. The shortcuts written elsewhere in this file are the defaults.
 
 ## The default layout
 
@@ -459,6 +474,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `layout.get` | The layout file (ui.json) |  |  |
 | `layout.set` | Replace the layout file |  | json: the whole ui.json; answers with what check.txt says |
 | `ui.ls` | Window contents |  |  |
+| `keys.set` | Change a shortcut |  | command: a name from `commands.list`, like `pane.split:down`; keys: like `shift-cmd-n`, or null for the default |
 | `commands.list` | Every command |  |  |
 
 ## Guardrails

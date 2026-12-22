@@ -50,6 +50,7 @@ pub struct Ui {
     /// drawn exactly as written: no scales, no contrast fixes, no warnings.
     pub freestyle: bool,
     pub factory: Option<bool>,
+    pub shortcuts: crate::shortcuts::Shortcuts,
     /// what was adjusted to fit tessel's scales, and what still reads badly.
     pub report: harmony::Report,
 }
@@ -186,9 +187,10 @@ pub fn desktop_overlay(v: Value) -> Result<Value, String> {
 
 fn parse_value(v: &Value, depth: usize) -> Result<Ui, String> {
     let obj = v.as_object().ok_or("ui.json must be an object with \"root\" and/or \"preset\"")?;
-    keys(obj, "ui.json", &["$schema", "preset", "theme", "root", "freestyle", "transcript", "sessions", "notch", "factory"])?;
+    keys(obj, "ui.json", &["$schema", "preset", "theme", "root", "freestyle", "transcript", "sessions", "notch", "factory", "keys"])?;
     let freestyle = obj.get("freestyle").map(|v| flag(v, "freestyle")).transpose()?.unwrap_or(false);
     let factory = obj.get("factory").map(|v| flag(v, "factory")).transpose()?;
+    let shortcuts = obj.get("keys").map(crate::shortcuts::Shortcuts::parse).transpose()?.unwrap_or_default();
     let base = match obj.get("preset") {
         None => None,
         Some(Value::String(name)) if depth < 4 => {
@@ -260,7 +262,7 @@ fn parse_value(v: &Value, depth: usize) -> Result<Ui, String> {
         }
     }
     let factory = factory.or(base_factory.flatten());
-    let mut ui = Ui { root, theme, freestyle, factory, report: harmony::Report::default() };
+    let mut ui = Ui { root, theme, freestyle, factory, shortcuts, report: harmony::Report::default() };
     check(&ui)?;
     ui.report = harmony::harmonize(&mut ui);
     Ok(ui)

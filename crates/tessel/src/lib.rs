@@ -13,6 +13,7 @@ pub mod motion;
 pub mod pdf;
 pub mod rich;
 pub mod shell;
+pub mod shortcuts;
 pub mod layout;
 pub mod shots;
 #[cfg(test)]
@@ -69,53 +70,42 @@ actions!(
     ]
 );
 
-/// the keyboard map. these are the mac conventions where one exists:
-/// ⌘. is cancel, ⌥⌘S is the sidebar, ⌥⌘I is the inspector.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = tessel, no_json)]
+pub struct RunCommand(pub usize);
+
 pub fn bind_keys(cx: &mut App) {
+    bind_shortcuts(&shortcuts::Shortcuts::default(), cx);
+}
+
+pub fn bind_shortcuts(shortcuts: &shortcuts::Shortcuts, cx: &mut App) {
+    let others: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().filter(|b| !b.action().name().starts_with("tessel::")).cloned().collect();
+    let ours = shortcuts::bindings(shortcuts, cx);
+    cx.clear_key_bindings();
+    cx.bind_keys(others);
+    cx.bind_keys(ours);
     cx.bind_keys([
-        KeyBinding::new("cmd-n", NewSession, None),
-        KeyBinding::new("alt-cmd-s", ToggleSidebar, None),
-        KeyBinding::new("alt-cmd-i", ToggleInspector, None),
-        KeyBinding::new("shift-cmd-f", ToggleFocusMode, None),
-        // the same key safari uses for its tab overview.
-        KeyBinding::new("shift-cmd-\\", ToggleOverview, None),
+        KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("escape", CloseOverview, Some("Overview")),
         KeyBinding::new("enter", OverviewOpen, Some("Overview")),
         KeyBinding::new("left", OverviewLeft, Some("Overview")),
         KeyBinding::new("right", OverviewRight, Some("Overview")),
         KeyBinding::new("up", OverviewUp, Some("Overview")),
         KeyBinding::new("down", OverviewDown, Some("Overview")),
-        KeyBinding::new("cmd-j", NextAttention, None),
-        KeyBinding::new("cmd-.", StopAgent, None),
-        KeyBinding::new("cmd-enter", AllowPending, None),
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-,", OpenSettings, None),
-        KeyBinding::new("cmd-k", OpenPalette, None),
         KeyBinding::new("escape", PaletteClose, Some("Palette")),
         KeyBinding::new("up", PaletteUp, Some("Palette")),
         KeyBinding::new("down", PaletteDown, Some("Palette")),
         KeyBinding::new("ctrl-p", PaletteUp, Some("Palette")),
         KeyBinding::new("ctrl-n", PaletteDown, Some("Palette")),
         KeyBinding::new("tab", PaletteScope, Some("Palette")),
-        // the pane last clicked in.
-        KeyBinding::new("cmd-d", SplitRight, None),
-        KeyBinding::new("shift-cmd-d", SplitDown, None),
-        KeyBinding::new("ctrl-`", NewTerminal, None),
-        KeyBinding::new("cmd-w", ClosePane, None),
-        KeyBinding::new("shift-cmd-enter", MaximizePane, None),
-        KeyBinding::new("ctrl-cmd-1", Favorite1, None),
-        KeyBinding::new("ctrl-cmd-2", Favorite2, None),
-        KeyBinding::new("ctrl-cmd-3", Favorite3, None),
-        KeyBinding::new("ctrl-cmd-4", Favorite4, None),
-        KeyBinding::new("ctrl-cmd-5", Favorite5, None),
-        KeyBinding::new("shift-cmd-e", NextEffort, None),
-        KeyBinding::new("alt-cmd-f", ToggleFast, None),
-        KeyBinding::new("cmd-u", AttachFiles, None),
         KeyBinding::new("escape", CloseSheet, Some("Sheet")),
         KeyBinding::new("cmd-enter", ConfirmSheet, Some("Sheet")),
         KeyBinding::new("escape", CloseSettings, Some("Settings")),
         KeyBinding::new("escape", CloseRemark, Some("Remark")),
     ]);
+    if cx.get_menus().is_some_and(|m| !m.is_empty()) {
+        set_menus(cx);
+    }
 }
 
 /// every command is in the menu bar, as the mac expects. shortcuts shown in

@@ -614,7 +614,7 @@ impl Shell {
                 };
                 theme::float_list(&p)
                     .w(px(248.))
-                    .child(theme::float_item_with(&p, "plus-attach", Some("paperclip"), "Add attachment", None, Some("⌘ U"), false).on_click(pick(|this, w, cx| this.choose_attachments(w, cx))))
+                    .child(theme::float_item_with(&p, "plus-attach", Some("paperclip"), "Add attachment", None, this.keys_for("composer.attach").as_deref(), false).on_click(pick(|this, w, cx| this.choose_attachments(w, cx))))
                     .child(theme::float_item(&p, "plus-plan", Some("list-checks"), if planning { "Leave plan mode" } else { "Plan mode" }, None, planning).on_click(pick(|this, _, cx| {
                         let planning = this.model.open_summary().and_then(|s| s.permission_mode.as_deref()) == Some("plan");
                         this.set_mode(if planning { "default" } else { "plan" }.to_owned(), cx);

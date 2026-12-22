@@ -982,11 +982,12 @@ impl Shell {
                 let floating = this.ui.panes().into_iter().find(|p| p.id == pid).cloned();
                 let docked = floating.as_ref().is_some_and(|p| p.pip.is_none());
                 let sep = || theme::float_sep(&p);
+                let keys = |name: &str| this.keys_for(name);
                 let mut list = theme::float_list(&p)
                     .w(px(232.))
-                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-split-right")), Some("columns-2"), "Split right", None, Some("⌘ D"), false).on_click(act(Box::new(move |this, w, cx| { this.split_pane(t1.clone(), Axis::Row, w, cx); }))).test_support())
-                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-split-down")), Some("rows-2"), "Split down", None, Some("⇧ ⌘ D"), false).on_click(act(Box::new(move |this, w, cx| { this.split_pane(t2.clone(), Axis::Column, w, cx); }))).test_support())
-                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-zoom")), Some(if zoomed { "minimize-2" } else { "maximize-2" }), if zoomed { "Restore" } else { "Maximize" }, None, Some("⇧ ⌘ ↩"), false).on_click(act(Box::new(move |this, _, cx| this.zoom_pane(&z, cx)))).test_support())
+                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-split-right")), Some("columns-2"), "Split right", None, keys("pane.split:right").as_deref(), false).on_click(act(Box::new(move |this, w, cx| { this.split_pane(t1.clone(), Axis::Row, w, cx); }))).test_support())
+                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-split-down")), Some("rows-2"), "Split down", None, keys("pane.split:down").as_deref(), false).on_click(act(Box::new(move |this, w, cx| { this.split_pane(t2.clone(), Axis::Column, w, cx); }))).test_support())
+                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-zoom")), Some(if zoomed { "minimize-2" } else { "maximize-2" }), if zoomed { "Restore" } else { "Maximize" }, None, keys("pane.zoom").as_deref(), false).on_click(act(Box::new(move |this, _, cx| this.zoom_pane(&z, cx)))).test_support())
                     .when_some(floating, |l, pane| {
                         l.child(
                             theme::float_item(&p, SharedString::from(format!("pane-{pid}-pip")), Some(if docked { "minimize-2" } else { "dock" }), if docked { "Picture in picture" } else { "Back into the layout" }, None, false)
@@ -994,7 +995,7 @@ impl Shell {
                                 .test_support(),
                         )
                     })
-                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-close")), Some("x"), "Close pane", None, Some("⌘ W"), false).on_click(act(Box::new(move |this, w, cx| this.close_pane(t3.clone(), w, cx)))).test_support())
+                    .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-close")), Some("x"), "Close pane", None, keys("pane.close").as_deref(), false).on_click(act(Box::new(move |this, w, cx| this.close_pane(t3.clone(), w, cx)))).test_support())
                     .child(sep())
                     .child(theme::float_label(&p, "Show here"));
                 for (_, m, title, icon, _) in MODULES {

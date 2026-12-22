@@ -172,7 +172,11 @@ impl Shell {
     /// take on a layout and redraw with it.
     pub(crate) fn use_ui(&mut self, ui: Ui, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.transcript_opts;
+        let rebind = self.ui.shortcuts != ui.shortcuts;
         self.adopt_ui(ui);
+        if rebind {
+            crate::bind_shortcuts(&self.ui.shortcuts, cx);
+        }
         self.palette.set(theme::apply(self.forced_dark, &self.ui.theme, window, cx));
         if self.transcript_opts != before {
             // rows change height when what they show changes.

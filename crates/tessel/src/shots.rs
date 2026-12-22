@@ -299,6 +299,14 @@ fn blocked_chat() -> SessionSummary {
     s
 }
 
+const CHANGED_KEYS: &[(&str, &str)] = &[
+    ("keys.set", r#"{"command": "session.new", "keys": "shift-cmd-n"}"#),
+    ("keys.set", r#"{"command": "session.archive", "keys": "cmd-n"}"#),
+    ("keys.set", r#"{"command": "app.workspace", "keys": "ctrl-alt-shift-cmd-w"}"#),
+    ("keys.set", r#"{"command": "session.fork:workspace", "keys": "shift-cmd-b"}"#),
+    ("app.settings", r#"{"section": "shortcuts"}"#),
+];
+const PALETTE_KEYS: &[(&str, &str)] = &[("keys.set", r#"{"command": "session.new", "keys": "shift-cmd-n"}"#), ("keys.set", r#"{"command": "browser.open", "keys": "shift-cmd-b"}"#), ("app.palette", "{}")];
 const INFRA: &str = "https://hackclub.slack.com/archives/C0INFRA/p1765500000";
 
 fn slack_answer() -> SessionSummary {
@@ -492,6 +500,11 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-notifications-quiet", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
     Screen { name: "settings-notifications-time", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
     Screen { name: "settings-notifications-none", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
+    Screen { name: "settings-shortcuts", launch: Launch::default, calls: &[("app.settings", r#"{"section": "shortcuts"}"#)] },
+    Screen { name: "settings-shortcuts-changed", launch: Launch::default, calls: CHANGED_KEYS },
+    Screen { name: "settings-shortcuts-clash", launch: Launch::default, calls: CHANGED_KEYS },
+    Screen { name: "settings-shortcuts-search", launch: Launch::default, calls: CHANGED_KEYS },
+    Screen { name: "settings-shortcuts-palette", launch: Launch::default, calls: PALETTE_KEYS },
     Screen { name: "settings-models", launch: Launch::default, calls: &[("app.settings", r#"{"section": "models"}"#)] },
     Screen { name: "settings-terminal", launch: Launch::default, calls: &[("app.settings", r#"{"section": "terminal"}"#)] },
     Screen { name: "settings-agents", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
@@ -916,6 +929,15 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     if screen.name == "settings-notifications-time" {
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("quiet-from-open", cx));
+    }
+    if screen.name == "settings-shortcuts-search" {
+        let _ = window.update(cx, |s, window, cx| s.shortcut_search.update(cx, |i, cx| i.set_value("chat", window, cx)));
+    }
+    if screen.name == "settings-shortcuts-clash" {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("shortcut-app.sidebar", cx));
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.press("shift-cmd-f", cx));
     }
     if screen.name == "deleted" {
         settle(cx, &window);

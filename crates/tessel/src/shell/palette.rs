@@ -64,7 +64,7 @@ pub(crate) struct Item {
     pub(crate) title: SharedString,
     note: Option<String>,
     icon: &'static str,
-    keys: Option<&'static str>,
+    keys: Option<SharedString>,
     cmd: &'static str,
     args: Value,
     scope: Scope,
@@ -97,19 +97,20 @@ impl Shell {
     pub(crate) fn palette_items(&self) -> Vec<Item> {
         let mut items: Vec<Item> = crate::commands::COMMANDS
             .iter()
+            .enumerate()
             // themes come from their files (below), not the three bases.
-            .filter(|s| s.palette && s.id != "app.palette" && s.id != "theme.set")
-            .filter(|s| match s.id {
+            .filter(|(_, s)| s.palette && s.id != "app.palette" && s.id != "theme.set")
+            .filter(|(_, s)| match s.id {
                 "session.stop" => self.model.open_summary().is_some_and(|s| s.run_state.is_busy()),
                 "session.archive" => self.model.open_summary().is_some_and(|o| if s.preset == "{}" { o.archived_ms.is_none() && self.why_not_archive(o).is_none() } else { o.archived_ms.is_some() }),
                 "session.allow" => self.model.open.as_ref().is_some_and(|o| o.pending.iter().any(|p| !p.is_question)),
                 _ => true,
             })
-            .map(|s| Item {
+            .map(|(at, s)| Item {
                 title: s.title.into(),
                 note: None,
                 icon: s.icon,
-                keys: s.keys,
+                keys: self.ui.shortcuts.caps(at).map(Into::into),
                 cmd: s.id,
                 args: serde_json::from_str(s.preset).unwrap_or_else(|_| json!({})),
                 scope: if s.id.starts_with("theme.") { Scope::Look } else { Scope::Commands },
@@ -399,7 +400,7 @@ impl Shell {
         for (i, it) in results.into_iter().enumerate() {
             let (cmd, args) = (it.cmd, it.args.clone());
             list = list.child(
-                theme::float_item_with(&p, SharedString::from(format!("palette-{i}")), Some(it.icon), it.title.clone(), it.note.as_deref(), it.keys, false)
+                theme::float_item_with(&p, SharedString::from(format!("palette-{i}")), Some(it.icon), it.title.clone(), it.note.as_deref(), it.keys.as_deref(), false)
                     .when(i == selected, |d| d.bg(p.hover))
                     .test_support()
                     .aria_label(it.title)

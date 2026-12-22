@@ -169,6 +169,7 @@ pub static COMMANDS: &[Spec] = &[
     // looking
     q("ui.ls", "Window contents", ""),
     q("commands.list", "Every command", ""),
+    q("keys.set", "Change a shortcut", "command: a name from commands.list, like pane.split:down; keys: like shift-cmd-n, or null for the default"),
 ];
 
 /// the entry for an id: the first, which carries its argument help.
