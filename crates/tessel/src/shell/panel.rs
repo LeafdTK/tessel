@@ -1275,7 +1275,12 @@ impl Shell {
         let found = self.model.open.as_ref().map(|o| artifacts(o, &s.cwd)).unwrap_or_default();
         let mut col = v_flex().id("artifacts").size_full().overflow_y_scroll().pb_4();
         if found.is_empty() {
-            return col.child(self.quiet("Plans the agent writes and files it creates will collect here."));
+            let plan = theme::button(&p, "artifacts-plan", "Ask for a plan", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
+                this.draft_append = Some("Write a plan for ".into());
+                this.focus_composer_next = true;
+                cx.notify();
+            }));
+            return col.child(self.nothing_here("sparkles", "No plans or new files yet", vec![plan.into_any_element()]));
         }
         let plans: Vec<_> = found.iter().filter_map(|a| if let Artifact::Plan { id, text } = a { Some((id, text)) } else { None }).collect();
         let files: Vec<_> = found.iter().filter_map(|a| if let Artifact::File { path } = a { Some(path) } else { None }).collect();

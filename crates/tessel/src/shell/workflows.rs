@@ -692,7 +692,7 @@ impl Shell {
     pub(crate) fn doc_pane(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let quiet = |t: &str| v_flex().size_full().items_center().justify_center().set(Type::Callout).text_color(p.tertiary).child(t.to_owned()).into_any_element();
-        let Some((_, run)) = self.open_run() else { return quiet("When a workflow finishes, its doc opens here.") };
+        let Some((_, run)) = self.open_run() else { return self.no_doc(cx) };
         let Some(path) = run.doc.clone() else {
             return quiet(if run.done() { "This run didn't make a doc." } else { "The doc shows up here when the run gets to it." });
         };
@@ -715,6 +715,32 @@ impl Shell {
             .child(theme::button(&p, "doc-save", "Save as…", Some("download"), theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| this.save_doc(save.clone(), cx))))
             .when(local, |d| d.child(Button::new("doc-reveal").small().ghost().icon(Icon::empty().path("icons/folder-open.svg")).tooltip("Show in Finder").on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&reveal)))));
         v_flex().size_full().child(header).child(div().flex_1().min_h_0().child(self.document_el(text, cx))).into_any_element()
+    }
+
+    fn no_doc(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let mut actions: Vec<AnyElement> = self
+            .workflows
+            .iter()
+            .filter(|w| w.problems.is_empty())
+            .take(3)
+            .map(|w| {
+                let id = w.id.clone();
+                theme::button(&p, SharedString::from(format!("doc-run-{id}")), w.name.clone(), Some("play"), theme::ButtonKind::Secondary)
+                    .test_support()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Err(e) = this.open_workflow(&id, window, cx) {
+                            this.error = Some(e);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        if actions.is_empty() {
+            actions.push(theme::button(&p, "doc-new-workflow", "New workflow", Some("plus"), theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.author_workflow(window, cx))).into_any_element());
+        }
+        self.nothing_here("file-text", "No doc from a workflow yet", actions).into_any_element()
     }
 
     fn save_doc(&mut self, text: String, cx: &mut Context<Self>) {
