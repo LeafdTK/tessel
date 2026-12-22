@@ -332,16 +332,20 @@ impl Shell {
         let p = self.palette.get();
         let me = cx.entity().downgrade();
         let n = self.deleted.len();
-        let row = theme::side_row(&p, "nav-deleted", false, 30.)
+        let row = h_flex()
+            .id("nav-deleted")
             .test_support()
+            .w_full()
+            .h(theme::z(30.))
+            .px(theme::z(theme::SIDE_PAD))
+            .gap(theme::z(10.))
             .child(Icon::empty().path("icons/trash.svg").size(theme::z(15.)).text_color(p.secondary))
             .child(div().flex_1().set(Type::Body).font_weight(FontWeight::NORMAL).text_color(p.label).child("Recently deleted"))
             .child(theme::count_pill(&p, n.to_string(), false));
-        let trigger = v_flex().w_full().child(row);
         let popover = Popover::new("deleted-popover").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::BottomLeft)
-            .trigger(Button::new("nav-deleted-open").ghost().w_full().h_auto().p_0().child(trigger))
+            .trigger(Button::new("nav-deleted-open").ghost().w_full().h_auto().p_0().rounded(theme::z(theme::by_height(30.))).child(row))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
@@ -362,7 +366,7 @@ impl Shell {
                     let project = crate::model::folder_name(d.worktree.as_ref().map_or(d.cwd.as_str(), |w| w.repo.as_str()));
                     let mut about = vec![project, format!("deleted {}", deleted_ago(d.deleted_ms))];
                     if d.kept_work {
-                        about.push("its changes kept".into());
+                        about.push("changes kept".into());
                     }
                     let armed = this.confirm_purge == Some(id);
                     list = list.child(
@@ -373,7 +377,6 @@ impl Shell {
                             .py(px(6.))
                             .gap(px(8.))
                             .rounded(px(theme::R_TILE))
-                            .hover(|d| d.bg(p.hover))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -394,14 +397,14 @@ impl Shell {
                     );
                 }
                 v_flex()
-                    .w(px(380.))
+                    .w(px(400.))
                     .p(px(6.))
                     .gap(px(4.))
                     .child(div().px(px(8.)).pt(px(4.)).set(Type::Subheadline).text_color(p.tertiary).child("Kept for 30 days, then deleted for good."))
                     .child(list)
                     .into_any_element()
             });
-        Some(div().pt(px(8.)).child(popover).into_any_element())
+        Some(div().pt(px(8.)).px(theme::z(theme::SIDE_INSET)).child(popover).into_any_element())
     }
 }
 

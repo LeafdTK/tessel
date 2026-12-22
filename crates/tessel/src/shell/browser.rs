@@ -14,7 +14,7 @@
 use super::*;
 use crate::webview::{self, WebView};
 use base64::Engine as _;
-use gpui_kit::component::Icon;
+use gpui_kit::component::{Disableable as _, Icon};
 use std::cell::RefCell;
 use std::rc::Rc;
 use tessel_proto::{BrowserAct, BrowserState, MouseKind, Picked, read_script, url_of};
@@ -434,11 +434,11 @@ impl Shell {
             return self.install_card(engine, cx);
         }
         let page = self.pages.get(&session).cloned().unwrap_or_default();
-        let (state, activity) = {
+        let (state, activity, blank) = {
             let v = page.borrow();
-            (v.state.clone(), v.activity.clone().filter(|(_, _, t)| t.elapsed() < SAID_FOR))
+            (v.state.clone(), v.activity.clone().filter(|(_, _, t)| t.elapsed() < SAID_FOR), v.state.url.is_empty() && v.frame.is_none() && v.next.is_none())
         };
-        let tool = |id: &'static str, icon: &'static str, tip: &'static str| Button::new(id).ghost().small().icon(Icon::empty().path(format!("icons/{icon}.svg"))).tooltip(tip);
+        let tool = |id: &'static str, icon: &'static str, tip: &'static str| Button::new(id).ghost().small().disabled(blank).icon(Icon::empty().path(format!("icons/{icon}.svg"))).tooltip(tip);
         let url = state.url.clone();
         let toolbar = h_flex()
             .h(theme::z(40.))
@@ -455,7 +455,8 @@ impl Shell {
                 theme::button(&p, "browser-pick", "Pick", Some("mouse-pointer-click"), if state.picking { theme::ButtonKind::Primary } else { theme::ButtonKind::Ghost })
                     .test_support()
                     .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Point at part of the page to put it in your message").build(w, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.act(BrowserAct::Pick { on: !state.picking }, cx))),
+                    .when(blank, |b| b.opacity(0.45).cursor_default())
+                    .when(!blank, |b| b.on_click(cx.listener(move |this, _, _, cx| this.act(BrowserAct::Pick { on: !state.picking }, cx)))),
             )
             .child(tool("browser-external", "arrow-up-right", "Open in your browser").on_click(move |_, _, cx| {
                 if !url.is_empty() {

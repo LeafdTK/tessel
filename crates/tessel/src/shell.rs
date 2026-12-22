@@ -573,6 +573,9 @@ impl Shell {
                 if let InputEvent::PressEnter { shift: false, secondary } = ev {
                     this.add_task(*secondary, window, cx);
                 }
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&runs_query, window, |_, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {

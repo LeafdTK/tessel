@@ -15,7 +15,7 @@ use crate::theme::{self, Type, Typeset as _};
 use crate::ui::Module;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, Sizable as _, h_flex};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tessel_proto::term::TermId;
@@ -346,6 +346,7 @@ impl Shell {
                             .ghost()
                             .small()
                             .icon(Icon::empty().path(if r.default { "icons/circle-check.svg" } else { "icons/circle.svg" }))
+                            .selected(r.default)
                             .tooltip("The run button starts this one")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = this.scripts_form.as_mut() {
