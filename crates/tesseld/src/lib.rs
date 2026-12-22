@@ -17,6 +17,7 @@ pub mod ci;
 pub mod egress;
 pub mod evidence;
 pub mod grades;
+pub mod guard;
 pub mod keys;
 pub mod lab;
 pub mod machine;

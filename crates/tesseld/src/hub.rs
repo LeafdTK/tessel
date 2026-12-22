@@ -108,6 +108,7 @@ pub enum HubMsg {
     AlsoLanded { task: String, repo: String, pr: String },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Fleet(crate::workers::Heard),
+    Guarded { text: String },
     TaskNamed { id: String, was: String, title: String },
     PrPicked { client: ClientId, id: u64, cmd_id: Uuid, session: SessionId, queue: bool, result: Result<(Vec<String>, String), RpcError> },
     PrFeedback { task: String, result: Result<Option<crate::prwatch::Feedback>, String> },
@@ -638,6 +639,9 @@ impl Hub {
         }
         let keep: HashMap<String, (bool, Millis)> = hub.tasks.values().map(|t| (t.id.clone(), (t.state.finished(), t.updated_ms))).collect();
         crate::workers::sweep_kept(&hub.cfg.paths.home, now_ms(), |id| keep.get(id).copied());
+        if crate::workers::is_worker(&hub.cfg.paths.home) {
+            crate::guard::watch(hub.tx.clone());
+        }
         let fleet = crate::workers::start(hub.cfg.paths.home.clone(), hub.tx.clone());
         for (task, at) in hub.placed.clone() {
             let _ = fleet.send(crate::workers::Cmd::Watch { task, at });
@@ -951,6 +955,7 @@ impl Hub {
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
             HubMsg::Fleet(heard) => self.fleet_heard(heard),
+            HubMsg::Guarded { text } => self.guarded(&text),
             HubMsg::PrPicked { client, id, cmd_id, session, queue, result } => {
                 let result = result.and_then(|(ids, text)| self.pr_feedback_picked(cmd_id, session, ids, text, queue));
                 self.respond(client, id, result);

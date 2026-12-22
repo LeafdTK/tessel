@@ -118,6 +118,14 @@ impl Hub {
         }
     }
 
+    pub(super) fn guarded(&mut self, text: &str) {
+        let at: Vec<String> = self.tasks.values().filter(|t| matches!(t.state, TaskState::Running | TaskState::Proving)).map(|t| t.id.clone()).collect();
+        for id in at {
+            self.note(&id, "tessel", text);
+            self.task_saved(&id);
+        }
+    }
+
     fn task_of(&self, session: SessionId) -> Option<String> {
         self.tasks.values().find(|t| t.session == Some(session) && !t.state.finished()).map(|t| t.id.clone())
     }
