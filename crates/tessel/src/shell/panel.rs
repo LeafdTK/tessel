@@ -789,6 +789,19 @@ impl Shell {
         div().px_3().py_3().set(Type::Subheadline).text_color(self.palette.get().secondary).child(text.into())
     }
 
+    pub(crate) fn nothing_here(&self, icon: &'static str, text: &'static str, actions: Vec<AnyElement>) -> Div {
+        let p = self.palette.get();
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(theme::z(10.))
+            .p_4()
+            .child(gpui_kit::component::Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(20.)).text_color(p.tertiary))
+            .child(div().set(Type::Callout).text_color(p.secondary).text_center().child(text))
+            .when(!actions.is_empty(), |d| d.child(h_flex().flex_wrap().justify_center().gap(theme::z(8.)).children(actions)))
+    }
+
     pub(crate) fn section(&self, title: &'static str) -> Div {
         div().px_3().pt_4().pb_1().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(self.palette.get().secondary).child(title)
     }

@@ -415,7 +415,7 @@ impl Shell {
         let shown = self.browser_visible().then(|| self.model.open.as_ref().map(|o| o.id)).flatten();
         let on_page = shown.and_then(|s| self.pages.get(&s)).is_some_and(|p| {
             let v = p.borrow();
-            v.native.is_some() && v.bounds.is_some_and(|b| b.contains(&at))
+            v.native.is_some() && !v.state.url.is_empty() && v.bounds.is_some_and(|b| b.contains(&at))
         });
         if on_page {
             window.focus(&self.browser_focus, cx);
@@ -482,7 +482,7 @@ impl Shell {
                 if let Some(n) = &v.native {
                     let o = bounds.origin;
                     n.web.place(f64::from(f32::from(o.x)), f64::from(f32::from(o.y)), f64::from(f32::from(bounds.size.width)), f64::from(f32::from(bounds.size.height)), radius);
-                    n.web.show(!covered && !float_over(&bounds));
+                    n.web.show(!covered && !blank && !float_over(&bounds));
                     return;
                 }
                 if let Some((bytes, w, h)) = v.next.take()
@@ -539,7 +539,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .bg(gpui_kit::white())
+            .bg(if blank { p.window } else { gpui_kit::white() })
             // round like the page on it and the pane around it, or its square corners show.
             .rounded_b(px(radius as f32))
             .track_focus(&self.browser_focus)
@@ -589,6 +589,7 @@ impl Shell {
                 cx.stop_propagation();
             }))
             .child(surface)
+            .when(blank, |d| d.child(div().absolute().inset_0().child(self.no_page(cx))))
             // over the page, native or not.
             .when_some(activity.map(|(what, ..)| what), |d, what| {
                 d.child(deferred(
@@ -624,6 +625,36 @@ impl Shell {
             });
         let _ = me;
         v_flex().size_full().child(toolbar).child(viewport).into_any_element()
+    }
+
+    fn no_page(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.palette.get();
+        let serve = self.open_scripts().and_then(|(s, port)| s.actions.iter().find(|a| a.default).map(|a| (a.clone(), *port)));
+        let mut actions = Vec::new();
+        if let Some((action, port)) = serve {
+            let running = self.running_script(&action.command).is_some();
+            let label = if running { format!("Open localhost:{port}") } else { format!("Run {}", action.id) };
+            actions.push(
+                theme::button(&p, "browser-serve", label, Some(if running { "globe" } else { "play" }), theme::ButtonKind::Primary)
+                    .test_support()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.running_script(&action.command).is_some() {
+                            this.act(BrowserAct::Navigate { url: format!("http://localhost:{port}") }, cx);
+                        } else {
+                            this.run_script(action.command.clone(), window, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        actions.push(
+            theme::button(&p, "browser-type", "Type an address", None, theme::ButtonKind::Secondary)
+                .test_support()
+                .on_click(cx.listener(|this, _, window, cx| this.browser_url.update(cx, |s, cx| s.focus(window, cx))))
+                .into_any_element(),
+        );
+        self.nothing_here("globe", "No page open", actions)
     }
 
     /// no Chromium on this Mac: what's needed, and the way to get it.
