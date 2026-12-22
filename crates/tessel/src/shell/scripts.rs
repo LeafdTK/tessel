@@ -161,7 +161,7 @@ impl Shell {
                 .outline()
                 .small()
                 .icon(Icon::empty().path(if running { "icons/square.svg" } else { "icons/play.svg" }))
-                .label(if running { format!("Stop {}", a.id) } else { a.id.clone() })
+                .child(div().set(Type::Callout).child(if running { format!("Stop {}", a.id) } else { a.id.clone() }))
                 .tooltip(if running { "Stop it" } else { "Run it in a terminal" }),
             None => Button::new("run-default").ghost().small().icon(Icon::empty().path("icons/play.svg")).tooltip("Set up run scripts for this workspace"),
         }
