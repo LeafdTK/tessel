@@ -234,6 +234,9 @@ fn main() {
     if args.first().and_then(|a| a.rsplit('/').next()) == Some(shell::NAME) {
         shell::main(args);
     }
+    if args.iter().any(|a| a == "task" || a == "--help") {
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     if let Err(e) = rt.block_on(run()) {
         eprintln!("tesselctl: {e:#}");
