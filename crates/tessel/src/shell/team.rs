@@ -1,4 +1,4 @@
-use super::board::{limit_wait, page_card};
+use super::board::limit_wait;
 use super::face::{Mood, face};
 use super::goal::Lane;
 use super::map::{Agent, TEAM, counts};
@@ -19,6 +19,7 @@ pub(crate) struct Work<'a> {
     pub head: Option<AnyElement>,
     pub rail: Vec<AnyElement>,
     pub kids: Vec<&'a Task>,
+    pub chats: Vec<&'a SessionSummary>,
     pub machines: Vec<&'a Task>,
     pub below: Vec<AnyElement>,
 }
@@ -41,12 +42,12 @@ impl Shell {
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
         let (w, _) = self.stage_size();
         let side = w >= f32::from(theme::z(RAIL_FROM));
-        let Work { head, rail, kids, machines, below } = work;
+        let Work { head, rail, kids, chats, machines, below } = work;
         let main = v_flex()
             .flex_1()
             .min_w_0()
             .gap(theme::z(24.))
-            .when(!kids.is_empty(), |d| d.child(self.lanes(&kids, cx)))
+            .when(!kids.is_empty() || !chats.is_empty(), |d| d.child(self.lanes(&kids, &chats, cx)))
             .children(self.computers(&machines, cx));
         let (beside, under) = if side { (rail, Vec::new()) } else { (Vec::new(), rail) };
         v_flex()
@@ -79,12 +80,13 @@ impl Shell {
             .into_any_element()
     }
 
-    fn lanes(&self, kids: &[&Task], cx: &mut Context<Self>) -> AnyElement {
+    fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let mut row = h_flex().id("goal-board").test_support().w_full().min_h(theme::z(LANES_H)).items_stretch().gap(theme::z(10.));
         for lane in Lane::ALL {
             let mut mine: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped && Lane::of(t) == lane).collect();
-            if mine.is_empty() {
+            let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_lane(s) == lane).collect();
+            if mine.is_empty() && talks.is_empty() {
                 let name = lane.name();
                 row = row.child(
                     v_flex()
@@ -106,13 +108,15 @@ impl Shell {
                 _ => mine.sort_by_key(|t| (t.created_ms, t.id.clone())),
             }
             let hot = lane == Lane::Needs;
-            let total = mine.len();
+            let total = mine.len() + talks.len();
             let key = format!("goal-lane-{}", lane.id());
             let open = self.stage_open.contains(&key);
             let most = if lane == Lane::Done { DONE } else { CARDS };
             let long = !hot && total > most + 1;
-            if long && !open {
-                mine.truncate(most);
+            let shown = if long && !open { most } else { usize::MAX };
+            let mut cards: Vec<AnyElement> = mine.into_iter().take(shown).map(|t| self.lane_card(t, lane, cx)).collect();
+            for s in talks.into_iter().take(shown.saturating_sub(cards.len())) {
+                cards.push(self.chat_card(s, lane, cx));
             }
             let ask = theme::needs(&p);
             row = row.child(
@@ -140,12 +144,88 @@ impl Shell {
                             .px(theme::z(8.))
                             .pb(theme::z(8.))
                             .gap(theme::z(8.))
-                            .children(mine.into_iter().map(|t| self.lane_card(t, lane, cx)))
+                            .children(cards)
                             .when(long, |d| d.child(self.goal_more(key, open, format!("Show {} more", total - most), "Show fewer", cx))),
                     ),
             );
         }
         row.into_any_element()
+    }
+
+    fn chat_lane(&self, s: &SessionSummary) -> Lane {
+        use super::frame::Mark;
+        match self.chat_mark(s) {
+            Mark::Needs => Lane::Needs,
+            Mark::Working => Lane::Working,
+            Mark::Snoozed => Lane::Todo,
+            _ => Lane::Done,
+        }
+    }
+
+    fn card_shell(&self, id: String, title: String, who: &str, mood: Mood, role: String) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+        let p = self.palette.get();
+        v_flex()
+            .id(SharedString::from(id))
+            .test_support()
+            .w_full()
+            .flex_shrink_0()
+            .p(theme::z(10.))
+            .gap(theme::z(6.))
+            .rounded(theme::z(theme::nested(theme::R_CARD, 8.)))
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.separator)
+            .cursor_pointer()
+            .hover(|d| d.border_color(p.tertiary))
+            .child(div().w_full().line_clamp(3).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(theme::z(6.))
+                    .items_center()
+                    .child(face(who, theme::z(16.), mood, &p))
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(role)),
+            )
+    }
+
+    fn chat_card(&self, s: &SessionSummary, lane: Lane, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let id = s.id;
+        let (mood, line) = match lane {
+            Lane::Needs => (Mood::Needs, s.activity.clone().filter(|_| s.asking.is_some()).or_else(|| s.attention.as_ref().and_then(|a| a.note.clone()))),
+            Lane::Working => (Mood::Working, s.activity.as_deref().map(sentence)),
+            Lane::Todo => (Mood::Waiting, Some("Snoozed".to_owned())),
+            _ => (Mood::Done, None),
+        };
+        self.card_shell(format!("work-chat-{id}"), s.goal.clone(), &id.to_string(), mood, "Chat".into())
+            .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
+            .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
+            .when(s.asking.is_some(), |d| {
+                let small = |id: String, label: &'static str, kind| theme::button(&p, SharedString::from(id), label, None, kind).w_full().justify_center();
+                d.child(
+                    v_flex()
+                        .w_full()
+                        .pt(theme::z(4.))
+                        .gap(theme::z(6.))
+                        .child(
+                            small(format!("work-allow-{id}"), "Allow", theme::ButtonKind::Primary)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.now_answer(id, true, cx);
+                                }))
+                                .test_support(),
+                        )
+                        .child(
+                            small(format!("work-deny-{id}"), "Deny", theme::ButtonKind::Secondary)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.now_answer(id, false, cx);
+                                }))
+                                .test_support(),
+                        ),
+                )
+            })
+            .into_any_element()
     }
 
     fn lane_card(&self, t: &Task, lane: Lane, cx: &mut Context<Self>) -> AnyElement {
@@ -158,32 +238,11 @@ impl Shell {
             _ if limit_wait(t).is_some() => limit_wait(t),
             _ => Some(self.goal_card_line(t, now_ms())),
         };
-        v_flex()
-            .id(SharedString::from(format!("goal-card-{}", t.id)))
-            .test_support()
-            .w_full()
-            .flex_shrink_0()
-            .p(theme::z(10.))
-            .gap(theme::z(6.))
-            .rounded(theme::z(theme::nested(theme::R_CARD, 8.)))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.separator)
-            .cursor_pointer()
-            .hover(|d| d.border_color(p.tertiary))
+        self.card_shell(format!("goal-card-{}", t.id), t.title.clone(), &agent.key, agent.mood, agent.role)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.stage_pick_now(Some(id.clone()));
                 cx.notify();
             }))
-            .child(div().w_full().line_clamp(3).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(t.title.clone()))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(6.))
-                    .items_center()
-                    .child(face(&agent.key, theme::z(16.), agent.mood, &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(agent.role)),
-            )
             .children(line.map(|l| div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(l)))
             .children(ask.map(|a| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(p.label).child(a)))
             .when(t.state == TaskState::Review, |d| d.children(self.lane_answers(t, cx).map(|a| div().id(SharedString::from(format!("goal-card-{}-answers", t.id))).w_full().pt(theme::z(4.)).on_click(|_, _, cx| cx.stop_propagation()).child(a))))
@@ -347,31 +406,7 @@ impl Shell {
         let team = self.team_named(repo);
         let agents = self.team_agents(&team);
         let rail = [self.rail_goals(&team.goals, cx), self.rail_agents(&agents, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
-        let below = self.team_chats(&team, &agents, cx).into_iter().collect();
-        self.work_page("team-page", Work { head: None, rail, kids: team.tasks.clone(), machines: self.team_machines(&team), below }, cx)
-    }
-
-    fn team_chats(&self, team: &super::map::Team<'_>, agents: &[Agent], cx: &mut Context<Self>) -> Option<AnyElement> {
-        if team.chats.is_empty() {
-            return None;
-        }
-        let p = self.palette.get();
-        let mut list = page_card(&p);
-        for (i, a) in agents.iter().filter(|a| matches!(a.opens, super::map::Opens::Chat(_))).enumerate() {
-            let opens = a.opens.clone();
-            list = list.child(
-                super::board::page_row(&p, i)
-                    .id(SharedString::from(format!("work-chat-{}", a.key)))
-                    .test_support()
-                    .items_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_agent(opens.clone(), cx)))
-                    .child(face(&a.key, theme::z(20.), a.mood, &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(a.on.clone()))
-                    .child(div().flex_shrink_0().max_w(theme::z(320.)).truncate().set(Type::Subheadline).text_color(if a.mood == Mood::Needs { theme::needs(&p) } else { p.secondary }).child(a.doing.clone())),
-            );
-        }
-        Some(super::goal::section(&p, "Chats", None, list).into_any_element())
+        self.work_page("team-page", Work { head: None, rail, kids: team.tasks.clone(), chats: team.chats.clone(), machines: self.team_machines(&team), below: Vec::new() }, cx)
     }
 
     pub(crate) fn team_machines<'a>(&self, team: &super::map::Team<'a>) -> Vec<&'a Task> {

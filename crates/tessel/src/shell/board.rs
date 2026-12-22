@@ -3,7 +3,7 @@ use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 use tessel_proto::{Request, Response};
 
-const CONTROL: f32 = 36.;
+const CONTROL: f32 = theme::CONTROL_H;
 const ROW: f32 = 40.;
 
 impl Shell {
@@ -248,7 +248,7 @@ impl Shell {
             .items_center()
             .child(picker)
             .when(chosen == "branch", |d| {
-                d.child(div().w(theme::z(180.)).h(theme::z(36.)).px(theme::z(10.)).flex().items_center().rounded(theme::z(theme::by_height(36.))).border_1().border_color(p.separator).text_size(theme::z(14.)).child(div().w_full().child(Input::new(&self.board_branch).id("board-branch").appearance(false))))
+                d.child(div().w(theme::z(180.)).h(theme::z(CONTROL)).flex().items_center().rounded(theme::z(theme::by_height(CONTROL))).border_1().border_color(p.separator).set(Type::Body).child(div().w_full().child(Input::new(&self.board_branch).id("board-branch").appearance(false))))
             })
             .into_any_element()
     }
@@ -380,14 +380,14 @@ impl Shell {
         {
             let mut group = v_flex().w_full().child(heading(format!("Open issues in {name}")));
             for (i, issue) in issues.iter().take(5).enumerate() {
-                let filed = self.tasks.iter().any(|t| t.issue.as_deref() == Some(issue.url.as_str()) && t.state != TaskState::Dropped);
+                let filed = self.tasks.iter().find(|t| t.issue.as_deref() == Some(issue.url.as_str()) && t.state != TaskState::Dropped);
                 let (url, r) = (issue.url.clone(), repo.clone());
                 group = group.child(
                     row(SharedString::from(format!("start-issue-{i}")))
                         .child(div().w(theme::z(40.)).flex_shrink_0().font_features(theme::tabular()).text_color(p.tertiary).set(Type::Body).child(format!("#{}", issue.number)))
                         .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(issue.title.clone()))
-                        .child(if filed {
-                            div().flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child("Waiting").into_any_element()
+                        .child(if filed.is_some() {
+                            div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(filed.map_or("", |t| self.mark_of(t).name())).into_any_element()
                         } else {
                             small_button(&p, format!("start-issue-go-{i}"), "Start", cx.listener(move |this, _, _, cx| {
                                 this.cmd(Cmd::Ask { tag: "task", req: Request::TaskFromIssue { repo: r.clone(), issue: url.clone(), ready: true } });
@@ -433,7 +433,9 @@ impl Shell {
                     }),
             ),
         );
-        col = col.child(v_flex().w_full().gap(theme::z(4.)).child(heading("Slack".into())).child(div().px(theme::z(theme::SIDE_PAD)).child(self.slack_card(&repo, cx))));
+        if matches!(&self.slack_channels, Some(Ok(c)) if !c.is_empty()) {
+            col = col.child(v_flex().w_full().gap(theme::z(4.)).child(heading("Slack".into())).child(div().px(theme::z(theme::SIDE_PAD)).child(self.slack_card(&repo, cx))));
+        }
         Some(col.into_any_element())
     }
 
@@ -794,7 +796,7 @@ fn page_note(p: &Palette, text: String) -> AnyElement {
 }
 
 fn big_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    theme::button(p, id, label.to_owned(), None, kind).h(theme::z(CONTROL)).px(theme::z(16.)).text_size(theme::z(14.)).rounded(theme::z(theme::by_height(CONTROL))).on_click(on_click).test_support()
+    theme::button(p, id, label.to_owned(), None, kind).on_click(on_click).test_support()
 }
 
 pub(super) fn small_button(p: &Palette, id: impl Into<SharedString>, label: &str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {

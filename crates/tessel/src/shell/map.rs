@@ -385,7 +385,7 @@ impl Shell {
                         .w_full()
                         .gap(theme::z(4.))
                         .children(latest.map(|a| h_flex().w_full().gap(theme::z(8.)).items_center().child(face(&a.key, theme::z(16.), a.mood, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(a.on.clone()))))
-                        .when(done > 0, |d| d.child(div().set(Type::Subheadline).text_color(p.label).child(format!("{done} done today")))),
+                        .when(done > 0, |d| d.child(div().pl(theme::z(24.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{done} done today")))),
                 )
             })
             .into_any_element()

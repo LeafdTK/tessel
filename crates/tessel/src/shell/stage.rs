@@ -158,7 +158,7 @@ impl Shell {
                 let page = self.goal_page(t, cx);
                 (Some(self.goal_facts(t)), true, self.stage_whole(page, cx))
             }
-            Focus::Task(t) => (None, true, self.stage_task(t, cx)),
+            Focus::Task(t) => (Some(self.task_facts(t)), true, self.stage_task(t, cx)),
             Focus::All => (Some(self.runs_view(cx)), true, self.board_table(cx)),
             Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(theme::z(820.)).gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
             Focus::Issues => (None, false, self.issues_tab(cx)),
@@ -342,18 +342,9 @@ impl Shell {
         let shown = if swatched { self.stage_swatch.unwrap_or(0).min(t.options.len().saturating_sub(1)) } else { 0 };
         let pictures: Vec<String> = if swatched { t.options[shown].shots.clone() } else { t.shots.clone() };
         let at = self.stage_shot.min(pictures.len().saturating_sub(1));
-        let _ = task_state(t, &p);
         let (status, found) = self.stage_status(t);
-        let mut card_el = v_flex()
-            .w_full()
-            .gap(theme::z(16.))
-            .p(theme::z(22.))
-            .rounded(theme::z(20.))
-            .bg(p.raised)
-            .border_1()
-            .border_color(p.separator)
-            .child(div().max_w(theme::z(820.)).set(Type::Headline).text_color(p.label).child(status));
-        if let Some(row) = self.stage_answers(t, shown, swatched, false, cx) {
+        let mut card_el = super::board::page_card(&p).py(theme::z(14.)).gap(theme::z(12.)).child(div().max_w(theme::z(820.)).set(Type::Prose).text_color(p.label).child(status));
+        if let Some(row) = self.stage_answers(t, shown, swatched, true, cx) {
             card_el = card_el.child(row);
         }
         if self.changing_task.as_deref() == Some(t.id.as_str()) {
@@ -361,7 +352,7 @@ impl Shell {
                 v_flex()
                     .w_full()
                     .gap(theme::z(10.))
-                    .child(div().w_full().h(theme::z(40.)).px(theme::z(14.)).flex().items_center().rounded(theme::z(theme::by_height(40.))).border_1().border_color(p.separator).bg(p.window).text_size(theme::z(15.)).child(div().w_full().child(Input::new(&self.task_change).id("task-change").appearance(false))))
+                    .child(div().w_full().h(theme::z(32.)).flex().items_center().rounded(theme::z(theme::R_CONTROL)).border_1().border_color(p.separator).bg(p.window).set(Type::Body).child(div().w_full().child(Input::new(&self.task_change).id("task-change").appearance(false))))
                     .child(
                         h_flex()
                             .w_full()
@@ -429,7 +420,8 @@ impl Shell {
         }
 
         let room = self.stage_w.get();
-        let beside = room >= f32::from(theme::z(SIDE_FROM));
+        let rail = self.task_rail(t);
+        let beside = rail.is_some() && room >= f32::from(theme::z(SIDE_FROM));
         let column = v_flex().w_full().max_w(theme::z(860.)).mx_auto().px(theme::z(super::frame::GUTTER)).py(theme::z(24.)).gap(theme::z(28.)).child(main);
         div()
             .id(SharedString::from(format!("task-details-{}", t.id)))
@@ -441,10 +433,10 @@ impl Shell {
                     .size_full()
                     .items_stretch()
                     .child(div().id("task-main").flex_1().min_w_0().h_full().overflow_x_hidden().overflow_y_scroll().child(column))
-                    .child(div().id("task-side").w(theme::z(SIDE_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(div().w_full().p(theme::z(super::frame::GUTTER)).child(self.task_rail(t))))
+                    .child(div().id("task-side").w(theme::z(SIDE_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(div().w_full().p(theme::z(super::frame::GUTTER)).children(rail)))
                     .into_any_element()
             } else {
-                div().id("task-main").size_full().overflow_x_hidden().overflow_y_scroll().child(column.child(self.task_rail(t))).into_any_element()
+                div().id("task-main").size_full().overflow_x_hidden().overflow_y_scroll().child(column.children(rail)).into_any_element()
             })
             .into_any_element()
     }
@@ -1540,65 +1532,51 @@ impl Shell {
         }
     }
 
-    fn task_rail(&self, t: &Task) -> AnyElement {
+    pub(crate) fn task_facts(&self, t: &Task) -> AnyElement {
+        use super::frame::{chip, glyph, mark};
         use tessel_proto::task::TaskEventKind;
         let p = self.palette.get();
-        let id = t.id.clone();
-        let row = |name: &str, value: AnyElement| h_flex().w_full().min_h(theme::z(30.)).gap(theme::z(10.)).items_center().child(div().w(theme::z(84.)).flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(name.to_owned())).child(div().flex_1().min_w_0().child(value));
-        let text = |s: String, c: Hsla| div().min_w_0().truncate().set(Type::Subheadline).text_color(c).child(s).into_any_element();
-        let mut facts = v_flex().w_full().gap(theme::z(2.));
-        let (word, tone) = task_state(t, &p);
-        facts = facts.child(row("Status", text(word.to_owned(), if tone == p.blocked || tone == p.failed { tone } else { p.label })));
-        let from = self.task_hops(t).into_iter().next().map_or_else(|| "You".to_owned(), |h| h.label);
-        facts = facts.child(row("From", text(from, p.label)));
-        facts = facts.child(row("Project", text(super::projects::folder_name(&t.repo), p.label)));
-        match &t.pr {
-            Some(url) => {
-                let ci: Vec<&tessel_proto::task::TaskEvent> = self.task_events.iter().filter(|e| e.task_id == t.id && matches!(e.kind, TaskEventKind::Ci | TaskEventKind::OpenedPr | TaskEventKind::Merging | TaskEventKind::Merged)).collect();
-                let (ci_word, ci_tone) = match t.state {
-                    TaskState::Checking => ("CI running", p.info),
-                    TaskState::Landed if t.landed.is_some() => ("Merged", p.finished),
-                    TaskState::Landing => ("Merging", p.info),
-                    _ if ci.last().is_some_and(|e| e.detail.contains('✗') || e.detail.to_lowercase().contains("fail")) => ("CI failed", p.failed),
-                    _ => ("Open", p.secondary),
-                };
-                let open = url.clone();
-                facts = facts.child(row(
-                    "Pull request",
-                    h_flex()
-                        .gap(theme::z(8.))
-                        .items_center()
-                        .child(theme::button(&p, SharedString::from(format!("task-detail-pr-{id}")), pr_name(url), Some("arrow-up-right"), theme::ButtonKind::Ghost).h(theme::z(26.)).px(theme::z(6.)).text_color(p.accent).on_click(move |_, _, cx| super::open_url(cx, &open)).test_support())
-                        .child(theme::badge(ci_word, ci_tone))
-                        .into_any_element(),
-                ));
-            }
-            None => {
-                let dest = t.land.clone().unwrap_or_else(|| self.daemon_settings.as_ref().map_or_else(|| "main".into(), |d| d.land.clone()));
-                let (name, value) = match &t.landed {
-                    Some(sha) => {
-                        let sha: String = sha.chars().take(7).collect();
-                        ("Commit", if dest == "pr" { sha } else { format!("{sha} on {dest}") })
-                    }
-                    None if dest == "pr" => ("Pull request", "When it lands".to_owned()),
-                    None => ("Lands on", dest),
-                };
-                facts = facts.child(row(name, text(value, p.label)));
-            }
+        let (word, _) = task_state(t, &p);
+        let mut bar = self.view_bar().child(chip(&p, Some(mark(self.mark_of(t), self.task_live(t), &p)), word));
+        if let Some(url) = t.pr.clone() {
+            let ci: Vec<&tessel_proto::task::TaskEvent> = self.task_events.iter().filter(|e| e.task_id == t.id && matches!(e.kind, TaskEventKind::Ci | TaskEventKind::OpenedPr | TaskEventKind::Merging | TaskEventKind::Merged)).collect();
+            let how = match t.state {
+                TaskState::Checking => "CI running",
+                TaskState::Landed if t.landed.is_some() => "Merged",
+                TaskState::Landing => "Merging",
+                _ if ci.last().is_some_and(|e| e.detail.contains('✗') || e.detail.to_lowercase().contains("fail")) => "CI failed",
+                _ => "Open",
+            };
+            bar = bar.child(
+                chip(&p, Some(glyph(&p, "git-pull-request")), format!("{} · {how}", pr_name(&url)))
+                    .id(SharedString::from(format!("task-detail-pr-{}", t.id)))
+                    .test_support()
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(p.tertiary))
+                    .on_click(move |_, _, cx| super::open_url(cx, &url)),
+            );
+        } else if let Some(sha) = &t.landed {
+            let short: String = sha.chars().take(7).collect();
+            bar = bar.child(chip(&p, Some(glyph(&p, "git-merge")), short));
         }
-        if let Some(o) = &t.outcome {
-            let by = if o.confirmed { "checked" } else { "being checked" };
-            facts = facts.child(row("Outcome", text(format!("{} · {by}", super::sentence(&tessel_proto::task::outcome_word(&o.kind).to_lowercase())), p.label)));
-        }
-        facts = facts.child(row("Age", text(age(t.created_ms, super::now_ms()), p.label)));
-        if let Some(n) = self.task_tokens(t) {
-            let week = t.week_share.filter(|w| *w > 0.0).map(|w| format!(" · {:.2}% of the week", w * 100.0)).unwrap_or_default();
-            facts = facts.child(row("Tokens", text(format!("{}{week}", tokens(n)), p.label)));
+        if let Some(from) = self.task_hops(t).into_iter().next().filter(|h| h.icon != "user") {
+            bar = bar.child(chip(&p, Some(glyph(&p, from.icon)), from.label));
         }
         if !t.also.is_empty() {
-            facts = facts.child(row("Also in", text(t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "), p.label)));
+            bar = bar.child(chip(&p, Some(glyph(&p, "folder")), format!("Also in {}", t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "))));
         }
-        let mut rail = v_flex().w_full().gap(theme::z(24.)).child(facts);
+        if let Some(used) = self.used_text(std::iter::once(t)) {
+            bar = bar.child(chip(&p, Some(glyph(&p, "gauge")), used));
+        }
+        bar.child(chip(&p, Some(glyph(&p, "clock")), age(t.created_ms, super::now_ms()))).overflow_hidden().into_any_element()
+    }
+
+    fn task_rail(&self, t: &Task) -> Option<AnyElement> {
+        let p = self.palette.get();
+        if t.spec.trim().is_empty() && t.notes.is_empty() {
+            return None;
+        }
+        let mut rail = v_flex().w_full().gap(theme::z(24.));
         if !t.spec.trim().is_empty() {
             rail = rail.child(v_flex().w_full().gap(theme::z(8.)).child(label(&p, "Asked")).child(div().set(Type::Subheadline).text_color(p.secondary).child(clip(t.spec.trim(), 10, 900))));
         }
@@ -1615,7 +1593,7 @@ impl Shell {
             }
             rail = rail.child(history);
         }
-        rail.into_any_element()
+        Some(rail.into_any_element())
     }
 }
 

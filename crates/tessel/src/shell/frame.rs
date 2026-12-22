@@ -236,6 +236,7 @@ type Go = Box<dyn Fn(&mut Shell, &mut Context<Shell>)>;
 struct Crumb {
     id: String,
     project: bool,
+    long: bool,
     label: String,
     go: Go,
 }
@@ -382,6 +383,7 @@ impl Shell {
         Crumb {
             id: id.into(),
             project: true,
+            long: false,
             label: super::projects::folder_name(repo),
             go: Box::new(move |this, cx| {
                 this.ask_team_rules(&team);
@@ -393,7 +395,7 @@ impl Shell {
 
     fn place(&self, cx: &mut Context<Self>) -> Place {
         let p = self.palette.get();
-        let map = |id: &str| Crumb { id: id.into(), project: false, label: "Map".into(), go: Box::new(|this, cx| this.zoom_out(cx)) };
+        let map = |id: &str| Crumb { id: id.into(), project: false, long: false, label: "Map".into(), go: Box::new(|this, cx| this.zoom_out(cx)) };
         match self.stage_focus() {
             Focus::Now => Place { acts: vec![self.scope(cx), self.new_task("now-new", None, cx)], ..Place::named("Now") },
             Focus::All => {
@@ -410,8 +412,8 @@ impl Shell {
             Focus::Map => Place { side: Some(self.map_counts()), acts: vec![self.scope(cx), self.new_task("map-new", None, cx)], ..Place::named("Map") },
             Focus::Issues => Place { acts: vec![self.scope(cx)], ..Place::named("Issues") },
             Focus::Rules => Place { acts: vec![self.scope(cx)], ..Place::named("Rules") },
-            Focus::New => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, label: "Runs".into(), go: to("all") }], ..Place::named("New task") },
-            Focus::Talk => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, label: "Now".into(), go: to("now") }], side: self.talk_said(), ..Place::named("Chat") },
+            Focus::New => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }], ..Place::named("New task") },
+            Focus::Talk => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Now".into(), go: to("now") }], side: self.talk_said(), ..Place::named("Chat") },
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);
                 let lead = super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p).into_any_element();
@@ -419,9 +421,9 @@ impl Shell {
             }
             Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![map("work-map"), self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
             Focus::Task(t) => {
-                let mut crumbs = vec![Crumb { id: "work-back".into(), project: false, label: "Runs".into(), go: to("all") }, self.team_crumb("work-team", &t.repo)];
+                let mut crumbs = vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }, self.team_crumb("work-team", &t.repo)];
                 if let Some(goal) = t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)) {
-                    crumbs[0] = Crumb { id: format!("task-goal-{}", t.id), project: false, label: goal.title.clone(), go: to(&goal.id) };
+                    crumbs[0] = Crumb { id: format!("task-goal-{}", t.id), project: false, long: true, label: goal.title.clone(), go: to(&goal.id) };
                     crumbs.swap(0, 1);
                 }
                 Place { crumbs, lead: Some(self.mark_for(t).into_any_element()), title: t.title.clone(), side: None, acts: self.task_acts(t, cx) }
@@ -440,6 +442,7 @@ impl Shell {
             .tooltip(if shut { "Show sidebar" } else { "Hide sidebar" })
             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)));
         let mut way = h_flex().flex_1().min_w_0().gap(theme::z(2.)).items_center();
+        let tight = self.bar_tight();
         for c in place.crumbs {
             let go = c.go;
             way = way
@@ -448,9 +451,9 @@ impl Shell {
                         .id(SharedString::from(c.id))
                         .test_support()
                         .aria_label(SharedString::from(c.label.clone()))
-                        .flex_shrink(1.0)
+                        .flex_shrink(if tight || c.long { 1.0 } else { 0.0 })
                         .min_w(theme::z(if c.project { 32. } else { 44. }))
-                        .max_w(theme::z(220.))
+                        .max_w(theme::z(180.))
                         .h(theme::z(26.))
                         .px(theme::z(6.))
                         .gap(theme::z(7.))

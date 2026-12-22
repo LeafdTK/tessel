@@ -475,7 +475,7 @@ impl Shell {
                 below.push(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), &p, cx).into_any_element());
             }
             let head = self.goal_needs(goal, cx);
-            return self.work_page("goal-page", super::team::Work { head, rail, machines: self.goal_machines(goal), kids, below }, cx);
+            return self.work_page("goal-page", super::team::Work { head, rail, machines: self.goal_machines(goal), kids, chats: Vec::new(), below }, cx);
         }
         let side = |all: Vec<AnyElement>| (!all.is_empty()).then(|| v_flex().flex_grow(1.0).flex_shrink(1.0).flex_basis(theme::z(400.)).min_w_0().gap(theme::z(24.)).children(all));
         let left = side(self.goal_timeline(goal, &kids, cx).into_iter().collect());
