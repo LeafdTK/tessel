@@ -468,6 +468,11 @@ const SCREENS: &[Screen] = &[
         calls: &[],
     },
     Screen {
+        name: "chat-to-fix-open",
+        launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("checks".into()), ..Default::default() },
+        calls: &[],
+    },
+    Screen {
         name: "chat-checks",
         launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("checks".into()), ..Default::default() },
         calls: &[("app.factory", r#"{"on": true}"#)],
@@ -850,12 +855,17 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             let _ = cx.update_window(window.into(), |_, window, cx| window.click("start-pr-214", cx));
         }
     }
-    if screen.name == "chat-to-fix" {
+    if screen.name.starts_with("chat-to-fix") {
         crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = window.update(cx, |s, _, _| s.ask_to_fix(sid(1)));
         let _ = events.send(UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback: demo::to_fix() }) });
         settle(cx, &window);
-        let _ = cx.update_window(window.into(), |_, window, cx| window.click("fix-check-unit", cx));
+        if screen.name.ends_with("open") {
+            for id in ["fix-check-unit", "fix-finding-0", "fix-tick-c2"] {
+                let _ = cx.update_window(window.into(), |_, window, cx| window.click(id, cx));
+                settle(cx, &window);
+            }
+        }
     }
     if screen.name == "chat-grip" {
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("pane-conversation-header", cx));

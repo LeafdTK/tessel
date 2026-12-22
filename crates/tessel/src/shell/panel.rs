@@ -1186,7 +1186,7 @@ impl Shell {
         let dim = |text: String| div().flex_shrink_0().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
         let mut col = v_flex().id("checks").test_support().size_full().overflow_y_scroll().pb_4();
 
-        if let Some(s) = self.ws_session.filter(|s| self.fixes_waiting(*s)) {
+        if let Some(s) = self.model.open_summary().map(|s| s.id) {
             col = col.children(self.to_fix_section(s, cx));
         }
         col = col.children(self.proof_section(cx));
@@ -1329,6 +1329,11 @@ impl Shell {
     }
 
     pub(crate) fn head_row(&self, title: &'static str, action: Option<AnyElement>) -> Div {
+        self.count_row(title, None, action)
+    }
+
+    pub(crate) fn count_row(&self, title: &'static str, n: Option<usize>, action: Option<AnyElement>) -> Div {
+        let p = self.palette.get();
         h_flex()
             .flex_shrink_0()
             .h(px(28.))
@@ -1336,7 +1341,16 @@ impl Shell {
             .mb(px(2.))
             .px_3()
             .items_center()
-            .child(div().flex_1().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(self.palette.get().secondary).child(title))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .set(Type::Subheadline)
+                    .text_color(p.secondary)
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .children(n.map(|n| div().font_features(theme::tabular()).child(n.to_string()))),
+            )
             .children(action)
     }
 

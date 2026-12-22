@@ -3129,8 +3129,8 @@ fn the_software_factory_stays_out_of_the_way_until_it_is_on_and_a_failed_proof_h
     proved.proof = Some(Proof { verdict: Verdict::Failed, files: 2, findings: vec![finding, refuted], ..Default::default() });
     rig.feed(cx, vec![UiEvent::Session(proved)]);
     assert!(rig.exists(cx, "proof-chip"), "the verdict sits on the chat");
-    assert!(rig.exists(cx, "proof-finding-0") && !rig.exists(cx, "proof-finding-1"), "only what held up is shown");
-    rig.click(cx, "proof-send");
+    assert!(rig.exists(cx, "fix-finding-0") && !rig.exists(cx, "fix-finding-1"), "only what held up is shown");
+    rig.click(cx, "fix-send");
     match rig.asked().iter().find(|c| matches!(c, Cmd::Send { .. })) {
         Some(Cmd::Send { session, text, .. }) => assert!(*session == a.id && text.contains("Token logged") && text.contains("src/login.rs:3") && text.contains("tessel_prove") && !text.contains("Imagined")),
         other => panic!("{other:?}"),
@@ -3178,8 +3178,8 @@ fn house_rules_are_listed_set_up_and_taught_in_small_chats_of_their_own(cx: &mut
     let mut proved = a.clone();
     proved.proof = Some(Proof { verdict: Verdict::Concerns, findings: vec![finding], ..Default::default() });
     rig.feed(cx, vec![UiEvent::Session(proved)]);
-    rig.click(cx, "proof-finding-0");
-    rig.click(cx, "proof-rule-0");
+    rig.click(cx, "fix-finding-0");
+    rig.click(cx, "fix-rule-finding-0");
     let (_, worktree, prompt, _) = created(&mut rig).expect("a chat to make the rule");
     assert!(!worktree && prompt.contains("Retries hammer the auth server") && prompt.contains("src/login.rs:9"));
 
@@ -3873,6 +3873,42 @@ fn what_a_pull_request_needs_goes_to_its_chat_without_what_was_unticked(cx: &mut
         }
         other => panic!("one press, one message: {other:?}"),
     }
+}
+
+#[gpui_kit::test]
+fn the_pull_request_and_the_proof_make_one_list_sent_with_one_press(cx: &mut TestAppContext) {
+    use tessel_proto::proof::{Finding, Proof, Severity, Verdict};
+    let finding = |title: &str, severity| Finding { lens: "bugs".into(), rule: None, file: Some("src/a.rs".into()), line: Some(3), severity, title: title.into(), why: "because".into(), confirmed: None };
+    let mut chat = session(1, "Coupons", RunState::Idle, None);
+    chat.proof = Some(Proof { verdict: Verdict::Failed, started_ms: 7, findings: vec![finding("Leaks a token", Severity::Block), finding("Rounds up", Severity::Warn), finding("Rename it", Severity::Note)], ..Default::default() });
+    let mut rig = Rig::with_sessions(cx, chat.clone(), vec![]);
+    crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
+    rig.press(cx, "alt-cmd-i");
+    rig.click(cx, "tab-checks");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.fix_count(sid(1))), 2, "a suggestion isn't something to fix");
+    rig.shell.update(cx, |s, _| s.ask_to_fix(sid(1)));
+    let feedback = tessel_proto::PrFeedback { base: "main".into(), conflicts: true, ..Default::default() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback }) }]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.fix_count(sid(1))), 3);
+    rig.asked();
+    rig.click(cx, "fix-tick-finding-1");
+    rig.click(cx, "fix-send");
+    match rig.asked().as_slice() {
+        [Cmd::Ask { tag: "pr.send", req: Request::PrFeedbackSend { ids, text, .. } }] => {
+            assert_eq!(ids, &["conflict"]);
+            assert!(text.contains("Leaks a token") && !text.contains("Rounds up") && !text.contains("Rename it"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    rig.feed(cx, vec![UiEvent::Answer { tag: "pr.send", result: Ok(Response::Ack) }]);
+    rig.click(cx, "fix-send");
+    assert!(rig.asked().is_empty(), "sent once, nothing is left ticked");
+    if let Some(p) = chat.proof.as_mut() {
+        p.started_ms = 9;
+    }
+    rig.feed(cx, vec![UiEvent::Session(chat)]);
+    rig.click(cx, "fix-send");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Send { text, .. }] if text.contains("Leaks a token") && text.contains("Rounds up")), "a new proof starts ticked again, and needs no pull request");
 }
 
 #[gpui_kit::test]

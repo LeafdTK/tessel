@@ -3,15 +3,16 @@ use super::*;
 use crate::theme::ButtonKind;
 use gpui_kit::component::Icon;
 use tessel_proto::Request;
+use tessel_proto::proof::{Proof, Severity, Verdict};
 
 #[derive(Default)]
 pub(crate) struct ToFix {
     of: Option<SessionId>,
     pub(crate) found: Option<tessel_proto::PrFeedback>,
     asked: std::collections::VecDeque<SessionId>,
-    left_out: HashSet<String>,
+    picks: HashMap<String, bool>,
     open: HashSet<String>,
-    sending: Option<SessionId>,
+    sending: Option<(SessionId, Vec<String>)>,
 }
 
 impl ToFix {
@@ -24,29 +25,93 @@ impl ToFix {
             self.open.insert(key.to_owned());
         }
     }
+
+    fn picked(&self, f: &Fix) -> bool {
+        self.picks.get(&f.key).copied().unwrap_or(f.rank != SUGGESTION)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Pr,
+    Verify(usize),
+    Tried(usize),
+    Finding(usize),
 }
 
 struct Fix {
     id: String,
+    key: String,
+    rank: u8,
+    source: Source,
     title: String,
     detail: String,
     body: String,
+    log: bool,
     url: Option<String>,
 }
 
 const CONFLICT: &str = "conflict";
+const SUGGESTION: u8 = 9;
+const PROVE_ASK: &str = "Proving your change found the problems below. Fix the ones that are real, say which you think aren't and why, then prove it again with tessel_prove.";
 
-fn to_fix(f: &tessel_proto::PrFeedback) -> Vec<Fix> {
+fn place(path: Option<&str>, line: Option<u32>) -> String {
+    match (path, line) {
+        (Some(p), Some(l)) => format!("{p}:{l}"),
+        (Some(p), None) => p.to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn from_pr(f: &tessel_proto::PrFeedback) -> Vec<Fix> {
+    let fix = |id: &str, rank, title: String, detail: String, body: String, log, url| Fix { id: id.to_owned(), key: id.to_owned(), rank, source: Source::Pr, title, detail, body, log, url };
     let mut all = Vec::new();
     if f.conflicts {
-        all.push(Fix { id: CONFLICT.into(), title: format!("Conflicts with {}", f.base), detail: String::new(), body: String::new(), url: None });
+        all.push(fix(CONFLICT, 0, format!("Conflicts with {}", f.base), String::new(), String::new(), false, None));
     }
-    all.extend(f.checks.iter().map(|c| Fix { id: c.id.clone(), title: c.name.clone(), detail: "Failed check".into(), body: c.log.trim().to_owned(), url: c.url.clone() }));
+    all.extend(f.checks.iter().map(|c| fix(&c.id, 1, c.name.clone(), "Failed check".into(), c.log.trim().to_owned(), true, c.url.clone())));
     all.extend(f.comments.iter().map(|c| {
-        let at = c.path.as_deref().map(|p| c.line.map_or_else(|| p.to_owned(), |l| format!("{p}:{l}"))).unwrap_or_default();
-        Fix { id: c.id.clone(), title: c.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("No text").trim().to_owned(), detail: joined(&[c.author.clone(), c.review.as_deref().map(sentence).unwrap_or_default(), at]), body: if c.text.trim().lines().count() > 1 || c.text.chars().count() > 60 { c.text.trim().to_owned() } else { String::new() }, url: c.url.clone() }
+        let said = c.text.trim();
+        let body = if said.lines().count() > 1 || said.chars().count() > 60 { said.to_owned() } else { String::new() };
+        let title = said.lines().find(|l| !l.trim().is_empty()).unwrap_or("No text").trim().to_owned();
+        fix(&c.id, if c.review.is_some() { 4 } else { 6 }, title, joined(&[c.author.clone(), c.review.as_deref().map(sentence).unwrap_or_default(), place(c.path.as_deref(), c.line)]), body, false, c.url.clone())
     }));
     all
+}
+
+fn from_proof(p: &Proof) -> Vec<Fix> {
+    if p.verdict == Verdict::Proving {
+        return Vec::new();
+    }
+    let fix = |id: String, rank, source, title: &str, detail: String, body: &str, log| Fix { key: format!("{} {id}", p.started_ms), id, rank, source, title: title.to_owned(), detail, body: body.trim().to_owned(), log, url: None };
+    let verify = p.verify.iter().enumerate().filter(|(_, v)| !v.ok).map(|(i, v)| fix(format!("verify-{i}"), 2, Source::Verify(i), &v.command, "Failed test".into(), &v.output, true));
+    let tried = p.tried.iter().enumerate().filter(|(_, t)| !t.ok && !t.broken).map(|(i, t)| fix(format!("tried-{i}"), 2, Source::Tried(i), &t.title, "Failed test".into(), &t.said, false));
+    let found = p.findings.iter().enumerate().filter(|(_, f)| f.confirmed != Some(false)).map(|(i, f)| {
+        let rank = match f.severity {
+            Severity::Block => 3,
+            Severity::Warn => 5,
+            Severity::Note => SUGGESTION,
+        };
+        let at = place(f.file.as_deref(), f.line);
+        fix(format!("finding-{i}"), rank, Source::Finding(i), &f.title, if at.is_empty() { f.why.clone() } else { at }, &f.why, false)
+    });
+    verify.chain(tried).chain(found).collect()
+}
+
+pub(crate) fn proof_count(p: &Proof) -> usize {
+    from_proof(p).iter().filter(|f| f.rank != SUGGESTION).count()
+}
+
+fn only(p: &Proof, picked: &[Source]) -> Proof {
+    let mut p = p.clone();
+    let keep = |s: Source| picked.contains(&s);
+    let mut i = 0..;
+    p.verify.retain(|v| i.next().is_some_and(|i| !v.ok && keep(Source::Verify(i))));
+    let mut i = 0..;
+    p.tried.retain(|t| i.next().is_some_and(|i| !t.ok && keep(Source::Tried(i))));
+    let mut i = 0..;
+    p.findings.retain(|_| i.next().is_some_and(|i| keep(Source::Finding(i))));
+    p
 }
 
 impl Shell {
@@ -56,7 +121,7 @@ impl Shell {
         }
         if self.to_fix.of != Some(session) {
             self.to_fix.found = None;
-            self.to_fix.left_out.clear();
+            self.to_fix.picks.clear();
             self.to_fix.open.clear();
             self.to_fix.of = Some(session);
         }
@@ -75,15 +140,9 @@ impl Shell {
     }
 
     pub(crate) fn fixes_sent(&mut self, result: Result<tessel_proto::Response, String>) {
-        let Some(session) = self.to_fix.sending.take() else { return };
+        let Some((session, sent)) = self.to_fix.sending.take() else { return };
         match result {
-            Ok(_) => {
-                if self.to_fix.of == Some(session)
-                    && let Some(f) = &self.to_fix.found
-                {
-                    self.to_fix.left_out = to_fix(f).into_iter().map(|x| x.id).collect();
-                }
-            }
+            Ok(_) => self.to_fix.picks.extend(sent.into_iter().map(|k| (k, false))),
             Err(e) => {
                 self.error = Some(e);
                 self.ask_to_fix(session);
@@ -95,112 +154,164 @@ impl Shell {
         self.to_fix.found.as_ref().filter(|_| self.to_fix.of == Some(session)).map(|f| f.checks.iter().map(|c| c.name.clone()).collect()).unwrap_or_default()
     }
 
-    pub(crate) fn fixes_waiting(&self, session: SessionId) -> bool {
-        self.ws.pr.as_ref().is_none_or(|s| s.pr.is_some()) && self.to_fix.of == Some(session) && self.to_fix.found.as_ref().is_some_and(|f| !to_fix(f).is_empty())
+    fn fixes(&self, session: SessionId) -> Vec<Fix> {
+        let on_pr = self.ws.pr.as_ref().is_none_or(|s| s.pr.is_some()) && self.to_fix.of == Some(session);
+        let mut all = self.to_fix.found.as_ref().filter(|_| on_pr).map(from_pr).unwrap_or_default();
+        all.extend(self.model.summary(session).and_then(|s| s.proof.as_ref()).map(from_proof).unwrap_or_default());
+        all.sort_by_key(|f| f.rank);
+        all
     }
 
-    fn send_to_fix(&mut self, cx: &mut Context<Self>) {
-        let (Some(session), Some(found)) = (self.to_fix.of, &self.to_fix.found) else { return };
-        let ids: Vec<String> = to_fix(found).into_iter().map(|f| f.id).filter(|id| !self.to_fix.left_out.contains(id)).collect();
-        if ids.is_empty() || self.to_fix.sending.is_some() {
+    pub(crate) fn fix_count(&self, session: SessionId) -> usize {
+        self.fixes(session).iter().filter(|f| f.rank != SUGGESTION).count()
+    }
+
+    fn send_to_fix(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        if self.to_fix.sending.is_some() {
             return;
         }
-        let queue = self.model.sessions.iter().any(|s| s.id == session && s.run_state.is_busy());
-        self.to_fix.sending = Some(session);
-        self.cmd(Cmd::Ask { tag: "pr.send", req: Request::PrFeedbackSend { cmd_id: uuid::Uuid::new_v4(), session, ids, text: String::new(), queue } });
+        let picked: Vec<Fix> = self.fixes(session).into_iter().filter(|f| self.to_fix.picked(f)).collect();
+        if picked.is_empty() {
+            return;
+        }
+        let Some(s) = self.model.summary(session) else { return };
+        let queue = s.run_state.is_busy();
+        let proved: Vec<Source> = picked.iter().map(|f| f.source).filter(|s| *s != Source::Pr).collect();
+        let text = s.proof.as_ref().filter(|_| !proved.is_empty()).map(|p| format!("{PROVE_ASK}\n\n{}", only(p, &proved).report())).unwrap_or_default();
+        let ids: Vec<String> = picked.iter().filter(|f| f.source == Source::Pr).map(|f| f.id.clone()).collect();
+        let keys: Vec<String> = picked.into_iter().map(|f| f.key).collect();
+        if ids.is_empty() {
+            self.to_fix.picks.extend(keys.into_iter().map(|k| (k, false)));
+            self.cmd(Cmd::Send { session, text, attachments: Vec::new(), queue });
+        } else {
+            self.to_fix.sending = Some((session, keys));
+            self.cmd(Cmd::Ask { tag: "pr.send", req: Request::PrFeedbackSend { cmd_id: uuid::Uuid::new_v4(), session, ids, text, queue } });
+        }
         cx.notify();
     }
 
     pub(crate) fn to_fix_section(&self, session: SessionId, cx: &mut Context<Self>) -> Option<Div> {
-        let found = self.to_fix.found.as_ref().filter(|_| self.to_fix.of == Some(session))?;
-        let all = to_fix(found);
+        let all = self.fixes(session);
         if all.is_empty() {
             return None;
         }
         let p = self.palette.get();
-        let picked = all.iter().filter(|f| !self.to_fix.left_out.contains(&f.id)).count();
-        let label = if self.to_fix.sending.is_some() {
-            "Sending…".to_owned()
-        } else if picked == 0 {
-            "Fix".to_owned()
-        } else {
-            format!("Fix {picked}")
+        let picked = all.iter().filter(|f| self.to_fix.picked(f)).count();
+        let (sure, maybe): (Vec<Fix>, Vec<Fix>) = all.into_iter().partition(|f| f.rank != SUGGESTION);
+        let sending = self.to_fix.sending.is_some();
+        let label = match picked {
+            _ if sending => "Sending…".to_owned(),
+            n if n > 1 && n == sure.len() && !maybe.iter().any(|f| self.to_fix.picked(f)) => "Fix all".to_owned(),
+            n if n > 1 => format!("Fix {n}"),
+            _ => "Fix".to_owned(),
         };
-        let off = picked == 0 || self.to_fix.sending.is_some();
-        let send = theme::button(&p, "fix-send", label, None, theme::when(!off, ButtonKind::Primary))
-            .test_support()
-            .when(!off, |b| b.on_click(cx.listener(|this, _, _, cx| this.send_to_fix(cx))));
-        let mut col = v_flex().flex_shrink_0().child(self.head_row("To fix", Some(send.into_any_element())));
-        for f in all {
-            let (id, tick, open) = (f.id.clone(), f.id.clone(), self.to_fix.open.contains(&f.id));
-            let on = !self.to_fix.left_out.contains(&f.id);
-            let more = !f.body.is_empty() || f.url.is_some();
-            let mut row = v_flex().child(
-                h_flex()
-                    .items_start()
-                    .px(px(super::proof::EDGE))
-                    .py(px(5.))
-                    .gap_2()
-                    .child(
-                        gpui_kit::component::checkbox::Checkbox::new(SharedString::from(format!("fix-tick-{}", f.id))).checked(on).on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.to_fix.left_out.remove(&tick) {
-                                this.to_fix.left_out.insert(tick.clone());
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .child(
-                        h_flex()
-                            .id(SharedString::from(format!("fix-{}", f.id)))
-                            .test_support()
-                            .aria_label(SharedString::from(f.title.clone()))
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .when(more, |d| {
-                                d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.to_fix.open.remove(&id) {
-                                        this.to_fix.open.insert(id.clone());
-                                    }
-                                    cx.notify();
-                                }))
-                            })
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().truncate().set(Type::Callout).text_color(p.label).child(f.title.clone()))
-                                    .when(!f.detail.is_empty(), |d| d.child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(f.detail.clone()))),
-                            )
-                            .when(more, |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).flex_shrink_0().text_color(p.tertiary))),
-                    ),
-            );
-            if open {
-                let log = f.detail == "Failed check";
-                let mut body = v_flex().ml(px(super::proof::INDENT)).mr_3().mb_2().gap_2();
-                if !f.body.is_empty() {
-                    let text = div().id(SharedString::from(format!("fix-body-{}", f.id))).test_support().max_h(px(240.)).px_2().py(px(6.)).rounded(px(theme::R_TILE)).bg(p.fill).text_color(p.label);
-                    body = body.child(if log {
-                        text.overflow_y_scroll().set(Type::Subheadline).font_family(theme::mono()).child(f.body.clone())
-                    } else {
-                        text.overflow_y_scroll().set(Type::Callout).child(f.body.clone())
-                    });
-                }
-                if let Some(url) = f.url.clone() {
-                    body = body.child(h_flex().ml(px(-12.)).child(theme::button(&p, SharedString::from(format!("fix-open-{}", f.id)), "Open on GitHub", None, ButtonKind::Ghost).test_support().on_click(move |_, _, cx| super::open_url(cx, &url))));
-                }
-                row = row.child(body);
+        let off = picked == 0 || sending;
+        let mut send = Some(
+            theme::button(&p, "fix-send", label, None, theme::when(!off, ButtonKind::Primary))
+                .test_support()
+                .when(!off, |b| b.on_click(cx.listener(move |this, _, _, cx| this.send_to_fix(session, cx))))
+                .into_any_element(),
+        );
+        let mut col = v_flex().flex_shrink_0();
+        let count = Some(sure.len());
+        for (title, n, part) in [("To fix", count, sure), ("Suggestions", None, maybe)] {
+            if part.is_empty() {
+                continue;
             }
-            col = col.child(row);
+            col = col.child(self.count_row(title, n, send.take()));
+            for f in part {
+                col = col.child(self.fix_row(session, f, cx));
+            }
         }
         Some(col)
+    }
+
+    fn fix_row(&self, session: SessionId, f: Fix, cx: &mut Context<Self>) -> Div {
+        let p = self.palette.get();
+        let (key, tick, on, open) = (f.key.clone(), f.key.clone(), self.to_fix.picked(&f), self.to_fix.is_open(&f.key));
+        let finding = match f.source {
+            Source::Finding(i) => self.model.summary(session).and_then(|s| s.proof.as_ref()).and_then(|p| p.findings.get(i)).cloned(),
+            _ => None,
+        };
+        let more = !f.body.is_empty() || f.url.is_some() || finding.is_some();
+        let command = matches!(f.source, Source::Verify(_));
+        let row = h_flex()
+            .items_start()
+            .px(px(super::proof::EDGE))
+            .py(px(5.))
+            .gap_2()
+            .child(gpui_kit::component::checkbox::Checkbox::new(SharedString::from(format!("fix-tick-{}", f.id))).checked(on).on_click(cx.listener(move |this, _, _, cx| {
+                this.to_fix.picks.insert(tick.clone(), !on);
+                cx.notify();
+            })))
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("fix-{}", f.id)))
+                    .test_support()
+                    .aria_label(SharedString::from(f.title.clone()))
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .when(more, |d| {
+                        d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                            this.to_fix.toggle(&key);
+                            cx.notify();
+                        }))
+                    })
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().set(if command { Type::Code } else { Type::Callout }).text_color(p.label).map(|d| if open { d } else { d.truncate() }).child(f.title.clone()))
+                            .when(!f.detail.is_empty(), |d| d.child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(f.detail.clone()))),
+                    )
+                    .when(more, |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).flex_shrink_0().text_color(p.tertiary))),
+            );
+        let mut all = v_flex().child(row);
+        if open {
+            let mut body = v_flex().pl(px(super::proof::INDENT)).pr(px(super::proof::EDGE)).pb(px(10.)).gap(px(8.));
+            if !f.body.is_empty() && f.body != f.detail {
+                body = body.child(
+                    div()
+                        .id(SharedString::from(format!("fix-body-{}", f.id)))
+                        .test_support()
+                        .max_h(px(240.))
+                        .overflow_y_scroll()
+                        .px_2()
+                        .py(px(6.))
+                        .rounded(px(theme::R_TILE))
+                        .bg(p.fill)
+                        .text_color(p.label)
+                        .set(if f.log { Type::Subheadline } else { Type::Callout })
+                        .when(f.log, |d| d.font_family(theme::mono()))
+                        .child(f.body.clone()),
+                );
+            }
+            let act = |id: String, label: &'static str| theme::button(&p, SharedString::from(id), label, None, ButtonKind::Secondary).test_support();
+            let mut acts = h_flex().gap(px(6.)).flex_wrap();
+            if let Some(url) = f.url.clone() {
+                acts = acts.child(act(format!("fix-open-{}", f.id), "Open on GitHub").on_click(move |_, _, cx| super::open_url(cx, &url)));
+            }
+            if let Some(finding) = finding {
+                body = body.children(finding.rule.as_ref().map(|r| div().set(Type::Callout).text_color(p.secondary).child(format!("Rule: {}", self.rule_title(session, r)))));
+                if let Some(file) = finding.file.clone() {
+                    acts = acts.child(act(format!("fix-file-{}", f.id), "Open file").on_click(cx.listener(move |this, _, _, cx| this.open_file(file.clone(), cx))));
+                }
+                if finding.rule.is_none() {
+                    acts = acts.child(act(format!("fix-rule-{}", f.id), "Make a rule").on_click(cx.listener(move |this, _, _, cx| this.rule_from(&finding, cx))));
+                }
+            }
+            all = all.child(body.child(acts));
+        }
+        all
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Source, from_pr, from_proof, only};
     use core::prelude::v1::test;
+    use tessel_proto::proof::{Finding, Proof, Severity, Verdict, Verified};
 
     #[test]
     fn what_to_fix_puts_the_conflict_first_and_names_where_a_comment_is() {
@@ -211,8 +322,25 @@ mod tests {
             comments: vec![tessel_proto::PrComment { id: "r1".into(), author: "ada".into(), text: "Round down".into(), review: Some("changes requested".into()), path: Some("src/a.rs".into()), line: Some(9), ..Default::default() }],
             ..Default::default()
         };
-        let all = to_fix(&f);
+        let all = from_pr(&f);
         assert_eq!(all.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["conflict", "c1", "r1"]);
         assert_eq!((all[1].body.as_str(), all[2].detail.as_str(), all[2].body.as_str()), ("boom", "ada · Changes requested · src/a.rs:9", ""));
+    }
+
+    #[test]
+    fn a_proof_asks_only_for_what_is_ticked() {
+        let finding = |title: &str, severity, confirmed| Finding { lens: "bugs".into(), rule: None, file: None, line: None, severity, title: title.into(), why: String::new(), confirmed };
+        let check = |command: &str, ok| Verified { command: command.into(), ok, output: format!("{command} said"), ms: 0, rule: None };
+        let p = Proof {
+            verdict: Verdict::Failed,
+            verify: vec![check("cargo fmt", true), check("cargo test", false)],
+            findings: vec![finding("Refuted", Severity::Block, Some(false)), finding("Leaks", Severity::Block, None), finding("Rename", Severity::Note, None)],
+            ..Default::default()
+        };
+        assert_eq!(from_proof(&p).iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["verify-1", "finding-1", "finding-2"]);
+        let said = only(&p, &[Source::Verify(1), Source::Finding(1)]).report();
+        assert!(said.contains("cargo test said") && said.contains("Leaks"), "{said}");
+        assert!(!said.contains("Rename") && !said.contains("Refuted") && !said.contains("cargo fmt"), "{said}");
+        assert!(from_proof(&Proof { verdict: Verdict::Proving, ..p }).is_empty());
     }
 }
