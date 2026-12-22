@@ -531,9 +531,11 @@ impl Shell {
                                 .child(
                                     h_flex()
                                         .flex_shrink_0()
+                                        .h(theme::z(28.))
+                                        .mt(theme::z(-4.))
                                         .px(theme::z(17.))
                                         .child(div().flex_1().min_w_0().set(Type::Headline).child(title.to_owned()))
-                                        .when(!title_end.is_empty(), |d| d.child(h_flex().flex_shrink_0().gap(theme::z(8.)).mt(theme::z(-6.)).mr(theme::z(-17.)).children(title_end))),
+                                        .when(!title_end.is_empty(), |d| d.child(h_flex().flex_shrink_0().gap(theme::z(8.)).mr(theme::z(-17.)).children(title_end))),
                                 )
                                 // a page that lays out cards of its own (hosts) gets no card around it.
                                 .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "agents" | "notifications" | "shortcuts") {
