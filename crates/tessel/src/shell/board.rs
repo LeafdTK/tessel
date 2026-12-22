@@ -192,8 +192,9 @@ impl Shell {
         }
         self.changing_task = Some(id.to_owned());
         self.dropping_task = dropping;
+        let asked = self.tasks.iter().find(|t| t.id == id).is_some_and(super::stage::asks);
         self.task_change.update(cx, |s, cx| {
-            s.set_placeholder(if dropping { "Reason (optional)" } else { "What to change" }, window, cx);
+            s.set_placeholder(if dropping { "Reason (optional)" } else if asked { "Your answer" } else { "What to change" }, window, cx);
             s.focus(window, cx);
         });
         cx.notify();

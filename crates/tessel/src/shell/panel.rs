@@ -1161,7 +1161,7 @@ impl Shell {
 
     pub(crate) fn checks_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
-        let line = |text: String| div().px_3().set(Type::Callout).text_color(p.label).truncate().child(text);
+        let line = |text: String| div().flex_shrink_0().px_3().set(Type::Callout).text_color(p.label).truncate().child(text);
         let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
         let mut col = v_flex().id("checks").size_full().overflow_y_scroll().pb_4();
 

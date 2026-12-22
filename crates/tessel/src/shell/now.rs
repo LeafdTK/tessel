@@ -96,7 +96,13 @@ impl Shell {
         cx.notify();
     }
 
-    fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
+    fn see_runs(&mut self, filter: super::stage::RunsFilter, cx: &mut Context<Self>) {
+        self.runs_filter = filter;
+        self.stage_pick_now(Some("all".into()));
+        cx.notify();
+    }
+
+    pub(crate) fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
         self.stage_pick_now(Some(id));
         cx.notify();
     }
@@ -198,23 +204,33 @@ impl Shell {
             asleep.push((Later::Session(s.id), s.id.to_string(), s.goal.clone(), s.snoozed_until.unwrap_or(0)));
         }
         asleep.sort_by_key(|(.., until)| *until);
-        let need_row = |key: String, title: String, lead: String, at: u64, tone: Hsla, first: bool| {
+        let need_row = |key: String, title: String, lead: String, mono: bool, at: u64, tone: Hsla, first: bool| {
             h_flex()
                 .id(SharedString::from(key))
                 .test_support()
                 .w_full()
                 .gap(theme::z(12.))
-                .py(theme::z(9.))
+                .py(theme::z(10.))
                 .px(theme::z(4.))
                 .items_center()
                 .when(!first, |d| d.border_t_1().border_color(p.separator.opacity(0.6)))
                 .cursor_pointer()
                 .hover(|d| d.bg(p.hover))
                 .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(tone))
-                .child(div().w(theme::z(260.)).flex_shrink_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title))
-                .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).truncate().child(lead.replace('`', "")))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(theme::z(2.))
+                        .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title))
+                        .when(!lead.is_empty(), |d| d.child(div().set(if mono { Type::Code } else { Type::Subheadline }).text_color(p.secondary).line_clamp(2).text_ellipsis().child(lead.replace('`', "")))),
+                )
                 .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(at, now)))
         };
+        let more_row = |id: &'static str, text: String| {
+            h_flex().id(id).test_support().w_full().h(theme::z(40.)).px(theme::z(4.)).items_center().border_t_1().border_color(p.separator.opacity(0.6)).cursor_pointer().hover(|d| d.bg(p.hover)).set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(text)
+        };
+        let paused = self.factory_paused();
         let mut needs_total = 0usize;
         for t in review {
             needs_total += 1;
@@ -224,7 +240,7 @@ impl Shell {
             if compact {
                 let id = t.id.clone();
                 let lead = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0;
-                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), lead, t.updated_ms, if stuck(t) { p.failed } else { p.blocked }, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), lead, false, t.updated_ms, if stuck(t) { p.failed } else { p.blocked }, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).child(self.row_answer(t, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
                 continue;
             }
             let (lead, more) = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0);
@@ -270,7 +286,7 @@ impl Shell {
             }
             if compact {
                 let id = t.id.clone();
-                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), self.doing(t), t.updated_ms, p.blocked, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), self.doing(t), false, t.updated_ms, p.blocked, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
                 continue;
             }
             let id = t.id.clone();
@@ -319,7 +335,10 @@ impl Shell {
             let note = a.and_then(|a| a.note.clone()).unwrap_or_default();
             let tone = if a.is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) { p.blocked } else { p.finished };
             if compact {
-                needs.push(need_row(format!("now-told-{}", s.id), s.goal.clone(), note, a.map_or(s.created_ms, |a| a.since_ms), tone, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx)).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                needs.push(need_row(format!("now-told-{}", s.id), s.goal.clone(), note, false, a.map_or(s.created_ms, |a| a.since_ms), tone, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx)).child(theme::button(&p, SharedString::from(format!("now-open-{}", s.id)), "Open", None, theme::ButtonKind::Secondary).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support().on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_chat(open, window, cx);
+                }))).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
                 continue;
             }
             let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
@@ -362,23 +381,30 @@ impl Shell {
         open_decisions.sort_by_key(|(_, n)| std::cmp::Reverse(n.at_ms));
         let decided_total = open_decisions.len();
         let all_keys: Vec<String> = open_decisions.iter().map(|(t, n)| decision_key(&t.id, n.at_ms)).collect();
+        let all_decided = self.stage_open.contains("decided");
         let mut decided_card = card(SharedString::from("now-decided")).gap(theme::z(0.)).py(theme::z(4.));
-        for (i, (t, n)) in open_decisions.iter().take(DECIDED_SHOWN).enumerate() {
+        for (i, (t, n)) in open_decisions.iter().take(if all_decided { usize::MAX } else { DECIDED_SHOWN }).enumerate() {
             let key = decision_key(&t.id, n.at_ms);
             let (keep, change) = (key.clone(), t.id.clone());
-            let quiet = |id: String, label: &'static str| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Ghost).h(theme::z(26.)).px(theme::z(10.)).text_size(theme::z(13.)).rounded(theme::z(13.)).text_color(p.secondary).test_support();
+            let quiet = |id: String, label: &'static str| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Secondary).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
             decided_card = decided_card.child(
                 h_flex()
                     .id(SharedString::from(format!("now-decided-{key}")))
                     .test_support()
                     .w_full()
                     .gap(theme::z(12.))
-                    .py(theme::z(4.))
+                    .py(theme::z(10.))
                     .px(theme::z(4.))
                     .items_center()
                     .when(i > 0, |d| d.border_t_1().border_color(p.separator.opacity(0.6)))
-                    .child(div().w(theme::z(239.)).flex_shrink_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
-                    .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).truncate().child(n.text.replace('`', "")))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(theme::z(2.))
+                            .child(div().set(Type::Body).text_color(p.label).line_clamp(3).text_ellipsis().child(inline(&n.text, &p)))
+                            .child(div().set(Type::Subheadline).text_color(p.tertiary).truncate().child(t.title.clone())),
+                    )
                     .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(n.at_ms, now)))
                     .child(quiet(format!("now-change-{key}"), "Change").on_click(cx.listener(move |this, _, window, cx| {
                         this.answer_task(&change, false, window, cx);
@@ -390,7 +416,12 @@ impl Shell {
             );
         }
         if decided_total > DECIDED_SHOWN {
-            decided_card = decided_card.child(div().pt(theme::z(6.)).pb(theme::z(4.)).set(Type::Subheadline).text_color(p.tertiary).child(format!("{} more", decided_total - DECIDED_SHOWN)));
+            decided_card = decided_card.child(more_row("now-more-decided", if all_decided { "Show fewer".to_owned() } else { format!("Show {} more", decided_total - DECIDED_SHOWN) }).on_click(cx.listener(|this, _, _, cx| {
+                if !this.stage_open.remove("decided") {
+                    this.stage_open.insert("decided".into());
+                }
+                cx.notify();
+            })));
         }
         for s in asking_sessions {
             needs_total += 1;
@@ -400,7 +431,26 @@ impl Shell {
             if compact {
                 let open = s.id;
                 let what = s.activity.clone().unwrap_or_else(|| "It needs your OK to go on".into());
-                needs.push(need_row(format!("now-open-{}", s.id), s.goal.clone(), what, s.activity_since_ms.unwrap_or(s.created_ms), p.blocked, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx)).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                let short = what.chars().count() <= ALLOW_IN_A_ROW;
+                let (yes, no) = (s.id, s.id);
+                let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
+                let row = need_row(format!("now-open-{}", s.id), s.goal.clone(), what, true, s.activity_since_ms.unwrap_or(s.created_ms), p.blocked, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx));
+                let row = if short {
+                    row.child(small(format!("now-deny-{}", s.id), "Deny", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.now_answer(no, false, cx);
+                    })))
+                    .child(small(format!("now-allow-{}", s.id), "Allow", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.now_answer(yes, true, cx);
+                    })))
+                } else {
+                    row.child(small(format!("now-read-{}", s.id), "Read it all", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.open_chat(open, window, cx);
+                    })))
+                };
+                needs.push(row.on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
                 continue;
             }
             let (yes, no, open) = (s.id, s.id, s.id);
@@ -512,28 +562,29 @@ impl Shell {
             );
 
         let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.ask_el(cx));
-        let more = |id: &'static str, n: usize, what: &'static str, filter: super::stage::RunsFilter, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .test_support()
-                .py(theme::z(6.))
-                .cursor_pointer()
-                .set(Type::Subheadline)
-                .text_color(p.secondary)
-                .hover(|d| d.text_color(p.label))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.runs_filter = filter;
-                    this.stage_pick_now(Some("all".into()));
-                    cx.notify();
-                }))
-                .child(format!("{n} more {what}"))
-        };
+        if paused {
+            col = col.child(
+                h_flex()
+                    .id("now-paused")
+                    .test_support()
+                    .w_full()
+                    .mt(theme::z(16.))
+                    .pl(theme::z(16.))
+                    .pr(theme::z(10.))
+                    .py(theme::z(10.))
+                    .gap(theme::z(10.))
+                    .items_center()
+                    .rounded(theme::z(theme::R_CARD))
+                    .bg(p.fill)
+                    .child(Icon::empty().path("icons/pause.svg").size(theme::z(14.)).text_color(p.secondary))
+                    .child(div().flex_1().min_w_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child("Paused. Nothing new starts."))
+                    .child(theme::button(&p, "now-resume", "Resume", None, theme::ButtonKind::Primary).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support().on_click(cx.listener(|this, _, window, cx| this.set_paused(false, window, cx)))),
+            );
+        }
         if needs_total > 0 {
             col = col.child(head("Needs you", needs_total));
-            col = if compact { col.child(card(SharedString::from("now-needs")).gap(theme::z(0.)).py(theme::z(4.)).children(needs)) } else { col.children(needs) };
-            if needs_total > NEEDS_SHOWN {
-                col = col.child(more("now-more-needs", needs_total - NEEDS_SHOWN, "need you", super::stage::RunsFilter::Needs, cx));
-            }
+            let rest = (needs_total > NEEDS_SHOWN).then(|| more_row("now-more-needs", format!("Show {} more", needs_total - NEEDS_SHOWN)).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Needs, cx))));
+            col = if compact { col.child(card(SharedString::from("now-needs")).gap(theme::z(0.)).py(theme::z(4.)).children(needs).children(rest)) } else { col.children(needs) };
         }
         if !asleep.is_empty() {
             col = col.child(self.asleep_el(asleep, needs_total == 0, cx));
@@ -548,7 +599,7 @@ impl Shell {
                         .child(head("Decided for you", decided_total))
                         .child(div().flex_1())
                         .child(
-                            theme::button(&p, "now-keep-all", "Keep All", None, theme::ButtonKind::Ghost)
+                            theme::button(&p, "now-keep-all", "Keep all", None, theme::ButtonKind::Ghost)
                                 .h(theme::z(28.))
                                 .px(theme::z(12.))
                                 .text_size(theme::z(13.))
@@ -565,7 +616,7 @@ impl Shell {
         if running_total > 0 {
             col = col.child(head("Running", running_total)).children(running);
             if running_total > RUNNING_SHOWN {
-                col = col.child(more("now-more-running", running_total - RUNNING_SHOWN, "running", super::stage::RunsFilter::Running, cx));
+                col = col.child(more_row("now-more-running", format!("Show {} more", running_total - RUNNING_SHOWN)).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Running, cx))));
             }
         }
         if self.tasks.is_empty() && self.model.sessions.is_empty() {
@@ -664,6 +715,7 @@ pub(crate) fn inline(text: &str, p: &Palette) -> StyledText {
 
 const NEEDS_SHOWN: usize = 6;
 const CARDS_UNTIL: usize = 3;
+const ALLOW_IN_A_ROW: usize = 90;
 const DECIDED_SHOWN: usize = 5;
 const RUNNING_SHOWN: usize = 8;
 

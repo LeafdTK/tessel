@@ -213,7 +213,7 @@ fn filed() -> Task {
 }
 
 fn blocked() -> Task {
-    let mut t = task("tc8a5", "Find why X-Access-Token bypass fails in production", TaskState::Review, Some(5), Some("checked: it's really MANUALLY BLOCKED"), None, None, None);
+    let mut t = task("tc8a5", "Find why X-Access-Token bypass fails in production", TaskState::Review, Some(5), Some("checked: it is manually blocked"), None, None, None);
     let why = "Local checks pass and production runs the fix, but I can't reach anything that would test the reporter's case.\n\nWhat I couldn't do:\n- No Orchard credentials, so I can't create a protected test domain.\n- kubectl only points at 127.0.0.1:6443, which refuses connections.\n- On Cilium, basic mode is enforced by an Envoy filter that has no header bypass.\n\nNeeded: an Orchard API token or a kubeconfig for the cluster, and the reporter's domain.";
     t.ask = Some(why.into());
     t.outcome = Some(tessel_proto::task::Outcome { kind: "blocked".into(), why: why.into(), confirmed: true });

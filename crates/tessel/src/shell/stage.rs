@@ -541,11 +541,11 @@ impl Shell {
             }
             main = main.child(sec);
         }
-        if let Some(checks) = self.stage_checks(t, &p) {
-            main = main.child(checks);
-        }
         if let Some(review) = self.stage_review(t, &p) {
             main = main.child(review);
+        }
+        if let Some(checks) = self.stage_checks(t, &p) {
+            main = main.child(checks);
         }
         if let Some(d) = self.stage_diff_el(&p) {
             main = main.child(v_flex().w_full().gap(theme::z(10.)).child(label(&p, "Changes")).child(d));
@@ -654,7 +654,7 @@ impl Shell {
         let mut sec = v_flex()
             .w_full()
             .gap(theme::z(10.))
-            .child(h_flex().items_center().gap(theme::z(10.)).child(label(p, "Checks")).child(div().set(Type::Subheadline).text_color(if passed == total { p.finished } else { p.tertiary }).child(format!("{passed} of {total} pass"))))
+            .child(h_flex().items_center().gap(theme::z(10.)).child(label(p, "Checks")).child(div().set(Type::Subheadline).text_color(if passed == total { p.tertiary } else { p.failed }).child(format!("{passed} of {total} pass"))))
             .child(chips);
         for v in proof.verify.iter().filter(|v| !v.ok) {
             let tail: Vec<&str> = v.output.lines().filter(|l| !l.trim().is_empty()).rev().take(6).collect();
@@ -684,12 +684,16 @@ impl Shell {
 
     fn stage_review(&self, t: &Task, p: &Palette) -> Option<AnyElement> {
         use tessel_proto::proof::Severity;
-        let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.clone());
-        let findings: Vec<tessel_proto::proof::Finding> = proof.as_ref().map(|pf| pf.standing().filter(|f| f.severity != Severity::Note).cloned().collect()).unwrap_or_default();
+        let findings = self.problems(t);
         if t.review.is_none() && findings.is_empty() {
             return None;
         }
-        let mut sec = v_flex().w_full().gap(theme::z(12.)).child(label(p, "Review"));
+        let title = match findings.len() {
+            0 => "Review".to_owned(),
+            1 => "1 problem".to_owned(),
+            n => format!("{n} problems"),
+        };
+        let mut sec = v_flex().w_full().gap(theme::z(12.)).child(label(p, &title));
         if let Some(r) = &t.review {
             sec = sec.child(h_flex().w_full().gap(theme::z(14.)).child(div().w(theme::z(3.)).flex_shrink_0().self_stretch().rounded_full().bg(p.accent.opacity(0.5))).child(div().flex_1().min_w_0().max_w(theme::z(800.)).set(Type::Prose).text_color(p.secondary).child(r.clone())));
         }
@@ -699,7 +703,7 @@ impl Shell {
                 (Some(file), None) => file.clone(),
                 _ => String::new(),
             };
-            let tone = if f.severity == Severity::Block { p.failed } else { p.blocked };
+            let tone = if f.severity == Severity::Block { p.failed } else { p.tertiary };
             sec = sec.child(
                 h_flex()
                     .w_full()
@@ -711,7 +715,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .gap(theme::z(2.))
-                            .child(h_flex().gap(theme::z(8.)).items_center().child(div().min_w_0().text_size(theme::z(15.)).font_weight(FontWeight::MEDIUM).text_color(p.label).child(f.title.clone())).child(div().set(Type::Subheadline).text_color(p.tertiary).child(f.lens.clone())))
+                            .child(div().min_w_0().text_size(theme::z(15.)).font_weight(FontWeight::MEDIUM).text_color(p.label).child(f.title.clone()))
                             .when(!at.is_empty(), |d| d.child(div().min_w_0().truncate().set(Type::Code).text_color(p.tertiary).child(at.clone())))
                             .when(!f.why.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child(f.why.clone()))),
                     ),
@@ -798,19 +802,31 @@ impl Shell {
                 row = row.child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx)).child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
             }
             TaskState::Review if blocked(t) => {
-                row = row.child(ask(id.clone(), "Reply", theme::ButtonKind::Primary, cx));
+                row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx));
                 if !t.changes.is_empty() {
-                    row = row.child(act("land", "Land Anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    row = row.child(act("land", "Land anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
                 }
             }
             TaskState::Review if t.changes.is_empty() && t.shots.is_empty() => {
-                row = row.child(ask(id.clone(), "Reply", theme::ButtonKind::Primary, cx)).child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx));
+                row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)).child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx));
+            }
+            TaskState::Review if asks(t) => {
+                row = row
+                    .child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx))
+                    .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
+                    .child(act("land", "Land as it is", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+            }
+            TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
+                row = row
+                    .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx))
+                    .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
+                    .child(act("land", "Land anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
             }
             TaskState::Review => {
                 row = row
                     .child(act("land", "Land", theme::ButtonKind::Primary, TaskAct::Land, cx))
-                    .child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(ask(id.clone(), "Ask for Changes", theme::ButtonKind::Secondary, cx));
+                    .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
+                    .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
             }
             TaskState::Draft => {
                 row = row.child(act("ready", "Start", theme::ButtonKind::Primary, TaskAct::Ready, cx)).child(act("plan", "Plan", theme::ButtonKind::Secondary, TaskAct::Plan, cx));
@@ -833,6 +849,31 @@ impl Shell {
             row = row.child(answer_button(&p, SharedString::from(format!("task-drop-{id}")), "Drop", theme::ButtonKind::Ghost, small, cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))));
         }
         Some(row.into_any_element())
+    }
+
+    pub(crate) fn problems(&self, t: &Task) -> Vec<tessel_proto::proof::Finding> {
+        let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.as_ref());
+        proof.map(|pf| pf.standing().filter(|f| f.severity != tessel_proto::proof::Severity::Note).cloned().collect()).unwrap_or_default()
+    }
+
+    pub(crate) fn row_answer(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let id = t.id.clone();
+        if !t.options.is_empty() {
+            return answer_button(&p, SharedString::from(format!("row-choose-{id}")), "Choose", theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_task(id.clone(), cx);
+            }));
+        }
+        let nothing_to_land = t.changes.is_empty() && t.shots.is_empty();
+        if t.state == TaskState::Review && !asks(t) && !blocked(t) && !nothing_to_land && t.failure.is_none() && self.problems(t).is_empty() {
+            return answer_button(&p, SharedString::from(format!("task-land-{id}")), "Land", theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.act_task(&id, TaskAct::Land, cx);
+            }));
+        }
+        let label = if asks(t) || blocked(t) || nothing_to_land { "Answer" } else { "Ask for changes" };
+        answer_button(&p, SharedString::from(format!("task-change-{id}")), label, theme::ButtonKind::Secondary, true, cx.listener(move |this, _, window, cx| this.answer_task(&id, false, window, cx)))
     }
 
     fn stage_side_actions(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
@@ -1006,6 +1047,10 @@ pub(crate) fn needs_split(ask: &str) -> (String, String) {
         Some((head, rest)) => (head.trim().to_owned(), rest.trim().to_owned()),
         None => (ask.trim().to_owned(), String::new()),
     }
+}
+
+pub(crate) fn asks(t: &Task) -> bool {
+    t.options.is_empty() && t.ask.as_deref().is_some_and(|a| needs_split(a).0.trim_end().ends_with('?'))
 }
 
 fn blocked(t: &Task) -> bool {
