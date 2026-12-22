@@ -552,7 +552,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "sheet-folder", launch: Launch::default, calls: &[] },
     Screen { name: "host-new", launch: Launch::default, calls: &[("host.add", "{}")] },
     Screen { name: "host-vercel", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "host-vercel-token", launch: Launch::default, calls: &[("host.add", "{}")] },
     Screen { name: "host-bring", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "host-bring-skipped", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "host-bring-code", launch: Launch::default, calls: &[("host.add", "{}")] },
     Screen { name: "host-setup", launch: Launch::default, calls: &[("host.add", "{}")] },
     Screen { name: "host-ready", launch: Launch::default, calls: &[("host.add", "{}")] },
     Screen { name: "workflow-form", launch: Launch::default, calls: &[("workflow.run", r#"{"workflow": "release"}"#)] },
@@ -988,6 +991,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
 
 pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
     gpui_apple::seen::read();
+    crate::shell::INDOORS.store(true, std::sync::atomic::Ordering::Relaxed);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut cx = test_app();
     let mut saved: Vec<PathBuf> = Vec::new();
@@ -1016,10 +1020,11 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
 }
 
 fn set_up_box(s: &mut Shell, step: &str) {
-    use crate::shell::setup_flow::Step;
-    if step == "vercel" {
+    use crate::shell::setup_flow::{SignIn, Step};
+    if step.starts_with("vercel") {
         if let Some(f) = s.hosts.form.as_mut() {
             f.set_vercel(true);
+            f.set_changing_token(step.ends_with("-token"));
         }
         return;
     }
@@ -1028,8 +1033,13 @@ fn set_up_box(s: &mut Shell, step: &str) {
     let Some(f) = s.hosts.flow.as_mut() else { return };
     f.inv = tessel_remote::carry::Inventory { claude_md: Some(6200), settings: true, skills: 14, commands: 3, agents: 0, mcp: 4, git: Some(("Sam".into(), "sam@example.com".into())), gh: true, claude: true };
     f.carry = tessel_remote::carry::Carry::suggested(&f.inv);
-    if step == "bring" {
+    if step.starts_with("bring") {
         f.step = Step::Bring;
+        match step {
+            "bring-skipped" => f.sign_in = SignIn::Later,
+            "bring-code" => f.sign_in = SignIn::Waiting { url: None, wants_code: true },
+            _ => {}
+        }
         return;
     }
     f.step = Step::Setup;

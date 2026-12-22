@@ -2711,6 +2711,26 @@ fn a_long_lived_claude_token_can_be_pasted_for_a_box(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_new_host_asks_for_a_claude_sign_in_that_can_be_skipped(cx: &mut TestAppContext) {
+    use crate::shell::setup_flow::{SignIn, Step};
+    let mut rig = Rig::new(cx);
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.setup_flow_new(window, cx))).unwrap();
+    rig.settle(cx);
+    let state = |rig: &Rig, cx: &mut TestAppContext| rig.shell.read_with(cx, |s, _| s.hosts.flow.as_ref().map(|f| f.sign_in.clone()));
+    rig.shell.update(cx, |s, cx| {
+        if let Some(f) = s.hosts.flow.as_mut() {
+            f.step = Step::Bring;
+        }
+        cx.notify();
+    });
+    rig.settle(cx);
+    assert_eq!(state(&rig, cx), Some(SignIn::Needed), "a new host has no sign-in yet");
+    rig.click(cx, "flow-skip-sign-in");
+    assert_eq!(state(&rig, cx), Some(SignIn::Later));
+    assert!(!rig.exists(cx, "flow-skip-sign-in") && rig.exists(cx, "flow-paste-token"), "it can still be done");
+}
+
+#[gpui_kit::test]
 fn an_open_file_pops_out_into_a_pane_of_its_own_and_the_tree_keeps_its_height(cx: &mut TestAppContext) {
     let ui = layout_dir("pop-out").join("ui.json");
     let idle = session(1, "Fix login", RunState::Idle, None);

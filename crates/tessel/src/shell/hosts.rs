@@ -81,9 +81,18 @@ pub(crate) struct HostForm {
     project: Entity<InputState>,
     /// the keychain has a vercel token already (asked once, when the form opens).
     has_token: bool,
+    changing_token: bool,
 }
 
 impl HostForm {
+    pub(crate) fn changing_token(&self) -> bool {
+        self.changing_token
+    }
+
+    pub(crate) fn set_changing_token(&mut self, on: bool) {
+        self.changing_token = on;
+    }
+
     pub(crate) fn set_vercel(&mut self, on: bool) {
         self.vercel = on;
     }
@@ -385,7 +394,7 @@ impl Shell {
             })
         };
         let saved: serde_json::Value = std::fs::read(tessel_remote::vercel::config(&self.hosts.home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let has_token = tessel_remote::vercel::token().is_some();
+        let has_token = super::INDOORS.load(std::sync::atomic::Ordering::Relaxed) || tessel_remote::vercel::token().is_some();
         self.hosts.form = Some(HostForm {
             vercel: false,
             name: field("Dev box", "", window, cx),
@@ -398,6 +407,7 @@ impl Shell {
             team: field("team_…", saved["team"].as_str().unwrap_or(""), window, cx),
             project: field("prj_…", saved["project"].as_str().unwrap_or(""), window, cx),
             has_token,
+            changing_token: false,
         });
         if let Some(f) = &self.hosts.form {
             f.ssh.update(cx, |s, cx| s.focus(window, cx));

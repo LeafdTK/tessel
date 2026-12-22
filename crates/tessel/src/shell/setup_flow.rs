@@ -38,6 +38,7 @@ impl Step {
 /// where signing Claude in there stands.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SignIn {
+    Needed,
     /// not asked for: they'll sign in there themselves (or already have).
     Later,
     /// `claude setup-token` is running: waiting on the browser.
@@ -69,6 +70,16 @@ pub(crate) struct Flow {
     bring_run: Option<super::hosts::SetupRun>,
 }
 
+impl Flow {
+    fn wants_sign_in(&self) -> bool {
+        !matches!(self.sign_in, SignIn::Later | SignIn::Done | SignIn::Pasted)
+    }
+}
+
+fn typed(input: &Entity<InputState>, cx: &gpui_kit::App) -> bool {
+    !input.read(cx).value().trim().is_empty()
+}
+
 impl Shell {
     pub(crate) fn flow_open(&self) -> bool {
         self.hosts.flow.is_some()
@@ -92,13 +103,14 @@ impl Shell {
         self.close_settings(cx);
         self.hosts.adding = existing.is_none();
         self.hosts.form = None;
+        let sign_in = if existing.is_some() { SignIn::Later } else { SignIn::Needed };
         self.hosts.flow = Some(Flow {
             step: if existing.is_some() { Step::Bring } else { Step::Where },
             host: existing.clone(),
             existing,
             inv,
             carry,
-            sign_in: SignIn::Later,
+            sign_in,
             login: None,
             code,
             token,
@@ -156,7 +168,7 @@ impl Shell {
     fn flow_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(f) = self.hosts.flow.as_mut() else { return };
         if matches!(f.sign_in, SignIn::Waiting { .. }) {
-            f.error = Some("Finish signing in first (or choose to sign in there later).".into());
+            f.error = Some("Finish signing in to Claude, or skip it for now.".into());
             return;
         }
         let carry = f.carry.clone();
@@ -248,7 +260,7 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             while let Some(h) = heard.recv().await {
                 let alive = in_window(&this, cx, |this, window, cx| {
-                    let Some(f) = this.hosts.flow.as_mut() else { return };
+                    let Some(f) = this.hosts.flow.as_mut().filter(|f| f.login.is_some()) else { return };
                     match h {
                         Heard::Url(u) => {
                             super::open_url(cx, &u);
@@ -280,6 +292,15 @@ impl Shell {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn flow_skip_sign_in(&mut self, cx: &mut Context<Self>) {
+        if let Some(f) = self.hosts.flow.as_mut() {
+            f.login = None;
+            f.error = None;
+            f.sign_in = SignIn::Later;
+        }
         cx.notify();
     }
 
@@ -393,7 +414,7 @@ impl Shell {
                     this.switch_host(id, cx);
                 })))
             })
-            .child(theme::button(&p, "flow-next", next_label, None, if running { theme::ButtonKind::Secondary } else { theme::ButtonKind::Primary }).test_support().on_click(cx.listener(
+            .child(theme::button(&p, "flow-next", next_label, None, if running || (step == Step::Bring && f.wants_sign_in()) { theme::ButtonKind::Secondary } else { theme::ButtonKind::Primary }).test_support().on_click(cx.listener(
                 move |this, _, window, cx| {
                     if running || failed {
                         this.flow_close(cx);
@@ -512,17 +533,43 @@ impl Shell {
                     }
                     cx.notify();
                 })));
+            let button = |id: &'static str, text: &'static str, changing: bool, cx: &mut Context<Self>| {
+                theme::button(&p, id, text, None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(f) = this.hosts.form.as_mut() {
+                        f.set_changing_token(changing);
+                        f.token_input().update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                            if changing {
+                                s.focus(window, cx);
+                            }
+                        });
+                    }
+                    cx.notify();
+                }))
+            };
+            let typing = !f.has_token() || f.changing_token();
+            let account = v_flex()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .child(v_flex().flex_1().gap(px(2.)).child(label("Vercel account")).child(hint(if typing { "Paste a token from vercel.com › Account Settings › Tokens." } else { "Token saved in this Mac's keychain" })))
+                        .when(f.has_token(), |d| d.child(if typing { button("flow-token-keep", "Cancel", false, cx) } else { button("flow-token-change", "Change", true, cx) })),
+                )
+                .when(typing, |d| d.child(div().id("host-form-token").test_support().child(Input::new(f.token_input()))));
             v_flex()
                 .gap_4()
                 .child(field("Name", "", &f.name, "host-form-name"))
+                .child(account)
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_start()
+                        .child(div().flex_1().child(field("Team ID", "On the team's settings page in Vercel", f.team_input(), "host-form-team")))
+                        .child(div().flex_1().child(field("Project ID", "On the project's settings page in Vercel", f.project_input(), "host-form-project"))),
+                )
                 .child(v_flex().gap_2().child(label("CPUs")).child(size).child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("{} GB of memory", vcpus * 2))))
                 .child(disk)
-                .child(if f.has_token() {
-                    hint("Your Vercel token is in this Mac's keychain.").into_any_element()
-                } else {
-                    field("Vercel token", "From vercel.com › Account Settings › Tokens. Kept in this Mac's keychain.", f.token_input(), "host-form-token").into_any_element()
-                })
-                .child(h_flex().gap_3().child(div().flex_1().child(field("Team", "", f.team_input(), "host-form-team"))).child(div().flex_1().child(field("Project", "", f.project_input(), "host-form-project"))))
         } else {
             v_flex()
                 .gap_4()
@@ -555,25 +602,38 @@ impl Shell {
             n => format!("{n} {one}s"),
         };
         let c = &f.carry;
+        let skip = |cx: &mut Context<Self>| act("flow-skip-sign-in", "Skip for now", theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| this.flow_skip_sign_in(cx)));
         let sign_in: AnyElement = match &f.sign_in {
+            SignIn::Needed => v_flex()
+                .gap_3()
+                .child(words("Sign in to Claude", if inv.claude { "The host needs its own sign-in. Sharing this Mac's would sign you out here.".into() } else { "Claude Code isn't on this Mac, so paste a token from one that has it.".into() }))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .when(inv.claude, |d| d.child(act("flow-sign-in", "Sign in", theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
+                        .child(act("flow-paste-token", "Paste a token", if inv.claude { theme::ButtonKind::Secondary } else { theme::ButtonKind::Primary }).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
+                        .child(div().flex_1())
+                        .child(skip(cx)),
+                )
+                .into_any_element(),
             SignIn::Later => h_flex()
                 .gap_2()
                 .child(words(
                     "Claude sign-in",
-                    if inv.claude { "The box needs its own: sharing this Mac's would sign you out here.".into() } else { "Claude Code isn't on this Mac. Paste a token, or sign in on the box later.".into() },
+                    if f.existing.is_some() { "The host needs its own. Sharing this Mac's would sign you out here.".into() } else { "Skipped. Sign in there later from Settings › Hosts.".into() },
                 ))
                 .child(act("flow-paste-token", "Paste a token", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
                 .when(inv.claude, |d| d.child(act("flow-sign-in", "Sign in", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
                 .into_any_element(),
             SignIn::Waiting { wants_code, .. } => v_flex()
                 .gap_2()
-                .child(div().set(Type::Body).child(if *wants_code { "Approve it in your browser, then paste the code it shows." } else { "Opening your browser…" }))
+                .child(h_flex().gap_2().child(div().flex_1().min_w_0().set(Type::Body).child(if *wants_code { "Approve it in your browser, then paste the code it shows." } else { "Opening your browser…" })).child(skip(cx)))
                 .when(*wants_code, |d| {
                     d.child(
                         h_flex()
                             .gap_2()
                             .child(div().id("flow-code").test_support().flex_1().child(Input::new(&f.code)))
-                            .child(act("flow-code-go", "Continue", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.flow_send_code(cx)))),
+                            .child(act("flow-code-go", "Continue", theme::when(typed(&f.code, cx), theme::ButtonKind::Primary)).when(typed(&f.code, cx), |b| b.on_click(cx.listener(|this, _, _, cx| this.flow_send_code(cx))))),
                     )
                 })
                 .into_any_element(),
@@ -587,23 +647,32 @@ impl Shell {
                         .child(div().id("flow-token").test_support().flex_1().child(Input::new(&f.token)))
                         .child(act("flow-token-back", "Cancel", theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| {
                             if let Some(f) = this.hosts.flow.as_mut() {
-                                f.sign_in = SignIn::Later;
+                                f.sign_in = if f.existing.is_some() { SignIn::Later } else { SignIn::Needed };
                             }
                             cx.notify();
                         })))
-                        .child(act("flow-token-go", "Use it", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.flow_use_token(cx)))),
+                        .child(act("flow-token-go", "Use it", theme::when(typed(&f.token, cx), theme::ButtonKind::Primary)).when(typed(&f.token, cx), |b| b.on_click(cx.listener(|this, _, _, cx| this.flow_use_token(cx))))),
                 )
                 .into_any_element(),
             SignIn::Pasted => said("Using the token you pasted"),
-            SignIn::Failed(why) => h_flex()
-                .gap_2()
-                .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.failed).child(format!("Didn't sign in: {why}")))
+            SignIn::Failed(why) => v_flex()
+                .gap_3()
+                .child(div().set(Type::Callout).text_color(p.failed).child(format!("Didn't sign in: {why}")))
+                .child(h_flex().gap_2()
                 .child(act("flow-paste-token", "Paste a token", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
                 .child(act("flow-sign-in", "Try again", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx))))
+                .child(div().flex_1())
+                .child(skip(cx)))
                 .into_any_element(),
         };
+        let sign_in = div()
+            .id("flow-sign-in-card")
+            .test_support()
+            .mb(px(12.))
+            .when(f.wants_sign_in(), |d| d.p(px(14.)).rounded(px(theme::R_CARD)).border_1().border_color(p.blocked.opacity(0.45)).bg(p.blocked.opacity(0.08)))
+            .child(sign_in);
         v_flex()
-            .child(div().pb(px(12.)).child(sign_in))
+            .child(sign_in)
             .child(row("flow-claude-md", "CLAUDE.md", inv.claude_md.map_or_else(|| "None on this Mac".into(), kb), c.claude_md, inv.claude_md.is_some(), |c, on| c.claude_md = on, cx))
             .child(row("flow-settings", "Settings", "Model, permissions and plugins, without hooks or the status line".into(), c.settings, inv.settings, |c, on| c.settings = on, cx))
             .child(row("flow-skills", "Skills", plural(inv.skills, "skill"), c.skills, inv.skills > 0, |c, on| c.skills = on, cx))
