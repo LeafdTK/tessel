@@ -301,11 +301,11 @@ impl Shell {
         };
         let customize_rows = v_flex()
             .child(self.setting_row(
-                "ui.json",
-                check.0,
+                "Interface file",
+                if check.0.is_empty() { "ui.json" } else { check.0 },
                 theme::button(&p, "settings-open-file", "Open in editor", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))),
             ))
-            .child(self.setting_row("Exact colors and sizes", "ui.json is used as written, even where text gets hard to read.", {
+            .child(self.setting_row("Exact colors and sizes", "The file is used as written, even where text gets hard to read.", {
                 let me = cx.entity().downgrade();
                 Switch::new("freestyle").checked(self.ui.freestyle).on_click(move |on, window, cx| {
                     let on = *on;
@@ -340,23 +340,25 @@ impl Shell {
                 ),
             ))
             .child(self.setting_row(
-                "Panes",
+                "Pane layout",
                 "",
-                theme::button(&p, "settings-reset-layout", "Reset", None, theme::ButtonKind::Secondary).test_support().when(!own_layout, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, window, cx| {
-                    this.edit_ui(
-                        |f| {
-                            f.remove("root");
-                            f.remove("preset");
-                        },
-                        window,
-                        cx,
-                    )
-                })),
+                theme::button(&p, "settings-reset-layout", "Reset panes", None, theme::when(own_layout, theme::ButtonKind::Secondary)).test_support().when(own_layout, |b| {
+                    b.on_click(cx.listener(|this, _, window, cx| {
+                        this.edit_ui(
+                            |f| {
+                                f.remove("root");
+                                f.remove("preset");
+                            },
+                            window,
+                            cx,
+                        )
+                    }))
+                }),
             ))
             .child(self.setting_row(
-                "Look and layout",
-                if self.confirm_reset { "This deletes ui.json. Chats, keys and your profile stay." } else { "" },
-                theme::button(&p, "settings-reset", if self.confirm_reset { "Delete ui.json" } else { "Reset" }, None, if self.confirm_reset { theme::ButtonKind::Danger } else { theme::ButtonKind::Secondary }).test_support().on_click(cx.listener(|this, _, window, cx| this.reset_ui(window, cx))),
+                "All interface settings",
+                if self.confirm_reset { "Deletes ui.json. Chats, keys and your profile stay." } else { "Theme, layout, chat and terminal" },
+                theme::button(&p, "settings-reset", if self.confirm_reset { "Click again to reset" } else { "Reset all" }, None, if self.confirm_reset { theme::ButtonKind::Danger } else { theme::ButtonKind::Secondary }).test_support().on_click(cx.listener(|this, _, window, cx| this.reset_ui(window, cx))),
             ));
 
         let agent_tools = self.daemon_settings.as_ref().map(|d| d.agent_tools);

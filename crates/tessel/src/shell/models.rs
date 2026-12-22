@@ -505,13 +505,26 @@ impl Shell {
         // the loadout first, in its order; then everything else.
         let mut models: Vec<ModelInfo> = self.models.iter().filter(|m| m.value != "default").cloned().collect();
         models.sort_by_key(|m| favs.iter().position(|f| f.model == m.value).unwrap_or(usize::MAX));
+        let levels = models.iter().filter(|m| favs.iter().any(|f| f.model == m.value)).map(|m| m.efforts.len()).max().unwrap_or(0);
+        let effort_w = theme::z(levels as f32 * 50.);
+        let any_fast = models.iter().any(|m| m.fast && favs.iter().any(|f| f.model == m.value));
+        let (fast_w, star_w) = (theme::z(36.), theme::z(theme::CONTROL_H));
+        let heading = |text: &'static str| div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(text);
+        let head = h_flex()
+            .h(theme::z(40.))
+            .px_4()
+            .gap_3()
+            .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(format!("The picker shows up to {MAX_FAVORITES} starred models")))
+            .when(levels > 0, |d| d.child(heading("Effort").w(effort_w).pl(theme::z(12.))))
+            .when(any_fast, |d| d.child(heading("Fast").w(fast_w)))
+            .child(div().w(star_w));
         for m in models {
             let fav = favs.iter().position(|f| f.model == m.value).map(|i| (i, favs[i].clone()));
             let value = m.value.clone();
             let mut row = h_flex()
                 .id(SharedString::from(format!("models-row-{}", m.value)))
                 .test_support()
-                .min_h(px(56.))
+                .min_h(theme::z(48.))
                 .px_4()
                 .py_2()
                 .gap_3()
@@ -523,24 +536,25 @@ impl Shell {
                 })
                 .child(div().w(theme::z(14.)).flex_shrink_0().when(fav.is_some(), |d| d.cursor_grab().child(Icon::empty().path("icons/grip-vertical.svg").size(theme::z(13.)).text_color(p.tertiary))))
                 .child(model_tile(&m.name, 24., &p))
-                .child(v_flex().flex_1().min_w_0().gap(px(2.)).child(div().set(Type::Body).child(m.name.clone())).when(!m.description.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(m.description.clone()))));
+                .child(div().flex_1().min_w_0().truncate().set(Type::Body).child(m.name.clone()));
             if let Some((_, f)) = &fav {
-                // how it runs when picked.
-                let mut tray = theme::tray(&p);
+                let mut tray = theme::tray(&p).w(effort_w);
                 for level in &m.efforts {
                     let (v, l) = (value.clone(), level.clone());
-                    tray = tray.child(theme::segment(&p, SharedString::from(format!("models-{}-{level}", m.value)), effort_short(level), f.effort.as_deref() == Some(level.as_str())).test_support().on_click(cx.listener(move |this, _, _, cx| {
+                    tray = tray.child(theme::segment(&p, SharedString::from(format!("models-{}-{level}", m.value)), effort_short(level), f.effort.as_deref() == Some(level.as_str())).test_support().flex_1().px_0().justify_center().on_click(cx.listener(move |this, _, _, cx| {
                         let l = l.clone();
                         this.edit_favorite(&v, move |f| f.effort = Some(l), cx);
                     })));
                 }
                 row = row.when(!m.efforts.is_empty(), |d| d.child(tray));
-                if m.fast {
+                if any_fast {
                     let v = value.clone();
-                    row = row.child(h_flex().gap_2().child(div().set(Type::Callout).text_color(p.secondary).child("Fast")).child(Switch::new(SharedString::from(format!("models-{}-fast", m.value))).checked(f.fast).on_click(cx.listener(move |this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.edit_favorite(&v, move |f| f.fast = on, cx);
-                    }))));
+                    row = row.child(div().w(fast_w).flex_shrink_0().when(m.fast, |d| {
+                        d.child(Switch::new(SharedString::from(format!("models-{}-fast", m.value))).checked(f.fast).on_click(cx.listener(move |this, on: &bool, _, cx| {
+                            let on = *on;
+                            this.edit_favorite(&v, move |f| f.fast = on, cx);
+                        })))
+                    }));
                 }
             }
             let starred = fav.is_some();
@@ -557,9 +571,7 @@ impl Shell {
             col = col.child(row);
         }
         v_flex()
-            .child(div().px_4().py_3().set(Type::Callout).text_color(p.secondary).child(format!(
-                "The picker shows up to {MAX_FAVORITES} starred models. Drag to reorder."
-            )))
+            .child(head)
             .child(col)
             .into_any_element()
     }
