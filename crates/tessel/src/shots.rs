@@ -510,9 +510,9 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-keys-filling", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
-    Screen { name: "settings-keys-calendar", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
-    Screen { name: "settings-keys-calendar-error", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
-    Screen { name: "settings-keys-calendar-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
+    Screen { name: "settings-you-calendar", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
+    Screen { name: "settings-you-calendar-error", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
+    Screen { name: "settings-you-calendar-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "board-calendar", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
     Screen { name: "settings-factory-end", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
@@ -756,7 +756,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     ] {
         let _ = events.send(ev);
     }
-    if screen.name == "settings-keys-calendar-adding" {
+    if screen.name == "settings-you-calendar-adding" {
         let _ = window.update(cx, |s, _, _| s.settings_adding = Some("calendar"));
     } else if screen.name.contains("-calendar") {
         let _ = events.send(UiEvent::Answer { tag: "keys", result: Ok(keys_with_calendar()) });

@@ -120,7 +120,7 @@ impl Shell {
                     ),
             );
         }
-        let (calendar, keys): (Vec<&KeyInfo>, Vec<&KeyInfo>) = keys.iter().partition(|k| k.name == tessel_proto::calendar::KEY);
+        let keys: Vec<&KeyInfo> = keys.iter().filter(|k| k.name != tessel_proto::calendar::KEY).collect();
         if keys.is_empty() && !adding {
             body = body.child(empty(&p, "No keys yet."));
         }
@@ -157,7 +157,7 @@ impl Shell {
         }
         let github = button(&p, "key-github", "Use GitHub CLI login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element();
         let actions = std::iter::once(github).chain(self.adding_open("key-new", "Add", "key", cx)).collect();
-        let mut page = page.child(card(&p, "keys-list", "Keys", actions).child(body)).child(self.calendar_card(calendar.first().copied(), cx));
+        let mut page = page.child(card(&p, "keys-list", "Keys", actions).child(body));
         if !uses.is_empty() {
             let mut recent = card_body();
             for (i, u) in uses.iter().take(12).enumerate() {

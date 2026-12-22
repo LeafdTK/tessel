@@ -3355,7 +3355,8 @@ fn a_calendar_is_connected_with_a_link_that_never_lingers_and_shows_on_now(cx: &
     rig.layout(cx, r#"{"preset": "default", "factory": true}"#);
     rig.shell.update(cx, |s, cx| s.open_settings(cx));
     rig.settle(cx);
-    rig.click(cx, "settings-tab-keys");
+    rig.click(cx, "settings-tab-you");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: vec![] }) }]);
     let keys = |keys: Vec<KeyInfo>| UiEvent::Answer { tag: "keys", result: Ok(Response::Keys { keys, uses: vec![], certificate: String::new() }) };
     rig.feed(cx, vec![keys(vec![])]);
     rig.click(cx, "calendar-new");

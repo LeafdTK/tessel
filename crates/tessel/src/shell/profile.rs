@@ -306,7 +306,8 @@ impl Shell {
         }
         let docs = card(&p, "profile-docs", "Docs", self.adding_open("link-new", "Add", "link", cx).into_iter().collect()).child(docs);
 
-        page.child(about).child(docs)
+        let calendar = self.keys.as_ref().map(|(keys, _)| self.calendar_card(keys.iter().find(|k| k.name == tessel_proto::calendar::KEY), cx));
+        page.child(about).child(docs).children(calendar)
     }
 
     pub(crate) fn agents_profile(&self, cx: &mut Context<Self>) -> Div {
@@ -402,7 +403,10 @@ impl Shell {
     pub(crate) fn settings_asks(&mut self) {
         match self.settings_section {
             "keys" => self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys }),
-            "you" => self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile }),
+            "you" => {
+                self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile });
+                self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys });
+            }
             "agents" => {
                 self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile });
                 self.cmd(Cmd::Ask { tag: "standing", req: Request::AllowedList { repo: None } });
