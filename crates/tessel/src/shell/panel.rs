@@ -392,7 +392,7 @@ pub(crate) fn status_el(status: ChangeStatus, p: &Palette) -> Div {
     div().w(theme::z(12.)).flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(letter)
 }
 
-fn split_path(path: &str) -> (&str, &str) {
+pub(crate) fn split_path(path: &str) -> (&str, &str) {
     match path.rsplit_once('/') {
         Some((dir, name)) => (name, dir),
         None => (path, ""),
@@ -418,6 +418,10 @@ impl Shell {
         }
         self.ws = next.and_then(|id| self.ws_parked.remove(&id)).unwrap_or_else(|| Workspace { tab, ..Workspace::default() });
         self.ws_session = next;
+        self.found = None;
+        if let (Some(session), Some(text)) = (next, self.find_for.clone()) {
+            self.cmd(Cmd::Ask { tag: "files.find", req: tessel_proto::Request::FsSearch { session, text } });
+        }
         self.refresh_workspace();
     }
 
@@ -801,7 +805,7 @@ impl Shell {
         col.child(body)
     }
 
-    fn quiet(&self, text: impl Into<SharedString>) -> Div {
+    pub(crate) fn quiet(&self, text: impl Into<SharedString>) -> Div {
         div().px_3().py_3().set(Type::Subheadline).text_color(self.palette.get().secondary).child(text.into())
     }
 
@@ -999,6 +1003,14 @@ impl Shell {
         let col = v_flex().size_full();
         if !self.ws.dirs.contains_key("") {
             return col.child(self.quiet("Reading the folder…"));
+        }
+        let col = col.child(self.files_search_el(cx));
+        if let Some(found) = self.found_el(cx) {
+            let shown = self.ws.file.as_ref().filter(|_| !self.editor_pane_shown());
+            return match shown {
+                Some(file) => col.child(found.flex_shrink_0().h(px(self.tree_h)).max_h(relative(0.6))).child(div().h(px(1.)).flex_shrink_0().bg(p.separator)).child(self.file_el(file, false, cx)),
+                None => col.child(found.flex_1().min_h_0()),
+            };
         }
         let rows = self.ws.tree();
         let popped = self.editor_pane_shown();

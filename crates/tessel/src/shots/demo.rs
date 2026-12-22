@@ -48,6 +48,7 @@ fn answer(req: &Request) -> Option<Response> {
         Request::FolderInfo { path } => json!({"kind": "folder_info", "git_root": path}),
         Request::Folders { path } => json!({"kind": "folders", "path": if path.is_empty() { "/Users/you/code" } else { path.as_str() }, "folders": ["billing", "docs", "infrastructure-and-deployment-configs", "shop", "website"], "repo": false}),
         Request::FsIndex { .. } => json!({"kind": "paths", "paths": ["src/cart/coupon.rs", "src/cart/view.rs", "src/money.rs", "README.md"], "more": false}),
+        Request::FsSearch { text, .. } => found(text),
         Request::FsRead { path, .. } => json!({"kind": "file", "file": {"path": path, "text": CODE, "binary": false, "truncated": false, "size": CODE.len()}}),
         Request::GitDiff { path, .. } => json!({"kind": "diff", "diff": {"path": path, "unified": super::demo_diff(path)}}),
         Request::Scripts { .. } | Request::ScriptsSave { .. } => json!({"kind": "scripts", "port": 5170, "scripts": {"setup": "npm ci", "actions": [{"id": "dev", "command": "npm run dev -- --port $PORT", "icon": "globe", "default": true}, {"id": "test", "command": "cargo test --workspace", "icon": "flask-conical"}]}}),
@@ -211,6 +212,15 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: pending(kind) }))
 }
 
+pub(super) fn found(text: &str) -> serde_json::Value {
+    json!({"kind": "in_files", "text": text, "more": false, "files": [
+            {"path": "src/cart/coupon.rs", "lines": [{"line": 3, "text": "pub struct Coupon {"}, {"line": 12, "text": "impl Coupon {"}, {"line": 41, "text": "pub fn apply(coupon: &Coupon, cart: &Cart) -> Result<Money, CouponError> {"}]},
+            {"path": "tests/coupon_expiry_and_rounding_across_currencies.rs", "lines": [{"line": 8, "text": "let coupon = Coupon::percent(20).expires(yesterday());"}]},
+            {"path": "src/cart/view.rs", "lines": [{"line": 77, "text": "field(\"Coupon code\", &mut self.coupon)"}]},
+            {"path": "README.md", "lines": [{"line": 19, "text": "Coupons apply after the sale price."}]}
+        ]})
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Request, answer};
@@ -225,6 +235,7 @@ mod tests {
             Request::FolderInfo { path: "/x".into() },
             Request::Folders { path: String::new() },
             Request::FsIndex { session: s },
+            Request::FsSearch { session: s, text: "coupon".into() },
             Request::FsRead { session: s, path: "a.rs".into() },
             Request::GitDiff { session: s, path: "a.rs".into(), at: None, index: None },
             Request::Scripts { session: s },

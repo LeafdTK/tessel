@@ -20,6 +20,7 @@ mod chats;
 mod models;
 mod looks;
 mod files;
+mod finding;
 mod git;
 mod procs;
 pub(crate) mod hosts;
@@ -424,6 +425,10 @@ pub struct Shell {
     pub(crate) changes_scope: &'static str,
     /// narrows the changes list by path.
     pub(crate) changes_search: Entity<InputState>,
+    pub(crate) files_search: Entity<InputState>,
+    pub(crate) found: Option<finding::Found>,
+    pub(crate) finding: Option<gpui_kit::Task<()>>,
+    pub(crate) find_for: Option<String>,
     /// the felt under the window, once drawn.
     pub(crate) felt: backdrop::Shared,
     pub(crate) field_img: backdrop::Shared,
@@ -557,6 +562,7 @@ impl Shell {
         let palette_input = palette_ui.input.clone();
         let shortcut_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
         let changes_search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
+        let files_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search names and text"));
         let projects_home = std::env::var("TESSEL_PROJECTS").unwrap_or_else(|_| "~/tessel/projects".into());
         let project_parent = cx.new(|cx| InputState::new(window, cx).default_value(projects_home));
         let github_repo = cx.new(|cx| InputState::new(window, cx).placeholder("owner/repo"));
@@ -597,6 +603,11 @@ impl Shell {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
+            }),
+            cx.subscribe_in(&files_search, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => this.find_soon(cx),
+                InputEvent::PressEnter { .. } => this.open_first_found(cx),
+                _ => {}
             }),
             cx.subscribe_in(&changes_search, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -986,6 +997,10 @@ impl Shell {
             queued_files: Vec::new(),
             changes_scope: "all",
             changes_search,
+            files_search,
+            found: None,
+            finding: None,
+            find_for: None,
             felt: Default::default(),
             field_img: Default::default(),
             thumbs: Default::default(),
@@ -1386,6 +1401,7 @@ impl Shell {
             UiEvent::Answer { tag: "file.download", result } => self.download_answer(result, cx),
             UiEvent::Answer { tag: "file.promise", result } => self.promise_answer(result),
             UiEvent::Answer { tag, result } if tag.starts_with("file.") => self.file_answer(tag, result, cx),
+            UiEvent::Answer { tag: "files.find", result } => self.found_answer(result, cx),
             UiEvent::Answer { tag: "palette.files", result } => self.palette_answer(result, cx),
             UiEvent::Answer { tag: "standing", result } => self.standing_answer(result),
             UiEvent::Answer { tag: "starts", result } => self.starts_answer(result),

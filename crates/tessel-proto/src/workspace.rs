@@ -355,3 +355,16 @@ impl PrFeedback {
         out
     }
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundFile {
+    pub path: String,
+    #[serde(default)]
+    pub lines: Vec<FoundLine>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundLine {
+    pub line: u32,
+    pub text: String,
+}

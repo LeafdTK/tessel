@@ -3889,6 +3889,31 @@ fn a_failed_pull_request_is_one_press_from_being_fixed(cx: &mut TestAppContext) 
     assert!(!rig.exists(cx, "pr-fix"), "nothing to fix once the checks pass");
 }
 
+#[gpui_kit::test]
+fn searching_files_finds_text_and_opens_it_at_its_line(cx: &mut TestAppContext) {
+    let mut rig = Rig::with_sessions(cx, session(1, "Coupons", RunState::Idle, None), vec![]);
+    rig.press(cx, "alt-cmd-i");
+    rig.click(cx, "tab-files");
+    rig.feed(cx, vec![UiEvent::Dir { session: sid(1), path: String::new(), entries: vec![] }]);
+    rig.asked();
+    rig.click(cx, "files-search");
+    rig.typed(cx, "coupon");
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    rig.settle(cx);
+    let asked = rig.asked();
+    let searches: Vec<_> = asked.iter().filter(|c| matches!(c, Cmd::Ask { tag: "files.find", .. })).collect();
+    assert!(matches!(searches.as_slice(), [Cmd::Ask { req: Request::FsSearch { text, .. }, .. }] if text == "coupon"), "typed once, asked once: {asked:?}");
+    let found = |text: &str| UiEvent::Answer { tag: "files.find", result: Ok(Response::InFiles { text: text.into(), more: false, files: vec![tessel_proto::FoundFile { path: "src/a.rs".into(), lines: vec![tessel_proto::FoundLine { line: 7, text: "coupon()".into() }] }] }) };
+    rig.feed(cx, vec![found("coup")]);
+    assert!(!rig.exists(cx, "found-src/a.rs"), "an answer to an older question is dropped");
+    rig.feed(cx, vec![found("coupon")]);
+    rig.click(cx, "found-src/a.rs-7");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Read { path, .. } if path == "src/a.rs")));
+    assert!(rig.shell.update(cx, |s, _| s.file_caret.as_ref().is_some_and(|c| c.2 == 7)));
+    rig.click(cx, "files-search-clear");
+    assert!(!rig.exists(cx, "found-src/a.rs"));
+}
+
 fn notify_rig(cx: &mut TestAppContext, notify: Option<tessel_proto::Notify>) -> Rig {
     let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Working, None), vec![]);
     rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { notify, projects: None, ..Default::default() })]);

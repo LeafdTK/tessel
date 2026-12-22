@@ -535,6 +535,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "panel-changes", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("changes".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-remarks", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("changes".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-files", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("files".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "panel-find", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("files".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-artifacts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("artifacts".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-info", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("info".into()), ..Default::default() }, calls: &[] },
     Screen { name: "panel-editor", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("files".into()), file: Some("src/cart/coupon.rs".into()), ..Default::default() }, calls: &[] },
@@ -913,6 +914,16 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let window = |name: &str, used: f64, hours: i64, status: &str| UsageWindow { name: name.into(), used, resets_at: Some((now() / 1000) as i64 + hours * 3600), status: status.into() };
         let _ = events.send(UiEvent::Usage(vec![window("five_hour", 1.0, 2, "rejected"), window("seven_day", 0.76, 72, "allowed_warning")], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })));
         let _ = events.send(UiEvent::Sessions(all));
+    }
+    if screen.name == "panel-find" {
+        let _ = window.update(cx, |s, window, cx| {
+            s.files_search.update(cx, |i, cx| i.set_value("coupon", window, cx));
+            s.find_soon(cx);
+        });
+        settle(cx, &window);
+        let Ok(found) = serde_json::from_value(demo::found("coupon")) else { panic!("the demo's search fits its type") };
+        let _ = events.send(UiEvent::Answer { tag: "files.find", result: Ok(found) });
+        settle(cx, &window);
     }
     if screen.name == "chat-queued" {
         let mut all = sessions(shot);

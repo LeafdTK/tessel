@@ -32,7 +32,7 @@ tessel has ordinary **chats**, and a **software factory** (tasks, goals, issues,
 | Checking finished work | Better | Better | Better |
 | Terminal | Equal | Equal | Not checked |
 | Setup and run scripts | Equal | Equal | Not checked |
-| Search and command palette | Worse | Equal | Not checked |
+| Search and command palette | Equal | Equal | Not checked |
 | Archive and restore | Equal | Equal | Not checked |
 | Notifications | Equal | Equal | Worse |
 | Keyboard use | Equal | Equal | Equal |
@@ -53,13 +53,12 @@ Each of these is behind at least one "worse". Ordered by how much an everyday us
 
 1. **Pull requests**: no written description and no page for the PR.
 2. **Permissions**: "Always allow" covers shell commands only, not MCP or web tools.
-3. **Search**: nothing searches inside files.
-4. **Queue**: messages can't be reordered.
-5. **Other integrations**: no Linear, Jira or GitLab, except through MCP.
-6. **MCP**: some servers need `/mcp` in Claude Code to sign in.
-7. **Usage limits**: no usage by model or workspace, and no choice to go on with credits or an API key.
-8. **Notifications**: no pause, and no choice for a single chat.
-9. **Attachments**: images stop at 5 MB.
+3. **Queue**: messages can't be reordered.
+4. **Other integrations**: no Linear, Jira or GitLab, except through MCP.
+5. **MCP**: some servers need `/mcp` in Claude Code to sign in.
+6. **Usage limits**: no usage by model or workspace, and no choice to go on with credits or an API key.
+7. **Notifications**: no pause, and no choice for a single chat.
+8. **Attachments**: images stop at 5 MB.
 
 Not planned for now, by the owner's decision:
 
@@ -103,7 +102,7 @@ Not planned for now, by the owner's decision:
 | --- | --- | --- | --- | --- |
 | **Terminal** | Terminal panes, ⌃\` for a new one (`tessel/src/commands.rs:100`). The daemon owns them, so closing the window doesn't end them (`tesseld/src/term.rs`). | A terminal panel, and a full-size terminal ([big terminal mode](https://www.conductor.build/docs/reference/big-terminal-mode)). | Built in ([terminal](https://github.com/pingdotgg/t3code/blob/main/docs/user/terminal.md)). | The cloud computer has a shell for agents ([pricing](https://agently.dev/pricing.md)). Couldn't confirm a terminal for people. |
 | **Setup and run scripts** | Setup, run and archive scripts, files to copy, a run mode, and ten ports per workspace (`tessel/src/shell/scripts.rs:391-406`). The archive script never runs from the window, which doesn't remove workspaces. | Setup, run and archive scripts, ports and run mode ([scripts](https://www.conductor.build/docs/reference/scripts)). | Up to 50 actions per project, run by hand, on a new worktree or when a thread settles ([t3.json](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md)). | Couldn't confirm. |
-| **Search and palette** | ⌘K for commands, chats, files and looks (`tessel/src/shell/palette.rs:21`). Finds what was said, in archived chats too, and goes to the message (`tessel/src/shell/palette.rs:251,281`, `tesseld/src/store.rs:687`). Files by name only (`tessel/src/shell/palette.rs:303`). | Searches messages ([0.39](https://www.conductor.build/changelog/0.39.0-insta-summarize-command-palette-opus-4-6)) and file contents ([0.87](https://www.conductor.build/changelog/0.87.0-search-across-files-opencode-2-0)). | Searches title, branch, PR, project and messages ([threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md)). | ⌘K asks Linus or jumps to a page or chat ([shortcuts](https://agently.dev/help/app/keyboard-shortcuts.md)). Couldn't confirm message search. |
+| **Search and palette** | ⌘K for commands, chats, files and looks (`tessel/src/shell/palette.rs:21`). Finds what was said, in archived chats too, and goes to the message (`tessel/src/shell/palette.rs:251,281`, `tesseld/src/store.rs:687`). The Files tab searches names and text, and opens a match at its line (`tessel/src/shell/finding.rs`, `tesseld/src/workspace.rs`). | Searches messages ([0.39](https://www.conductor.build/changelog/0.39.0-insta-summarize-command-palette-opus-4-6)) and file contents ([0.87](https://www.conductor.build/changelog/0.87.0-search-across-files-opencode-2-0)). | Searches title, branch, PR, project and messages ([threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md)). | ⌘K asks Linus or jumps to a page or chat ([shortcuts](https://agently.dev/help/app/keyboard-shortcuts.md)). Couldn't confirm message search. |
 | **Archive and restore** | Archive from a chat's menu, and restore it from "Archived" in the sidebar (`tessel/src/shell/sidebar.rs:263`, `tessel/src/shell/archive.rs:106`). Deleted chats can be restored for 30 days (`tessel/src/shell/sidebar.rs:339`). Chats can be snoozed (`tessel/src/shell/later.rs:33`). Worktrees stay on disk either way (`tesseld/src/hub_archive.rs:43`, `tessel/src/shell.rs:1764`). | Archive, then restore from History with the chats ([workflow](https://www.conductor.build/docs/concepts/workflow)). | Settle, snooze and archive ([threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md)). | Agents can be archived and restored ([manage agents](https://agently.dev/help/app/manage-agents.md)). Couldn't confirm it for chats. |
 | **Notifications** | A Mac notification for any chat you're not looking at. Choose from five events, a sound, and quiet hours (`tessel/src/shell.rs:1235`, `tessel/src/shell/notify.rs:13,105`). No pause and no choice for one chat. Clicking one doesn't open the chat (`tessel/src/shell/notify.rs:49`). ⌘J goes to the next chat that needs you (`tessel/src/commands.rs:51`). | Completion notifications ([0.106](https://www.conductor.build/changelog/0.106.0-remote-control)) and sounds ([0.52](https://www.conductor.build/changelog/0.52.0-sounds-colors)). | Desktop alerts for every finished turn or only when needed ([releases](https://github.com/pingdotgg/t3code/releases)). Phone push and Live Activities ([mobile](https://github.com/pingdotgg/t3code/blob/main/docs/user/mobile-notifications.md)). | Pause, quiet hours, sounds, a choice per agent, and hand-over to the phone ([notifications](https://agently.dev/help/app/notifications.md)). |
 | **Keyboard** | Every command in the palette can have a shortcut, set in Settings > Shortcuts. Clashes are refused (`tessel/src/shell/shortcuts.rs:124`, `tessel/src/shortcuts.rs:226`). No system-wide keys. | Custom shortcuts ([0.95](https://www.conductor.build/changelog/0.95.0-agents-that-manage-your-local-workspaces)). | Custom shortcuts ([keybindings](https://github.com/pingdotgg/t3code/blob/main/docs/user/keybindings.md)). | The system-wide keys can be changed. The rest are fixed ([shortcuts](https://agently.dev/help/app/keyboard-shortcuts.md)). |

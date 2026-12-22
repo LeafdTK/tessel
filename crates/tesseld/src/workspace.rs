@@ -8,7 +8,7 @@
 //! - nothing blocks for long: every external command has a time limit.
 
 use tessel_proto::{
-    ChangeStatus, Check, CheckState, Commit, DirEntry, ErrorCode, FileChange, FileContent, FileDiff, GitLog, GitSummary, PrStatus,
+    ChangeStatus, Check, CheckState, Commit, DirEntry, ErrorCode, FileChange, FileContent, FileDiff, FoundFile, FoundLine, GitLog, GitSummary, PrStatus,
     PrSummary, RpcError, WorkTree,
 };
 use std::path::{Component, Path, PathBuf};
@@ -462,6 +462,28 @@ mod tests {
     async fn sh(dir: &Path, args: &[&str]) {
         let out = run("git", dir, args, QUICK).await.unwrap();
         assert!(out.ok, "git {args:?}: {}", out.stderr);
+    }
+
+    #[tokio::test]
+    async fn a_search_finds_names_first_then_the_lines_that_say_it() {
+        let tmp = repo().await;
+        let d = tmp.path();
+        std::fs::create_dir_all(d.join("target")).unwrap();
+        std::fs::write(d.join("target/two.txt"), "two\n").unwrap();
+        std::fs::write(d.join("two words.txt"), format!("{}Two at the end\n", "x".repeat(400))).unwrap();
+        let (files, more) = search(d, "two").await.unwrap();
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["two words.txt", "keep.txt"], "what git ignores stays out");
+        assert_eq!(files[1].lines, [FoundLine { line: 2, text: "two".into() }]);
+        assert!(files[0].lines[0].text.starts_with('…') && files[0].lines[0].text.contains("Two at"), "a long line is cut around the match: {:?}", files[0].lines);
+        assert!(!more);
+        assert_eq!(search(d, "t").await.unwrap(), (Vec::new(), false), "one letter is everything");
+        assert_eq!(search(d, "-e.*").await.unwrap(), (Vec::new(), false), "and it's text, not a pattern or a flag");
+        let bare = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(bare.path().join("node_modules")).unwrap();
+        std::fs::write(bare.path().join("node_modules/a.js"), "needle\n").unwrap();
+        std::fs::write(bare.path().join("b.js"), "a needle\n").unwrap();
+        let (files, _) = search(bare.path(), "needle").await.unwrap();
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.js"], "outside a repository too");
     }
 
     /// a repository with one commit on `main`, then a `work` branch checked out.
@@ -1202,8 +1224,86 @@ pub async fn index(dir: &Path) -> Result<(Vec<String>, bool), RpcError> {
     Ok((paths, more))
 }
 
+const MAX_FOUND_FILES: usize = 60;
+const MAX_FOUND_LINES: usize = 5;
+const MAX_FOUND_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_LINE: usize = 240;
+
+pub async fn search(dir: &Path, text: &str) -> Result<(Vec<FoundFile>, bool), RpcError> {
+    let text = text.trim();
+    if text.chars().count() < 2 {
+        return Ok((Vec::new(), false));
+    }
+    let low = text.to_lowercase();
+    let (paths, _) = index(dir).await?;
+    let mut files: Vec<FoundFile> = paths.iter().filter(|p| p.to_lowercase().contains(&low)).map(|p| FoundFile { path: p.clone(), lines: Vec::new() }).collect();
+    let name = |p: &str| p.rsplit('/').next().unwrap_or(p).to_lowercase();
+    files.sort_by_key(|f| (!name(&f.path).starts_with(&low), !name(&f.path).contains(&low), f.path.len()));
+    let named = files.len();
+    files.truncate(MAX_FOUND_FILES / 2);
+    let mut more = named > files.len();
+    let (said, cut) = grep(dir, text).await?;
+    more |= cut;
+    for row in said.split(|b| *b == b'\n') {
+        let Some((path, line, words)) = found_line(row) else { continue };
+        let at = match files.iter().rposition(|f| f.path == path) {
+            Some(at) => at,
+            None if files.len() >= MAX_FOUND_FILES => {
+                more = true;
+                break;
+            }
+            None => {
+                files.push(FoundFile { path, lines: Vec::new() });
+                files.len() - 1
+            }
+        };
+        if files[at].lines.len() < MAX_FOUND_LINES {
+            files[at].lines.push(FoundLine { line, text: around(&words, &low) });
+        } else {
+            more = true;
+        }
+    }
+    Ok((files, more))
+}
+
+async fn grep(dir: &Path, text: &str) -> Result<(Vec<u8>, bool), RpcError> {
+    use tokio::io::AsyncReadExt;
+    let inside = git(dir, &["rev-parse", "--is-inside-work-tree"]).await.as_deref() == Some("true");
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir).args(["grep", "-n", "-I", "-i", "-F", "-z", "--no-color", "--exclude-standard", if inside { "--untracked" } else { "--no-index" }, "-e", text, "--", "."]);
+    if !inside {
+        cmd.args(SKIP.map(|s| format!(":(exclude,glob)**/{s}/**")));
+    }
+    let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true).spawn().map_err(|e| RpcError::new(ErrorCode::Internal, format!("could not run git: {e}")))?;
+    let mut out = Vec::new();
+    let mut pipe = child.stdout.take().expect("piped").take(MAX_FOUND_BYTES);
+    let late = !matches!(tokio::time::timeout(QUICK, pipe.read_to_end(&mut out)).await, Ok(Ok(_)));
+    let cut = late || out.len() as u64 >= MAX_FOUND_BYTES;
+    Ok((out, cut))
+}
+
+fn found_line(row: &[u8]) -> Option<(String, u32, String)> {
+    let end = row.iter().position(|b| *b == 0)?;
+    let rest = &row[end + 1..];
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let line = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
+    Some((String::from_utf8_lossy(&row[..end]).into_owned(), line, String::from_utf8_lossy(rest.get(digits + 1..)?).into_owned()))
+}
+
+fn around(line: &str, low: &str) -> String {
+    let line = line.trim();
+    if line.chars().count() <= MAX_LINE {
+        return line.to_owned();
+    }
+    let at = line.to_lowercase().find(low).map_or(0, |b| line.to_lowercase()[..b].chars().count());
+    let from = at.saturating_sub(40);
+    let cut: String = line.chars().skip(from).take(MAX_LINE).collect();
+    if from > 0 { format!("…{cut}") } else { cut }
+}
+
+const SKIP: [&str; 8] = [".git", "node_modules", "target", ".venv", "dist", "build", ".next", "__pycache__"];
+
 fn walk(root: &Path) -> Vec<String> {
-    const SKIP: [&str; 8] = [".git", "node_modules", "target", ".venv", "dist", "build", ".next", "__pycache__"];
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {

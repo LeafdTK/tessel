@@ -538,6 +538,10 @@ pub enum Request {
     FsIndex {
         session: SessionId,
     },
+    FsSearch {
+        session: SessionId,
+        text: String,
+    },
     /// something to look at for a file that isn't text: an image as it is,
     /// anything else (pdf, video, audio, documents) as a thumbnail the daemon makes.
     FsPreview {
@@ -1288,6 +1292,12 @@ pub enum Response {
     Paths {
         paths: Vec<String>,
         /// there were more than were sent.
+        #[serde(default)]
+        more: bool,
+    },
+    InFiles {
+        text: String,
+        files: Vec<crate::FoundFile>,
         #[serde(default)]
         more: bool,
     },

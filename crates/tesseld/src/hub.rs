@@ -1639,6 +1639,9 @@ impl Hub {
             Request::FsIndex { session } => {
                 return self.in_workdir(client, id, session, |dir| async move { workspace::index(&dir).await.map(|(paths, more)| Response::Paths { paths, more }) });
             }
+            Request::FsSearch { session, text } => {
+                return self.in_workdir(client, id, session, |dir| async move { workspace::search(&dir, &text).await.map(|(files, more)| Response::InFiles { text, files, more }) });
+            }
             Request::FsBytes { session, path } => {
                 return self.in_workdir(client, id, session, |dir| async move { workspace::bytes(&dir, &path).await.map(|(name, data)| Response::Bytes { name, data }) });
             }
