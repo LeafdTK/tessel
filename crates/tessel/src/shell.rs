@@ -403,6 +403,7 @@ pub struct Shell {
     /// what a session is being renamed to, and which one.
     rename_input: Entity<InputState>,
     pub(crate) renaming: Option<SessionId>,
+    pub(crate) menu_on: Option<SessionId>,
 
     // the workspace panel, for the open session. what it showed for other
     // sessions is parked, so coming back finds the same file and any edits.
@@ -969,6 +970,7 @@ impl Shell {
             github_private: false,
             rename_input: rename_input.clone(),
             renaming: None,
+            menu_on: None,
             ws: Workspace::default(),
             ws_session: None,
             ws_parked: HashMap::new(),
@@ -2139,7 +2141,7 @@ impl Shell {
                     .flex_1()
                     .overflow_hidden()
                     .gap(px(2.))
-                    .child(div().group_hover(group.clone(), |d| d.pr(px(22.))).set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if stale { p.secondary } else { p.label }).truncate().child(workspace_title))
+                    .child(div().when(self.menu_on == Some(sid), |d| d.pr(px(28.))).group_hover(group.clone(), |d| d.pr(px(28.))).set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if stale { p.secondary } else { p.label }).truncate().child(workspace_title))
                     .child(
                         h_flex()
                             .gap(px(6.))

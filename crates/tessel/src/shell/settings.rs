@@ -30,11 +30,11 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 13] = [
     ("notifications", "Notifications", "icons/bell.svg"),
     ("shortcuts", "Shortcuts", "icons/keyboard.svg"),
     ("models", "Models", "icons/box.svg"),
-    ("terminal", "Terminal", "icons/square-terminal.svg"),
     ("agents", "Agents", "icons/bot.svg"),
-    ("scripts", "Scripts", "icons/play.svg"),
-    ("hosts", "Hosts", "icons/server.svg"),
     ("factory", "Software factory", "icons/factory.svg"),
+    ("scripts", "Scripts", "icons/play.svg"),
+    ("terminal", "Terminal", "icons/square-terminal.svg"),
+    ("hosts", "Hosts", "icons/server.svg"),
     ("keys", "Credentials", "icons/key-round.svg"),
     ("customize", "Customize", "icons/layout-dashboard.svg"),
 ];
@@ -446,6 +446,7 @@ impl Shell {
             rail = rail.child(
                 h_flex()
                     .id(SharedString::from(format!("settings-tab-{id}")))
+                    .when(matches!(id, "models" | "hosts"), |d| d.mt(px(12.)))
                     .test_support()
                     .aria_label(SharedString::from(name))
                     .h(px(30.))

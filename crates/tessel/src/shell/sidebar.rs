@@ -204,6 +204,11 @@ impl Shell {
                             rename.update(cx, |st, cx| st.set_value(goal.clone(), window, cx));
                             let _ = me.update(cx, |this, _| this.renaming = Some(sid));
                         }
+                        let open = *open;
+                        let _ = me.update(cx, |this, cx| {
+                            this.menu_on = open.then_some(sid);
+                            cx.notify();
+                        });
                     }
                 })
                 .trigger(Button::new(SharedString::from(format!("session-{sid}-more"))).ghost().small().rounded(px(4.)).icon(Icon::empty().path("icons/ellipsis.svg")).tooltip("More"))
