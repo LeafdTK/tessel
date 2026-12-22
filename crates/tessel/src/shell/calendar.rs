@@ -117,7 +117,7 @@ impl Shell {
         if adding {
             body = body.child(
                 inset(&p, "calendar-form")
-                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Private link", Input::new(&f.link).id("calendar-link").small())).child(field(&p, "Your email", Input::new(&f.email).id("calendar-email").small())))
+                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Private link", input(&p, &f.link, "calendar-link"))).child(field(&p, "Your email", input(&p, &f.email, "calendar-email"))))
                     .child(
                         h_flex()
                             .justify_end()

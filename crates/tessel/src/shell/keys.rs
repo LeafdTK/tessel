@@ -104,8 +104,8 @@ impl Shell {
         if adding {
             body = body.child(
                 inset(&p, "key-form")
-                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Name", Input::new(&f.name).id("key-name").small())).child(field(&p, "Host", Input::new(&f.host).id("key-host").small())))
-                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Environment variable", Input::new(&f.env).id("key-env").small())).child(field(&p, "Secret", Input::new(&f.secret).id("key-secret").small())))
+                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Name", input(&p, &f.name, "key-name"))).child(field(&p, "Host", input(&p, &f.host, "key-host"))))
+                    .child(h_flex().gap(theme::z(8.)).child(field(&p, "Environment variable", input(&p, &f.env, "key-env"))).child(field(&p, "Secret", input(&p, &f.secret, "key-secret"))))
                     .child(
                         h_flex()
                             .justify_end()
@@ -143,7 +143,7 @@ impl Shell {
             );
             if filling {
                 body = body.child(
-                    inset(&p, "key-secret-form").child(field(&p, "Secret", Input::new(&f.secret).id("key-fill-secret").small())).child(
+                    inset(&p, "key-secret-form").child(field(&p, "Secret", input(&p, &f.secret, "key-fill-secret"))).child(
                         h_flex()
                             .justify_end()
                             .gap(theme::z(8.))
@@ -153,13 +153,8 @@ impl Shell {
                 );
             }
         }
-        let actions = vec![
-            button(&p, "key-github", "Use GitHub CLI login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element(),
-            add_button(&p, "key-new", "Add").on_click(cx.listener(|this, _, _, cx| {
-                this.settings_adding = if this.settings_adding == Some("key") { None } else { Some("key") };
-                cx.notify();
-            })).into_any_element(),
-        ];
+        let github = button(&p, "key-github", "Use GitHub CLI login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element();
+        let actions = std::iter::once(github).chain(self.adding_open("key-new", "Add", "key", cx)).collect();
         let mut page = page.child(card(&p, "keys-list", "Keys", actions).child(body)).child(self.calendar_card(calendar.first().copied(), cx));
         if !uses.is_empty() {
             let mut recent = card_body();

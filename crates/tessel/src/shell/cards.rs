@@ -74,6 +74,10 @@ pub(crate) fn field(p: &Palette, label: &'static str, input: impl IntoElement) -
     v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(label)).child(input)
 }
 
+pub(crate) fn input(p: &Palette, state: &Entity<InputState>, id: impl Into<SharedString>) -> Input {
+    Input::new(state).id(id.into()).small().h(theme::z(CONTROL_H)).rounded(theme::z(R_CONTROL)).bg(p.window).border_color(p.separator).set(Type::Body)
+}
+
 pub(crate) fn badge(p: &Palette, text: &'static str) -> Div {
     div().flex_shrink_0().px(theme::z(8.)).h(theme::z(20.)).flex().items_center().rounded(theme::z(theme::by_height(20.))).bg(p.fill).set(Type::Subheadline).text_color(p.secondary).child(text)
 }
