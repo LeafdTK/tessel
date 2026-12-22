@@ -75,7 +75,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             read a Slack channel and file its requests and bugs as tasks
                                             (drafts; --start makes them ready). each read starts where the
                                             last ended, and a message is never filed twice. the token is
-                                            a key named slack (Settings › Keys)
+                                            a key named slack (Settings, Credentials)
   tesselctl slack channels                  the Slack channels the bot is in
   tesselctl task ls|ready|draft|land|drop|decide ID | pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)

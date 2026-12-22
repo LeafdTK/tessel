@@ -12,7 +12,7 @@ use tessel_agent::backend::{Backend, Job};
 use tessel_proto::task::SlackChannel;
 
 pub const KEY: &str = "slack";
-pub const NOT_CONNECTED: &str = "Slack isn't connected: add a key named slack in Settings › Keys";
+pub const NOT_CONNECTED: &str = "Slack isn't connected: add a key named slack in Settings, Credentials";
 pub const MOST_TASKS: usize = 15;
 const DAY: i64 = 86_400;
 const MOST_CHARS: usize = 150_000;
