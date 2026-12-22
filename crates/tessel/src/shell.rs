@@ -413,6 +413,7 @@ pub struct Shell {
 
     /// files that will go with the next message.
     pub(crate) attachments: Vec<Attachment>,
+    pub(crate) queued_files: Vec<(SessionId, String, Vec<Attachment>)>,
     /// which changes the changes list shows: "all" uncommitted, this "session"'s, or the last "turn"'s.
     pub(crate) changes_scope: &'static str,
     /// narrows the changes list by path.
@@ -977,6 +978,7 @@ impl Shell {
             ws_session: None,
             ws_parked: HashMap::new(),
             attachments: Vec::new(),
+            queued_files: Vec::new(),
             changes_scope: "all",
             changes_search,
             felt: Default::default(),
@@ -1779,6 +1781,10 @@ impl Shell {
         }
         let attachments = std::mem::take(&mut self.attachments);
         let queue = self.model.open_summary().is_some_and(|s| s.run_state.is_busy());
+        if queue && !attachments.is_empty() {
+            self.queued_files.retain(|(of, _, _)| self.model.summary(*of).is_some_and(|s| !s.queued.is_empty()));
+            self.queued_files.push((session, text.clone(), attachments.clone()));
+        }
         self.cmd(Cmd::Send { session, text, attachments, queue });
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
         self.scroller.update(cx, |s, cx| s.scroll_to_end(cx));

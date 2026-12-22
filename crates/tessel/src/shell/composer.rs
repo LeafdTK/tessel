@@ -393,6 +393,11 @@ impl Shell {
                                     let draft = this.composer.read(cx).value().trim().to_owned();
                                     let back = if draft.is_empty() { edit.clone() } else { format!("{edit}\n{draft}") };
                                     this.composer.update(cx, |c, cx| c.set_value(back, window, cx));
+                                    if let Some(at) = this.queued_files.iter().position(|(of, text, _)| *of == session && *text == edit) {
+                                        let (_, _, mut files) = this.queued_files.remove(at);
+                                        files.append(&mut this.attachments);
+                                        this.attachments = files;
+                                    }
                                     cx.notify();
                                 }))
                                 .child(text.split_whitespace().collect::<Vec<_>>().join(" ")),

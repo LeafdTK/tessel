@@ -348,6 +348,17 @@ fn what_you_send_while_it_works_waits_above_the_field_and_can_be_taken_back(cx: 
     rig.click(cx, ("queued-edit", 0usize));
     assert!(matches!(rig.asked().as_slice(), [Cmd::Unqueue { index: 0, .. }]), "editing takes it out of the queue");
     assert_eq!(rig.shell.read_with(cx, |s, cx| s.composer_text(cx)), "also gift cards\nhalf a thought", "and puts it back in the field, keeping what you were typing");
+
+    let shot = tessel_proto::Attachment { name: "cart.png".into(), media_type: "image/png".into(), data: "aGk=".into(), element: None };
+    rig.shell.update(cx, |s, _| s.attachments = vec![shot.clone()]);
+    rig.click(cx, "composer");
+    rig.typed(cx, "\nlook here");
+    rig.press(cx, "enter");
+    let sent = rig.asked().into_iter().find_map(|c| match c { Cmd::Send { text, queue: true, .. } => Some(text), _ => None }).expect("it queues");
+    working.queued = vec![sent];
+    rig.feed(cx, vec![UiEvent::Sessions(vec![working.clone()])]);
+    rig.click(cx, ("queued-edit", 0usize));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.attachments.clone()), [shot], "its picture comes back too");
 }
 
 #[gpui_kit::test]
