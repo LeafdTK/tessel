@@ -132,6 +132,8 @@ fn models() -> Vec<ModelInfo> {
     vec![m("opus", "claude-opus-5-6", "Opus 5.6", "Most capable for everyday work"), m("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", "Fast and capable"), m("haiku", "claude-haiku-5-5", "Haiku 5.5", "Fastest"), m("claude-fable-5-2", "claude-fable-5-2", "Fable 5.2", "For the hardest work")]
 }
 
+const PLAN: &str = "1. A `Coupon` type with percent and fixed kinds\n2. Check codes on the server\n3. A field in the cart, with the error under it\n\n**Not included:** stacking several coupons.";
+
 fn pending(kind: &str) -> Vec<PermissionRequest> {
     let base = |tool: &str, input: Value| PermissionRequest { request_id: RequestId::from("r1"), tool_item: None, tool: tool.into(), input, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     match kind {
@@ -143,7 +145,7 @@ fn pending(kind: &str) -> Vec<PermissionRequest> {
                 {"header": "Limits", "question": "Which limits should a coupon have?", "multiSelect": true, "options": [{"label": "One per order"}, {"label": "One per customer"}, {"label": "An expiry date"}]}
             ]}))
         }],
-        "plan" => vec![PermissionRequest { plan: Some("## Coupons at checkout\n\n1. A `Coupon` type with percent and fixed kinds\n2. Check codes on the server\n3. A field in the cart, with the error under it\n\n**Not included:** stacking several coupons.".into()), ..base("ExitPlanMode", json!({})) }],
+        "plan" => vec![PermissionRequest { plan: Some(PLAN.into()), ..base("ExitPlanMode", json!({"plan": PLAN})) }],
         _ => Vec::new(),
     }
 }
@@ -171,6 +173,9 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
         "question" | "plan" => {
             summary.run_state = RunState::NeedsInput;
             summary.attention = attention(AttentionReason::NeedsInput);
+            if kind == "plan" {
+                items.push(item(7, tool("ExitPlanMode", json!({"plan": PLAN}), ToolStatus::AwaitingPermission, None)));
+            }
         }
         "failed" => {
             summary.run_state = RunState::Errored;

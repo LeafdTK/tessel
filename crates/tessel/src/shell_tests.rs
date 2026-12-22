@@ -262,7 +262,11 @@ fn picking_an_option_answers_the_question_with_that_option(cx: &mut TestAppConte
     let asking = session(1, "Choose", RunState::NeedsInput, Some(AttentionReason::NeedsInput));
     let mut rig = Rig::with_sessions(cx, asking, vec![question("q")]);
     // the second option of the first question of the first card.
+    rig.click(cx, "send-answers-0");
+    assert!(rig.asked().is_empty(), "nothing to send until something is picked");
     rig.click(cx, "option-1");
+    assert!(rig.asked().is_empty(), "a pick can still be changed");
+    rig.click(cx, "send-answers-0");
     match rig.asked().as_slice() {
         [Cmd::Answer { request_id, decision: PermissionDecision::Allow { updated_input: Some(input) }, .. }] => {
             assert_eq!(request_id.0, "q");

@@ -1753,18 +1753,41 @@ impl Shell {
         }
     }
 
-    /// record one answer to a question; send once every part is answered.
-    fn pick(&mut self, request: &PermissionRequest, question: String, label: String, cx: &mut Context<Self>) {
+    fn pick(&mut self, request: &PermissionRequest, question: String, label: String, many: bool, cx: &mut Context<Self>) {
+        use serde_json::Value;
         let picked = self.answers.entry(request.request_id.clone()).or_default();
-        picked.insert(question, serde_json::Value::String(label));
-        let total = request.input.get("questions").and_then(|q| q.as_array()).map_or(1, Vec::len);
-        if picked.len() >= total {
-            let mut input = request.input.clone();
-            if let Some(obj) = input.as_object_mut() {
-                obj.insert("answers".into(), serde_json::Value::Object(picked.clone()));
+        if many {
+            let mut all = picked.get(&question).and_then(Value::as_array).cloned().unwrap_or_default();
+            match all.iter().position(|v| v.as_str() == Some(&label)) {
+                Some(i) => drop(all.remove(i)),
+                None => all.push(Value::String(label)),
             }
-            self.answer(request.request_id.clone(), PermissionDecision::Allow { updated_input: Some(input) });
+            if all.is_empty() {
+                picked.remove(&question);
+            } else {
+                picked.insert(question, Value::Array(all));
+            }
+        } else {
+            picked.insert(question, Value::String(label));
         }
+        cx.notify();
+    }
+
+    fn send_answers(&mut self, request: &PermissionRequest, cx: &mut Context<Self>) {
+        use serde_json::Value;
+        let picked = self.answers.get(&request.request_id).cloned().unwrap_or_default();
+        if picked.len() < questions_of(request).len() {
+            return;
+        }
+        let said = picked.into_iter().map(|(q, a)| {
+            let a = a.as_array().map(|all| Value::String(all.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))).unwrap_or(a);
+            (q, a)
+        });
+        let mut input = request.input.clone();
+        if let Some(obj) = input.as_object_mut() {
+            obj.insert("answers".into(), Value::Object(said.collect()));
+        }
+        self.answer(request.request_id.clone(), PermissionDecision::Allow { updated_input: Some(input) });
         cx.notify();
     }
 
@@ -2428,7 +2451,7 @@ impl Shell {
             ItemBody::Tool { tool, input, status, .. } if tool == "ExitPlanMode" && input.get("plan").and_then(|v| v.as_str()).is_some_and(|t| !t.trim().is_empty()) => {
                 let plan = input.get("plan").and_then(|v| v.as_str()).unwrap_or_default().to_owned();
                 let title = match status {
-                    ToolStatus::AwaitingPermission => "Plan · Waiting for you",
+                    ToolStatus::AwaitingPermission => "Plan",
                     ToolStatus::Ok => "Plan · Approved",
                     ToolStatus::Denied | ToolStatus::Failed => "Plan · Sent back",
                     _ => "Plan",
@@ -2815,51 +2838,71 @@ impl Shell {
                             }))),
                     );
             } else if req.is_question {
-                let questions = req.input.get("questions").and_then(|q| q.as_array()).cloned().unwrap_or_default();
+                let questions = questions_of(req);
                 let picked = self.answers.get(&req.request_id);
                 for (qi, q) in questions.iter().enumerate() {
                     let question = q.get("question").and_then(|v| v.as_str()).unwrap_or("The agent has a question.").to_owned();
-                    let chosen = picked.and_then(|m| m.get(&question)).and_then(|v| v.as_str()).map(str::to_owned);
+                    let many = q.get("multiSelect").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let chosen = picked.and_then(|m| m.get(&question));
                     let options = q.get("options").and_then(|v| v.as_array()).cloned().unwrap_or_default();
                     let about = |o: &serde_json::Value| o.get("description").and_then(|v| v.as_str()).map(str::trim).filter(|d| !d.is_empty()).map(str::to_owned);
                     let explained = options.iter().any(|o| about(o).is_some());
-                    let mut opts = if explained { v_flex().w_full().gap(px(6.)) } else { h_flex().gap_2().flex_wrap() };
+                    let mut opts = if explained { v_flex().w_full().gap(px(6.)) } else { h_flex().gap(px(6.)).flex_wrap() };
                     for (oi, o) in options.iter().enumerate() {
                         let label = o.get("label").and_then(|v| v.as_str()).unwrap_or("?").to_owned();
-                        let is_chosen = chosen.as_deref() == Some(label.as_str());
+                        let on = chosen.is_some_and(|c| c.as_str() == Some(&label) || c.as_array().is_some_and(|all| all.iter().any(|v| v.as_str() == Some(&label))));
                         let (r, qu, la) = (req.clone(), question.clone(), label.clone());
-                        if explained {
-                            opts = opts.child(
-                                v_flex()
-                                    .id(SharedString::from(format!("option-{}", ix * 10_000 + qi * 100 + oi)))
-                                    .test_support()
-                                    .w_full()
-                                    .px(px(12.))
-                                    .py(px(8.))
-                                    .gap(px(2.))
-                                    .rounded(px(theme::R_TILE))
-                                    .border_1()
-                                    .border_color(if is_chosen { p.accent } else { p.separator })
-                                    .when(is_chosen, |d| d.bg(p.selection))
-                                    .when(!is_chosen, |d| d.hover(|d| d.bg(p.hover)))
-                                    .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(label))
-                                    .children(about(o).map(|a| div().set(Type::Subheadline).text_color(p.secondary).child(a)))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.pick(&r, qu.clone(), la.clone(), cx))),
-                            );
-                            continue;
-                        }
                         opts = opts.child(
-                            theme::button(&p, format!("option-{}", ix * 10_000 + qi * 100 + oi), label, None, if is_chosen { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary })
+                            h_flex()
+                                .id(SharedString::from(format!("option-{}", ix * 10_000 + qi * 100 + oi)))
                                 .test_support()
-                                .on_click(cx.listener(move |this, _, _, cx| this.pick(&r, qu.clone(), la.clone(), cx))),
+                                .aria_label(SharedString::from(label.clone()))
+                                .when(explained, |d| d.w_full())
+                                .items_start()
+                                .px(px(10.))
+                                .py(px(7.))
+                                .gap(px(9.))
+                                .rounded(px(theme::R_TILE))
+                                .border_1()
+                                .border_color(if on { p.label } else { p.separator })
+                                .cursor_pointer()
+                                .when(!on, |d| d.hover(|d| d.bg(p.hover)))
+                                .child(h_flex().h(px(18.)).flex_shrink_0().items_center().child(choice_mark(on, many, &p)))
+                                .child(
+                                    v_flex()
+                                        .min_w_0()
+                                        .gap(px(2.))
+                                        .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(label))
+                                        .children(about(o).map(|a| div().set(Type::Subheadline).text_color(p.secondary).child(a))),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| this.pick(&r, qu.clone(), la.clone(), many, cx))),
                         );
                     }
-                    card = card.child(div().set(Type::Body).text_color(p.label).child(question)).child(opts);
+                    card = card.child(
+                        h_flex()
+                            .gap(px(8.))
+                            .items_baseline()
+                            .child(div().min_w_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(question))
+                            .when(many, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Pick any"))),
+                    );
+                    card = card.child(opts);
                 }
-                let rid = req.request_id.clone();
-                card = card.child(h_flex().justify_end().child(theme::button(&p, format!("skip-{ix}"), "Don't answer", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(
-                    move |this, _, _, _| this.answer(rid.clone(), PermissionDecision::Deny { message: "the user chose not to answer".into() }),
-                ))));
+                let (rid, whole) = (req.request_id.clone(), req.clone());
+                let ready = picked.map_or(0, serde_json::Map::len) >= questions.len();
+                card = card.child(
+                    h_flex()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(theme::button(&p, format!("skip-{ix}"), "Don't answer", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(
+                            move |this, _, _, _| this.answer(rid.clone(), PermissionDecision::Deny { message: "the user chose not to answer".into() }),
+                        )))
+                        .child(
+                            theme::button(&p, format!("send-answers-{ix}"), if questions.len() == 1 { "Send answer" } else { "Send answers" }, None, theme::ButtonKind::Primary)
+                                .test_support()
+                                .when(!ready, |d| d.opacity(0.45).cursor_default())
+                                .on_click(cx.listener(move |this, _, _, cx| this.send_answers(&whole, cx))),
+                        ),
+                );
             } else {
                 let detail = req
                     .input
@@ -3318,6 +3361,24 @@ const ORBIT_MS: u64 = 950;
 /// outside it (so starting or finishing never moves the layout): a faint
 /// track and one arc orbiting the core.
 /// a moving dot in a slot its ring fits in, for anywhere an edge could clip it.
+fn questions_of(request: &PermissionRequest) -> Vec<serde_json::Value> {
+    request.input.get("questions").and_then(|q| q.as_array()).cloned().unwrap_or_default()
+}
+
+pub(crate) fn choice_mark(on: bool, many: bool, p: &Palette) -> Div {
+    let ink = theme::best_ink(p.label);
+    h_flex()
+        .size(px(16.))
+        .flex_shrink_0()
+        .justify_center()
+        .map(|d| if many { d.rounded(px(5.)) } else { d.rounded_full() })
+        .border_1()
+        .border_color(if on { p.label } else { p.tertiary })
+        .when(on, |d| d.bg(p.label))
+        .when(on && many, |d| d.child(gpui_kit::component::Icon::empty().path("icons/check.svg").size(px(11.)).text_color(ink)))
+        .when(on && !many, |d| d.child(div().size(px(6.)).rounded_full().bg(ink)))
+}
+
 pub(crate) fn live_dot(core: Hsla, p: &Palette) -> Div {
     h_flex().size(px(18.)).flex_shrink_0().justify_center().child(status_dot(core, true, p))
 }
