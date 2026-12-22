@@ -43,6 +43,8 @@ pub struct Carry {
     #[serde(default)]
     pub settings: bool,
     #[serde(default)]
+    pub permissions: bool,
+    #[serde(default)]
     pub skills: bool,
     #[serde(default)]
     pub commands: bool,
@@ -67,6 +69,7 @@ impl Carry {
         Carry {
             claude_md: inv.claude_md.is_some(),
             settings: inv.settings,
+            permissions: false,
             skills: inv.skills > 0,
             commands: inv.commands > 0,
             agents: inv.agents > 0,
@@ -124,7 +127,7 @@ pub fn gather(c: &Carry, into: &Path) -> anyhow::Result<()> {
     if c.claude_md && from.join("CLAUDE.md").is_file() {
         std::fs::copy(from.join("CLAUDE.md"), to.join("CLAUDE.md"))?;
     }
-    if c.settings
+    if (c.settings || c.permissions)
         && let Ok(b) = std::fs::read(from.join("settings.json"))
     {
         let mut v: Value = serde_json::from_slice(&b).context("reading ~/.claude/settings.json")?;
@@ -133,6 +136,9 @@ pub fn gather(c: &Carry, into: &Path) -> anyhow::Result<()> {
             o.remove("hooks");
             o.remove("statusLine");
             o.remove("apiKeyHelper");
+            if !c.settings {
+                o.retain(|k, _| k == "permissions");
+            }
         }
         std::fs::write(to.join("settings.json"), serde_json::to_vec_pretty(&v)?)?;
     }
@@ -307,6 +313,11 @@ mod tests {
         let staged = mac.path().join("staged");
         unsafe { std::env::set_var("HOME", mac.path()) };
         let c = Carry { claude_md: true, settings: true, skills: true, claude_token: Some("sk-ant-oat01-test".into()), ..Carry::default() };
+        let only = mac.path().join("only");
+        std::fs::write(mac.path().join(".claude/settings.json"), r#"{"model":"opus","env":{"A":"b"},"permissions":{"defaultMode":"auto","deny":["Read(.env)"]},"hooks":{"Stop":[]},"statusLine":{"command":"/Users/x/s.sh"}}"#).unwrap();
+        gather(&Carry { permissions: true, ..Carry::default() }, &only).unwrap();
+        let rules: Value = serde_json::from_slice(&std::fs::read(only.join("claude/settings.json")).unwrap()).unwrap();
+        assert_eq!(rules, serde_json::json!({"permissions": {"defaultMode": "auto", "deny": ["Read(.env)"]}}), "what's denied goes with what's allowed, and nothing else does");
         gather(&c, &staged).unwrap();
         let settings: Value = serde_json::from_slice(&std::fs::read(staged.join("claude/settings.json")).unwrap()).unwrap();
         assert!(settings.get("hooks").is_none() && settings.get("statusLine").is_none(), "this mac's programs stay here");

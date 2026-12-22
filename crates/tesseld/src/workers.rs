@@ -575,7 +575,7 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     hosts.remove(&name);
     hosts.put(host.clone());
     hosts.save(home)?;
-    let carry = tessel_remote::carry::Carry { claude_md: true, skills: true, commands: true, agents: true, git: true, ..Default::default() };
+    let carry = tessel_remote::carry::Carry { claude_md: true, permissions: true, skills: true, commands: true, agents: true, git: true, ..Default::default() };
     let opts = Options { claude: false, carry: Some(carry), ..Options::default() };
     let result = tessel_remote::setup::setup(home, &mut host, &opts, &mut |s| {
         if let Said::Step(s) = s {
