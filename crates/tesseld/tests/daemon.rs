@@ -4034,6 +4034,48 @@ async fn a_goal_closes_only_once_someone_has_used_what_was_built() {
     assert_eq!(family().await.iter().filter(|t| t.walk).count(), 2);
 }
 
+#[tokio::test]
+async fn a_goal_held_up_by_a_leftover_pull_request_asks_its_planner_and_dropping_it_moves_the_goal_on() {
+    use tessel_proto::task::{Accept, TaskAct, TaskState};
+    let d = Daemon::start(&["perm_allow", "plain", "plain+"]).await;
+    let repo = d.cfg.paths.home.join("ports");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\ndecide = \"self\"\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    let (c, _) = d.client().await;
+    let Response::Task { task: goal } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Build Ports".into(), spec: "What listens where.".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let planner = task_until(&c, &goal.id, "planning", |t| t.session.is_some()).await.session.unwrap();
+    until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+    let items: Vec<Accept> = ["see-ports", "search", "details", "stop", "long-names"].iter().map(|i| Accept { id: (*i).into(), title: format!("Do {i}"), expect: format!("{i} agrees with lsof"), hidden: *i == "long-names", ..Default::default() }).collect();
+    c.request(Request::TaskAccept { id: goal.id.clone(), accept: items.clone() }).await.unwrap();
+    let Response::Task { task: step } = c.request(Request::TaskCreate { repo: "/ignored".into(), title: "Stop flow".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: items[..4].to_vec(), walk: false }).await.unwrap() else { panic!() };
+    let request_id = snapshot(&c, planner).await.pending[0].request_id.clone();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: planner, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    task_until(&c, &goal.id, "planned", |t| t.state == TaskState::Planned).await;
+    task_until(&c, &step.id, "worked", |t| t.state == TaskState::Review).await;
+    c.request(Request::TaskAct { id: step.id.clone(), act: TaskAct::Pr { url: "https://github.com/tessel-test/nope/pull/12".into() } }).await.unwrap();
+    task_until(&c, &step.id, "checking", |t| t.state == TaskState::Checking).await;
+    d.running.as_ref().unwrap().hub.send(HubMsg::Ci { task: step.id.clone(), result: Ok(tesseld::ci::Ci::NoChecks), why: String::new() }).unwrap();
+    task_until(&c, &step.id, "left open", |t| t.state == TaskState::Landed && t.landed.is_none()).await;
+
+    let held = task_until(&c, &goal.id, "with its planner", |t| t.notes.iter().any(|n| n.text.starts_with("asked its planner to sort these out"))).await;
+    assert_eq!((held.state, held.ask), (TaskState::Planned, None), "nobody waits on a person for this");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("can't be tried whole yet") && l.contains(&step.id) && l.contains("pull/12")) {
+        assert!(tokio::time::Instant::now() < deadline, "its planner hears which one, with its pull request");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    c.request(Request::TaskAct { id: step.id.clone(), act: TaskAct::Drop { why: "#13 replaced it".into() } }).await.unwrap();
+    let gone = task_until(&c, &step.id, "dropped", |t| t.state == TaskState::Dropped).await;
+    assert!(gone.notes.iter().any(|n| n.text.starts_with("closing https://github.com/tessel-test/nope/pull/12")), "{:?}", gone.notes);
+    let moved = task_until(&c, &goal.id, "looked at again", |t| t.state == TaskState::Review).await;
+    assert!(moved.ask.unwrap().starts_with("None of its steps landed"), "it no longer waits on that pull request");
+}
+
 fn auto_repo(d: &Daemon) -> PathBuf {
     let repo = d.cfg.paths.home.join("mooring");
     std::fs::create_dir_all(repo.join(".tessel")).unwrap();

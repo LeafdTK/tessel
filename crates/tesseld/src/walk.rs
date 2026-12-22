@@ -79,6 +79,18 @@ fn fixes(goal: &Task, bad: &[&Tried], rough: &[&Finding]) -> Vec<Fix> {
     out
 }
 
+fn left_open(kids: &[&Task]) -> Vec<Task> {
+    kids.iter().filter(|t| !t.walk && t.state == TaskState::Landed && t.landed.is_none()).map(|t| (*t).clone()).collect()
+}
+
+pub fn tidy_prompt(goal: &Task, kids: &[&Task]) -> String {
+    let list: String = left_open(kids).iter().map(|t| format!("- {} “{}”, {}\n", t.id, t.title, t.pr.as_deref().unwrap_or("no pull request"))).collect();
+    format!(
+        "Every step of “{}” ({}) is finished, but it can't be tried whole yet: these still have a pull request that never merged.\n\n{list}\nFor each one, look at what's on main and decide:\n- If other work already brought in what it does, drop it (op drop, with text saying which pull request replaced it). That closes its pull request.\n- If something in it is still missing from main, file a task for that part (op add with goal: {}, ready: true), then drop the old one.\n\nDon't wait on the person. The final walk starts by itself once none of them is open.",
+        goal.title, goal.id, goal.id
+    )
+}
+
 pub fn next(goal: &Task, kids: &[&Task]) -> Next {
     if kids.iter().any(|t| !t.state.finished()) {
         return Next::Wait;
@@ -87,9 +99,9 @@ pub fn next(goal: &Task, kids: &[&Task]) -> Next {
     if steps.is_empty() {
         return Next::Ask("None of its steps landed, so there's nothing to try.".into());
     }
-    let unmerged: Vec<&str> = steps.iter().filter(|t| t.landed.is_none()).map(|t| t.title.as_str()).collect();
+    let unmerged = left_open(kids);
     if !unmerged.is_empty() {
-        return Next::Ask(format!("{UNMERGED}{}.", quoted(unmerged.into_iter())));
+        return Next::Ask(format!("{UNMERGED}{}.", quoted(unmerged.iter().map(|t| t.title.as_str()))));
     }
     let since = goal.notes.iter().rev().find(|n| n.by == "you").map_or(0, |n| n.at_ms);
     let walks: Vec<&&Task> = kids.iter().filter(|t| t.walk && t.created_ms > since).collect();

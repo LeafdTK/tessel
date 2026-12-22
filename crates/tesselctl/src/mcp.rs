@@ -93,7 +93,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "description": "Save a tessel workflow (YAML), so the person can run it again from a form. It answers with any problems and the format: fix them and save again until it saves clean.",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "the workflow's name (its file is named after it)"},
-                "yaml": {"type": "string", "description": "the whole workflow, as YAML"}
+                "yaml": {"type": "string", "description": "the whole workflow"}
             }, "required": ["name", "yaml"]}
         },
         {
@@ -103,7 +103,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks, ids by prefix. add (title, spec, repo, after, ready, plan, accept), accept (items: a goal's list; or id, accept: what a step finishes), note (text, after), tell, decide, remember, outcome (text), choose (index), due (text), settings (patch), repo (title, owner), notify (kind, text).",
+            "description": "Board tasks, ids by prefix. add (title, spec, repo, after, goal, ready, plan, accept), accept (items: a goal's list; id, accept: a step's), note (text, after), tell, decide, remember, outcome (text), choose (index), due (text), settings (patch), repo (title, owner), notify (kind, text)",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due"]},
                 "plan": {"type": "boolean"},
@@ -113,6 +113,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "index": {"type": "integer"},
                 "repo": {"type": "string"},
                 "id": {"type": "string"},
+                "goal": {"type": "string"},
                 "title": {"type": "string"},
                 "spec": {"type": "string"},
                 "text": {"type": "string"},
@@ -137,7 +138,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "description": "Ask the person and wait, as a small form in the chat, instead of asking in text and ending your turn. A few fields, the likely answer first. Answers come back as JSON by field id, empty ones left out.",
             "inputSchema": {"type": "object", "properties": {
                 "title": {"type": "string", "description": "the question, as a short heading"},
-                "note": {"type": "string", "description": "a line of context, if it helps"},
+                "note": {"type": "string", "description": "a line of context"},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
                     "id": {"type": "string"},
                     "label": {"type": "string"},
@@ -398,7 +399,19 @@ impl Server {
                         let deps = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
                         let ready = args.get("ready").and_then(Value::as_bool).unwrap_or(false);
                         let plan = args.get("plan").and_then(Value::as_bool).unwrap_or(false);
-                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args), walk: false }).await? {
+                        let goal = s("goal").trim_start_matches('@').to_lowercase();
+                        let parent = if goal.is_empty() {
+                            None
+                        } else {
+                            let Response::Tasks { tasks } = self.ask(Request::TaskList).await? else { anyhow::bail!("couldn't read the board") };
+                            let hits: Vec<String> = tasks.iter().filter(|t| t.plan && t.id.to_lowercase().starts_with(&goal)).map(|t| t.id.clone()).collect();
+                            match hits.as_slice() {
+                                [one] => Some(one.clone()),
+                                [] => anyhow::bail!("no goal {goal}"),
+                                _ => anyhow::bail!("{goal} matches {} goals: give more of its id", hits.len()),
+                            }
+                        };
+                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args), walk: false }).await? {
                             Response::Task { task } => format!("added {}", line(&task)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }

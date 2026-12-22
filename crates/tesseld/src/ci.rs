@@ -153,6 +153,10 @@ pub async fn enable_auto(repo: &Path, url: &str) -> Result<(), String> {
     gh(repo, &["pr", "merge", url, "--auto", "--squash", "--body", ""], 60).await.map(|_| ())
 }
 
+pub async fn close(repo: &Path, url: &str) -> Result<(), String> {
+    gh(repo, &["pr", "close", url], 60).await.map(|_| ())
+}
+
 pub async fn merge(repo: &Path, url: &str, closes: Option<u64>) -> Result<Ci, String> {
     let body = closes.map(|n| format!("Closes #{n}")).unwrap_or_default();
     let squash = ["pr", "merge", url, "--squash", "--body", &body];

@@ -114,6 +114,7 @@ pub enum HubMsg {
     Fleet(crate::workers::Heard),
     Guarded { text: String },
     TaskNamed { id: String, was: String, title: String },
+    TaskNote { task: String, text: String },
     PrPicked { client: ClientId, id: u64, cmd_id: Uuid, session: SessionId, queue: bool, result: Result<(Vec<String>, String), RpcError> },
     PrFeedback { task: String, result: Result<Option<crate::prwatch::Feedback>, String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
@@ -983,6 +984,10 @@ impl Hub {
                     self.tasks.get_mut(&id).unwrap().title = title;
                     self.task_saved(&id);
                 }
+            }
+            HubMsg::TaskNote { task, text } => {
+                self.note(&task, "tessel", text);
+                self.task_saved(&task);
             }
             HubMsg::RepoMade { client, id, name, result } => self.repo_made(client, id, name, result),
             HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),

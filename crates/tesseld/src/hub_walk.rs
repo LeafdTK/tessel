@@ -19,9 +19,29 @@ pub(super) fn walk_prompt(t: &Task) -> String {
     format!("{}\n\n{}", t.spec.trim(), crate::tryout::prompt(&t.accept, cfg!(target_os = "linux"), "$TESSEL_SHOTS", None))
 }
 
+const TIDYING: &str = "asked its planner to sort these out: ";
+
 impl Hub {
     pub(super) fn goal_walks(&self, goal: &str) -> bool {
         self.tasks.get(goal).is_some_and(|t| self.walks(t) && !t.accept.is_empty())
+    }
+
+    fn planner_tidies(&mut self, goal: &Task, why: &str) -> bool {
+        if !crate::board::factory(std::path::Path::new(&goal.repo)).decides_itself {
+            return false;
+        }
+        let said = format!("{TIDYING}{why}");
+        if goal.notes.iter().any(|n| n.by == "tessel" && n.text == said) {
+            return true;
+        }
+        let kids: Vec<&Task> = self.tasks.values().filter(|t| t.parent.as_deref() == Some(goal.id.as_str())).collect();
+        let text = crate::walk::tidy_prompt(goal, &kids);
+        if self.foreman(goal.repo.clone(), text).is_err() {
+            return false;
+        }
+        self.note(&goal.id, "tessel", said.clone());
+        self.record(&goal.id, Kind::Edited, said);
+        true
     }
 
     pub(super) fn goal_progress(&mut self, id: &str) {
@@ -58,6 +78,7 @@ impl Hub {
                 }
             }
             Next::Ask(why) if waiting && goal.ask.as_deref() == Some(why.as_str()) => {}
+            Next::Ask(why) if why.starts_with(crate::walk::UNMERGED) && self.planner_tidies(&goal, &why) => {}
             Next::Ask(why) => {
                 let said = format!("{}: {why}", goal.title);
                 self.hold(id, FailureClass::EnvBlocked, why);

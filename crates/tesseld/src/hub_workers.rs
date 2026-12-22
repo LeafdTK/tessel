@@ -227,6 +227,14 @@ impl Hub {
             self.replace(id, &why);
             return;
         }
+        if to != from
+            && !walk
+            && let Some(said) = self.tasks.get(id).and_then(fell_short)
+        {
+            let waiting: Vec<String> = self.tasks.values().filter(|t| !t.state.finished() && t.deps.iter().any(|d| d == id)).map(|t| format!("{} ({})", t.id, t.title)).collect();
+            let behind = if waiting.is_empty() { String::new() } else { format!("\n\nStill waiting on it: {}.", waiting.join(", ")) };
+            self.report_back(id, &format!("{said}{behind}"));
+        }
         let done = matches!(to, TaskState::Dropped) || (to == TaskState::Landed && (landed.is_some() || pr.is_some()));
         if done {
             let keep = (to == TaskState::Dropped).then(|| crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
@@ -244,6 +252,17 @@ impl Hub {
             self.dispatch();
         }
     }
+}
+
+fn fell_short(t: &Task) -> Option<String> {
+    if !t.state.finished() && t.state != TaskState::Review {
+        return None;
+    }
+    if t.state != TaskState::Dropped && let Some(why) = super::tasks::drafted(t) {
+        return Some(format!("shipped as a draft pull request, with what's still open: {why}"));
+    }
+    let o = t.outcome.as_ref().filter(|o| o.confirmed)?;
+    Some(format!("{}: {}", tessel_proto::task::outcome_word(&o.kind), o.why))
 }
 
 pub(super) const REPLACED: &str = "started again in a fresh sandbox: ";
@@ -329,6 +348,20 @@ mod tests {
         let theirs = [note(2, "tessel", "at work"), note(5, "you", "let it decide")];
         let both = both_notes(&ours, &theirs, 1);
         assert_eq!(both.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["making a worker", "at work", "it decided: keep going", "let it decide"], "so its two calls are counted, not forgotten each time the worker reports");
+    }
+
+    #[test]
+    fn a_step_that_fell_short_in_its_sandbox_is_reported_when_it_stops() {
+        let mut t = task(TaskState::Landing);
+        said(&mut t, "tessel", "shipping it as a draft pull request with what's still open: root's ports can't be stopped");
+        assert_eq!(fell_short(&t), None, "not while it's still going");
+        t.state = TaskState::Landed;
+        assert_eq!(fell_short(&t).as_deref(), Some("shipped as a draft pull request, with what's still open: root's ports can't be stopped"));
+        let mut blocked = task(TaskState::Review);
+        assert_eq!(fell_short(&blocked), None, "a plain question goes to the person");
+        blocked.outcome = Some(tessel_proto::task::Outcome { kind: "blocked".into(), why: "Needed: a key".into(), confirmed: true });
+        assert!(fell_short(&blocked).unwrap().ends_with(": Needed: a key"));
+        assert_eq!(fell_short(&task(TaskState::Landed)), None, "a finished step needs no word");
     }
 
     #[test]

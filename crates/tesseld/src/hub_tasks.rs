@@ -60,7 +60,7 @@ fn checks_itself(t: &Task) -> bool {
     f.decides_itself && f.required_checks.is_empty() && !workflows
 }
 
-fn drafted(t: &Task) -> Option<String> {
+pub(super) fn drafted(t: &Task) -> Option<String> {
     for n in t.notes.iter().rev() {
         if n.by == "you" {
             return None;
@@ -486,8 +486,18 @@ impl Hub {
                 }
             }
             TaskAct::Drop { why } => {
-                if t.state.finished() {
+                let left_open = t.pr.clone().filter(|_| t.state == TaskState::Landed && t.landed.is_none());
+                if t.state.finished() && left_open.is_none() {
                     return refuse("it's finished already");
+                }
+                if let Some(url) = left_open {
+                    self.note(id, "tessel", format!("closing {url}: it isn't needed any more"));
+                    let (tx, task, repo) = (self.tx.clone(), id.to_owned(), std::path::PathBuf::from(&t.repo));
+                    tokio::spawn(async move {
+                        if let Err(e) = crate::ci::close(&repo, &url).await {
+                            let _ = tx.send(HubMsg::TaskNote { task, text: format!("couldn't close {url}: {e}") });
+                        }
+                    });
                 }
                 if !why.trim().is_empty() {
                     self.note(id, "you", why.trim().to_owned());
@@ -1258,14 +1268,22 @@ Then stop."
         self.dispatch();
     }
 
-    fn report_back(&mut self, id: &str, text: &str) {
+    pub(super) fn report_back(&mut self, id: &str, text: &str) {
         self.github_says(id, text.to_owned());
         self.slack_says(id, text.to_owned());
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let all: HashMap<String, SessionId> = std::fs::read(self.cfg.paths.home.join("foreman.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.contains(&t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
-        let Some(s) = group.iter().find_map(|r| all.get(r).copied()).filter(|s| self.sessions.contains_key(s)) else { return };
-        let _ = self.send_user(s, Uuid::new_v4(), format!("Report from task {} ({}): {text}\n\nIf there's follow-up work worth doing, file it; otherwise just note it in one line.", t.id, t.title), Vec::new());
+        let text = format!("Report from task {} ({}): {text}\n\nIf there's follow-up work worth doing, file it; otherwise just note it in one line.", t.id, t.title);
+        match group.iter().find_map(|r| all.get(r).copied()).filter(|s| self.sessions.contains_key(s)) {
+            Some(s) => {
+                let _ = self.send_user(s, Uuid::new_v4(), text, Vec::new());
+            }
+            None if t.parent.is_some() && board::factory(std::path::Path::new(&t.repo)).decides_itself => {
+                let _ = self.foreman(t.repo.clone(), text);
+            }
+            None => {}
+        }
     }
 
     fn commands_fail(&self, id: &str) -> bool {
@@ -1973,6 +1991,9 @@ Then stop."
             Ok(Ci::Closed) => {
                 self.note(id, "tessel", "its pull request was closed on GitHub without merging");
                 let _ = self.advance_fact(id, TaskState::Dropped, Fact::new(Kind::Dropped, "its pull request was closed on GitHub without merging").failed(FailureClass::Cancelled));
+                if let Some(p) = t.parent.clone() {
+                    self.parent_progress(&p);
+                }
             }
             _ => {}
         }
@@ -2104,6 +2125,9 @@ Then stop."
                 self.merge_asked.remove(&id);
                 self.note(&id, "tessel", "its pull request was closed on GitHub");
                 let _ = self.advance_fact(&id, TaskState::Dropped, Fact::new(Kind::Dropped, "its pull request was closed on GitHub").failed(FailureClass::Cancelled));
+                if let Some(p) = t.parent.clone() {
+                    self.parent_progress(&p);
+                }
             }
             Ok(Ci::Passed) if drafted(&t).is_some() => self.pr_ready(&id, "its draft pull request is ready: its checks pass, and what's still open is in its description"),
             Ok(Ci::Passed) => {
