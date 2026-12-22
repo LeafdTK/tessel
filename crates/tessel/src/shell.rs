@@ -716,6 +716,8 @@ impl Shell {
             }),
         ];
 
+        Self::hear_notifications(window, cx);
+
         // the bridge thread hands us events; apply everything that has
         // arrived, then repaint once. a burst of tokens is one frame, not hundreds.
         let pump = cx.spawn_in(window, async move |this, cx| {
@@ -1209,7 +1211,7 @@ impl Shell {
             }
             UiEvent::Session(summary) => {
                 self.run_updated(&summary);
-                let (goal, reason, note) = (summary.goal.clone(), summary.attention.as_ref().map(|a| a.reason), summary.attention.as_ref().and_then(|a| a.note.clone()));
+                let (id, goal, reason, note) = (summary.id, summary.goal.clone(), summary.attention.as_ref().map(|a| a.reason), summary.attention.as_ref().and_then(|a| a.note.clone()));
                 let is_open = self.model.open.as_ref().is_some_and(|o| o.id == summary.id);
                 // a turn ending is when its changes are worth another look.
                 let was_busy = self.model.summary(summary.id).is_some_and(|s| s.run_state.is_busy());
@@ -1232,7 +1234,7 @@ impl Shell {
                 if is_open && self.window_active {
                     self.mark_open_seen();
                 } else if newly && let Some(reason) = reason {
-                    self.tell_person(&goal, reason, note.as_deref(), notify::minute_now());
+                    self.tell_person(id, &goal, reason, note.as_deref(), notify::minute_now(), cx);
                 }
             }
             UiEvent::Removed(id) => {

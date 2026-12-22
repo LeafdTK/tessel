@@ -97,7 +97,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn open_chat(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_chat(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
         self.run_key("app.view", serde_json::json!({"view": "chats"}), window, cx);
         self.run_key("session.open", serde_json::json!({"session": id.to_string()}), window, cx);
     }

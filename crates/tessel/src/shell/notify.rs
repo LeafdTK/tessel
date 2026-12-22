@@ -40,15 +40,101 @@ fn script(title: &str, what: &str, sound: bool) -> String {
     format!("display notification {} with title {}{sound}", quote(what), quote(title))
 }
 
-fn show(title: &str, what: &str, sound: bool) {
-    if std::env::var_os("TESSEL_NO_NOTIFY").is_some() || cfg!(test) {
-        return;
-    }
+fn by_script(title: &str, what: &str, sound: bool) {
     let script = script(title, what, sound);
     #[cfg(target_os = "macos")]
     detached(std::process::Command::new("osascript").args(["-e", &script]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()));
     #[cfg(not(target_os = "macos"))]
     let _ = script;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Leave {
+    Given,
+    Refused,
+    Unavailable,
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::Leave;
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use std::sync::Mutex;
+    use tokio::sync::oneshot;
+
+    const ALERT_AND_SOUND: usize = 0b110;
+
+    pub(super) fn ask_leave() -> Option<oneshot::Receiver<Leave>> {
+        unsafe {
+            let bundle: *mut AnyObject = msg_send![AnyClass::get(c"NSBundle")?, mainBundle];
+            let id: *mut AnyObject = msg_send![bundle, bundleIdentifier];
+            if id.is_null() {
+                return None;
+            }
+            let center: *mut AnyObject = msg_send![AnyClass::get(c"UNUserNotificationCenter")?, currentNotificationCenter];
+            if center.is_null() {
+                return None;
+            }
+            let (tx, rx) = oneshot::channel();
+            let tx = Mutex::new(Some(tx));
+            let done = block2::RcBlock::new(move |granted: Bool, error: *mut AnyObject| {
+                let leave = match (granted.as_bool(), error.is_null()) {
+                    (true, _) => Leave::Given,
+                    (false, true) => Leave::Refused,
+                    (false, false) => Leave::Unavailable,
+                };
+                if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                    let _ = tx.send(leave);
+                }
+            });
+            let _: () = msg_send![center, requestAuthorizationWithOptions: ALERT_AND_SOUND, completionHandler: &*done];
+            Some(rx)
+        }
+    }
+
+    pub(super) fn play() {
+        let Some(class) = AnyClass::get(c"NSSound") else { return };
+        let (Some(text), Ok(name)) = (AnyClass::get(c"NSString"), std::ffi::CString::new(super::SOUND)) else { return };
+        unsafe {
+            let name: *mut AnyObject = msg_send![text, stringWithUTF8String: name.as_ptr()];
+            let sound: *mut AnyObject = msg_send![class, soundNamed: name];
+            if !sound.is_null() {
+                let _: Bool = msg_send![sound, play];
+            }
+        }
+    }
+}
+
+fn banner(id: SessionId, title: &str, what: &str) -> gpui_kit::SystemNotification {
+    gpui_kit::SystemNotification { tag: id.to_string().into(), title: title.to_owned().into(), body: what.to_owned().into(), actions: Vec::new() }
+}
+
+fn show(id: SessionId, title: &str, what: &str, sound: bool, cx: &mut Context<Shell>) {
+    if cfg!(test) {
+        cx.show_system_notification(banner(id, title, what));
+        return;
+    }
+    if std::env::var_os("TESSEL_NO_NOTIFY").is_some() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(leave) = mac::ask_leave() {
+        let (title, what) = (title.to_owned(), what.to_owned());
+        cx.spawn(async move |_, cx| match leave.await.unwrap_or(Leave::Unavailable) {
+            Leave::Given => {
+                let _ = cx.update(|cx| cx.show_system_notification(banner(id, &title, &what)));
+                if sound {
+                    mac::play();
+                }
+            }
+            Leave::Refused => {}
+            Leave::Unavailable => by_script(&title, &what, sound),
+        })
+        .detach();
+        return;
+    }
+    by_script(title, what, sound);
 }
 
 impl Shell {
@@ -60,13 +146,26 @@ impl Shell {
         }
     }
 
-    pub(crate) fn tell_person(&mut self, goal: &str, reason: AttentionReason, note: Option<&str>, minute: u16) {
+    pub(crate) fn hear_notifications(window: &Window, cx: &mut Context<Self>) {
+        let (handle, me) = (window.window_handle(), cx.weak_entity());
+        cx.set_app_identity("app.tessel.desktop", "Tessel");
+        cx.on_system_notification_response(move |said, cx| {
+            let Ok(id) = said.tag.parse::<SessionId>() else { return };
+            let _ = handle.update(cx, |_, window, cx| {
+                cx.activate(true);
+                window.activate_window();
+                let _ = me.update(cx, |s, cx| s.open_chat(id, window, cx));
+            });
+        });
+    }
+
+    pub(crate) fn tell_person(&mut self, id: SessionId, goal: &str, reason: AttentionReason, note: Option<&str>, minute: u16, cx: &mut Context<Self>) {
         let chosen = self.notify.clone().unwrap_or_default();
         if !chosen.wants(reason, minute) {
             return;
         }
         let Some(what) = words(reason, note) else { return };
-        show(goal, &what, chosen.sound);
+        show(id, goal, &what, chosen.sound, cx);
         #[cfg(test)]
         self.told.push((goal.to_owned(), what, chosen.sound));
     }

@@ -3838,13 +3838,20 @@ fn a_mac_notification_comes_only_for_what_you_chose(cx: &mut TestAppContext) {
     rig.feed(cx, vec![UiEvent::Session(session(2, "Split the auth module", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission)))]);
     assert_eq!(rig.shell.read_with(cx, |s, _| s.told.clone()), [("Split the auth module".to_owned(), "Needs your permission".to_owned(), true)]);
 
+    let shown = cx.shown_system_notifications();
+    assert_eq!((shown.len(), shown[0].title.as_ref(), shown[0].body.as_ref()), (1, "Split the auth module", "Needs your permission"));
+    rig.asked();
+    cx.simulate_system_notification_response(gpui_kit::SystemNotificationResponse { tag: shown[0].tag.clone(), action_id: None });
+    rig.settle(cx);
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Open(Some(s)) if *s == sid(2))), "clicking it opens its chat");
+
     let night = Notify { quiet: QuietHours { on: true, from_min: 22 * 60, to_min: 8 * 60 }, ..Default::default() };
-    rig.shell.update(cx, |s, _| {
+    rig.shell.update(cx, |s, cx| {
         s.told.clear();
         s.notify = Some(night);
-        s.tell_person("Fix login", AttentionReason::Errored, None, 23 * 60);
+        s.tell_person(sid(1), "Fix login", AttentionReason::Errored, None, 23 * 60, cx);
         assert!(s.told.is_empty(), "quiet at 23:00");
-        s.tell_person("Fix login", AttentionReason::Errored, None, 9 * 60);
+        s.tell_person(sid(1), "Fix login", AttentionReason::Errored, None, 9 * 60, cx);
         assert_eq!(s.told.len(), 1, "not at 9:00");
     });
 }

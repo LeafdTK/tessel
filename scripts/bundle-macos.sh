@@ -57,4 +57,5 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+codesign --force --deep --sign - "$app" 2>/dev/null || echo "couldn't sign $app: notifications won't open their chat" >&2
 echo "$app"
