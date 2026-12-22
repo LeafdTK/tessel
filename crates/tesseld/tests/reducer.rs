@@ -916,3 +916,20 @@ fn an_agent_says_once_a_turn_why_it_needs_you_and_its_next_turn_clears_it() {
     let a = s.attention.clone().unwrap();
     assert_eq!((a.reason, a.note.as_deref()), (AttentionReason::Finished, Some("ready to review")), "and a new turn can say something new");
 }
+
+#[test]
+fn an_idle_that_arrives_late_doesnt_end_the_turn_asked_for_right_after() {
+    let mut s = SessionState::new(meta());
+    let done = || Input::Agent(AgentEvent::TurnFinished { outcome: TurnOutcome::Completed, cost_usd: None, duration_ms: None, usage: None });
+    let idle = || Input::Agent(AgentEvent::Phase { phase: AgentPhase::Idle });
+    let ask = |id: &str| Input::UserSent { item_id: ItemId(id.into()), text: "go".into(), attachments: vec![] };
+    s.apply(Input::Spawning, T0);
+    s.apply(ask("u-1"), T0);
+    s.apply(done(), T0 + 10);
+    s.apply(ask("u-2"), T0 + 11);
+    s.apply(idle(), T0 + 50);
+    assert!(s.turn_open(), "that idle was the first turn's");
+    s.apply(Input::Agent(AgentEvent::Phase { phase: AgentPhase::Running }), T0 + 60);
+    s.apply(idle(), T0 + 90);
+    assert!(!s.turn_open(), "the second turn's own idle does end it");
+}

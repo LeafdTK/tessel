@@ -138,6 +138,7 @@ pub struct SessionState {
     unechoed: VecDeque<ItemId>,
     tasks: Vec<Task>,
     turn_open: bool,
+    idle_owed: bool,
     starting: bool,
     alive: bool,
     errored: bool,
@@ -210,6 +211,7 @@ impl SessionState {
             unechoed: VecDeque::new(),
             tasks: Vec::new(),
             turn_open: false,
+            idle_owed: false,
             starting: false,
             alive: false,
             errored: false,
@@ -775,13 +777,14 @@ impl SessionState {
                 // a turn can start with nobody asking: a background task
                 // finishing wakes the agent up.
                 AgentPhase::Running => {
+                    self.idle_owed = false;
                     if !self.turn_open {
                         self.begin_turn(now);
                         fx.summary_changed = true;
                     }
                 }
                 AgentPhase::Idle => {
-                    if self.turn_open {
+                    if !std::mem::take(&mut self.idle_owed) && self.turn_open {
                         self.end_turn(None, now, fx);
                     }
                 }
@@ -797,6 +800,7 @@ impl SessionState {
                 }
             }
             AgentEvent::BlockStarted { item_id, parent, block } => {
+                self.idle_owed = false;
                 if !self.turn_open {
                     self.begin_turn(now);
                 }
@@ -903,6 +907,7 @@ impl SessionState {
                     self.cost_process = c;
                 }
                 self.end_turn(Some(outcome), now, fx);
+                self.idle_owed = true;
                 self.turn_item(turn_cost, duration_ms, usage, now, fx);
                 fx.summary_changed = true;
             }
@@ -966,6 +971,7 @@ impl SessionState {
     fn process_gone(&mut self, now: Millis, fx: &mut Effects) {
         self.alive = false;
         self.starting = false;
+        self.idle_owed = false;
         self.cost_base += self.cost_process;
         self.cost_process = 0.0;
         self.unechoed.clear();
