@@ -545,12 +545,11 @@ impl Shell {
                 .child(
                     h_flex()
                         .w_full()
-                        .items_end()
+                        .items_baseline()
                         .child(head("Decided for you", decided_total))
                         .child(div().flex_1())
                         .child(
                             theme::button(&p, "now-keep-all", "Keep All", None, theme::ButtonKind::Ghost)
-                                .mb(theme::z(6.))
                                 .h(theme::z(28.))
                                 .px(theme::z(12.))
                                 .text_size(theme::z(13.))

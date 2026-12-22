@@ -470,7 +470,7 @@ fn rows_hold_their_places_under_the_pointer_and_settle_when_it_leaves(cx: &mut T
     assert!(matches!(rig.opened().as_slice(), [Cmd::Open(Some(id))] if *id == sid(2)));
 
     // the pointer leaves the list: still nothing moves; its mark says it wants you.
-    cx.update_window(rig.window, |_, window, cx| window.hover("toolbar-overview", cx)).unwrap();
+    cx.update_window(rig.window, |_, window, cx| window.hover("toolbar-sidebar", cx)).unwrap();
     rig.settle(cx);
     assert_eq!(order(&rig, cx), [3, 2, 1], "it stays in its place in its project");
 }
@@ -518,13 +518,13 @@ fn the_overview_shows_every_session_and_picking_a_card_opens_it(cx: &mut TestApp
 fn escape_leaves_the_overview_without_changing_what_is_open(cx: &mut TestAppContext) {
     let idle = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions(cx, idle, vec![]);
-    rig.click(cx, "toolbar-overview");
+    rig.click(cx, "nav-all");
     assert!(rig.exists(cx, card(1)));
     rig.press(cx, "escape");
     assert!(!rig.exists(cx, card(1)));
     assert!(rig.asked().is_empty(), "nothing was opened, nothing was asked of the daemon");
     // the toolbar button toggles: once more opens it, once more closes it.
-    rig.click(cx, "toolbar-overview");
+    rig.click(cx, "nav-all");
     assert!(rig.exists(cx, card(1)));
     rig.press(cx, "shift-cmd-\\");
     assert!(!rig.exists(cx, card(1)));
@@ -1066,7 +1066,7 @@ fn subagents_show_under_their_session_and_take_you_to_it(cx: &mut TestAppContext
     busy.tasks.clear();
     rig.feed(cx, vec![UiEvent::Session(busy)]);
     assert!(rig.exists(cx, a.clone()), "held in place while the pointer is here");
-    cx.update_window(rig.window, |_, window, cx| window.hover("toolbar-overview", cx)).unwrap();
+    cx.update_window(rig.window, |_, window, cx| window.hover("toolbar-sidebar", cx)).unwrap();
     rig.settle(cx);
     assert!(!rig.exists(cx, a) && !rig.exists(cx, b));
 }

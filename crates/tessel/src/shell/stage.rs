@@ -158,7 +158,7 @@ impl Shell {
             Focus::Issues => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.issues_tab(cx)).into_any_element(),
             Focus::Rules => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.rules_tab(cx)).into_any_element(),
         };
-        div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().bg(p.window).child(main).into_any_element()
+        div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().rounded(px(theme::R_PANEL)).bg(p.window).child(main).into_any_element()
     }
 
     pub(crate) fn stage_cached(&self, cx: &mut Context<Self>) -> AnyElement {

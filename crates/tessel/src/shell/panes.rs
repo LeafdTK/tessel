@@ -626,9 +626,12 @@ impl Shell {
                         .tooltip(if self.drawer("sidebar").is_some_and(|d| d.open) { "Hide Sidebar" } else { "Show Sidebar" })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                         .into_any_element(),
-                    div().min_w_0().flex_shrink(1.0).truncate().set(Type::Headline).font_weight(FontWeight(550.)).text_color(ink).child(title).into_any_element(),
                 ];
-                if let Some(status) = self.status_line(now) {
+                let tabbed = !self.views.contains_key(pane_id) && !self.show_new && self.model.open_summary().is_some();
+                if !tabbed {
+                    out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Headline).font_weight(FontWeight(550.)).text_color(ink).child(title).into_any_element());
+                }
+                if let Some(status) = self.status_line(now).filter(|s| s != "Idle") {
                     out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Subheadline).text_color(p.tertiary).child(status).into_any_element());
                 }
                 // the header's own spacer comes next: these sit at its far end.
@@ -643,7 +646,9 @@ impl Shell {
                     out.extend(self.proof_chip(cx));
                     out.extend(self.ship_button(cx));
                 }
-                out.push(Button::new("toolbar-overview").ghost().small().icon(Icon::empty().path("icons/layout-grid.svg")).tooltip("All Sessions").on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))).into_any_element());
+                if !self.drawer("sidebar").is_some_and(|d| d.open) {
+                    out.push(Button::new("toolbar-overview").ghost().small().icon(Icon::empty().path("icons/layout-grid.svg")).tooltip("All Sessions").on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))).into_any_element());
+                }
                 if !self.show_new && self.model.open_summary().is_some() && self.has_pane("inspector") {
                     out.push(
                         Button::new("toolbar-inspector")

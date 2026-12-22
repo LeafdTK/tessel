@@ -1930,7 +1930,8 @@ impl Shell {
                     "All sessions",
                     theme::count_pill(&p, if needing > 0 { format!("{needing} need you") } else { self.model.sessions.len().to_string() }, needing > 0).into_any_element(),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx)))
+                .test_support(),
             );
         let list = list.children(self.deleted_row(cx));
         v_flex().id("sidebar-sessions").flex_1().min_h_0().child(nav).child(list)

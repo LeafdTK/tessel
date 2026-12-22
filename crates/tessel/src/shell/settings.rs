@@ -651,13 +651,22 @@ impl Shell {
                 options.push(("auto", "By size".to_owned()));
             }
             options.extend(models.iter().cloned());
+            let same = |v: &str| self.models.iter().any(|m| (m.value == v || m.id == v) && (m.value == current || m.id == current));
+            let listed = options.iter().map(|(v, _)| *v).find(|v| *v == current).or_else(|| options.iter().map(|(v, _)| *v).find(|v| same(v)));
+            let chosen = listed.unwrap_or_else(|| {
+                options.push(("own", model_name(&current)));
+                "own"
+            });
             let roles = d.roles.clone();
             let set: std::rc::Rc<dyn Fn(&str) -> serde_json::Value> = std::rc::Rc::new(move |m: &str| {
+                if m == "own" {
+                    return json!({});
+                }
                 let mut r = roles.clone();
                 r.insert(job.to_owned(), m.to_owned());
                 json!({"roles": r})
             });
-            col = col.child(self.setting_row(name, "", choice(format!("role-{job}"), current, &options, set, cx)));
+            col = col.child(self.setting_row(name, "", choice(format!("role-{job}"), chosen.to_owned(), &options, set, cx)));
         }
         col = col.child(self.setting_row("Bother me", "", choice("autonomy".into(), d.autonomy.clone(), &[("me", "For anything".to_owned()), ("agent", "Critical decisions".to_owned()), ("ui", "UI choices".to_owned()), ("full", "Never".to_owned())], std::rc::Rc::new(|v: &str| json!({"autonomy": v})), cx)));
         col = col.child(self.setting_row("When a task is done", "", choice("land".into(), d.land.clone(), &[("main", "Land on main".to_owned()), ("pr", "Open a PR".to_owned()), ("keep", "Keep the branch".to_owned())], std::rc::Rc::new(|v: &str| json!({"land": v})), cx)));
