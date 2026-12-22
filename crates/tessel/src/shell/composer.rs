@@ -711,6 +711,15 @@ impl Shell {
 
 /// a button in the composer's toolbar: as tall as every other control, with
 /// room around what it holds.
+pub(crate) fn pick_face(p: &Palette, lead: impl IntoElement, name: impl Into<SharedString>, chosen: bool) -> Div {
+    h_flex()
+        .min_w_0()
+        .gap(theme::z(6.))
+        .child(div().flex().flex_shrink_0().size(theme::z(16.)).items_center().justify_center().child(lead))
+        .child(div().min_w_0().truncate().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(if chosen { p.label } else { p.secondary }).child(name.into()))
+        .child(gpui_kit::component::Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
+}
+
 pub(crate) fn tool_button(id: impl Into<ElementId>) -> Button {
     Button::new(id).ghost().h(theme::z(theme::CONTROL_H)).px(theme::z(8.)).rounded(theme::z(theme::R_CONTROL))
 }

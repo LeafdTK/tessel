@@ -331,18 +331,15 @@ impl Shell {
             .p_0()
             .anchor(Anchor::TopLeft)
             .trigger(
-                super::composer::tool_button("new-project")
-                    .bg(p.fill)
-                    .max_w(theme::z(280.))
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap(theme::z(8.))
-                            .children(name.as_deref().map(|n| super::sidebar::project_tile(n, &p)))
-                            .when(name.is_none(), |d| d.child(Icon::empty().path("icons/folder.svg").size(theme::z(15.)).text_color(p.secondary)))
-                            .child(div().min_w_0().truncate().set(Type::Body).text_color(if name.is_some() { p.label } else { p.secondary }).child(name.clone().unwrap_or_else(|| "Choose a project".into())))
-                            .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).text_color(p.tertiary)),
-                    ),
+                super::composer::tool_button("new-project").tooltip("Project").max_w(theme::z(200.)).child(super::composer::pick_face(
+                    &p,
+                    match name.as_deref() {
+                        Some(n) => super::avatar::letter(n, 16., 4., &p).into_any_element(),
+                        None => Icon::empty().path("icons/folder.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element(),
+                    },
+                    name.clone().unwrap_or_else(|| "Choose a project".into()),
+                    name.is_some(),
+                )),
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();

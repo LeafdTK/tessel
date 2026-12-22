@@ -271,13 +271,7 @@ impl Shell {
             .p_0()
             .anchor(Anchor::TopLeft)
             .trigger(
-                super::composer::tool_button("new-model").tooltip("Model").child(
-                    h_flex()
-                        .gap(theme::z(6.))
-                        .child(model_tile(&name, 16., &p))
-                        .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name.clone()))
-                        .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).text_color(p.tertiary)),
-                ),
+                super::composer::tool_button("new-model").tooltip("Model").child(super::composer::pick_face(&p, model_tile(&name, 16., &p), name.clone(), true)),
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();

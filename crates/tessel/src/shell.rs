@@ -2133,7 +2133,7 @@ impl Shell {
         let plain = folder.as_deref().and_then(|f| self.folder_is_git(f)) == Some(false);
         let worktree = self.new_worktree && !plain;
         let offers_starts = worktree && folder.is_some() && !self.authoring && !self.teaching && crate::bridge::STARTS_FROM.load(std::sync::atomic::Ordering::Relaxed);
-        let from = self.starting_from().filter(|_| offers_starts).map(starts::Origin::says);
+        let from = self.starting_from().filter(|_| offers_starts).and_then(starts::Origin::warning);
         let picker = self.project_picker(cx);
         let chips = self.attachment_chips(cx);
         let workflow_chip = self.workflow_chip(cx);
@@ -2169,7 +2169,7 @@ impl Shell {
             .children(workflow_chip.filter(|_| !self.authoring))
             .child(
                 h_flex()
-                    .items_end()
+                    .items_center()
                     .gap_2()
                     .child(
                     h_flex()
@@ -2182,10 +2182,8 @@ impl Shell {
                     .when(offers_starts, |d| d.child(self.start_chip(cx)))
                     .when(!self.teaching, |d| d.child(self.new_model_chip(cx))))
                     .child(
-                        Button::new("new-attach")
-                            .ghost()
-                            .small()
-                            .icon(gpui_kit::component::Icon::empty().path("icons/paperclip.svg"))
+                        composer::tool_button("new-attach")
+                            .icon(gpui_kit::component::Icon::empty().path("icons/paperclip.svg").text_color(p.secondary))
                             .tooltip("Attach pictures or PDFs (or paste, or drop them here)")
                             .on_click(cx.listener(|this, _, window, cx| this.choose_attachments(window, cx))),
                     )
@@ -2213,14 +2211,8 @@ impl Shell {
             v_flex()
                 .w_full()
                 .max_w(px(680.))
-                // what the choice means, inside the card: it stays readable over the backdrop.
                 .gap_5()
-                .child(card.child(div().px_1().set(Type::Subheadline).text_color(p.secondary).child(match (&folder, worktree) {
-                    (None, _) => "Pick a project, or open a new one, for it to work in.".to_owned(),
-                    (Some(f), false) if plain => format!("Works directly in {}. It isn't a git repository, so it can't have a workspace of its own.", projects::tilde(f)),
-                    (Some(_), true) => from.unwrap_or_else(|| "A new branch and folder. Your checkout is untouched.".to_owned()),
-                    (Some(f), false) => format!("Works directly in {}.", projects::tilde(f)),
-                })))
+                .child(card.children(from.or_else(|| plain.then(|| "Not a git repository, so it works in place.".to_owned())).map(|t| div().px(theme::z(8.)).set(Type::Subheadline).text_color(p.secondary).child(t))))
                 .children(workflow_cards),
         )
     }
@@ -2478,26 +2470,25 @@ impl Shell {
             ItemBody::Notice { level, text } => {
                 let failed = *level == NoticeLevel::Error;
                 let color = if failed { p.failed } else { p.secondary };
-                // long errors wrap, centred, instead of running off the window.
                 let plain = if failed { plain_error(text) } else { None };
                 let raw = plain.as_ref().map(|_| SharedString::from(text.clone()));
                 let line = div()
                     .id(("notice", ix))
                     .w_full()
                     .min_w_0()
-                    .px(px(12.))
-                    .text_center()
                     .whitespace_normal()
-                    .set(Type::Subheadline)
+                    .when(!failed, |d| d.px(px(12.)).text_center())
+                    .set(if failed { Type::Callout } else { Type::Subheadline })
                     .text_color(color)
                     .child(plain.map_or_else(|| sentence(text), str::to_owned))
                     .when_some(raw, |d, raw| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(raw.clone()).build(w, cx)));
+                let line = if failed { h_flex().w_full().items_start().gap(px(8.)).child(div().flex_shrink_0().mt(px(1.)).child(frame::mark(frame::Mark::Failed, false, &p))).child(line).into_any_element() } else { line.into_any_element() };
                 // the turn that failed is the last thing here: ways out of it.
                 let last = failed && self.model.open_of(session).is_some_and(|o| ((ix + 1)..o.len()).all(|j| !o.row(j).is_some_and(|(i, d)| d == 0 && matches!(&i.body, ItemBody::User { text, .. } if from_person(text)))));
                 let said = self.model.open_of(session).and_then(last_said);
                 Some(match (last, said) {
-                    (true, Some((said_id, _))) => v_flex().w_full().items_center().gap(px(8.)).child(line).child(self.failed_actions(said_id, me)).into_any_element(),
-                    _ => line.into_any_element(),
+                    (true, Some((said_id, _))) => v_flex().w_full().gap(px(10.)).child(line).child(self.failed_actions(said_id, me)).into_any_element(),
+                    _ => line,
                 })
             }
             ItemBody::Unknown => None,
@@ -3935,7 +3926,7 @@ impl Shell {
         let models = gpui_kit::component::popover::Popover::new("failed-models").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::TopLeft)
-            .trigger(Button::new("failed-model").ghost().h_auto().p_0().child(theme::button(&p, "failed-model-face", "Try another model", Some("chevron-down"), theme::ButtonKind::Secondary)))
+            .trigger(Button::new("failed-model").ghost().h_auto().p_0().child(theme::button(&p, "failed-model-face", "Try another model", None, theme::ButtonKind::Secondary).child(gpui_kit::component::Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).text_color(p.secondary))))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = weak.upgrade() else { return div().into_any_element() };
@@ -3953,7 +3944,7 @@ impl Shell {
                 }
                 list.into_any_element()
             });
-        h_flex().flex_wrap().justify_center().gap(px(6.)).child(retry).child(models).child(edit).into_any_element()
+        h_flex().flex_wrap().pl(px(22.)).gap(px(6.)).child(retry).child(models).child(edit).into_any_element()
     }
 }
 

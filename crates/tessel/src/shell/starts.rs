@@ -48,12 +48,10 @@ impl Origin {
         }
     }
 
-    pub(crate) fn says(&self) -> String {
+    pub(crate) fn warning(&self) -> Option<String> {
         match self {
-            Origin::Branch(name) => format!("Works on {name}, in a folder of its own."),
-            Origin::Pull(pr) if pr.edits_off => format!("Works on #{}, from a fork that doesn't allow edits: GitHub refuses pushes unless the fork is yours.", pr.number),
-            Origin::Pull(pr) => format!("Works on #{}, and pushes to it.", pr.number),
-            Origin::Issue(issue) => format!("A new branch. The chat starts with the issue, and merging closes #{}.", issue.number),
+            Origin::Pull(pr) if pr.edits_off => Some(format!("#{} is from a fork that doesn't allow edits, so GitHub refuses pushes unless the fork is yours.", pr.number)),
+            _ => None,
         }
     }
 }
@@ -176,7 +174,7 @@ impl Shell {
         Popover::new("start-from-popover")
             .rounded(theme::z(theme::R_FLOAT))
             .p_0()
-            .anchor(Anchor::TopLeft)
+            .anchor(Anchor::TopRight)
             .on_open_change(move |open, window, cx| {
                 if *open {
                     search.update(cx, |s, cx| {
@@ -187,14 +185,12 @@ impl Shell {
                 }
             })
             .trigger(
-                super::composer::tool_button("start-from").tooltip("Branch, pull request or issue to start from").max_w(theme::z(150.)).child(
-                    h_flex()
-                        .min_w_0()
-                        .gap(theme::z(6.))
-                        .child(Icon::empty().path(icon).size(theme::z(14.)).flex_shrink_0().text_color(p.secondary))
-                        .child(div().min_w_0().truncate().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name))
-                        .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary)),
-                ),
+                super::composer::tool_button("start-from").tooltip("Branch, pull request or issue to start from").max_w(theme::z(150.)).child(super::composer::pick_face(
+                    &p,
+                    Icon::empty().path(icon).size(theme::z(14.)).text_color(p.secondary),
+                    name,
+                    true,
+                )),
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();
@@ -226,7 +222,7 @@ impl Shell {
             }
         };
         let said = |text: String| div().px(theme::z(8.)).py(theme::z(10.)).set(Type::Callout).text_color(p.secondary).child(text);
-        let mut list = v_flex().id("start-list").test_support().h(theme::z(300.)).overflow_y_scroll().gap(px(1.));
+        let mut list = v_flex().id("start-list").test_support().max_h(theme::z(6. * 45. - 1.)).overflow_y_scroll().gap(px(1.));
         if shelf == Shelf::Branches && query.is_empty() {
             let main = match listed {
                 Some(Listed::Here(s)) => s.branches.iter().find(|b| b.default).map(|b| format!("From {}", b.name)),
@@ -264,7 +260,7 @@ impl Shell {
             }
         }
         theme::float_list(&p)
-            .w(theme::z(400.))
+            .w(theme::z(360.))
             .gap(theme::z(6.))
             .child(Input::new(&self.starts.search).id("start-search").small())
             .child(theme::tray(&p).child(tab("start-branches", "Branches", Shelf::Branches)).child(tab("start-pulls", "Pull requests", Shelf::Pulls)).child(tab("start-issues", "Issues", Shelf::Issues)))
