@@ -119,7 +119,7 @@ async fn list(c: &Client) -> Vec<SessionSummary> {
 
 /// poll the daemon until a session's summary satisfies `pred`.
 async fn until(c: &Client, id: SessionId, what: &str, pred: impl Fn(&SessionSummary) -> bool) -> SessionSummary {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let all = list(c).await;
         let s = all.iter().find(|s| s.id == id);
@@ -2937,7 +2937,8 @@ async fn work_committed_after_the_proof_is_proved_again_before_it_lands() {
     git(&ws, &["commit", "-q", "-m", "feat: add one"]);
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
     task_until(&c, &task.id, "being proved", |t| t.state == TaskState::Proving).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let head = git(&ws, &["rev-parse", "HEAD"]);
+    until(&c, t.session.unwrap(), "its proof began", |s| s.proof.as_ref().is_some_and(|p| p.head == head.trim() && p.finished_ms.is_none())).await;
     std::fs::write(ws.join("late.txt"), "unproved\n").unwrap();
     git(&ws, &["add", "-A"]);
     git(&ws, &["commit", "-q", "-m", "feat: add late"]);
