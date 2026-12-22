@@ -2155,7 +2155,7 @@ impl Shell {
             n => format!("All chats · {n} need you"),
         };
         let mut layer = div()
-            .id("overview")
+            .id("overview-layer")
             .absolute()
             .inset_0()
             // while it is up, nothing underneath can be clicked by accident.
