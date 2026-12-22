@@ -5,6 +5,7 @@
 //! in the file, and a file edited by hand shows up here.
 
 use super::*;
+use gpui_kit::base::test_support::Observed;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::switch::Switch;
@@ -198,7 +199,7 @@ impl Shell {
                     this.edit_ui(|f| Self::set_in(f, "theme", "appearance", (v != "system").then(|| json!(v))), w, cx)
                 }),
             ))
-            .child(v_flex().border_t_1().border_color(p.separator).child(div().px_4().pt_3().set(Type::Body).child("Theme")).child(self.theme_gallery(cx)))
+            .child(self.picture_row("Theme", "", self.theme_gallery(cx)))
             .child(self.setting_row("Accent", "", self.swatches(accent, cx)))
             .child(self.setting_row(
                 "Interface size",
@@ -208,8 +209,7 @@ impl Shell {
                 }),
             ))
             .child(self.setting_row("Font", "", self.font_picker("font-pick", crate::theme::ui_font(theme.font.as_deref()).unwrap_or("System").to_owned(), true, cx)))
-            .child(self.setting_row("Code and terminal font", "", self.font_picker("mono-pick", theme.mono.clone().unwrap_or_else(|| crate::theme::MONO.to_owned()), false, cx)))
-            .child(self.setting_row("Characters", "", self.feature_chips(cx)))
+            .child(self.picture_row("Characters", "", self.feature_chips(cx)))
             .child(self.picture_row(
                 "Material",
                 "",
@@ -552,6 +552,7 @@ impl Shell {
             _ => "theme",
         };
         v_flex()
+            .child(self.setting_row("Font", "Also used for code", self.font_picker("mono-pick", t.mono.clone().unwrap_or_else(|| crate::theme::MONO.to_owned()), false, cx)))
             .child(self.setting_row(
                 "Size",
                 "",
@@ -732,30 +733,39 @@ impl Shell {
         pick: fn(&mut Shell, &'static str, &mut Window, &mut Context<Shell>),
     ) -> impl IntoElement {
         let p = self.palette.get();
-        let mut row = h_flex().gap_3().flex_wrap();
+        let mut grid = Self::option_grid();
         for (value, label, picture) in options.iter().copied() {
             let on = value == selected;
-            row = row.child(
-                v_flex()
-                    .id(SharedString::from(format!("{name}-{value}")))
-                    .test_support()
+            grid = grid.child(
+                self.option_tile(SharedString::from(format!("{name}-{value}")), label, on, picture(&p))
                     .aria_label(SharedString::from(format!("{label}{}", if on { ", selected" } else { "" })))
-                    .gap(px(6.))
-                    .items_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| pick(this, value, window, cx)))
-                    .child(
-                        div()
-                            .p(px(3.))
-                            .rounded(px(theme::R_CARD + 3.))
-                            .border_2()
-                            .border_color(if on { p.accent } else { gpui_kit::transparent_black() })
-                            .child(div().w(px(128.)).h(px(80.)).rounded(px(theme::R_CARD)).overflow_hidden().border_1().border_color(p.separator).child(picture(&p))),
-                    )
-                    .child(div().set(Type::Callout).text_color(if on { p.label } else { p.secondary }).child(label)),
+                    .on_click(cx.listener(move |this, _, window, cx| pick(this, value, window, cx))),
             );
         }
-        row
+        grid
+    }
+
+    pub(crate) fn option_grid() -> Div {
+        div().grid().grid_cols(4).gap_x(theme::z(2.)).gap_y(theme::z(10.)).mx(theme::z(-OPTION_RING))
+    }
+
+    pub(crate) fn option_tile(&self, id: SharedString, label: impl Into<SharedString>, on: bool, picture: impl IntoElement) -> Observed<Stateful<Div>> {
+        let p = self.palette.get();
+        v_flex()
+            .id(id)
+            .test_support()
+            .min_w_0()
+            .gap(theme::z(4.))
+            .cursor_pointer()
+            .child(
+                div()
+                    .p(theme::z(OPTION_RING - 2.))
+                    .rounded(theme::z(theme::R_CARD + OPTION_RING - 2.))
+                    .border_2()
+                    .border_color(if on { p.accent } else { gpui_kit::transparent_black() })
+                    .child(div().w_full().h(theme::z(PICTURE_H)).rounded(theme::z(theme::R_CARD)).overflow_hidden().border_1().border_color(p.separator).child(picture)),
+            )
+            .child(div().px(theme::z(OPTION_RING)).set(Type::Callout).font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(if on { p.label } else { p.secondary }).truncate().child(label.into()))
     }
 
     /// one of a few: a sunken tray with the chosen option raised in it.
@@ -807,7 +817,10 @@ impl Shell {
     }
 }
 
-const PICTURE_R: f32 = theme::R_CARD - 1.;
+pub(crate) const PICTURE_R: f32 = theme::R_CARD - 1.;
+const PICTURE_W: f32 = 118.;
+const PICTURE_H: f32 = 74.;
+const OPTION_RING: f32 = 5.;
 
 /// a small drawing of what a setting does.
 type Picture = fn(&theme::Palette) -> Div;
@@ -833,8 +846,8 @@ fn mini_window(p: &theme::Palette, frame: Hsla, islands: bool, under: Option<Div
         let mut specks = div().absolute().inset_0();
         for i in 0..90u32 {
             let h = i.wrapping_mul(2_654_435_761);
-            let (x, y) = ((h % 128) as f32, ((h / 128) % 80) as f32);
-            if (x < 6. || x > 118.) && (y < 6. || y > 70.) {
+            let (x, y) = ((h % PICTURE_W as u32) as f32, ((h / 128) % PICTURE_H as u32) as f32);
+            if (x < 6. || x > PICTURE_W - 10.) && (y < 6. || y > PICTURE_H - 10.) {
                 continue;
             }
             let ink = if h & 1 == 0 { gpui_kit::white().opacity(0.10) } else { gpui_kit::black().opacity(0.18) };
@@ -879,7 +892,7 @@ impl Shell {
     fn feature_chips(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
         let on: Vec<String> = self.ui.theme.features.clone();
-        let mut row = h_flex().flex_wrap().justify_end().gap_1p5().max_w(px(360.));
+        let mut row = h_flex().flex_wrap().gap(theme::z(8.));
         for (tag, label) in crate::theme::FEATURES {
             let lit = on.iter().any(|f| f == tag);
             let next: Vec<String> = if lit { on.iter().filter(|f| *f != tag).cloned().collect() } else { on.iter().cloned().chain([tag.to_owned()]).collect() };
@@ -887,18 +900,31 @@ impl Shell {
                 div()
                     .id(SharedString::from(format!("feature-{tag}")))
                     .test_support()
-                    .px_2()
-                    .h(px(26.))
+                    .aria_label(SharedString::from(format!("{label}, {}", if lit { "on" } else { "off" })))
+                    .px(theme::z(10.))
+                    .h(theme::z(theme::CONTROL_H))
                     .flex()
                     .items_center()
-                    .rounded(px(theme::R_TILE))
+                    .gap(theme::z(8.))
+                    .rounded(theme::z(theme::R_CONTROL))
                     .border_1()
                     .border_color(if lit { p.accent } else { p.separator })
-                    .when(lit, |d| d.bg(p.accent.opacity(0.12)).text_color(p.accent))
-                    .when(!lit, |d| d.text_color(p.label).hover(|d| d.bg(p.hover)))
+                    .text_color(p.label)
+                    .hover(|d| d.bg(p.hover))
                     .cursor_pointer()
                     .set(Type::Callout)
                     .font_features(crate::theme::features(&[tag.to_owned()]))
+                    .child(
+                        div()
+                            .size(theme::z(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(theme::z(4.))
+                            .border_1()
+                            .border_color(if lit { p.accent } else { p.tertiary })
+                            .when(lit, |d| d.bg(p.accent).child(Icon::empty().path("icons/check.svg").size(theme::z(10.)).text_color(p.on_accent))),
+                    )
                     .child(label)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.run_key("theme.features", json!({"features": next}), w, cx);

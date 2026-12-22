@@ -86,18 +86,31 @@ impl Shell {
 
     /// a theme as a small picture of a window: frame, sheet, a line of text, the accent.
     pub(crate) fn theme_card(&self, t: &ThemeFile, current: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let dark = p.dark;
-        let tp = t.spec.palette(dark);
+        let tp = t.spec.palette(self.palette.get().dark);
         let key = t.key.clone();
         let (hover_key, pick_key) = (key.clone(), key.clone());
-        v_flex()
-            .id(SharedString::from(format!("theme-{key}")))
-            .test_support()
+        let picture = h_flex()
+            .size_full()
+            .p(theme::z(6.))
+            .gap(theme::z(5.))
+            .rounded(theme::z(super::settings::PICTURE_R))
+            .bg(tp.sidebar)
+            .child(v_flex().h_full().w(theme::z(18.)).gap(theme::z(4.)).pt(theme::z(6.)).children((0..3).map(|i| div().h(theme::z(3.)).w(theme::z(if i == 0 { 16. } else { 12. })).rounded_full().bg(tp.tertiary))))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .p(theme::z(6.))
+                    .gap(theme::z(4.))
+                    .rounded(theme::z(theme::R_TILE))
+                    .bg(tp.window)
+                    .child(div().h(theme::z(4.)).w(theme::z(48.)).rounded_full().bg(tp.label))
+                    .child(div().h(theme::z(3.)).w(theme::z(36.)).rounded_full().bg(tp.secondary))
+                    .child(div().flex_1())
+                    .child(h_flex().justify_end().child(div().h(theme::z(10.)).w(theme::z(22.)).rounded_full().bg(tp.accent))),
+            );
+        self.option_tile(SharedString::from(format!("theme-{key}")), t.name.clone(), current, picture)
             .aria_label(SharedString::from(format!("{}{}", t.name, if current { ", current" } else { "" })))
-            .w(theme::z(116.))
-            .gap(theme::z(6.))
-            .cursor_pointer()
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if *hovered {
                     this.preview_theme(Some(&hover_key), window, cx);
@@ -108,45 +121,19 @@ impl Shell {
                     this.error = Some(e);
                 }
             }))
-            .child(
-                h_flex()
-                    .h(theme::z(72.))
-                    .p(theme::z(6.))
-                    .gap(theme::z(5.))
-                    .rounded(theme::z(theme::R_CARD))
-                    .bg(tp.sidebar)
-                    .border_2()
-                    .border_color(if current { p.accent } else { p.separator })
-                    .child(v_flex().w(theme::z(18.)).gap(theme::z(4.)).pt(theme::z(4.)).children((0..3).map(|i| div().h(theme::z(3.)).w(theme::z(if i == 0 { 16. } else { 12. })).rounded_full().bg(tp.tertiary))))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .h_full()
-                            .p(theme::z(6.))
-                            .gap(theme::z(4.))
-                            .rounded(theme::z(theme::R_TILE))
-                            .bg(tp.window)
-                            .child(div().h(theme::z(4.)).w(theme::z(48.)).rounded_full().bg(tp.label))
-                            .child(div().h(theme::z(3.)).w(theme::z(36.)).rounded_full().bg(tp.secondary))
-                            .child(div().flex_1())
-                            .child(h_flex().justify_end().child(div().h(theme::z(10.)).w(theme::z(22.)).rounded_full().bg(tp.accent))),
-                    ),
-            )
-            .child(div().set(Type::Callout).font_weight(if current { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(if current { p.label } else { p.secondary }).child(t.name.clone()))
             .into_any_element()
     }
 
     /// every theme as a card; hovering tries one on, leaving takes it off.
     pub(crate) fn theme_gallery(&self, cx: &mut Context<Self>) -> AnyElement {
         let list = self.theme_list();
-        let mut grid = h_flex().flex_wrap().gap(theme::z(12.));
+        let mut grid = Self::option_grid();
         for t in &list {
             let current = themes::is_current(t, &self.ui.theme);
             grid = grid.child(self.theme_card(t, current, cx));
         }
         div()
             .id("theme-gallery")
-            .p(theme::z(16.))
             .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
                 if !*hovered {
                     this.preview_theme(None, window, cx);

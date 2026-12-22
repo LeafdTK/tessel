@@ -495,7 +495,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-snoozed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-appearance", launch: Launch::default, calls: &[("app.settings", r#"{"section": "appearance"}"#)] },
-    Screen { name: "settings-appearance-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "appearance"}"#)] },
+    Screen { name: "settings-appearance-end", launch: Launch::default, calls: &[("theme.features", r#"{"features": ["ss01", "zero"]}"#), ("app.settings", r#"{"section": "appearance"}"#)] },
     Screen { name: "settings-conversation", launch: Launch::default, calls: &[("app.settings", r#"{"section": "conversation"}"#)] },
     Screen { name: "settings-notifications", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
     Screen { name: "settings-notifications-quiet", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
