@@ -705,7 +705,7 @@ impl Shell {
             .take(3)
             .map(|w| {
                 let id = w.id.clone();
-                theme::button(&p, SharedString::from(format!("doc-run-{id}")), w.name.clone(), Some("play"), theme::ButtonKind::Secondary)
+                theme::button(&p, SharedString::from(format!("doc-run-{id}")), format!("Run {}", w.name), Some("play"), theme::ButtonKind::Secondary)
                     .test_support()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Err(e) = this.open_workflow(&id, window, cx) {

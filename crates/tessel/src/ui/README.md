@@ -394,7 +394,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `app.settings` | Settings | ⌘ , | section?: appearance, themes, models… opens there |
 | `app.overview` | All chats | ⇧ ⌘ \\ |  |
 | `app.sidebar` | Show or hide the sidebar | ⌥ ⌘ S |  |
-| `app.workspace` | Show or hide workspace | ⌥ ⌘ I |  |
+| `app.workspace` | Show or hide side panel | ⌥ ⌘ I |  |
 | `app.focus` | Focus on this chat | ⇧ ⌘ F |  |
 | `session.new` | New chat | ⌘ N | cwd?, prompt?, worktree?: with a prompt it starts at once |
 | `theme.features` | Turn on the font's alternates |  | features: a list of ss01 (single-story a), ss02 (clear I l 1 0), ss03 (open 4 6 9), zero (slashed zero), tnum (even figures) |
@@ -436,7 +436,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `pane.toggle` | Show or hide a pane |  | pane |
 | `pane.size` | Pane: small |  | size: small|half|large, or a fraction like 0.75; dir?: width|height (default width); pane? |
 | `pane.move` | Move a pane |  | pane, to, zone: left|right|top|bottom|swap |
-| `workspace.tab` | Workspace: Changes |  | tab: changes|files|checks|artifacts|info |
+| `workspace.tab` | Side panel: Changes |  | tab: changes|files|checks|artifacts|info |
 | `theme.set` | Theme: Tessel |  | base: tessel|orchard |
 | `theme.appearance` | Appearance: System |  | mode: system|light|dark |
 | `theme.size` | Interface size: Small |  | size: compact|default|large |

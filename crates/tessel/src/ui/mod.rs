@@ -1366,7 +1366,7 @@ const RETIRED_MODULES: [&str; 3] = ["views", "home", "kubernetes"];
 pub const MODULES: [(&str, Module, &str, &str, &str); 16] = [
     ("conversation", Module::Conversation, "Chat", "message-square", "Talk to the agent"),
     ("sessions", Module::Sessions, "Chats", "list", "Every chat, waiting ones first"),
-    ("workspace", Module::Workspace, "Workspace", "panels-top-left", "Changes, files and checks in tabs"),
+    ("workspace", Module::Workspace, "Side panel", "panels-top-left", "Changes, files and checks in tabs"),
     ("changes", Module::Changes, "Changes", "git-compare", "What changed, with diffs"),
     ("files", Module::Files, "Files", "folder", "Browse and edit the folder"),
     ("checks", Module::Checks, "Checks", "circle-check", "Pull request and CI"),

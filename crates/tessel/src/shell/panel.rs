@@ -1355,7 +1355,7 @@ impl Shell {
             col = col.child(self.fact_row(if t.background { "Command" } else { "Subagent" }, t.description.clone()));
         }
 
-        let link = theme::button(&p, "link-folder", "Link", Some("plus"), theme::ButtonKind::Ghost).test_support().aria_label("Link a folder").on_click(cx.listener(|this, _, _, cx| this.link_folder(cx)));
+        let link = theme::button(&p, "link-folder", "Add folder", Some("plus"), theme::ButtonKind::Ghost).test_support().aria_label("Link a folder").on_click(cx.listener(|this, _, _, cx| this.link_folder(cx)));
         col = col.child(self.head_row("Other folders", Some(link.into_any_element())));
         for (ix, dir) in s.linked_dirs.iter().enumerate() {
             let (sid, path) = (s.id, dir.clone());

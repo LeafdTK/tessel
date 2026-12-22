@@ -812,7 +812,7 @@ pub fn when(on: bool, kind: ButtonKind) -> ButtonKind {
 }
 
 pub fn delete_button(p: &Palette, id: impl Into<SharedString>, label: &'static str, armed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    button(p, id, if armed { "Click again to delete" } else { label }, None, if armed { ButtonKind::Danger } else { ButtonKind::Ghost })
+    button(p, id, if armed { "Click again to delete" } else { label }, None, if armed { ButtonKind::Danger } else { ButtonKind::Ghost }).text_color(p.failed)
 }
 
 pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedString>, icon: Option<&str>, kind: ButtonKind) -> gpui_kit::Stateful<gpui_kit::Div> {

@@ -247,7 +247,8 @@ impl Shell {
                                 .px(theme::z(8.))
                                 .gap(theme::z(8.))
                                 .rounded(theme::z(theme::R_FLOAT_ITEM))
-                                .bg(p.fill)
+                                .when(writing, |d| d.bg(p.fill))
+                                .when(!writing, |d| d.hover(|d| d.bg(p.hover)))
                                 .child(div().flex_shrink_0().size(theme::z(14.)).flex().items_center().justify_center().child(Icon::empty().path("icons/pencil.svg").size(theme::z(14.)).text_color(p.secondary)))
                                 // the field's own inset off: the name starts where every item's label does.
                                 .map(|d| {
@@ -262,11 +263,10 @@ impl Shell {
                                             .aria_label("Rename")
                                             .flex_1()
                                             .min_w_0()
-                                            .truncate()
-                                            .cursor_text()
+                                            .cursor_pointer()
                                             .text_size(theme::z(13.))
                                             .text_color(p.label)
-                                            .child(goal.clone())
+                                            .child("Rename")
                                             .on_click(move |_, window, cx| input.update(cx, |s, cx| s.focus(window, cx))),
                                     )
                                 }),

@@ -119,7 +119,7 @@ fn set_menus(cx: &mut App) {
             "View",
             vec![
                 MenuItem::action("Show or hide sidebar", ToggleSidebar),
-                MenuItem::action("Show or hide workspace", ToggleInspector),
+                MenuItem::action("Show or hide side panel", ToggleInspector),
                 MenuItem::action("All chats", ToggleOverview),
                 MenuItem::separator(),
                 MenuItem::action("Focus on this chat", ToggleFocusMode),
