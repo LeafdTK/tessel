@@ -22,10 +22,11 @@ const ACCENTS: [(&str, &str, Option<&str>); 7] = [
 ];
 
 /// the pages of settings, in the rail.
-pub(crate) const SECTIONS: [(&str, &str, &str); 11] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 12] = [
     ("you", "You", "icons/circle-user-round.svg"),
     ("appearance", "Appearance", "icons/sun-moon.svg"),
     ("conversation", "Chat", "icons/message-square.svg"),
+    ("notifications", "Notifications", "icons/bell.svg"),
     ("models", "Models", "icons/box.svg"),
     ("terminal", "Terminal", "icons/square-terminal.svg"),
     ("agents", "Agents", "icons/bot.svg"),
@@ -414,6 +415,7 @@ impl Shell {
         let (title, rows) = match current {
             "conversation" => ("Chat", conversation_rows),
             "agents" => ("Agents", agents_rows),
+            "notifications" => ("Notifications", self.notify_page(cx)),
             "models" => ("Models", v_flex().child(self.models_settings(cx))),
             "terminal" => ("Terminal", self.terminal_settings(cx)),
             "scripts" => ("Scripts", self.scripts_settings(cx)),
@@ -511,7 +513,7 @@ impl Shell {
                                 // squeeze into the window and clip instead of scrolling.
                                 .child(div().flex_shrink_0().px_1().set(Type::Headline).child(title))
                                 // a page that lays out cards of its own (hosts) gets no card around it.
-                                .child(if matches!(current, "hosts" | "you" | "keys") {
+                                .child(if matches!(current, "hosts" | "you" | "keys" | "notifications") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     super::cards::frame(&p).overflow_hidden().child(div().mt(px(-1.)).child(rows)).into_any_element()

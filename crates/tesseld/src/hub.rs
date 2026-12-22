@@ -2239,12 +2239,21 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         let known: Vec<String> = every.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
                         return Some(Err(RpcError::new(ErrorCode::Invalid, format!("there's no setting \"{k}\". settings: {}", known.join(", ")))));
                     }
+                    if k == "notify" {
+                        if let Err(e) = notify_state::merge(&mut all[k], v, k) {
+                            return Some(Err(RpcError::new(ErrorCode::Invalid, e)));
+                        }
+                        continue;
+                    }
                     all[k] = v.clone();
                 }
                 let mut next: tessel_proto::DaemonSettings = match serde_json::from_value(all) {
                     Ok(n) => n,
                     Err(e) => return Some(Err(RpcError::new(ErrorCode::Invalid, format!("that isn't a setting's value: {e}")))),
                 };
+                if let Err(e) = notify_state::check(&self.settings, &mut next, patch.get("notify"), now_ms()) {
+                    return Some(Err(RpcError::new(ErrorCode::Invalid, e)));
+                }
                 if let Err(e) = tidy_groups(&mut next.groups) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, e)));
                 }
@@ -3893,6 +3902,8 @@ mod limit_state;
 mod allowed_state;
 #[path = "hub_pr.rs"]
 mod pr_state;
+#[path = "hub_notify.rs"]
+mod notify_state;
 #[path = "hub_snooze.rs"]
 mod snooze;
 #[path = "hub_watch.rs"]
@@ -3920,6 +3931,7 @@ fn load_settings(path: &std::path::Path) -> tessel_proto::DaemonSettings {
     let mut s = load_settings_as_saved(path);
     // settings saved before projects were kept: there are none yet, which isn't "can't".
     s.projects.get_or_insert_with(Vec::new);
+    s.notify.get_or_insert_with(Default::default);
     s
 }
 

@@ -1703,6 +1703,32 @@ async fn signing_in_again_moves_the_agents_onto_the_new_sign_in() {
 }
 
 #[tokio::test]
+async fn notifications_change_a_part_at_a_time_and_are_kept() {
+    let mut d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let notify = |r: Response| {
+        let Response::Settings { settings } = r else { panic!("{r:?}") };
+        settings.notify.expect("a daemon this new keeps them")
+    };
+    let first = notify(c.request(Request::Settings).await.unwrap());
+    assert_eq!(first, tessel_proto::Notify::default());
+    let now = notify(c.request(Request::SetSettings { patch: serde_json::json!({"notify": {"finished": false}}) }).await.unwrap());
+    assert!(!now.finished && now.permission && now.changed_ms > 0);
+    let now = notify(c.request(Request::SetSettings { patch: serde_json::json!({"notify": {"quiet": {"on": true, "from_min": 1350}}}) }).await.unwrap());
+    assert!(!now.finished && now.quiet.on && now.quiet.from_min == 1350 && now.quiet.to_min == 480);
+    for (patch, says) in [(serde_json::json!({"finnished": true}), "there's no setting \"notify.finnished\""), (serde_json::json!({"quiet": {"to_min": 1440}}), "0 to 1439"), (serde_json::json!("off"), "changes with an object")] {
+        let err = c.request(Request::SetSettings { patch: serde_json::json!({"notify": patch}) }).await.unwrap_err();
+        assert!(err.to_string().contains(says), "{err}");
+    }
+    drop(c);
+    d.stop().await;
+    d.boot(&["plain"]).await;
+    let (c, _) = d.client().await;
+    assert_eq!(notify(c.request(Request::Settings).await.unwrap()), now, "kept across a restart");
+    d.stop().await;
+}
+
+#[tokio::test]
 async fn deleted_chats_are_kept_thirty_days() {
     let mut d = Daemon::start(&["plain"]).await;
     let (c, _) = d.client().await;

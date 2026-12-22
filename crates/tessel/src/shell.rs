@@ -47,6 +47,7 @@ mod profile;
 mod cards;
 mod now;
 mod notice;
+mod notify;
 pub(crate) mod later;
 mod map;
 mod workflows;
@@ -295,6 +296,10 @@ pub struct Shell {
     surfaces_docked: bool,
     /// the daemon's own settings; none until it says (or if it's too old to).
     pub(crate) daemon_settings: Option<tessel_proto::DaemonSettings>,
+    pub(crate) notify: Option<tessel_proto::Notify>,
+    time_scroll: ScrollHandle,
+    #[cfg(test)]
+    pub(crate) told: Vec<(String, String, bool)>,
     /// terminals the daemon runs, as this window draws them.
     terms: HashMap<tessel_proto::term::TermId, terminal::TermCell>,
     /// which terminal a pane shows, per open session.
@@ -854,6 +859,10 @@ impl Shell {
             ui_watched: false,
             surfaces_docked: false,
             daemon_settings: None,
+            notify: None,
+            time_scroll: ScrollHandle::new(),
+            #[cfg(test)]
+            told: Vec::new(),
             terms: HashMap::new(),
             pane_terms: HashMap::new(),
             term_opening: Default::default(),
@@ -1197,7 +1206,7 @@ impl Shell {
                 if is_open && self.window_active {
                     self.mark_open_seen();
                 } else if newly && let Some(reason) = reason {
-                    notify_os(&goal, reason, note.as_deref());
+                    self.tell_person(&goal, reason, note.as_deref(), notify::minute_now());
                 }
             }
             UiEvent::Removed(id) => {
@@ -1310,6 +1319,7 @@ impl Shell {
             UiEvent::Watched(w) => self.ui_watched = w,
             UiEvent::DaemonSettings(d) => {
                 self.model.projects = d.projects.clone().unwrap_or_default();
+                self.notify_settings_came(d.notify.as_ref());
                 self.daemon_settings = Some(d);
                 self.remember_projects();
                 self.reflow_sidebar();
@@ -3957,32 +3967,6 @@ pub(crate) fn tool_parts(tool: &str, input: &serde_json::Value) -> (&'static str
             ("plug", server, name, false)
         }
         t => ("wrench", t.to_owned(), summarize_tool(t, input), false),
-    }
-}
-
-/// a system notification, for when tessel isn't the app in front.
-fn notify_os(goal: &str, reason: AttentionReason, note: Option<&str>) {
-    let plain = match reason {
-        AttentionReason::NeedsPermission => "Needs your permission",
-        AttentionReason::NeedsInput => "Asked you a question",
-        AttentionReason::Finished => "Finished",
-        AttentionReason::Errored => "Stopped with an error",
-        AttentionReason::Blocked => "Is blocked on you",
-        AttentionReason::Unknown => return,
-    };
-    let what = note.filter(|n| !n.trim().is_empty()).unwrap_or(plain);
-    if std::env::var_os("TESSEL_NO_NOTIFY").is_some() || cfg!(test) {
-        return;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
-        let script = format!("display notification {} with title {}", quote(what), quote(goal));
-        detached(std::process::Command::new("osascript").args(["-e", &script]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()));
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (goal, what);
     }
 }
 

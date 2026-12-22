@@ -1377,7 +1377,7 @@ fn the_model_and_mode_pickers_open_above_the_message_box_and_pick(cx: &mut TestA
         cx,
         vec![
             UiEvent::Models(vec![model("opus", "claude-opus-5-5", "Opus 5.5", true), model("sonnet", "claude-sonnet-5-5", "Sonnet 5.5", false), model("claude-opus-4-7", "claude-opus-4-7", "Opus 4.7", false)], vec![]),
-            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { week_cap: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false,
+            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { week_cap: None, notify: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false,
                 agent_tools: true,
                 models: vec![FavoriteModel { model: "opus".into(), effort: Some("max".into()), fast: true }, FavoriteModel { model: "sonnet".into(), effort: Some("low".into()), fast: false }],
                 lean: true,
@@ -1444,7 +1444,7 @@ fn the_models_page_keeps_the_loadout(cx: &mut TestAppContext) {
         cx,
         vec![
             UiEvent::Models(vec![model("opus", "Opus 5.5", true), model("haiku", "Haiku 5.5", false)], vec![]),
-            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { week_cap: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, models: vec![FavoriteModel { model: "opus".into(), effort: Some("high".into()), fast: false }], lean: true, lean_roles: Default::default() }),
+            UiEvent::DaemonSettings(tessel_proto::DaemonSettings { week_cap: None, notify: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, models: vec![FavoriteModel { model: "opus".into(), effort: Some("high".into()), fast: false }], lean: true, lean_roles: Default::default() }),
         ],
     );
     rig.shell.update(cx, |s, cx| {
@@ -2067,7 +2067,7 @@ fn agents_can_be_kept_from_tessels_tools_from_settings(cx: &mut TestAppContext) 
     rig.click(cx, "agent-tools");
     assert!(!rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(_))));
 
-    rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { week_cap: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, ..Default::default() })]);
+    rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { week_cap: None, notify: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused: false, agent_tools: true, ..Default::default() })]);
     rig.click(cx, "agent-tools");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(p) if *p == serde_json::json!({"agent_tools": false}))));
 }
@@ -3323,7 +3323,7 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("tessel-pause-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut rig = Rig::with_sessions_launched(cx, a, vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
-    let settings = |paused: bool| tessel_proto::DaemonSettings { week_cap: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused, agent_tools: true, models: vec![], lean: true, lean_roles: Default::default() };
+    let settings = |paused: bool| tessel_proto::DaemonSettings { week_cap: None, notify: None, groups: Vec::new(), auto_merge: false, roles: Default::default(), autonomy: "agent".into(), bother: String::new(), watchdog: Default::default(), land: "main".into(), projects: None, parallel: None, no_comments: false, paused, agent_tools: true, models: vec![], lean: true, lean_roles: Default::default() };
     rig.feed(cx, vec![UiEvent::DaemonSettings(settings(false)), UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![] }) }]);
     let exec = |rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
     exec(&mut rig, cx, "app.factory", serde_json::json!({"on": true})).unwrap();
@@ -3706,4 +3706,79 @@ fn what_a_pull_request_needs_goes_to_its_chat_without_what_was_unticked(cx: &mut
         }
         other => panic!("one press, one message: {other:?}"),
     }
+}
+
+fn notify_rig(cx: &mut TestAppContext, notify: Option<tessel_proto::Notify>) -> Rig {
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Working, None), vec![]);
+    rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { notify, projects: None, ..Default::default() })]);
+    rig.asked();
+    rig
+}
+
+fn sent_settings(rig: &mut Rig) -> Vec<serde_json::Value> {
+    rig.asked().into_iter().filter_map(|c| if let Cmd::SetSettings(v) = c { Some(v) } else { None }).collect()
+}
+
+#[gpui_kit::test]
+fn a_mac_notification_comes_only_for_what_you_chose(cx: &mut TestAppContext) {
+    use tessel_proto::{Notify, QuietHours};
+    let mut rig = notify_rig(cx, Some(Notify { finished: false, sound: true, ..Default::default() }));
+    rig.feed(cx, vec![UiEvent::Session(session(2, "Split the auth module", RunState::Idle, Some(AttentionReason::Finished)))]);
+    assert!(rig.shell.read_with(cx, |s, _| s.told.is_empty()), "finished is off");
+    rig.feed(cx, vec![UiEvent::Session(session(2, "Split the auth module", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission)))]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.told.clone()), [("Split the auth module".to_owned(), "Needs your permission".to_owned(), true)]);
+
+    let night = Notify { quiet: QuietHours { on: true, from_min: 22 * 60, to_min: 8 * 60 }, ..Default::default() };
+    rig.shell.update(cx, |s, _| {
+        s.told.clear();
+        s.notify = Some(night);
+        s.tell_person("Fix login", AttentionReason::Errored, None, 23 * 60);
+        assert!(s.told.is_empty(), "quiet at 23:00");
+        s.tell_person("Fix login", AttentionReason::Errored, None, 9 * 60);
+        assert_eq!(s.told.len(), 1, "not at 9:00");
+    });
+}
+
+#[gpui_kit::test]
+fn the_notifications_page_changes_one_thing_at_a_time_and_dims_what_would_do_nothing(cx: &mut TestAppContext) {
+    use tessel_proto::{Notify, QuietHours};
+    let mut rig = notify_rig(cx, Some(Notify::default()));
+    rig.shell.update(cx, |s, cx| {
+        s.settings_section = "notifications";
+        s.open_settings(cx);
+    });
+    rig.settle(cx);
+    rig.click(cx, "notify-finished");
+    rig.click(cx, "notify-sound");
+    rig.click(cx, "quiet-on");
+    assert_eq!(sent_settings(&mut rig), [serde_json::json!({"notify": {"finished": false}}), serde_json::json!({"notify": {"sound": true}}), serde_json::json!({"notify": {"quiet": {"on": true}}})]);
+    rig.click(cx, "quiet-from-open");
+    assert!(!rig.exists(cx, "quiet-from-list"), "no times to pick while quiet hours are off");
+
+    let settings = |notify: Notify| UiEvent::DaemonSettings(tessel_proto::DaemonSettings { notify: Some(notify), projects: None, ..Default::default() });
+    rig.feed(cx, vec![settings(Notify { quiet: QuietHours { on: true, ..Default::default() }, changed_ms: 2, ..Default::default() })]);
+    rig.click(cx, "quiet-from-open");
+    rig.click(cx, "quiet-from-1380");
+    assert_eq!(sent_settings(&mut rig), [serde_json::json!({"notify": {"quiet": {"from_min": 1380}}})]);
+
+    rig.feed(cx, vec![settings(Notify { permission: false, question: false, finished: false, error: false, blocked: false, quiet: QuietHours { on: true, ..Default::default() }, changed_ms: 3, ..Default::default() })]);
+    rig.click(cx, "notify-sound");
+    rig.click(cx, "quiet-on");
+    assert!(sent_settings(&mut rig).is_empty(), "with nothing to notify about, neither can act");
+}
+
+#[gpui_kit::test]
+fn your_notifications_go_with_you_to_another_host(cx: &mut TestAppContext) {
+    use tessel_proto::Notify;
+    let mine = Notify { finished: false, changed_ms: 50, ..Default::default() };
+    let mut rig = notify_rig(cx, Some(mine.clone()));
+    let settings = |notify: Option<Notify>| UiEvent::DaemonSettings(tessel_proto::DaemonSettings { notify, projects: None, ..Default::default() });
+    rig.feed(cx, vec![settings(Some(Notify::default()))]);
+    assert_eq!(sent_settings(&mut rig), [serde_json::json!({"notify": mine})], "a host that never heard gets yours");
+    rig.feed(cx, vec![settings(None)]);
+    assert!(sent_settings(&mut rig).is_empty(), "one too old for it isn't asked");
+    let newer = Notify { sound: true, changed_ms: 90, ..Default::default() };
+    rig.feed(cx, vec![settings(Some(newer.clone()))]);
+    assert!(sent_settings(&mut rig).is_empty());
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.notify.clone()), Some(newer), "the newest choice wins");
 }

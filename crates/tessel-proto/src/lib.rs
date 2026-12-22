@@ -15,6 +15,7 @@ pub mod ids;
 pub mod item;
 pub mod keys;
 pub mod local;
+pub mod notify;
 pub mod procs;
 pub mod profile;
 pub mod proof;
@@ -33,6 +34,7 @@ pub use agent::*;
 pub use browser::*;
 pub use ids::*;
 pub use item::*;
+pub use notify::{Notify, QuietHours};
 pub use rpc::*;
 pub use state::*;
 pub use workspace::*;
@@ -41,7 +43,7 @@ pub use workflow::{Choice, Input, InputKind, Options, Pick, Run, RunStep, Step, 
 
 /// bump major on a breaking wire change, minor on an additive one.
 pub const PROTO_MAJOR: u16 = 0;
-pub const PROTO_MINOR: u16 = 58;
+pub const PROTO_MINOR: u16 = 59;
 pub const MIN_CLIENT_MINOR: u16 = 0;
 
 /// milliseconds since the unix epoch.

@@ -468,6 +468,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-appearance", launch: Launch::default, calls: &[("app.settings", r#"{"section": "appearance"}"#)] },
     Screen { name: "settings-appearance-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "appearance"}"#)] },
     Screen { name: "settings-conversation", launch: Launch::default, calls: &[("app.settings", r#"{"section": "conversation"}"#)] },
+    Screen { name: "settings-notifications", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
+    Screen { name: "settings-notifications-quiet", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
+    Screen { name: "settings-notifications-time", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
+    Screen { name: "settings-notifications-none", launch: Launch::default, calls: &[("app.settings", r#"{"section": "notifications"}"#)] },
     Screen { name: "settings-models", launch: Launch::default, calls: &[("app.settings", r#"{"section": "models"}"#)] },
     Screen { name: "settings-terminal", launch: Launch::default, calls: &[("app.settings", r#"{"section": "terminal"}"#)] },
     Screen { name: "settings-agents", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
@@ -623,6 +627,14 @@ fn test_app() -> VisualTestAppContext {
     cx
 }
 
+fn chosen(scene: &str) -> Notify {
+    match scene {
+        "settings-notifications-quiet" | "settings-notifications-time" => Notify { finished: false, sound: true, quiet: QuietHours { on: true, from_min: 22 * 60 + 30, to_min: 7 * 60 }, ..Default::default() },
+        "settings-notifications-none" => Notify { permission: false, question: false, finished: false, error: false, blocked: false, sound: true, quiet: QuietHours { on: true, ..Default::default() }, ..Default::default() },
+        _ => Notify::default(),
+    }
+}
+
 fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path>, dark: bool) -> Result<Scene, String> {
     let (cmd_tx, mut cmds) = mpsc::unbounded_channel();
     let (events, event_rx) = mpsc::unbounded_channel();
@@ -633,7 +645,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
-    let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), ..DaemonSettings::default() };
+    let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), ..DaemonSettings::default() };
     for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(sessions(shot)), snapshot(shot)] {
         let _ = events.send(ev);
     }
@@ -875,6 +887,10 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     }
     if let Some(step) = screen.name.strip_prefix("host-").filter(|s| *s != "new") {
         let _ = window.update(cx, |s, _, _| set_up_box(s, step));
+    }
+    if screen.name == "settings-notifications-time" {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("quiet-from-open", cx));
     }
     if screen.name == "deleted" {
         settle(cx, &window);

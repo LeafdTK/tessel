@@ -863,6 +863,8 @@ pub struct DaemonSettings {
     pub lean_roles: std::collections::BTreeMap<String, LeanRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub week_cap: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<crate::Notify>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -971,7 +973,7 @@ pub const MAX_FAVORITES: usize = 5;
 impl Default for DaemonSettings {
     fn default() -> Self {
         let fav = |m: &str, effort: &str| FavoriteModel { model: m.into(), effort: Some(effort.into()), fast: false };
-        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), groups: Vec::new(), auto_merge: false, parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default(), week_cap: None }
+        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), groups: Vec::new(), auto_merge: false, parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default(), week_cap: None, notify: Some(crate::Notify::default()) }
     }
 }
 

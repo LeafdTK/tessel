@@ -180,6 +180,8 @@ const HELP: &str = "tesselctl: drive the tessel daemon
 
   tesselctl settings [key=value...]         the daemon's settings; with pairs, change them
       e.g. settings agent_tools=false     agents no longer get tessel's tools
+      settings notify='{\"finished\":false}'   what a notification comes for: permission, question,
+                                            finished, error, blocked; sound; quiet {on, from_min, to_min}
       --window NAME    which window (default: the one opened last)
       PANE is a pane id, @focused, or the module it shows
 
