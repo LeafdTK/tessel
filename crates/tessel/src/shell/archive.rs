@@ -91,7 +91,8 @@ impl Shell {
                 .test_support()
                 .w_full()
                 .min_h(theme::z(28.))
-                .px(theme::z(4.))
+                .pl(theme::z(10.5))
+                .pr(theme::z(4.))
                 .gap(theme::z(8.))
                 .child(Icon::empty().path("icons/archive.svg").size(theme::z(13.)).text_color(p.secondary))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child("Archived"))
@@ -149,7 +150,7 @@ impl Shell {
                             ),
                     );
                 }
-                v_flex().w(px(400.)).p(px(6.)).child(list).into_any_element()
+                v_flex().w(px(540.)).p(px(6.)).child(list).into_any_element()
             });
         Some(popover.into_any_element())
     }

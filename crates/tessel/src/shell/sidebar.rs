@@ -401,14 +401,14 @@ impl Shell {
                                     .on_click(act(Box::new(move |this, _, _| this.restore_deleted(id)), true)),
                             )
                             .child(
-                                theme::delete_button(&p, format!("deleted-{id}-purge"), "Delete for good", armed)
+                                theme::delete_button(&p, format!("deleted-{id}-purge"), "Delete", armed)
                                     .test_support()
                                     .on_click(act(Box::new(move |this, _, cx| this.purge_deleted(id, cx)), false)),
                             ),
                     );
                 }
                 v_flex()
-                    .w(px(400.))
+                    .w(px(540.))
                     .p(px(6.))
                     .gap(px(4.))
                     .child(div().px(px(8.)).pt(px(4.)).set(Type::Subheadline).text_color(p.tertiary).child("Kept for 30 days"))

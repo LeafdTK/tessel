@@ -490,7 +490,7 @@ impl Shell {
                             .px(theme::z(14.))
                             .gap(theme::z(10.))
                             .child(Icon::empty().path("icons/search.svg").size(theme::z(15.)).text_color(p.tertiary))
-                            .child(div().flex_1().text_size(theme::z(14.)).child(Input::new(&self.palette_ui.input).id("palette-input").appearance(false))),
+                            .child(div().flex_1().ml(theme::z(-14.)).text_size(theme::z(14.)).child(Input::new(&self.palette_ui.input).id("palette-input").appearance(false))),
                     )
                     .child(h_flex().px(theme::z(10.)).pb(theme::z(6.)).border_b_1().border_color(p.separator).child(scopes).child(div().flex_1()).child(theme::keycaps(&p, "⇥")))
                     .child(list),

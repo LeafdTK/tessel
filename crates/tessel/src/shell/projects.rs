@@ -474,14 +474,14 @@ impl Shell {
                 body = body.child(
                     h_flex()
                         .gap_3()
+                        .child(div().flex_1().min_w_0().set(Type::Body).child("Also make a private GitHub repository"))
                         .child(gpui_kit::component::switch::Switch::new("project-github").checked(self.github_private).on_click(move |on, _, cx| {
                             let on = *on;
                             let _ = me.update(cx, |this, cx| {
                                 this.github_private = on;
                                 cx.notify();
                             });
-                        }))
-                        .child(v_flex().child(div().set(Type::Body).child("Also make a private GitHub repository")).child(hint("Uses the gh command".into()))),
+                        })),
                 );
             }
             Sheet::Folder => body = body.child(self.host_folder_browser(cx)),
