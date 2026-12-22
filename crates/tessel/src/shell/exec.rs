@@ -369,7 +369,10 @@ impl Shell {
                 Ok(json!(list))
             }
             "app.factory" => {
-                let on = args.get("on").and_then(|v| v.as_bool()).ok_or("on: true or false")?;
+                let on = match args.get("on") {
+                    None | Some(Value::Null) => !self.factory_on(),
+                    Some(v) => v.as_bool().ok_or("on: true or false")?,
+                };
                 self.edit_ui(
                     |f| {
                         if on {

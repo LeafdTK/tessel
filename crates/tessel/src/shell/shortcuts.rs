@@ -21,7 +21,7 @@ const GROUPS: [Group; 7] = [
 ];
 
 enum Step {
-    Listening(Option<String>),
+    Listening(Option<(String, String)>),
     Held(String, Instant),
 }
 
@@ -79,9 +79,9 @@ impl Shell {
         cx.notify();
     }
 
-    fn listening_for(&self, at: usize) -> Option<Option<&str>> {
+    fn listening_for(&self, at: usize) -> Option<Option<&(String, String)>> {
         match self.recording.as_ref().filter(|r| r.at == at).map(|r| &r.step) {
-            Some(Step::Listening(why)) => Some(why.as_deref()),
+            Some(Step::Listening(why)) => Some(why.as_ref()),
             _ => None,
         }
     }
@@ -113,7 +113,7 @@ impl Shell {
         let at = rec.at;
         let step = match self.set_shortcut(at, Some(&keys), window, cx) {
             Ok(()) => Step::Held(keys, now),
-            Err(why) => Step::Listening(Some(why)),
+            Err(why) => Step::Listening(Some((crate::shortcuts::caps(&keys), why))),
         };
         if let Some(rec) = &mut self.recording {
             rec.step = step;
@@ -160,13 +160,22 @@ impl Shell {
         let listening = self.listening_for(at);
         let shown = self.ui.shortcuts.caps(at);
         let label = match (&listening, &shown) {
-            (Some(_), _) => div().set(Type::Callout).text_color(p.secondary).child("Press keys").into_any_element(),
+            (Some(Some((keys, _))), _) => theme::keycaps(&p, keys).into_any_element(),
+            (Some(None), _) => div().set(Type::Callout).text_color(p.secondary).child("Press keys").into_any_element(),
             (None, Some(keys)) => theme::keycaps(&p, keys).into_any_element(),
             (None, None) => div().set(Type::Callout).text_color(p.tertiary).child("None").into_any_element(),
         };
         let blocked = self.ui.shortcuts.why_not_default(at);
+        let clash = listening.flatten().map(|(_, why)| why.clone());
         line(&p, format!("shortcut-row-{name}"), first)
-            .child(line_text(&p, COMMANDS[at].title.to_owned(), listening.flatten().unwrap_or_default().to_owned()))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(theme::z(2.))
+                    .child(div().set(Type::Body).text_color(p.label).truncate().child(COMMANDS[at].title))
+                    .children(clash.as_ref().map(|why| div().set(Type::Subheadline).text_color(p.blocked).child(why.clone()))),
+            )
             .when(self.ui.shortcuts.is_changed(at), |d| {
                 d.child(
                     Button::new(SharedString::from(format!("shortcut-reset-{name}")))
@@ -186,6 +195,7 @@ impl Shell {
                     .outline()
                     .small()
                     .w(theme::z(132.))
+                    .when(clash.is_some(), |b| b.border_color(p.blocked))
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| this.record_shortcut(at, window, cx))),
             )

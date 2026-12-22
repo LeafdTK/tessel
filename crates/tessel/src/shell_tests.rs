@@ -4057,10 +4057,10 @@ fn text_editing_keys_survive_a_change(cx: &mut TestAppContext) {
     set(&mut rig, cx, serde_json::json!({"command": "session.new", "keys": "shift-cmd-n"})).unwrap();
     assert_eq!(count(cx), before, "one replaced, none lost or doubled");
     let no = set(&mut rig, cx, serde_json::json!({"command": "session.next", "keys": "shift-cmd-n"})).unwrap_err();
-    assert_eq!(no, "⇧ ⌘ N is New chat");
+    assert_eq!(no, "⇧ ⌘ N is used by New chat");
     set(&mut rig, cx, serde_json::json!({"command": "session.next", "keys": "cmd-n"})).unwrap();
     let no = set(&mut rig, cx, serde_json::json!({"command": "session.new"})).unwrap_err();
-    assert_eq!(no, "⌘ N is Next chat that needs you");
+    assert_eq!(no, "⌘ N is used by Next chat that needs you");
 }
 
 #[gpui_kit::test]

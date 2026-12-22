@@ -230,7 +230,7 @@ impl Shortcuts {
             return Some(why);
         }
         let holder = (0..COMMANDS.len()).find(|other| *other != at && self.keys(*other).is_some_and(|k| same(k, keys)))?;
-        Some(format!("{} is {}", if is_default(at, keys) { COMMANDS[at].keys.map(str::to_owned).unwrap_or_default() } else { caps(keys) }, COMMANDS[holder].title))
+        Some(format!("{} is used by {}", if is_default(at, keys) { COMMANDS[at].keys.map(str::to_owned).unwrap_or_default() } else { caps(keys) }, COMMANDS[holder].title))
     }
 
     pub fn why_not_default(&self, at: usize) -> Option<String> {
@@ -308,7 +308,7 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), COMMANDS.len());
-        for name in ["pane.split:down", "model.favorite:3", "session.fork:workspace", "session.archive:off", "app.factory:on", "daemon.set:agent_tools-off"] {
+        for name in ["pane.split:down", "model.favorite:3", "session.fork:workspace", "session.archive:off", "app.factory", "daemon.set:agent_tools-off"] {
             at(name);
         }
         for (i, s) in COMMANDS.iter().enumerate() {
@@ -334,17 +334,17 @@ mod tests {
         let s = Shortcuts::parse(&json!({"session.archive": "cmd-j"})).unwrap();
         assert_eq!(s.keys(at("session.archive")), Some("cmd-j"));
         assert_eq!(s.keys(at("session.next")), None);
-        assert_eq!(s.why_not_default(at("session.next")).as_deref(), Some("⌘ J is Archive this chat"));
+        assert_eq!(s.why_not_default(at("session.next")).as_deref(), Some("⌘ J is used by Archive this chat"));
     }
 
     #[test]
     fn a_clash_is_named_whatever_holds_the_keys() {
         let s = Shortcuts::default();
         let no = |keys: &str| s.refusal(at("session.new"), keys);
-        assert_eq!(no("cmd-j").as_deref(), Some("⌘ J is Next chat that needs you"));
+        assert_eq!(no("cmd-j").as_deref(), Some("⌘ J is used by Next chat that needs you"));
         assert_eq!(no("cmd-c").as_deref(), Some("⌘ C is Copy"));
         assert_eq!(no("cmd-q").as_deref(), Some("⌘ Q is Quit Tessel"));
-        assert_eq!(no("cmd-|").as_deref(), Some("⌘ | is All chats"), "shift and backslash, as the mac reports it");
+        assert_eq!(no("cmd-|").as_deref(), Some("⌘ | is used by All chats"), "shift and backslash, as the mac reports it");
         assert_eq!(no("ctrl-c").as_deref(), Some("⌃ C belongs to text and terminals"));
         for keys in ["n", "shift-n", "alt-n", "f5"] {
             assert_eq!(no(keys).as_deref(), Some("A shortcut needs ⌘ or ⌃ and a key"), "{keys}");
