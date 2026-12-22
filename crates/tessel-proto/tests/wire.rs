@@ -132,6 +132,8 @@ fn every_request_round_trips() {
             attachments: vec![],
         },
         Request::StartList { repo: "/work/repo".into() },
+        Request::PrFeedback { session: sid() },
+        Request::PrFeedbackSend { cmd_id, session: sid(), ids: vec!["conflict".into()], text: "start here".into(), queue: true },
         Request::SessionSend { cmd_id, session: sid(), text: "hi".into(), attachments: vec![], queue: false },
         Request::SessionInterrupt { cmd_id, session: sid() },
         Request::SessionSetGoal { cmd_id, session: sid(), goal: "g".into() },

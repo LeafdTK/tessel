@@ -92,17 +92,46 @@ pub fn run_id(link: &str) -> Option<&str> {
     id.chars().all(|c| c.is_ascii_digit()).then_some(id).filter(|s| !s.is_empty())
 }
 
+fn job_id(link: &str) -> Option<&str> {
+    let id = link.split("/job/").nth(1)?.split(['/', '?', '#']).next()?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then_some(id)
+}
+
+fn bare(log: &str) -> String {
+    static NOISE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
+    static STAMP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^\u{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?").unwrap());
+    let lines: Vec<String> = log.lines().map(|l| STAMP.replace(l.splitn(3, '\t').last().unwrap_or(l), "").into_owned()).collect();
+    NOISE.replace_all(&lines.join("\n"), "").into_owned()
+}
+
+fn repo_of(link: &str) -> Option<String> {
+    Some(link.split_once("github.com/")?.1.split('/').take(2).collect::<Vec<_>>().join("/"))
+}
+
+pub async fn failed_log(repo: &Path, link: &str) -> Option<String> {
+    let slug = repo_of(link)?;
+    let run = run_id(link)?;
+    let mut args = vec!["run", "view"];
+    match job_id(link) {
+        Some(job) => args.extend(["--job", job]),
+        None => args.push(run),
+    }
+    args.extend(["--log-failed", "--repo", &slug]);
+    let log = gh(repo, &args, 60).await.ok()?;
+    Some(crate::proof::trimmed(&bare(&log))).filter(|l| !l.is_empty())
+}
+
 pub async fn why(repo: &Path, failed: &[(String, String)]) -> String {
     let mut out = String::new();
     let mut seen = Vec::new();
     for (name, link) in failed {
         out.push_str(&format!("✗ {name}\n"));
-        let Some(id) = run_id(link) else { continue };
+        let (Some(id), Some(slug)) = (run_id(link), repo_of(link)) else { continue };
         if seen.contains(&id) {
             continue;
         }
         seen.push(id);
-        if let Ok(log) = gh(repo, &["run", "view", id, "--log-failed"], 90).await {
+        if let Ok(log) = gh(repo, &["run", "view", id, "--log-failed", "--repo", &slug], 90).await {
             out.push_str(&crate::proof::trimmed(&log));
             out.push('\n');
         }
@@ -175,6 +204,13 @@ mod tests {
         assert_eq!(read(&json!({"state": "OPEN", "mergeable": "UNKNOWN", "statusCheckRollup": [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]})), Ci::Passed, "GitHub still working it out isn't a conflict");
         assert_eq!(run_id("https://github.com/o/r/actions/runs/123/job/9"), Some("123"));
         assert_eq!(run_id("https://vercel.com/x"), None);
+        assert_eq!((job_id("https://github.com/o/r/actions/runs/123/job/9?pr=1"), job_id("https://github.com/o/r/actions/runs/123")), (Some("9"), None));
+    }
+
+    #[test]
+    fn a_job_s_log_is_shown_without_its_columns_times_and_colours() {
+        let log = "test\tRun tests\t2026-01-01T10:00:00.1234567Z \u{1b}[31merror\u{1b}[0m: it broke\nplain line";
+        assert_eq!(bare(log), "error: it broke\nplain line");
     }
 
     #[test]

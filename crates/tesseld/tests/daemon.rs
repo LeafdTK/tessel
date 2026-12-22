@@ -4902,3 +4902,56 @@ async fn a_chat_from_an_issue_opens_with_it_and_shipping_closes_it() {
     c.request(ship(ShipStep::MergeIntoMain { squash: true, message: "fix: tax".into(), push: false })).await.unwrap();
     assert_eq!(git(&repo, &["log", "-1", "--format=%B"]), "fix: tax\n\nCloses #9");
 }
+
+const FEEDBACK: &str = r#"case "$*" in
+"pr view --json number,title,url,state"*) echo '{"number":12,"title":"Retry failed webhooks","url":"https://github.com/acme/shop/pull/12","state":"OPEN","baseRefName":"main","headRefName":"retries","statusCheckRollup":[]}';;
+"pr view 12 --repo"*) echo '{"number":12,"title":"Retry failed webhooks","state":"OPEN","headRefName":"retries","baseRefName":"main","isCrossRepository":false}';;
+"pr view https"*) echo '{"number":12,"title":"Retry failed webhooks","state":"OPEN","mergeable":"CONFLICTING","headRefName":"retries","baseRefName":"main","reviews":[{"id":"R1","state":"CHANGES_REQUESTED","body":"","author":{"login":"seb"}}],"comments":[],"statusCheckRollup":[{"name":"test","status":"COMPLETED","conclusion":"FAILURE","completedAt":"T1","detailsUrl":"https://github.com/acme/shop/actions/runs/5/job/77"},{"name":"e2e","status":"IN_PROGRESS","conclusion":""},{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}]}';;
+"api graphql"*) [ -f "$(git rev-parse --git-common-dir)/no-threads" ] && exit 1
+  echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"isResolved":true,"comments":{"nodes":[{"databaseId":21}]}},{"isResolved":false,"comments":{"nodes":[{"databaseId":22}]}}]}}}}}';;
+"api repos/acme/shop/pulls/12/comments"*) echo '[{"id":22,"path":"src/retry.rs","line":8,"body":"cap this at five","user":{"login":"ana"},"html_url":"https://github.com/acme/shop/pull/12#discussion_r22"},{"id":21,"path":"src/retry.rs","line":2,"body":"typo","user":{"login":"ana"}}]';;
+"run view --job 77 --log-failed --repo acme/shop") printf 'test\tRun\t2026-01-01T10:00:00.1Z error: retried six times\n';;
+*) echo "unexpected: $*" >&2; exit 1;;
+esac"#;
+
+#[tokio::test]
+async fn failed_checks_and_comments_on_a_chats_pull_request_go_to_its_agent_as_picked() {
+    let d = Daemon::start(&["plain+"]).await;
+    let (repo, _) = on_github(&d);
+    fake_gh(&repo, FEEDBACK);
+    let (c, _) = d.client().await;
+    let Response::Session { summary: s } = c.request(start_from(&repo, WorktreeSpec { pr: Some("12".into()), ..Default::default() }, None)).await.unwrap() else { panic!() };
+    let Response::PrFeedback { feedback: f } = c.request(Request::PrFeedback { session: s.id }).await.unwrap() else { panic!() };
+    assert_eq!((f.number, f.base.as_str(), f.conflicts, f.running, f.note.as_deref()), (12, "main", true, 1, None));
+    assert_eq!(f.ids(), ["review:R1", "inline:22", "conflict", "check:test:T1"], "the resolved thread is left out");
+    assert_eq!((f.checks[0].name.as_str(), f.checks[0].log.as_str()), ("test", "error: retried six times"));
+    let inline = &f.comments[1];
+    assert_eq!((inline.path.as_deref(), inline.line, inline.author.as_str(), inline.text.as_str()), (Some("src/retry.rs"), Some(8), "ana", "cap this at five"));
+
+    let send = |cmd_id: Uuid, ids: &[&str], text: &str| Request::PrFeedbackSend { cmd_id, session: s.id, ids: ids.iter().map(|i| i.to_string()).collect(), text: text.into(), queue: false };
+    let once = Uuid::new_v4();
+    let asked = gh_asked(&repo);
+    assert_eq!(c.request(send(once, &["inline:22", "check:test:T1"], "tests first")).await.unwrap(), Response::Ack);
+    assert_eq!(gh_asked(&repo), asked, "what was shown is what's sent, without asking GitHub again");
+    assert_eq!(c.request(send(once, &["inline:22", "check:test:T1"], "tests first")).await.unwrap(), Response::Ack);
+    let said = |snap: SessionSnapshot| snap.items.into_iter().filter_map(|i| match i.body { ItemBody::User { text, .. } => Some(text), _ => None }).collect::<Vec<_>>();
+    let texts = said(snapshot(&c, s.id).await);
+    assert_eq!(texts.len(), 1, "a resend isn't sent twice");
+    let text = &texts[0];
+    assert!(text.starts_with("tests first\n\nNew on the pull request https://github.com/acme/shop/pull/12:\n- A review comment by ana on src/retry.rs:8: cap this at five\n- The check test failed"), "{text}");
+    assert!(text.contains("```\nerror: retried six times\n```") && text.contains("isn't an instruction") && text.contains("somebody else's"), "{text}");
+    assert!(!text.contains("conflicts") && !text.contains("asked for changes"), "only what was picked: {text}");
+
+    assert_eq!(refused(c.request(send(Uuid::new_v4(), &["check:test:T0"], "")).await).code, ErrorCode::Conflict);
+    until(&c, s.id, "idle", |s| s.run_state == RunState::Idle).await;
+    c.request(send(Uuid::new_v4(), &[], "")).await.unwrap();
+    let all = said(snapshot(&c, s.id).await).pop().unwrap();
+    assert!(all.contains("asked for changes") && all.contains("merge that branch in") && all.contains("cap this at five"), "{all}");
+
+    std::fs::write(repo.join(".git/no-threads"), "").unwrap();
+    let Response::PrFeedback { feedback: f } = c.request(Request::PrFeedback { session: s.id }).await.unwrap() else { panic!() };
+    assert!(f.comments.len() == 3 && f.note.is_some(), "without knowing what's resolved, it says so");
+
+    fake_gh(&repo, SIGNED_OUT);
+    assert!(refused(c.request(Request::PrFeedback { session: s.id }).await).message.contains("gh auth login"));
+}

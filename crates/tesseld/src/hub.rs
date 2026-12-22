@@ -109,6 +109,7 @@ pub enum HubMsg {
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Fleet(crate::workers::Heard),
     TaskNamed { id: String, was: String, title: String },
+    PrPicked { client: ClientId, id: u64, cmd_id: Uuid, session: SessionId, queue: bool, result: Result<(Vec<String>, String), RpcError> },
     PrFeedback { task: String, result: Result<Option<crate::prwatch::Feedback>, String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
@@ -344,6 +345,7 @@ pub struct Hub {
     restart: Option<Restart>,
     /// what tessel did to each session's repository, newest last: what undo takes back.
     git_undo: GitUndoStacks,
+    pr_read: Arc<std::sync::Mutex<HashMap<SessionId, tessel_proto::PrFeedback>>>,
     /// each workspace's ten ports.
     ports: crate::setup::Ports,
     /// the account's usage limits, as an agent last said them.
@@ -514,6 +516,7 @@ impl Hub {
             next_term: 1,
             restart: None,
             git_undo: Default::default(),
+            pr_read: Default::default(),
             ports: crate::setup::Ports::load(ports_path),
             browser,
             browser_watch: HashMap::new(),
@@ -945,6 +948,10 @@ impl Hub {
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
             HubMsg::Fleet(heard) => self.fleet_heard(heard),
+            HubMsg::PrPicked { client, id, cmd_id, session, queue, result } => {
+                let result = result.and_then(|(ids, text)| self.pr_feedback_picked(cmd_id, session, ids, text, queue));
+                self.respond(client, id, result);
+            }
             HubMsg::PrFeedback { task, result } => self.pr_feedback(task, result),
             HubMsg::TaskNamed { id, was, title } => {
                 if self.tasks.get(&id).is_some_and(|t| t.title == was) {
@@ -1335,6 +1342,7 @@ impl Hub {
                         agent.kill();
                     }
                     self.browser_watch.remove(&session);
+                    self.pr_read.lock().unwrap().remove(&session);
                     let b = self.browser.clone();
                     tokio::spawn(async move { b.close(session).await });
                     let wt = live.state.meta.worktree.clone().filter(|_| remove_worktree);
@@ -1735,6 +1743,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::FsWrite { session, path, content, .. } => {
                 return self.in_workdir(client, id, session, |dir| async move { workspace::write(&dir, &path, &content).await.map(|()| Response::Ack) });
             }
+            Request::PrFeedback { session } => return self.read_pr_feedback(client, id, session),
+            Request::PrFeedbackSend { cmd_id, session, ids, text, queue } => return self.send_pr_feedback(client, id, cmd_id, session, ids, text, queue),
             Request::PrStatus { session } => {
                 return self.in_workdir(client, id, session, |dir| async move { Ok(Response::Pr { status: workspace::pr_status(&dir).await }) });
             }
@@ -3847,7 +3857,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::PermissionAlways { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::PrFeedbackSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::PermissionAlways { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 
@@ -3880,6 +3890,8 @@ mod queue_state;
 mod limit_state;
 #[path = "hub_allowed.rs"]
 mod allowed_state;
+#[path = "hub_pr.rs"]
+mod pr_state;
 #[path = "hub_snooze.rs"]
 mod snooze;
 #[path = "hub_watch.rs"]

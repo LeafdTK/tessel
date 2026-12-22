@@ -647,6 +647,19 @@ pub enum Request {
     PrStatus {
         session: SessionId,
     },
+    PrFeedback {
+        session: SessionId,
+    },
+    PrFeedbackSend {
+        cmd_id: Uuid,
+        session: SessionId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        queue: bool,
+    },
     // ---- windows -----------------------------------------------------------
     //
     // "if you can click it, you can script it": every window registers here and
@@ -1294,6 +1307,9 @@ pub enum Response {
     },
     Pr {
         status: crate::PrStatus,
+    },
+    PrFeedback {
+        feedback: crate::PrFeedback,
     },
     Models {
         models: Vec<crate::ModelInfo>,

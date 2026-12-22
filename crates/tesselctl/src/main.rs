@@ -116,6 +116,9 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl daemon install|uninstall [--print]   start tesseld at login, so triggers run with the app closed
   tesselctl prove SESSION [--json]          check a chat's change: its verify commands, the house rules
                                             (.tessel/rules), and independent reviewers. exits 1 when it fails
+  tesselctl feedback SESSION [--json]       its pull request's failed checks with the end of their logs, unresolved
+                                            comments, and whether it conflicts
+  tesselctl feedback SESSION send [ID…] [--say TEXT] [--queue]   send them to its agent: all of it, or only these
   tesselctl rules SESSION [--json]          the rules, knowledge and checks that apply where it works
   tesselctl rm SESSION [--worktree]         delete (optionally with its worktree): kept 30 days in recently deleted,
                                             with the worktree's uncommitted work
@@ -1209,6 +1212,27 @@ async fn run() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
+        "feedback" => {
+            anyhow::ensure!(welcome.proto_minor >= 58, "the daemon is older than tesselctl: `tesselctl daemon restart` runs the new one");
+            let session = resolve(&client, &args.next("a session")?).await?;
+            if args.rest.first().is_some_and(|a| a == "send") {
+                args.rest.remove(0);
+                let text = args.opt("--say")?.unwrap_or_default();
+                let queue = args.flag("--queue");
+                let ids = std::mem::take(&mut args.rest);
+                client.request(Request::PrFeedbackSend { cmd_id: Uuid::new_v4(), session, ids, text, queue }).await?;
+                println!("sent to its agent");
+            } else {
+                let Response::PrFeedback { feedback } = client.request(Request::PrFeedback { session }).await? else { bail!("unexpected reply") };
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&feedback)?);
+                } else {
+                    for l in feedback_lines(&feedback) {
+                        println!("{l}");
+                    }
+                }
+            }
+        }
         "rules" => {
             let session = resolve(&client, &args.next("a session")?).await?;
             let Response::Rules { rulebook } = client.request(Request::Rules { session }).await? else { bail!("unexpected reply") };
@@ -1843,6 +1867,31 @@ fn run_state_word(s: &RunState) -> &'static str {
         RunState::Errored => "ERRORED",
         RunState::Unknown => "?",
     }
+}
+
+fn feedback_lines(f: &PrFeedback) -> Vec<String> {
+    let mut out = vec![format!("#{} {}  {}", f.number, f.title, f.url)];
+    if f.conflicts {
+        out.push(format!("{CONFLICT}  it conflicts with {}", f.base));
+    }
+    for c in &f.checks {
+        out.push(format!("{}  {} failed{}", c.id, c.name, c.url.as_ref().map(|u| format!("  {u}")).unwrap_or_default()));
+        out.extend(c.log.lines().map(|l| format!("    {l}")));
+    }
+    for c in &f.comments {
+        let at = c.path.as_ref().map(|p| format!(" on {p}{}", c.line.map(|l| format!(":{l}")).unwrap_or_default())).unwrap_or_default();
+        let review = c.review.as_ref().map(|r| format!(" ({r})")).unwrap_or_default();
+        out.push(format!("{}  {}{review}{at}", c.id, c.author));
+        out.extend(c.text.lines().map(|l| format!("    {l}")));
+    }
+    if f.running > 0 {
+        out.push(format!("{} still running", if f.running == 1 { "1 check".to_owned() } else { format!("{} checks", f.running) }));
+    }
+    if f.ids().is_empty() {
+        out.push("no failed checks, comments or conflicts".into());
+    }
+    out.extend(f.note.clone());
+    out
 }
 
 fn start_lines(s: &Starts) -> Vec<String> {

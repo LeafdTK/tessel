@@ -264,3 +264,67 @@ pub struct Starts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedCheck {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrComment {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrFeedback {
+    pub number: u64,
+    #[serde(default)]
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub head: String,
+    #[serde(default)]
+    pub conflicts: bool,
+    #[serde(default)]
+    pub checks: Vec<FailedCheck>,
+    #[serde(default)]
+    pub running: u32,
+    #[serde(default)]
+    pub comments: Vec<PrComment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+pub const CONFLICT: &str = "conflict";
+
+impl PrFeedback {
+    pub fn ids(&self) -> Vec<String> {
+        let conflict = self.conflicts.then(|| CONFLICT.to_owned());
+        self.comments.iter().map(|c| c.id.clone()).chain(conflict).chain(self.checks.iter().map(|c| c.id.clone())).collect()
+    }
+
+    pub fn only(&self, keep: impl Fn(&str) -> bool) -> PrFeedback {
+        let mut out = self.clone();
+        out.comments.retain(|c| keep(&c.id));
+        out.checks.retain(|c| keep(&c.id));
+        out.conflicts &= keep(CONFLICT);
+        out
+    }
+}
