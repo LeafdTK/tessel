@@ -85,7 +85,7 @@ impl Shell {
             .id("now-today")
             .test_support()
             .w_full()
-            .child(super::frame::band(&p, None, "Today", None));
+            .child(super::frame::band(&p, Some(h_flex().w(theme::z(22.)).flex_shrink_0().justify_center().child(super::frame::glyph(&p, "calendar"))), "Today", None));
         for (i, row) in all.into_iter().take(SHOWN).enumerate() {
             let on = row.until.is_some();
             list = list.child(
@@ -96,7 +96,7 @@ impl Shell {
             );
         }
         if more > 0 {
-            list = list.child(div().px(theme::z(super::frame::GUTTER)).py(theme::z(10.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{more} more")));
+            list = list.child(div().pl(theme::z(super::frame::GUTTER + 34.)).py(theme::z(10.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{more} more")));
         }
         Some(list.into_any_element())
     }

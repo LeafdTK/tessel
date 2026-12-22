@@ -62,12 +62,12 @@ impl Shell {
         let p = self.palette.get();
         let open = self.snoozing.as_ref() == Some(&what);
         let pick = what.clone();
-        let button = theme::button(&p, SharedString::from(format!("later-{key}")), "", Some("clock"), if open { theme::ButtonKind::Secondary } else { theme::ButtonKind::Ghost })
+        let button = theme::button(&p, SharedString::from(format!("later-{key}")), "", Some("moon"), if open { theme::ButtonKind::Secondary } else { theme::ButtonKind::Ghost })
             .w(theme::z(theme::CONTROL_H))
             .px(px(0.))
             .text_color(p.secondary)
-            .aria_label("Later")
-            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Later").build(window, cx))
+            .aria_label("Snooze")
+            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Snooze").build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.snoozing = if this.snoozing.as_ref() == Some(&pick) { None } else { Some(pick.clone()) };

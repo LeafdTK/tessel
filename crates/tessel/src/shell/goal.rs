@@ -1,5 +1,5 @@
 use super::board::{limit_wait, page_card, page_row};
-use super::stage::{clip, first_sentences, needs_split, pr_open, tokens};
+use super::stage::{clip, first_sentences, needs_split, pr_open};
 use super::*;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -71,6 +71,7 @@ impl Lane {
 
     pub(crate) fn of(t: &Task) -> Lane {
         match t.state {
+            _ if super::later::asleep_task(t, now_ms()) => Lane::Todo,
             TaskState::Running | TaskState::Planned => Lane::Working,
             TaskState::Proving | TaskState::Landing | TaskState::Checking => Lane::Checking,
             TaskState::Review => Lane::Needs,
@@ -92,13 +93,7 @@ impl Lane {
     }
 
     pub(crate) fn name(self) -> &'static str {
-        match self {
-            Lane::Todo => "To do",
-            Lane::Working => "Working",
-            Lane::Checking => "Checking",
-            Lane::Needs => "Needs you",
-            Lane::Done => "Done",
-        }
+        self.mark().name()
     }
 
     pub(crate) fn id(self) -> &'static str {
@@ -471,7 +466,7 @@ impl Shell {
         .inset_0();
         let over = goal.state.finished();
         if !over && kids.iter().any(|k| k.state != TaskState::Dropped) {
-            let agents: Vec<super::map::Agent> = std::iter::once(goal).filter(|g| g.state == TaskState::Review || (g.state == TaskState::Running && self.task_live(g))).chain(kids.iter().copied()).map(|t| self.agent_of(t)).collect();
+            let agents: Vec<super::map::Agent> = std::iter::once(goal).filter(|g| self.wants_you(g) || (g.state == TaskState::Running && self.task_live(g))).chain(kids.iter().copied()).map(|t| self.agent_of(t)).collect();
             let learned = self.goal.lessons.iter().rev().map(|l| sentence(&l.why)).collect();
             let rail = [self.rail_agents(&agents, cx), self.rail_memory(&goal.repo, learned, cx)].into_iter().flatten().collect();
             let mut below: Vec<AnyElement> = [self.goal_list(goal, &kids, cx), self.goal_timeline(goal, &kids, cx), self.goal_asked(goal, cx)].into_iter().flatten().collect();
@@ -512,37 +507,26 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(crate) fn goal_state(&self, goal: &Task, kids: &[&Task]) -> (&'static str, Hsla, bool) {
-        let p = self.palette.get();
-        match goal.state {
-            TaskState::Dropped => ("Dropped", p.tertiary, false),
-            TaskState::Landed => ("Done", p.finished, false),
-            TaskState::Review => ("Needs you", theme::needs(&p), false),
-            TaskState::Draft => ("Draft", p.tertiary, false),
-            TaskState::Ready => ("Queued", p.tertiary, false),
-            TaskState::Running if limit_wait(goal).is_none() => ("Planning", theme::working(&p), true),
-            _ if kids.iter().any(|k| Lane::of(k) == Lane::Needs) => ("Needs you", theme::needs(&p), false),
-            _ if kids.iter().any(|k| self.task_live(k)) => ("Working", theme::working(&p), true),
-            _ if kids.iter().any(|k| k.state == TaskState::Draft) => ("Ready to start", theme::needs(&p), false),
-            _ => ("Waiting", p.tertiary, false),
+    pub(crate) fn goal_state(&self, goal: &Task, kids: &[&Task]) -> (super::frame::Mark, bool) {
+        use super::frame::Mark;
+        if self.wants_you(goal) || (!goal.state.finished() && kids.iter().any(|k| self.wants_you(k))) {
+            return (Mark::Needs, false);
+        }
+        match self.mark_of(goal) {
+            Mark::Working => (Mark::Working, self.task_live(goal)),
+            other => (other, false),
         }
     }
 
     fn goal_usage(&self, goal: &Task, kids: &[&Task]) -> Option<String> {
-        let all = || std::iter::once(goal).chain(kids.iter().copied());
-        let used: u64 = all().filter_map(|t| self.task_tokens(t)).sum();
-        if used > 0 {
-            return Some(format!("{} tokens", tokens(used)));
-        }
-        let cost: f64 = all().map(|t| self.task_cost(t)).sum();
-        (cost >= 0.005).then(|| format!("${cost:.2}"))
+        self.used_text(std::iter::once(goal).chain(kids.iter().copied()))
     }
 
     pub(crate) fn goal_facts(&self, goal: &Task) -> AnyElement {
         use super::frame::{chip, glyph, portion};
         let p = self.palette.get();
         let kids = self.plan_steps(goal);
-        let (word, _, _) = self.goal_state(goal, &kids);
+        let (state, live) = self.goal_state(goal, &kids);
         let steps = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped);
         let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
         let count = match all {
@@ -552,7 +536,7 @@ impl Shell {
             n => Some(format!("{done} of {n} done")),
         };
         self.view_bar()
-            .child(chip(&p, Some(super::frame::mark(self.mark_of(goal), self.goal_state(goal, &kids).2, &p)), word))
+            .child(chip(&p, Some(super::frame::mark(state, live, &p)), state.name()))
             .children(count.map(|c| chip(&p, Some(portion(self.goal_share(goal), if goal.state.finished() { p.finished } else { theme::working(&p) })), c)))
             .children(goal.due_ms.filter(|_| !goal.state.finished()).map(|d| chip(&p, Some(glyph(&p, "calendar")), due_text(d, now_ms()))))
             .children(self.goal_usage(goal, &kids).map(|u| chip(&p, Some(glyph(&p, "gauge")), u)))
@@ -636,12 +620,12 @@ impl Shell {
         Some(body.into_any_element())
     }
 
-    fn goal_more(&self, key: String, open: bool, more: impl Into<SharedString>, less: &'static str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn goal_more(&self, key: String, open: bool, more: impl Into<SharedString>, less: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         theme::button(&p, format!("more-{key}"), if open { SharedString::from(less) } else { more.into() }, None, theme::ButtonKind::Ghost)
             .h(theme::z(24.))
             .px(theme::z(8.))
-            .text_color(p.accent)
+            .text_color(p.secondary)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.stage_open.remove(&key) {
                     this.stage_open.insert(key.clone());
@@ -657,6 +641,7 @@ impl Shell {
     }
 
     pub(crate) fn computers(&self, all: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+        let all: Vec<&Task> = all.iter().copied().filter(|t| self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some() || command(&m.look).is_some())).collect();
         if all.is_empty() {
             return None;
         }
@@ -761,11 +746,12 @@ impl Shell {
 
     pub(crate) fn goal_card_line(&self, t: &Task, now: u64) -> String {
         match Lane::of(t) {
+            Lane::Todo if super::later::asleep_task(t, now) => sentence(&super::later::until_label(t.snoozed.as_ref().map_or(0, |z| z.until_ms), chrono::Local::now())),
             Lane::Todo => {
                 let waits: Vec<&Task> = t.deps.iter().filter_map(|d| self.tasks.iter().find(|x| &x.id == d)).filter(|x| x.state != TaskState::Landed).collect();
                 match waits.as_slice() {
-                    [] if t.state == TaskState::Draft => "Not started".to_owned(),
-                    [] => self.file_wait(t).and_then(|(id, _)| self.tasks.iter().find(|x| x.id == id)).map_or_else(|| "Queued".to_owned(), |x| format!("After {}", x.title)),
+                    [] if t.state == TaskState::Draft => "Draft".to_owned(),
+                    [] => self.file_wait(t).and_then(|(id, _)| self.tasks.iter().find(|x| x.id == id)).map_or_else(|| "Next in line".to_owned(), |x| format!("After {}", x.title)),
                     [one] => format!("After {}", one.title),
                     [one, rest @ ..] => format!("After {} and {} more", one.title, rest.len()),
                 }

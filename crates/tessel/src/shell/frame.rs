@@ -7,7 +7,7 @@ use tessel_proto::task::{Task, TaskState};
 
 pub(crate) const GUTTER: f32 = 20.;
 pub(crate) const VIEW_H: f32 = 40.;
-pub(crate) const BAND_H: f32 = 36.;
+pub(crate) const BAND_H: f32 = 40.;
 pub(crate) const ROW_H: f32 = 44.;
 const MARK: f32 = 14.;
 const PROJECTS: usize = 8;
@@ -20,6 +20,7 @@ pub(crate) enum Mark {
     Checking,
     Queued,
     Draft,
+    Snoozed,
     Done,
     Dropped,
     Failed,
@@ -32,8 +33,9 @@ impl Mark {
             Mark::Needs => "Needs you",
             Mark::Working => "Working",
             Mark::Checking => "Checking",
-            Mark::Queued => "Waiting",
-            Mark::Draft => "Drafts",
+            Mark::Queued => "To do",
+            Mark::Draft => "Draft",
+            Mark::Snoozed => "Snoozed",
             Mark::Done => "Done",
             Mark::Dropped => "Dropped",
             Mark::Failed => "Failed",
@@ -45,7 +47,7 @@ impl Mark {
         match self {
             Mark::Needs => theme::needs(p),
             Mark::Working | Mark::Checking => theme::working(p),
-            Mark::Queued | Mark::Draft | Mark::Dropped => p.tertiary,
+            Mark::Queued | Mark::Draft | Mark::Snoozed | Mark::Dropped => p.tertiary,
             Mark::Done => p.finished,
             Mark::Failed => p.failed,
             Mark::Rest => p.tertiary.opacity(0.7),
@@ -103,6 +105,9 @@ pub(crate) fn mark(kind: Mark, live: bool, p: &Palette) -> Div {
         let edge = (size - core) / 2.;
         return holder.child(held_canvas(Held::Ring { core: ink, track: p.label.opacity(0.14) }).absolute().inset_0().size_full()).child(div().absolute().left(edge).top(edge).size(core).rounded_full().bg(ink));
     }
+    if kind == Mark::Snoozed {
+        return holder.child(Icon::empty().path("icons/moon.svg").size(size).text_color(ink));
+    }
     holder.child(
         canvas(
             |_, _, _| {},
@@ -132,7 +137,7 @@ pub(crate) fn mark(kind: Mark, live: bool, p: &Palette) -> Div {
                             stroke(&along(c, r, TAU * i as f32 / 8., TAU / 14.), 1.5, ink, window);
                         }
                     }
-                    Mark::Queued => stroke(&along(c, r, 0., TAU), 1.5, ink, window),
+                    Mark::Queued | Mark::Snoozed => stroke(&along(c, r, 0., TAU), 1.5, ink, window),
                     Mark::Working | Mark::Checking => {
                         stroke(&along(c, r, 0., TAU), 1.5, ink, window);
                         slice(c, r - 2., if kind == Mark::Working { 0.5 } else { 0.75 }, ink, window);
@@ -258,23 +263,50 @@ fn to(pick: &str) -> Go {
 }
 
 impl Shell {
-    pub(crate) fn mark_of(&self, t: &Task) -> Mark {
-        if self.is_goal(t) && !t.state.finished() {
-            let kids = self.plan_steps(t);
-            return match self.goal_state(t, &kids).0 {
-                "Needs you" | "Ready to start" => Mark::Needs,
-                "Working" | "Planning" => Mark::Working,
-                "Draft" => Mark::Draft,
-                _ => Mark::Queued,
-            };
+    fn stands(&self, t: &Task) -> bool {
+        !t.cleared && (t.state == TaskState::Review || super::stage::pr_open(t) || self.plan_stalled(t))
+    }
+
+    pub(crate) fn wants_you(&self, t: &Task) -> bool {
+        self.stands(t) && !super::later::asleep_task(t, super::now_ms())
+    }
+
+    pub(crate) fn chat_wants(&self, s: &SessionSummary) -> bool {
+        self.chat_mark(s) == Mark::Needs
+    }
+
+    pub(crate) fn chat_mark(&self, s: &SessionSummary) -> Mark {
+        use tessel_proto::RunState;
+        if s.asking.is_some() || super::now::told_you(s) {
+            return if super::later::asleep_session(s, super::now_ms()) { Mark::Snoozed } else { Mark::Needs };
         }
-        if self.plan_stalled(t) {
-            return Mark::Needs;
+        match s.run_state {
+            RunState::Starting | RunState::Working => Mark::Working,
+            _ => Mark::Done,
+        }
+    }
+
+    pub(crate) fn run_chats(&self) -> impl Iterator<Item = &SessionSummary> {
+        let now = super::now_ms();
+        self.model
+            .sessions
+            .iter()
+            .filter(|s| !self.tasks.iter().any(|t| t.session == Some(s.id)))
+            .filter(move |s| self.chat_mark(s) != Mark::Done || super::goal::days_apart(s.updated_ms, now) == 0)
+    }
+
+    pub(crate) fn needing(&self, here: impl Fn(&str) -> bool) -> usize {
+        let tasks = self.tasks.iter().filter(|t| here(&t.repo) && self.wants_you(t)).count();
+        tasks + self.run_chats().filter(|s| here(super::map::chat_repo(s)) && self.chat_wants(s)).count()
+    }
+
+    pub(crate) fn mark_of(&self, t: &Task) -> Mark {
+        if self.stands(t) {
+            return if super::later::asleep_task(t, super::now_ms()) { Mark::Snoozed } else { Mark::Needs };
         }
         match t.state {
             TaskState::Dropped => Mark::Dropped,
             TaskState::Draft => Mark::Draft,
-            TaskState::Running if super::board::limit_wait(t).is_some() => Mark::Queued,
             _ => match Lane::of(t) {
                 Lane::Needs => Mark::Needs,
                 Lane::Done => Mark::Done,
@@ -483,8 +515,8 @@ impl Shell {
             .take(PROJECTS)
             .map(|repo| {
                 let name = super::projects::folder_name(&repo);
-                let needs = self.tasks.iter().filter(|t| t.repo == repo && !t.cleared && t.state == TaskState::Review).count();
-                let live = self.tasks.iter().any(|t| t.repo == repo && !t.cleared && self.task_live(t));
+                let needs = self.needing(|r| r == repo);
+                let live = self.tasks.iter().any(|t| t.repo == repo && !t.cleared && self.task_live(t)) || self.run_chats().any(|s| super::map::chat_repo(s) == repo && self.chat_mark(s) == Mark::Working);
                 let team = format!("{}{repo}", super::map::TEAM);
                 let here = on == Some(repo.as_str());
                 theme::side_row(&p, SharedString::from(format!("stage-project-{name}")), here, theme::SIDE_ROW_H)

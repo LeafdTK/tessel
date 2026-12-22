@@ -3170,8 +3170,7 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     assert!(rig.exists(cx, "task-land-t1") && rig.exists(cx, "task-choose-t5-0"), "and each can be answered from there");
     rig.click(cx, "stage-all");
     assert!(rig.exists(cx, "board-row-t2") && rig.exists(cx, "board-row-t3"), "every task is under Runs");
-    rig.click(cx, "stage-now");
-    rig.click(cx, "stage-task-t1");
+    rig.click(cx, "board-row-t1");
     let acted = |rig: &mut Rig| rig.asked().into_iter().find_map(|c| match c {
         Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act } } => Some((id, act)),
         _ => None,
@@ -3183,12 +3182,14 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("keep the old shortcut", window, cx)))).unwrap();
     rig.click(cx, "task-change-send");
     assert_eq!(acted(&mut rig), Some(("t1".into(), TaskAct::Change { text: "keep the old shortcut".into() })));
-    rig.click(cx, "stage-now");
+    rig.click(cx, "stage-all");
+    rig.click(cx, "board-row-t1");
     rig.click(cx, "task-change-t1");
-    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-rule"), "asking for a change from Now opens where you write it");
+    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-rule"), "asking for a change opens where you write it");
     rig.click(cx, "task-change-cancel");
     assert!(!rig.exists(cx, "task-change"));
-    rig.click(cx, "stage-now");
+    rig.click(cx, "stage-all");
+    rig.click(cx, "board-row-t1");
     rig.click(cx, "task-drop-t1");
     assert!(rig.exists(cx, "task-change") && !rig.exists(cx, "task-change-rule"), "dropping asks why");
     assert_eq!(acted(&mut rig), None, "and drops nothing yet");

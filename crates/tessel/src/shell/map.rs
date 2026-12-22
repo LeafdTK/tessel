@@ -6,7 +6,7 @@ use gpui_kit::component::Icon;
 use std::cell::RefCell;
 use tessel_proto::SessionSummary;
 use tessel_proto::task::{Task, TaskState};
-use tessel_proto::{Request, RunState};
+use tessel_proto::Request;
 
 const CARD: f32 = 232.;
 const CARD_MOST: f32 = 320.;
@@ -48,8 +48,8 @@ pub(crate) struct Zoom {
 
 pub(crate) type Places = Rc<RefCell<HashMap<String, Bounds<Pixels>>>>;
 
-fn asks_you(s: &SessionSummary) -> bool {
-    s.asking.is_some() || super::now::told_you(s)
+pub(crate) fn chat_repo(s: &SessionSummary) -> &str {
+    s.worktree.as_ref().map_or(&s.cwd, |w| &w.repo)
 }
 
 fn plural(n: usize, one: &str) -> String {
@@ -77,13 +77,7 @@ impl Shell {
         goals.sort_by_key(|t| (t.state.finished(), t.created_ms));
         let mut tasks: Vec<&Task> = mine.iter().copied().filter(|t| !self.is_goal(t) && (!t.state.finished() || today(t) || t.parent.as_deref().is_some_and(going))).collect();
         tasks.sort_by_key(|t| (t.created_ms, t.id.clone()));
-        let mut chats: Vec<&SessionSummary> = self
-            .model
-            .sessions
-            .iter()
-            .filter(|s| s.worktree.as_ref().map_or(&s.cwd, |w| &w.repo) == repo && !self.tasks.iter().any(|t| t.session == Some(s.id)))
-            .filter(|s| s.run_state == RunState::Working || asks_you(s) || days_apart(s.updated_ms, now) == 0)
-            .collect();
+        let mut chats: Vec<&SessionSummary> = self.run_chats().filter(|s| chat_repo(s) == repo).collect();
         chats.sort_by_key(|s| (s.created_ms, s.id.0));
         Team { repo: repo.to_owned(), goals, tasks, chats }
     }
@@ -135,23 +129,23 @@ impl Shell {
     }
 
     fn chat_agent(&self, s: &SessionSummary) -> Agent {
-        let mood = if asks_you(s) {
-            Mood::Needs
-        } else if s.run_state == RunState::Working {
-            Mood::Working
-        } else {
-            Mood::Done
+        let mood = match self.chat_mark(s) {
+            super::frame::Mark::Needs => Mood::Needs,
+            super::frame::Mark::Working => Mood::Working,
+            super::frame::Mark::Snoozed => Mood::Waiting,
+            _ => Mood::Done,
         };
         let doing = match mood {
-            Mood::Needs => "Waits for you".to_owned(),
+            Mood::Needs => "Needs you".to_owned(),
+            Mood::Waiting => "Snoozed".to_owned(),
             Mood::Working => s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence),
-            _ => "Finished".to_owned(),
+            _ => "Done".to_owned(),
         };
         Agent { key: s.id.to_string(), role: "Chat".into(), on: s.goal.clone(), doing, mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms }
     }
 
     pub(crate) fn team_agents(&self, team: &Team<'_>) -> Vec<Agent> {
-        let planners = team.goals.iter().filter(|g| g.state == TaskState::Review || (g.state == TaskState::Running && self.task_live(g)));
+        let planners = team.goals.iter().filter(|g| self.wants_you(g) || (g.state == TaskState::Running && self.task_live(g)));
         planners.chain(team.tasks.iter()).map(|t| self.agent_of(t)).chain(team.chats.iter().map(|s| self.chat_agent(s))).collect()
     }
 
@@ -288,8 +282,8 @@ impl Shell {
 
     fn you_card(&self, working: usize, asking: usize, w: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let task = self.tasks.iter().filter(|t| t.state == TaskState::Review && !t.cleared && self.in_board(&t.repo)).max_by_key(|t| t.updated_ms).map(|t| t.title.clone());
-        let chat = || self.model.sessions.iter().filter(|s| asks_you(s) && self.in_board(s.worktree.as_ref().map_or(&s.cwd, |w| &w.repo))).max_by_key(|s| s.updated_ms).map(|s| s.goal.clone());
+        let task = self.tasks.iter().filter(|t| self.wants_you(t) && self.in_board(&t.repo)).max_by_key(|t| t.updated_ms).map(|t| t.title.clone());
+        let chat = || self.model.sessions.iter().filter(|s| self.chat_wants(s) && self.in_board(chat_repo(s))).max_by_key(|s| s.updated_ms).map(|s| s.goal.clone());
         let first = task.or_else(chat);
         v_flex()
             .id("map-you")
@@ -400,7 +394,7 @@ impl Shell {
     fn goal_node(&self, g: &Task, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let kids = self.plan_steps(g);
-        let (word, _, live) = self.goal_state(g, &kids);
+        let (state, live) = self.goal_state(g, &kids);
         let steps: Vec<&&Task> = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped).collect();
         let done = steps.iter().filter(|k| Lane::of(k) == Lane::Done).count();
         let share = if steps.is_empty() { 0. } else { done as f32 / steps.len() as f32 };
@@ -429,8 +423,8 @@ impl Shell {
                     .gap(theme::z(8.))
                     .items_center()
                     .set(Type::Subheadline)
-                    .child(super::frame::mark(self.mark_of(g), live, &p))
-                    .child(div().flex_1().min_w_0().truncate().text_color(if live { p.secondary } else { p.label }).child(word))
+                    .child(super::frame::mark(state, live, &p))
+                    .child(div().flex_1().min_w_0().truncate().text_color(if live { p.secondary } else { p.label }).child(state.name()))
                     .when(!steps.is_empty(), |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.secondary).child(format!("{done} of {}", steps.len())))),
             )
             .when(!steps.is_empty() && !g.state.finished(), |d| d.child(div().w_full().h(theme::z(3.)).rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(theme::working(&p)).w(relative(share)))))

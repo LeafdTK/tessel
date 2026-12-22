@@ -9,7 +9,9 @@ use tessel_proto::task::{Task, TaskAct, TaskState};
 
 pub(crate) const RAIL: f32 = 224.;
 const RAIL_FROM: f32 = 980.;
-const LANES_FROM: f32 = 860.;
+const LANES_H: f32 = 240.;
+const CARDS: usize = 5;
+const DONE: usize = 4;
 const MEMORY: usize = 5;
 const LISTED: usize = 9;
 
@@ -37,17 +39,14 @@ impl Shell {
     }
 
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
-        let (w, h) = self.stage_size();
+        let (w, _) = self.stage_size();
         let side = w >= f32::from(theme::z(RAIL_FROM));
         let Work { head, rail, kids, machines, below } = work;
-        let more = !below.is_empty() || (!side && !rail.is_empty());
-        let first = (h - if more { f32::from(theme::z(64.)) } else { 0. }).max(f32::from(theme::z(520.)));
         let main = v_flex()
             .flex_1()
             .min_w_0()
-            .h_full()
-            .gap(theme::z(20.))
-            .when(!kids.is_empty(), |d| d.child(div().flex_1().min_h_0().w_full().child(self.lanes(&kids, cx))))
+            .gap(theme::z(24.))
+            .when(!kids.is_empty(), |d| d.child(self.lanes(&kids, cx)))
             .children(self.computers(&machines, cx));
         let (beside, under) = if side { (rail, Vec::new()) } else { (Vec::new(), rail) };
         v_flex()
@@ -60,7 +59,6 @@ impl Shell {
             .child(
                 v_flex()
                     .w_full()
-                    .h(px(first))
                     .flex_shrink_0()
                     .px(theme::z(super::frame::GUTTER))
                     .pt(theme::z(20.))
@@ -70,11 +68,9 @@ impl Shell {
                     .child(
                         h_flex()
                             .w_full()
-                            .flex_1()
-                            .min_h_0()
                             .items_start()
                             .gap(theme::z(28.))
-                            .when(!beside.is_empty(), |d| d.child(v_flex().id("work-rail").w(theme::z(RAIL)).flex_shrink_0().h_full().overflow_y_scroll().gap(theme::z(24.)).children(beside)))
+                            .when(!beside.is_empty(), |d| d.child(v_flex().id("work-rail").w(theme::z(RAIL)).flex_shrink_0().gap(theme::z(24.)).children(beside)))
                             .child(main),
                     ),
             )
@@ -85,30 +81,48 @@ impl Shell {
 
     fn lanes(&self, kids: &[&Task], cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let (w, _) = self.stage_size();
-        let all = w >= f32::from(theme::z(LANES_FROM));
-        let mut row = h_flex().id("goal-board").test_support().size_full().items_stretch().gap(theme::z(10.));
+        let mut row = h_flex().id("goal-board").test_support().w_full().min_h(theme::z(LANES_H)).items_stretch().gap(theme::z(10.));
         for lane in Lane::ALL {
             let mut mine: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped && Lane::of(t) == lane).collect();
-            if mine.is_empty() && !all && lane != Lane::Working {
+            if mine.is_empty() {
+                let name = lane.name();
+                row = row.child(
+                    v_flex()
+                        .id(SharedString::from(format!("goal-lane-{}", lane.id())))
+                        .aria_label(name)
+                        .w(theme::z(38.))
+                        .flex_shrink_0()
+                        .pt(theme::z(12.))
+                        .items_center()
+                        .rounded(theme::z(theme::R_CARD))
+                        .bg(p.fill.opacity(0.45))
+                        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx))
+                        .child(super::frame::mark(lane.mark(), false, &p).opacity(0.45)),
+                );
                 continue;
             }
             match lane {
                 Lane::Done => mine.sort_by_key(|t| std::cmp::Reverse(self.goal_since(t))),
                 _ => mine.sort_by_key(|t| (t.created_ms, t.id.clone())),
             }
-            let hot = lane == Lane::Needs && !mine.is_empty();
+            let hot = lane == Lane::Needs;
+            let total = mine.len();
+            let key = format!("goal-lane-{}", lane.id());
+            let open = self.stage_open.contains(&key);
+            let most = if lane == Lane::Done { DONE } else { CARDS };
+            let long = !hot && total > most + 1;
+            if long && !open {
+                mine.truncate(most);
+            }
             let ask = theme::needs(&p);
             row = row.child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
                     .rounded(theme::z(theme::R_CARD))
                     .border_1()
                     .border_color(if hot { ask.opacity(0.45) } else { p.separator.opacity(0.5) })
                     .bg(if hot { ask.opacity(0.07) } else { p.fill.opacity(0.45) })
-                    .overflow_hidden()
                     .child(
                         h_flex()
                             .flex_shrink_0()
@@ -118,18 +132,16 @@ impl Shell {
                             .items_center()
                             .child(super::frame::mark(lane.mark(), false, &p))
                             .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(lane.name()))
-                            .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(mine.len().to_string())),
+                            .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(total.to_string())),
                     )
                     .child(
                         v_flex()
                             .id(SharedString::from(format!("goal-lane-{}", lane.id())))
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
                             .px(theme::z(8.))
                             .pb(theme::z(8.))
                             .gap(theme::z(8.))
-                            .children(mine.into_iter().map(|t| self.lane_card(t, lane, cx))),
+                            .children(mine.into_iter().map(|t| self.lane_card(t, lane, cx)))
+                            .when(long, |d| d.child(self.goal_more(key, open, format!("Show {} more", total - most), "Show fewer", cx))),
                     ),
             );
         }
@@ -302,7 +314,7 @@ impl Shell {
             .map(|g| {
                 let id = g.id.clone();
                 let kids = self.plan_steps(g);
-                let (word, _, _) = self.goal_state(g, &kids);
+                let word = self.goal_state(g, &kids).0.name();
                 let steps = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped);
                 let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
                 v_flex()

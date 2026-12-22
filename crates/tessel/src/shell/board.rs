@@ -594,7 +594,7 @@ impl Shell {
         let quiet = |t: String| page_note(&p, t);
         let teach = h_flex()
             .w_full()
-            .pl(theme::z(14.))
+            .pl(theme::z(4.))
             .pr(theme::z(8.))
             .py(theme::z(8.))
             .gap(theme::z(12.))

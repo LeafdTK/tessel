@@ -22,16 +22,6 @@ pub(crate) enum Focus<'a> {
 }
 
 impl Shell {
-    fn stage_mine(&self, t: &Task) -> bool {
-        self.in_board(&t.repo)
-    }
-
-    fn stage_list(&self, states: &[TaskState]) -> Vec<&Task> {
-        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| states.contains(&t.state) && self.stage_mine(t) && !t.cleared).collect();
-        v.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
-        v
-    }
-
     pub(crate) fn stage_focus(&self) -> Focus<'_> {
         match self.stage_pick.as_deref() {
             Some("now") => return Focus::Now,
@@ -214,7 +204,7 @@ impl Shell {
     pub(crate) fn view_switch(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let factory = self.factory_view;
-        let needs = self.tasks.iter().filter(|t| t.state == TaskState::Review && !t.cleared).count();
+        let needs = self.needing(|_| true);
         let seg = |id: &'static str, label: &'static str, on: bool, view: &'static str, badge: usize| {
             theme::segment(&p, id, label, on)
                 .rounded(theme::z(theme::nested(theme::by_height(theme::SIDE_ROW_H), theme::TRAY_PAD)))
@@ -268,9 +258,7 @@ impl Shell {
                 .child(h_flex().w(theme::z(17.)).flex_shrink_0().justify_center().child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary)))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
-        let now = super::now_ms();
-        let needs = self.stage_list(&[TaskState::Review]);
-        let need_count = needs.iter().filter(|t| !super::later::asleep_task(t, now)).count() + self.model.sessions.iter().filter(|s| (s.asking.is_some() || super::now::told_you(s)) && !super::later::asleep_session(s, now) && !self.tasks.iter().any(|t| t.session == Some(s.id))).count();
+        let need_count = self.needing(|r| self.in_board(r));
         let issues = self.board_issues.as_ref().and_then(|(_, got)| got.as_ref().ok()).map_or(0, |v| v.len());
         let nav = v_flex()
             .flex_shrink_0()
@@ -753,11 +741,28 @@ impl Shell {
     pub(crate) fn row_answer(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
+        let brief = t.options.len() <= 3 && t.options.iter().all(|o| o.shots.is_empty() && o.label.chars().count() <= 22);
+        if t.options.len() > 1 && brief {
+            let picks = t.options.iter().enumerate().map(|(i, o)| {
+                let id = id.clone();
+                answer_button(&p, SharedString::from(format!("task-choose-{id}-{i}")), &o.label, theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.act_task(&id, TaskAct::Choose { index: i }, cx);
+                }))
+            });
+            return h_flex().flex_shrink_0().gap(theme::z(8.)).children(picks).into_any_element();
+        }
         if !t.options.is_empty() {
             return answer_button(&p, SharedString::from(format!("row-choose-{id}")), "Choose", theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.open_task(id.clone(), cx);
             }));
+        }
+        if let Some(url) = t.pr.clone().filter(|_| pr_open(t)) {
+            return answer_button(&p, SharedString::from(format!("row-pr-{id}")), "Pull request", theme::ButtonKind::Secondary, true, move |_, _, cx| {
+                cx.stop_propagation();
+                super::open_url(cx, &url);
+            });
         }
         let nothing_to_land = t.changes.is_empty() && t.shots.is_empty();
         if t.state == TaskState::Review && !asks(t) && !blocked(t) && !nothing_to_land && t.failure.is_none() && self.problems(t).is_empty() {
@@ -974,7 +979,7 @@ fn task_link(t: &Task) -> Option<(String, String)> {
 pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
     if let Some(o) = t.outcome.as_ref().filter(|o| o.confirmed) {
         return match o.kind.as_str() {
-            "blocked" => ("Blocked", p.blocked),
+            "blocked" => ("Needs you", p.blocked),
             "cant_reproduce" => ("No repro", p.blocked),
             "already_done" => ("Already done", p.finished),
             "no_root_cause" => ("No root cause", p.blocked),
@@ -982,22 +987,20 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
         };
     }
     match t.state {
-        TaskState::Review if stuck(t) => ("Stuck", p.blocked),
+        TaskState::Review if stuck(t) => ("Needs you", p.blocked),
         TaskState::Landed if draft_pr(t) => ("Draft PR", p.blocked),
         TaskState::Landed if pr_open(t) => ("Ready to merge", p.accent),
-        TaskState::Running if super::board::limit_wait(t).is_some() => ("Waiting", p.secondary),
-        TaskState::Running if t.building.is_some() => ("Options", p.info),
         TaskState::Running => ("Working", p.info),
-        TaskState::Planned => ("Planned", p.info),
-        TaskState::Proving => ("Proving", p.info),
-        TaskState::Landing => ("Landing", p.info),
-        TaskState::Checking => ("CI", p.info),
+        TaskState::Planned => ("Working", p.info),
+        TaskState::Proving => ("Checking", p.info),
+        TaskState::Landing => ("Checking", p.info),
+        TaskState::Checking => ("Checking", p.info),
         TaskState::Review => ("Needs you", p.blocked),
-        TaskState::Ready => ("Queued", p.secondary),
+        TaskState::Ready => ("To do", p.secondary),
         TaskState::Draft => ("Draft", p.tertiary),
         TaskState::Landed if t.walk && t.tried.iter().any(|c| !c.ok) => ("Found faults", p.failed),
         TaskState::Landed if t.walk => ("All works", p.finished),
-        TaskState::Landed => ("Landed", p.finished),
+        TaskState::Landed => ("Done", p.finished),
         TaskState::Dropped => ("Dropped", p.tertiary),
         _ => ("Unknown", p.tertiary),
     }
@@ -1046,19 +1049,17 @@ pub(crate) fn foreman_plain(text: &str) -> String {
 pub(crate) enum RunsFilter {
     Active,
     Needs,
-    Running,
     Done,
     All,
 }
 
 impl RunsFilter {
-    pub(crate) const ALL: [RunsFilter; 5] = [RunsFilter::Active, RunsFilter::Needs, RunsFilter::Running, RunsFilter::Done, RunsFilter::All];
+    pub(crate) const ALL: [RunsFilter; 4] = [RunsFilter::Active, RunsFilter::Needs, RunsFilter::Done, RunsFilter::All];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             RunsFilter::Active => "Active",
             RunsFilter::Needs => "Needs you",
-            RunsFilter::Running => "Running",
             RunsFilter::Done => "Done",
             RunsFilter::All => "All",
         }
@@ -1068,7 +1069,6 @@ impl RunsFilter {
         match self {
             RunsFilter::Active => "active",
             RunsFilter::Needs => "needs",
-            RunsFilter::Running => "running",
             RunsFilter::Done => "done",
             RunsFilter::All => "all",
         }
@@ -1079,6 +1079,7 @@ impl RunsFilter {
 pub(crate) enum Listed {
     Band(super::frame::Mark, usize),
     Task(String),
+    Chat(SessionId),
 }
 
 const SIDE_W: f32 = 300.;
@@ -1137,21 +1138,26 @@ impl Shell {
         (total > 0).then_some(total)
     }
 
-    fn cost_text(&self, t: &Task) -> String {
-        let cost = self.task_cost(t);
-        if cost >= 0.005 {
-            return format!("${cost:.2}");
+    pub(crate) fn used_text<'a>(&self, all: impl Iterator<Item = &'a Task>) -> Option<String> {
+        let (mut used, mut cost) = (0u64, 0f64);
+        for t in all {
+            used += self.task_tokens(t).unwrap_or(0);
+            cost += self.task_cost(t).max(0.0);
         }
-        self.task_tokens(t).map_or_else(|| "–".to_owned(), |n| format!("{} tok", tokens(n)))
+        if used > 0 {
+            return Some(format!("{} tokens", tokens(used)));
+        }
+        (cost >= 0.005).then(|| format!("${cost:.2}"))
     }
 
     fn runs_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let pool = self.runs_pool();
+        let chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.in_board(super::map::chat_repo(s))).collect();
         let mut tabs = h_flex().flex_1().min_w_0().gap(theme::z(4.)).ml(theme::z(-8.)).items_center();
         for f in RunsFilter::ALL {
             let on = self.runs_filter == f;
-            let n = pool.iter().filter(|t| self.runs_keeps(t, f)).count();
+            let n = pool.iter().filter(|t| self.runs_keeps(t, f)).count() + chats.iter().filter(|s| self.runs_keeps_chat(s, f)).count();
             tabs = tabs.child(
                 h_flex()
                     .id(SharedString::from(format!("runs-filter-{}", f.id())))
@@ -1184,7 +1190,7 @@ impl Shell {
             .rounded(theme::z(theme::R_TILE))
             .bg(p.fill)
             .child(Icon::empty().path("icons/search.svg").size(theme::z(13.)).text_color(p.secondary))
-            .child(div().flex_1().min_w_0().set(Type::Body).child(Input::new(&self.runs_query).id("runs-search").appearance(false)));
+            .child(div().flex_1().min_w_0().ml(theme::z(-10.)).set(Type::Body).child(Input::new(&self.runs_query).id("runs-search").appearance(false)));
         self.view_bar().child(tabs).child(search).into_any_element()
     }
 
@@ -1205,35 +1211,85 @@ impl Shell {
     }
 
     fn runs_keeps(&self, t: &Task, f: RunsFilter) -> bool {
+        use super::frame::Mark;
         match f {
-            RunsFilter::Active => !t.state.finished() || t.parent.as_ref().is_some_and(|p| self.tasks.iter().any(|x| &x.id == p && !x.state.finished())),
-            RunsFilter::Needs => t.state == TaskState::Review || self.plan_stalled(t),
-            RunsFilter::Running => matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking | TaskState::Planned),
-            RunsFilter::Done => t.state == TaskState::Landed,
+            RunsFilter::Active => !t.state.finished() || self.wants_you(t) || t.parent.as_ref().is_some_and(|p| self.tasks.iter().any(|x| &x.id == p && !x.state.finished())),
+            RunsFilter::Needs => self.mark_of(t) == Mark::Needs,
+            RunsFilter::Done => self.mark_of(t) == Mark::Done,
+            RunsFilter::All => true,
+        }
+    }
+
+    fn runs_keeps_chat(&self, s: &SessionSummary, f: RunsFilter) -> bool {
+        use super::frame::Mark;
+        let mark = self.chat_mark(s);
+        match f {
+            RunsFilter::Active => mark != Mark::Done,
+            RunsFilter::Needs => mark == Mark::Needs,
+            RunsFilter::Done => mark == Mark::Done,
             RunsFilter::All => true,
         }
     }
 
     pub(crate) fn runs_rows(&self, cx: &App) -> Vec<Listed> {
         let query = self.runs_query.read(cx).value().trim().to_lowercase();
-        let kept: Vec<&Task> = self
-            .runs_pool()
-            .into_iter()
-            .filter(|t| self.runs_keeps(t, self.runs_filter))
-            .filter(|t| query.is_empty() || t.title.to_lowercase().contains(&query) || t.id.to_lowercase().starts_with(&query) || super::projects::folder_name(&t.repo).to_lowercase().contains(&query))
-            .collect();
-        let mut marked: Vec<(super::frame::Mark, &Task)> = kept.into_iter().map(|t| (self.mark_of(t), t)).collect();
+        let hit = |title: &str, id: &str, repo: &str| query.is_empty() || title.to_lowercase().contains(&query) || id.to_lowercase().starts_with(&query) || super::projects::folder_name(repo).to_lowercase().contains(&query);
+        let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (self.mark_of(t), Listed::Task(t.id.clone())));
+        let chats = self
+            .run_chats()
+            .filter(|s| self.in_board(super::map::chat_repo(s)) && self.runs_keeps_chat(s, self.runs_filter) && hit(&s.goal, &s.id.to_string(), super::map::chat_repo(s)))
+            .map(|s| (self.chat_mark(s), Listed::Chat(s.id)));
+        let mut marked: Vec<(super::frame::Mark, Listed)> = tasks.chain(chats).collect();
         marked.sort_by_key(|(m, _)| *m);
         let mut out = Vec::with_capacity(marked.len() + 7);
         for part in marked.chunk_by(|a, b| a.0 == b.0) {
             out.push(Listed::Band(part[0].0, part.len()));
-            out.extend(part.iter().map(|(_, t)| Listed::Task(t.id.clone())));
+            out.extend(part.iter().map(|(_, l)| l.clone()));
         }
         out
     }
 
-    fn board_row(&self, t: &Task, now: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn chat_row(&self, s: &SessionSummary, now: u64, cx: &mut Context<Self>) -> AnyElement {
         use super::frame::{self, Mark};
+        let p = self.palette.get();
+        let w = self.runs_w.get();
+        let wide = |v: f32| w >= f32::from(theme::z(v));
+        let (id, mark) = (s.id, self.chat_mark(s));
+        let mood = match mark {
+            Mark::Needs => super::face::Mood::Needs,
+            Mark::Working => super::face::Mood::Working,
+            Mark::Snoozed => super::face::Mood::Waiting,
+            _ => super::face::Mood::Done,
+        };
+        let said = match mark {
+            Mark::Done => String::new(),
+            Mark::Needs if s.asking.is_none() => s.attention.as_ref().and_then(|a| a.note.clone()).unwrap_or_default(),
+            _ => s.activity.as_deref().map(super::sentence).unwrap_or_default(),
+        };
+        frame::row(&p, format!("board-chat-{id}"))
+            .h(theme::z(frame::BAND_H))
+            .min_h(theme::z(frame::BAND_H))
+            .py(px(0.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
+            .child(frame::mark(mark, mark == Mark::Working, &p))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(theme::z(10.))
+                    .items_center()
+                    .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
+                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
+            )
+            .when(wide(900.), |d| d.child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary)))
+            .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
+            .child(frame::time(&p, age(s.created_ms, now)))
+            .into_any_element()
+    }
+
+    fn board_row(&self, t: &Task, now: u64, cx: &mut Context<Self>) -> AnyElement {
+        use super::frame;
         let p = self.palette.get();
         let w = self.runs_w.get();
         let wide = |v: f32| w >= f32::from(theme::z(v));
@@ -1263,9 +1319,10 @@ impl Shell {
                 })
                 .test_support()
         });
-        let hot = self.mark_of(t) == Mark::Needs;
         frame::row(&p, format!("board-row-{}", t.id))
-            .h(theme::z(frame::ROW_H))
+            .h(theme::z(frame::BAND_H))
+            .min_h(theme::z(frame::BAND_H))
+            .py(px(0.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.stage_pick_now(Some(id.clone()));
@@ -1279,13 +1336,13 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
-                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(if hot { p.label } else { p.secondary }).child(now_text))),
+                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text))),
             )
             .when(wide(760.), |d| d.children(link))
             .when(wide(900.), |d| d.children(goal.map(|g| frame::chip(&p, None, g).max_w(theme::z(180.)).overflow_hidden().text_color(p.secondary))))
             .when(wide(900.), |d| d.children(from.map(|h| frame::chip(&p, Some(frame::glyph(&p, h.icon)), h.label).text_color(p.secondary))))
             .when(wide(840.), |d| d.child(h_flex().w(theme::z(76.)).flex_shrink_0().justify_end().gap(theme::z(6.)).when(added + removed > 0, |d| d.child(quiet(format!("+{added}"))).child(quiet(format!("−{removed}"))))))
-            .when(wide(1000.), |d| d.child(quiet(self.cost_text(t)).w(theme::z(64.)).flex_shrink_0().text_right()))
+            .when(wide(1000.), |d| d.child(quiet(self.used_text(std::iter::once(t)).unwrap_or_default()).w(theme::z(92.)).flex_shrink_0().text_right()))
             .child(super::face::face(&agent.key, theme::z(20.), agent.mood, &p))
             .child(frame::time(&p, age(t.created_ms, now)))
             .into_any_element()
@@ -1314,10 +1371,14 @@ impl Shell {
                     super::held_by(part, || {
                         range
                             .filter_map(|i| match list.get(i)? {
-                                Listed::Band(m, n) => Some(super::frame::band(&p, Some(super::frame::mark(*m, false, &p)), m.name(), Some(*n)).h(theme::z(super::frame::ROW_H)).into_any_element()),
+                                Listed::Band(m, n) => Some(super::frame::band(&p, Some(super::frame::mark(*m, false, &p)), m.name(), Some(*n)).into_any_element()),
                                 Listed::Task(id) => {
                                     let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
                                     Some(this.board_row(&t, now, cx))
+                                }
+                                Listed::Chat(id) => {
+                                    let s = this.model.summary(*id)?.clone();
+                                    Some(this.chat_row(&s, now, cx))
                                 }
                             })
                             .collect()
@@ -1371,7 +1432,7 @@ impl Shell {
         let field = h_flex()
             .w_full()
             .h(theme::z(44.))
-            .pl(theme::z(16.))
+            .pl(theme::z(6.))
             .pr(theme::z(6.))
             .gap(theme::z(8.))
             .items_center()
