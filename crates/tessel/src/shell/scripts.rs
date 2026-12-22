@@ -312,6 +312,20 @@ impl Shell {
     }
 
     /// Settings → Scripts.
+    pub(crate) fn scripts_agent_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.scripts_form.as_ref()?;
+        let p = self.palette.get();
+        Some(
+            theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Ghost)
+                .test_support()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings_open = false;
+                    this.setup_scripts_with_ai(cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn scripts_settings(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
         use super::cards::{icon_button, input};
         use gpui_kit::component::v_flex;
@@ -400,19 +414,11 @@ impl Shell {
                     cx.notify();
                 }),
             ))
-            .child(
+            .child(self.setting_row(
+                "Save for",
+                "",
                 h_flex()
-                    .mx(theme::z(16.))
-                    .py(theme::z(12.))
-                    .gap(theme::z(8.))
-                    .border_t_1()
-                    .border_color(p.separator)
-                    .items_center()
-                    .child(theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Ghost).ml(theme::z(-12.)).test_support().on_click(cx.listener(|this, _, _, cx| {
-                        this.settings_open = false;
-                        this.setup_scripts_with_ai(cx);
-                    })))
-                    .child(div().flex_1())
+                    .gap(theme::z(12.))
                     .child(self.segmented("scripts-for", &[("mac", "This Mac"), ("team", "Team")], if f.team { "team" } else { "mac" }, cx, |this, v, _, cx| {
                         if let Some(f) = this.scripts_form.as_mut() {
                             f.team = v == "team";
@@ -423,7 +429,7 @@ impl Shell {
                         let local = this.scripts_form.as_ref().is_some_and(|f| !f.team);
                         this.save_scripts(local, cx)
                     }))),
-            )
+            ))
             .children(f.said.clone().map(note))
     }
 }

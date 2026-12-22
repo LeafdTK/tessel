@@ -370,11 +370,17 @@ impl Shell {
             Some(found) => {
                 for (i, server) in worst_first(found).into_iter().enumerate() {
                     let mark = match server.status.as_str() {
-                        "needs-auth" => theme::badge("Sign in with /mcp", p.blocked),
-                        "failed" => theme::badge("Couldn't connect", p.failed),
-                        "pending" => badge(&p, "Connecting"),
-                        "disabled" => badge(&p, "Off"),
-                        _ => badge(&p, "Connected"),
+                        "needs-auth" => theme::button(&p, SharedString::from(format!("claude-server-{i}-sign-in")), "Sign in", None, theme::ButtonKind::Secondary)
+                            .test_support()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_settings(cx);
+                                this.run_in_terminal("claude /mcp".into(), crate::ui::Module::Terminal, window, cx);
+                            }))
+                            .into_any_element(),
+                        "failed" => theme::badge("Couldn't connect", p.failed).into_any_element(),
+                        "pending" => badge(&p, "Connecting").into_any_element(),
+                        "disabled" => badge(&p, "Off").into_any_element(),
+                        _ => badge(&p, "Connected").into_any_element(),
                     };
                     claude = claude.child(line(&p, format!("claude-server-{i}"), i == 0).when(!on, |d| d.opacity(0.6)).child(row_icon(&p, "icons/plug.svg")).child(line_text(&p, server_name(&server.name), server_from_where(&server.name).to_owned())).child(mark));
                 }

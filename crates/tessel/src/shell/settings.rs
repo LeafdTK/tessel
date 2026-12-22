@@ -324,12 +324,12 @@ impl Shell {
                     });
                 })
             }))
-            .child(self.setting_row(
-                "Arrangement",
+            .child(self.picture_row(
+                "Layout",
                 "",
-                self.segmented(
+                self.pictures(
                     "layout",
-                    &[("default", "Studio"), ("focus", "Focus"), ("tiles", "Tiles"), ("rail", "Rail")],
+                    &[("default", "Studio", pic_studio), ("focus", "Focus", pic_focus), ("tiles", "Tiles", pic_tiles), ("rail", "Rail", pic_rail)],
                     self.current_layout().unwrap_or(""),
                     cx,
                     |this, v, w, cx| {
@@ -340,7 +340,7 @@ impl Shell {
                 ),
             ))
             .child(self.setting_row(
-                "Pane layout",
+                "Panes",
                 "",
                 theme::button(&p, "settings-reset-layout", "Reset panes", None, theme::when(own_layout, theme::ButtonKind::Secondary)).test_support().when(own_layout, |b| {
                     b.on_click(cx.listener(|this, _, window, cx| {
@@ -438,6 +438,7 @@ impl Shell {
             "customize" => ("Customize", customize_rows),
             _ => ("Appearance", appearance_rows),
         };
+        let title_end = if current == "scripts" { self.scripts_agent_button(cx) } else { None };
         let mut rail = v_flex().w(px(180.)).flex_shrink_0().p_2().gap(px(2.)).border_r_1().border_color(p.separator);
         for (id, name, icon) in SECTIONS {
             if id == "factory" && !self.factory_on() {
@@ -521,7 +522,13 @@ impl Shell {
                                 .gap_2()
                                 // a scrolling column: what's in it keeps its height, or it would
                                 // squeeze into the window and clip instead of scrolling.
-                                .child(div().flex_shrink_0().px(theme::z(17.)).set(Type::Headline).child(title.to_owned()))
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .px(theme::z(17.))
+                                        .child(div().flex_1().min_w_0().set(Type::Headline).child(title.to_owned()))
+                                        .children(title_end.map(|b| div().my(theme::z(-4.)).mr(theme::z(-12.)).child(b))),
+                                )
                                 // a page that lays out cards of its own (hosts) gets no card around it.
                                 .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "agents" | "notifications" | "shortcuts") {
                                     div().flex_shrink_0().child(rows).into_any_element()
@@ -858,6 +865,46 @@ fn mini_window(p: &theme::Palette, frame: Hsla, islands: bool, under: Option<Div
         return room.child(body).child(specks);
     }
     room.child(body)
+}
+
+fn mini_lines(p: &theme::Palette, count: usize) -> Div {
+    v_flex().gap(px(3.)).children((0..count).map(|i| div().w(px(if i % 2 == 0 { 16. } else { 12. })).h(px(3.)).rounded_full().bg(if i == 0 { p.tertiary } else { p.quaternary })))
+}
+
+fn mini_pane(p: &theme::Palette) -> Div {
+    div().h_full().bg(p.window).rounded(px(4.)).border_1().border_color(p.separator).p(px(5.))
+}
+
+fn mini_layout(p: &theme::Palette, sidebar: bool, panes: Vec<Div>) -> Div {
+    h_flex()
+        .size_full()
+        .rounded(px(PICTURE_R))
+        .bg(frame_of(p))
+        .p(px(5.))
+        .gap(px(5.))
+        .when(sidebar, |d| d.child(div().w(px(22.)).flex_shrink_0().h_full().pt(px(5.)).child(mini_lines(p, 4))))
+        .children(panes)
+}
+
+fn mini_chat(p: &theme::Palette) -> Div {
+    mini_pane(p).flex_1().flex().flex_col().child(mini_lines(p, 2)).child(div().flex_1()).child(div().w_full().h(px(12.)).rounded(px(3.)).border_1().border_color(p.quaternary))
+}
+
+fn pic_studio(p: &theme::Palette) -> Div {
+    mini_layout(p, true, vec![mini_chat(p)])
+}
+
+fn pic_focus(p: &theme::Palette) -> Div {
+    mini_layout(p, false, vec![mini_chat(p)])
+}
+
+fn pic_tiles(p: &theme::Palette) -> Div {
+    let side = v_flex().w(px(30.)).flex_shrink_0().h_full().gap(px(5.)).child(mini_pane(p).h_auto().flex_1().child(mini_lines(p, 2))).child(mini_pane(p).h_auto().flex_1().child(mini_lines(p, 2)));
+    mini_layout(p, true, vec![mini_chat(p), side])
+}
+
+fn pic_rail(p: &theme::Palette) -> Div {
+    mini_layout(p, false, vec![mini_pane(p).w(px(30.)).flex_shrink_0().child(mini_lines(p, 4)), mini_chat(p)])
 }
 
 fn frame_of(p: &theme::Palette) -> Hsla {
