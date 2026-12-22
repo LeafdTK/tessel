@@ -376,6 +376,22 @@ fn language_of(path: &str) -> &'static str {
     }
 }
 
+const TREE_ROW: f32 = 26.;
+
+pub(crate) fn status_word(status: ChangeStatus, p: &Palette) -> (&'static str, Hsla) {
+    match status {
+        ChangeStatus::Added | ChangeStatus::Untracked => ("A", p.finished),
+        ChangeStatus::Modified => ("M", p.secondary),
+        ChangeStatus::Deleted => ("D", p.failed),
+        ChangeStatus::Unknown => ("?", p.tertiary),
+    }
+}
+
+pub(crate) fn status_el(status: ChangeStatus, p: &Palette) -> Div {
+    let (letter, ink) = status_word(status, p);
+    div().w(theme::z(12.)).flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(letter)
+}
+
 fn split_path(path: &str) -> (&str, &str) {
     match path.rsplit_once('/') {
         Some((dir, name)) => (name, dir),
@@ -573,7 +589,7 @@ impl Shell {
         } else {
             let language = language_of(&f.path);
             let value = text.clone();
-            let editor = cx.new(|cx| EditorState::new(window, cx).language(language).line_number(true).soft_wrap(false).default_value(value));
+            let editor = cx.new(|cx| EditorState::new(window, cx).language(language).line_number(true).soft_wrap(true).default_value(value));
             let watch = cx.subscribe(&editor, |this, editor, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change)
                     && let Some(file) = this.ws.file.as_mut()
@@ -897,16 +913,10 @@ impl Shell {
                 _ => "Nothing matches.",
             }));
         }
-        let mut list = v_flex().id("changes-list").flex_shrink_0().max_h(relative(0.45)).overflow_y_scroll();
+        let mut list = v_flex().id("changes-list").flex_shrink_0().py_1().max_h(relative(0.45)).overflow_y_scroll();
         for f in shown {
             let selected = self.ws.selected.as_deref() == Some(f.path.as_str());
             let (name, dir) = split_path(&f.path);
-            let (letter, glyph, tint) = match f.status {
-                ChangeStatus::Added | ChangeStatus::Untracked => ("A", "icons/square-plus.svg", p.finished),
-                ChangeStatus::Modified => ("M", "icons/square-dot.svg", p.secondary),
-                ChangeStatus::Deleted => ("D", "icons/square-minus.svg", p.failed),
-                ChangeStatus::Unknown => ("?", "icons/square.svg", p.tertiary),
-            };
             let remarked = self.ws_session.map(|s| self.remarks.on_file(&super::remarks::About::Chat(s), &f.path));
             let path = f.path.clone();
             list = list.child(
@@ -914,15 +924,15 @@ impl Shell {
                     .id(ElementId::from(SharedString::from(format!("change-{}", f.path))))
                     .test_support()
                     .aria_label(SharedString::from(format!("{}, {} added, {} removed", f.path, f.added, f.removed)))
-                    .h(px(28.))
-                    .px_3()
+                    .h(px(26.))
+                    .mx_1()
+                    .px_2()
                     .gap_2()
-                    .border_b_1()
-                    .border_color(p.separator.opacity(0.6))
+                    .rounded(px(theme::R_TILE))
                     .when(selected, |d| d.bg(p.selection))
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                     .on_click(cx.listener(move |this, _, _, cx| this.select_change(path.clone(), cx)))
-                    // the folder quietly, then the name: one line that reads as a path.
+                    .child(status_el(f.status, &p))
                     .child(
                         h_flex()
                             .flex_1()
@@ -934,16 +944,14 @@ impl Shell {
                     .children(remarked.filter(|n| *n > 0).map(|n| {
                         h_flex().flex_shrink_0().gap(px(3.)).set(Type::Subheadline).text_color(p.secondary).child(gpui_kit::component::Icon::empty().path("icons/message-square.svg").size(px(12.))).child(n.to_string())
                     }))
-                    .child(if f.binary { div().flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child("binary").into_any_element() } else { counts(f.added, f.removed).into_any_element() })
-                    .child(div().w(px(10.)).flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(letter))
-                    .child(div().flex_shrink_0().text_color(tint).child(gpui_kit::component::Icon::empty().path(glyph).small())),
+                    .child(if f.binary { div().flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child("binary").into_any_element() } else { counts(f.added, f.removed).into_any_element() }),
             );
         }
         let about = self.ws_session.map(super::remarks::About::Chat);
         let diff: AnyElement = match (&self.ws.diff, &self.ws.diff_note) {
             (Some(state), _) => match about.clone() {
                 Some(about) => self.remarked_diff(state, about, cx).header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
-                None => Diff::new(state).size_full().border_0().header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
+                None => Diff::new(state).soft_wrap(true).size_full().border_0().header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
             },
             (None, Some(note)) => self.quiet(note.clone()).into_any_element(),
             (None, None) => self.quiet("Loading the diff…").into_any_element(),
@@ -996,7 +1004,7 @@ impl Shell {
         let popped = self.editor_pane_shown();
         let file = self.ws.file.as_ref().filter(|_| !popped);
         let mut tree = v_flex().id("files-tree").overflow_y_scroll().py_1();
-        tree = if file.is_some() { tree.flex_shrink_0().h(px(self.tree_h)).max_h(relative(0.85)) } else { tree.flex_1().min_h_0() };
+        tree = if file.is_some() { tree.flex_shrink_0().h(px(((self.tree_h - 4.) / TREE_ROW).floor().max(2.) * TREE_ROW + 4.)).max_h(relative(0.85)) } else { tree.flex_1().min_h_0() };
         if let Some(n) = self.ws.files_note.clone() {
             tree = tree.child(self.quiet(n));
         }
@@ -1022,12 +1030,7 @@ impl Shell {
             let menu = self.file_menu(row.path.clone(), row.is_dir, cx);
             let (drag_path, drag_move) = (row.path.clone(), row.path.clone());
             let menu_id = ElementId::from(SharedString::from(format!("file-menu-{}", row.path)));
-            let status = changed.get(row.path.as_str()).map(|s| match s {
-                ChangeStatus::Added | ChangeStatus::Untracked => ("A", p.finished),
-                ChangeStatus::Modified => ("M", p.secondary),
-                ChangeStatus::Deleted => ("D", p.failed),
-                ChangeStatus::Unknown => ("?", p.tertiary),
-            });
+            let status = changed.get(row.path.as_str()).map(|s| status_word(*s, &p));
             let holds_changes = is_dir && changed_dirs.contains(row.path.as_str());
             let icon = if is_dir { if row.open { "folder-open" } else { "folder" } } else { file_icon(&row.name) };
             // a hairline down from each folder its row sits in.
@@ -1036,7 +1039,7 @@ impl Shell {
                     .id(ElementId::from(SharedString::from(format!("file-{}", row.path))))
                     .test_support()
                     .aria_label(SharedString::from(row.path.clone()))
-                    .h(px(26.))
+                    .h(px(TREE_ROW))
                     .mx_1()
                     .pl(px(6.))
                     .pr_2()

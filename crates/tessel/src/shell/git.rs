@@ -12,7 +12,6 @@ use crate::theme::{ButtonKind, z};
 use gpui_kit::component::Icon;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffLineRange, DiffMode, DiffSide, DiffState};
 use crate::ui::Module;
-use tessel_proto::ChangeStatus;
 use gpui_kit::{PathBuilder, UniformListScrollHandle, canvas, fill, point, uniform_list};
 use tessel_proto::{Commit, FileChange, Request, Response, WorkTree};
 use std::rc::Rc;
@@ -280,13 +279,6 @@ impl Shell {
 
     fn git_file_row(&self, f: &FileChange, staged: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let (letter, tint) = match f.status {
-            ChangeStatus::Added => ("A", p.finished),
-            ChangeStatus::Untracked => ("U", p.finished),
-            ChangeStatus::Modified => ("M", p.secondary),
-            ChangeStatus::Deleted => ("D", p.failed),
-            ChangeStatus::Unknown => ("?", p.tertiary),
-        };
         let (dir, name) = match f.path.rsplit_once('/') {
             Some((d, n)) => (format!("{d}/"), n.to_owned()),
             None => (String::new(), f.path.clone()),
@@ -311,7 +303,7 @@ impl Shell {
                 this.git_open_wt(open.clone(), staged);
                 cx.notify();
             }))
-            .child(div().w(z(12.)).flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(tint).child(letter))
+            .child(super::panel::status_el(f.status, &p))
             .child(
                 h_flex()
                     .flex_1()
@@ -614,7 +606,7 @@ impl Shell {
                 )
                 .child(div().flex_1().min_h_0().overflow_hidden().children(self.git.diff.as_ref().map(|d| {
                     let me = me.clone();
-                    Diff::new(d).size_full().border_0().on_add_annotation(move |range, _, cx| {
+                    Diff::new(d).soft_wrap(true).size_full().border_0().on_add_annotation(move |range, _, cx| {
                         let _ = me.update(cx, |this, cx| this.git_stage_range(range, cx));
                     })
                 })))
@@ -668,7 +660,7 @@ impl Shell {
                         .child(div().flex_1().min_w_0().truncate().set(Type::Callout).font_weight(FontWeight::MEDIUM).child(commit.subject.clone())),
                 )
                 .child(files)
-                .child(div().flex_1().min_h_0().border_t_1().border_color(p.separator).overflow_hidden().children(self.git.diff.as_ref().map(|d| Diff::new(d).size_full().border_0())))
+                .child(div().flex_1().min_h_0().border_t_1().border_color(p.separator).overflow_hidden().children(self.git.diff.as_ref().map(|d| Diff::new(d).soft_wrap(true).size_full().border_0())))
                 .into_any_element(),
         )
     }
