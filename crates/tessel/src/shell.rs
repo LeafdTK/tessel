@@ -31,6 +31,7 @@ mod proof;
 pub(crate) mod remarks;
 mod standing;
 pub(crate) mod starts;
+pub(crate) mod to_fix;
 mod board;
 mod goal;
 pub(crate) mod stage;
@@ -154,6 +155,7 @@ pub struct Shell {
     pub(crate) new_prompt: Entity<InputState>,
     pub(crate) new_worktree: bool,
     pub(crate) starts: starts::Picking,
+    pub(crate) to_fix: to_fix::ToFix,
     /// Start was pressed: the session is being made (a worktree can take a while).
     pub(crate) creating: Option<Instant>,
     /// whether a folder is in a git repository, as the daemon said; `None`
@@ -766,6 +768,7 @@ impl Shell {
             // each session in a workspace of its own, where the folder allows.
             new_worktree: true,
             starts,
+            to_fix: Default::default(),
             creating: None,
             folder_git: Default::default(),
             folder_asked: Default::default(),
@@ -1335,6 +1338,8 @@ impl Shell {
             UiEvent::Answer { tag: "palette.files", result } => self.palette_answer(result, cx),
             UiEvent::Answer { tag: "standing", result } => self.standing_answer(result),
             UiEvent::Answer { tag: "starts", result } => self.starts_answer(result),
+            UiEvent::Answer { tag: "pr.feedback", result } => self.fixes_found(result),
+            UiEvent::Answer { tag: "pr.send", result } => self.fixes_sent(result),
             UiEvent::Answer { tag: "palette.said", result } => self.palette_said(result, cx),
             UiEvent::Answer { tag: tag @ ("drop.new" | "drop.open"), result } => match result {
                 // a file sent to the box: named by where it's kept there.

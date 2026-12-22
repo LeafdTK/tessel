@@ -263,3 +263,26 @@ pub(super) fn starts() -> tessel_proto::Starts {
         ..Default::default()
     }
 }
+
+pub(super) fn to_fix() -> tessel_proto::PrFeedback {
+    let comment = |id: &str, author: &str, text: &str, review: Option<&str>, at: Option<(&str, u32)>| tessel_proto::PrComment { id: id.into(), author: author.into(), text: text.into(), review: review.map(str::to_owned), path: at.map(|a| a.0.to_owned()), line: at.map(|a| a.1), url: Some("https://github.com/acme/shop/pull/214#discussion".into()) };
+    tessel_proto::PrFeedback {
+        number: 214,
+        title: "Coupons at checkout".into(),
+        url: "https://github.com/acme/shop/pull/214".into(),
+        base: "main".into(),
+        head: "tessel/coupons-at-checkout".into(),
+        conflicts: true,
+        checks: vec![tessel_proto::FailedCheck {
+            id: "check-unit".into(),
+            name: "unit tests (ubuntu-latest, stable)".into(),
+            url: Some("https://github.com/acme/shop/actions/runs/1".into()),
+            log: "running 214 tests\ntest cart::coupon::fixed_never_below_zero ... FAILED\n\nassertion `left == right` failed\n  left: Money(-250)\n right: Money(0)\n  at src/cart/coupon.rs:88:9\n\ntest result: FAILED. 213 passed; 1 failed".into(),
+        }],
+        comments: vec![
+            comment("c1", "samortiz", "This rounds up for half cents. Accounting wants it rounded down, the same way the refund code does it, or the two won't add up at the end of the month.", Some("changes requested"), Some(("src/cart/coupon.rs", 88))),
+            comment("c2", "kimlee", "Can the field keep focus after a refused code?", None, Some(("src/cart/view.rs", 12))),
+        ],
+        ..Default::default()
+    }
+}

@@ -175,7 +175,7 @@ impl Rig {
         let mut out = Vec::new();
         while let Ok(c) = self.cmds.try_recv() {
             // asking whether a folder is a repository is the form's own plumbing.
-            if !matches!(c, Cmd::Ask { tag: "folder.info" | "usage" | "deleted.list" | "workflows" | "tasks" | "metrics" | "calendar", .. } | Cmd::Ask { req: tessel_proto::Request::Scripts { .. }, .. }) {
+            if !matches!(c, Cmd::Ask { tag: "pr.feedback" | "folder.info" | "usage" | "deleted.list" | "workflows" | "tasks" | "metrics" | "calendar", .. } | Cmd::Ask { req: tessel_proto::Request::Scripts { .. }, .. }) {
                 out.push(c);
             }
         }
@@ -3601,4 +3601,29 @@ fn a_new_chat_starts_from_the_pull_request_picked_for_it(cx: &mut TestAppContext
     rig.asked();
     rig.feed(cx, vec![UiEvent::Created]);
     assert!(rig.shell.update(cx, |s, _| s.starting_from().is_none()), "the next chat starts fresh");
+}
+
+#[gpui_kit::test]
+fn what_a_pull_request_needs_goes_to_its_chat_without_what_was_unticked(cx: &mut TestAppContext) {
+    let mut rig = Rig::with_sessions(cx, session(1, "Coupons", RunState::Idle, None), vec![]);
+    crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
+    rig.press(cx, "alt-cmd-i");
+    rig.click(cx, "tab-checks");
+    rig.shell.update(cx, |s, _| s.ask_to_fix(sid(1)));
+    let pr = PrSummary { number: 42, title: "Coupons".into(), url: "https://example.com/pr/42".into(), state: "OPEN".into(), draft: false, base: "main".into(), head: "coupons".into(), checks: vec![] };
+    rig.feed(cx, vec![UiEvent::Git { session: sid(1), summary: git(vec![]) }, UiEvent::Pr { session: sid(1), status: PrStatus { pr: Some(pr), note: None } }]);
+    let check = |id: &str| tessel_proto::FailedCheck { id: id.into(), name: id.into(), log: "boom".into(), ..Default::default() };
+    let feedback = tessel_proto::PrFeedback { base: "main".into(), conflicts: true, checks: vec![check("unit"), check("lint")], ..Default::default() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback }) }]);
+    rig.asked();
+    rig.click(cx, "fix-tick-lint");
+    rig.click(cx, "fix-send");
+    rig.click(cx, "fix-send");
+    match rig.asked().as_slice() {
+        [Cmd::Ask { tag: "pr.send", req: Request::PrFeedbackSend { session, ids, queue: false, .. } }] => {
+            assert_eq!(*session, sid(1));
+            assert_eq!(ids, &["conflict", "unit"]);
+        }
+        other => panic!("one press, one message: {other:?}"),
+    }
 }

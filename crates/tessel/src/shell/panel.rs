@@ -548,8 +548,12 @@ impl Shell {
 
     pub(crate) fn apply_pr(&mut self, session: SessionId, status: PrStatus) {
         if self.ws_session == Some(session) {
+            let open = status.pr.as_ref().is_some_and(|p| p.state.eq_ignore_ascii_case("open"));
             self.ws.pr = Some(status);
             self.ws.pr_loading = false;
+            if open {
+                self.ask_to_fix(session);
+            }
         }
     }
 
@@ -1153,7 +1157,7 @@ impl Shell {
         let p = self.palette.get();
         let line = |text: String| div().flex_shrink_0().px_3().set(Type::Callout).text_color(p.label).truncate().child(text);
         let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
-        let mut col = v_flex().id("checks").size_full().overflow_y_scroll().pb_4();
+        let mut col = v_flex().id("checks").test_support().size_full().overflow_y_scroll().pb_4();
 
         col = col.children(self.proof_section(cx));
         col = col.children(self.house_rules_section(cx));
@@ -1202,6 +1206,11 @@ impl Shell {
             )
             .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)));
 
+        let known = self.ws_session.map(|s| self.known_failing(s)).unwrap_or_default();
+        if let Some(fix) = self.ws_session.and_then(|s| self.to_fix_section(s, cx)) {
+            col = col.child(fix);
+        }
+
         col = col.child(self.head_row("Checks", None));
         if pr.checks.is_empty() {
             col = col.child(dim("No checks have reported.".into()));
@@ -1216,7 +1225,7 @@ impl Shell {
             };
             col = col.child(div().px_3().pb_1().set(Type::Subheadline).text_color(if failing > 0 { p.failed } else { p.secondary }).child(verdict));
         }
-        for (ix, c) in pr.checks.iter().enumerate() {
+        for (ix, c) in pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing || !known.contains(&c.name)) {
             // only a failure is coloured: it is the one that wants you.
             let (glyph, color, word) = match c.state {
                 CheckState::Passing => ("✓", p.secondary, "passing"),

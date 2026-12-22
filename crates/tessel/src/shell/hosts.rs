@@ -261,6 +261,7 @@ impl Shell {
         self.have_sessions = false;
         self.new_project = None;
         self.starts.forget();
+        self.to_fix = Default::default();
         self.reflow_sidebar();
     }
 
