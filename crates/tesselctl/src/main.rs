@@ -21,6 +21,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
 
   tesselctl version                         client and daemon versions
   tesselctl ls [--json]                     list sessions
+  tesselctl find WORDS [--json]             the chats where something was said
   tesselctl new [options] [prompt...]       create a session, print its id
       --cwd DIR        where it runs (default: here)
       --worktree       give it a fresh git worktree of the repo at --cwd
@@ -982,6 +983,26 @@ async fn run() -> anyhow::Result<()> {
                     show(&keys.into_iter().filter(|k| k.name == name).collect::<Vec<_>>());
                 }
                 other => bail!("key {other}? ls, add, rm or uses"),
+            }
+        }
+        "find" => {
+            let words = args.rest.join(" ");
+            anyhow::ensure!(!words.trim().is_empty(), "find WORDS");
+            let Response::Found { messages } = client.request(Request::Find { text: words, limit: 0 }).await? else { bail!("unexpected reply") };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&messages)?);
+                return Ok(());
+            }
+            let Response::Sessions { sessions } = client.request(Request::SessionList).await? else { bail!("unexpected reply") };
+            let mut last = None;
+            for m in &messages {
+                if last.replace(m.session) != Some(m.session) {
+                    println!("{}  {}", m.session, sessions.iter().find(|s| s.id == m.session).map_or("", |s| s.goal.as_str()));
+                }
+                println!("  {} {}", if m.by_you { "you:  " } else { "agent:" }, m.part);
+            }
+            if messages.is_empty() {
+                println!("nobody said that in a chat");
             }
         }
         "calendar" => {

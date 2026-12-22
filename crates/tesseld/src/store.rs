@@ -11,7 +11,7 @@
 use crate::reducer::{Meta, Persisted};
 use anyhow::Context;
 use tessel_proto::task::{TaskEvent, TaskEventKind, TaskState};
-use tessel_proto::{Attention, AttentionReason, Item, SessionId, WorktreeInfo};
+use tessel_proto::{Attention, AttentionReason, Item, Said, SessionId, WorktreeInfo};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::mpsc;
@@ -34,6 +34,7 @@ enum Job {
     LoadTasks { reply: oneshot::Sender<anyhow::Result<Vec<String>>> },
     LoadSessions { reply: oneshot::Sender<anyhow::Result<Vec<Persisted>>> },
     LoadItems { id: SessionId, reply: oneshot::Sender<anyhow::Result<Vec<Item>>> },
+    Find { text: String, limit: u32, reply: oneshot::Sender<anyhow::Result<Vec<Said>>> },
     Spend { since: u64, reply: oneshot::Sender<anyhow::Result<Vec<(u64, f64)>>> },
     /// resolves once everything queued before it is on disk.
     Flush { reply: oneshot::Sender<()> },
@@ -140,6 +141,12 @@ impl Store {
 
     pub fn save_proof(&self, id: SessionId, body: String) {
         let _ = self.tx.send(Job::SaveRun { table: "proofs", id, body });
+    }
+
+    pub async fn find(&self, text: String, limit: u32) -> anyhow::Result<Vec<Said>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(Job::Find { text, limit, reply }).ok().context("store thread is gone")?;
+        rx.await.context("store thread is gone")?
     }
 
     pub async fn spend_by_hour(&self, since: u64) -> anyhow::Result<Vec<(u64, f64)>> {
@@ -401,6 +408,9 @@ fn run(mut conn: Connection, rx: mpsc::Receiver<Job>) {
             }
             Job::LoadSessions { reply } => {
                 let _ = reply.send(load_sessions(&conn));
+            }
+            Job::Find { text, limit, reply } => {
+                let _ = reply.send(find(&conn, &text, limit as usize));
             }
             Job::Spend { since, reply } => {
                 let load = || -> anyhow::Result<Vec<(u64, f64)>> {
@@ -672,6 +682,71 @@ fn load_rows(conn: &Connection, filter: &str) -> anyhow::Result<Vec<Persisted>> 
     Ok(out)
 }
 
+const FROM_ONE_CHAT: usize = 3;
+
+fn find(conn: &Connection, text: &str, limit: usize) -> anyhow::Result<Vec<Said>> {
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    if words.iter().all(|w| w.chars().count() < 2) {
+        return Ok(Vec::new());
+    }
+    let like = |w: &str| -> String {
+        let inner: String = w
+            .chars()
+            .map(|c| match c {
+                '%' | '_' | '!' => format!("!{c}"),
+                '"' | '\\' | '\0'..='\x1f' => "%".into(),
+                c if c.is_ascii() => c.to_string(),
+                _ => "%".into(),
+            })
+            .collect();
+        format!("%{inner}%")
+    };
+    let holds = (0..words.len()).map(|i| format!("AND i.body LIKE ?{} ESCAPE '!'", i + 1)).collect::<Vec<_>>().join(" ");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT i.session, i.body FROM items i JOIN sessions s ON s.id = i.session \
+         WHERE i.session NOT IN (SELECT id FROM deleted) AND (i.body LIKE '%\"kind\":\"user\"%' OR i.body LIKE '%\"kind\":\"text\"%') {holds} \
+         ORDER BY s.updated_ms DESC, i.session, i.ord DESC"
+    ))?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(words.iter().map(|w| like(w))))?;
+    let mut out: Vec<Said> = Vec::new();
+    while let Some(r) = rows.next()? {
+        if out.len() >= limit {
+            break;
+        }
+        let (id, body): (String, String) = (r.get(0)?, r.get(1)?);
+        let (Ok(session), Ok(item)) = (id.parse::<SessionId>(), serde_json::from_str::<Item>(&body)) else { continue };
+        let (by_you, said) = match &item.body {
+            tessel_proto::ItemBody::User { text, .. } => (true, text),
+            tessel_proto::ItemBody::Text { text, .. } => (false, text),
+            _ => continue,
+        };
+        if item.parent.is_some() || out.iter().rev().take_while(|s| s.session == session).count() >= FROM_ONE_CHAT {
+            continue;
+        }
+        if let Some(part) = part_with(said, &words) {
+            out.push(Said { session, item: item.id, at_ms: item.created_ms, by_you, part });
+        }
+    }
+    Ok(out)
+}
+
+fn part_with(said: &str, words: &[String]) -> Option<String> {
+    let flat: Vec<char> = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+    let low: Vec<char> = flat.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let at = |w: &String| {
+        let w: Vec<char> = w.chars().collect();
+        low.windows(w.len()).position(|x| x == w)
+    };
+    let first = words.iter().map(at).collect::<Option<Vec<_>>>()?.into_iter().min()?;
+    let mut from = first.saturating_sub(40);
+    while from > 0 && from < first && flat[from - 1] != ' ' {
+        from += 1;
+    }
+    let to = (from + 180).min(flat.len());
+    let cut: String = flat[from..to].iter().collect();
+    Some(format!("{}{}{}", if from > 0 { "…" } else { "" }, cut.trim(), if to < flat.len() { "…" } else { "" }))
+}
+
 fn load_items(conn: &Connection, id: SessionId) -> anyhow::Result<Vec<Item>> {
     let mut stmt = conn.prepare("SELECT body FROM items WHERE session = ?1 ORDER BY ord")?;
     let rows = stmt.query_map(params![id.to_string()], |r| r.get::<_, String>(0))?;
@@ -729,6 +804,27 @@ mod tests {
 
     fn item(id: &str, order: u64, text: &str) -> Item {
         Item { id: ItemId::from(id), parent: None, seq: order, order, created_ms: 1, body: ItemBody::Text { text: text.into(), streaming: false } }
+    }
+
+    #[tokio::test]
+    async fn what_was_said_is_found_by_any_words_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("p.db")).unwrap();
+        let (old, new, gone) = (SessionId::new(), SessionId::new(), SessionId::new());
+        let you = |id: &str, order: u64, text: &str| Item { body: ItemBody::User { text: text.into(), attachments: vec![] }, ..item(id, order, "") };
+        store.save(Persisted { updated_ms: 1, ..persisted(old) }, vec![you("a", 1, "the \"Webhook\" secret\nis 100% wrong"), item("b", 2, "Rotated the webhook secret.")]);
+        let many = (0..9).map(|i| item(&format!("m{i}"), i, &format!("{} webhook secret café {i}", "word ".repeat(60)))).collect();
+        store.save(Persisted { updated_ms: 2, ..persisted(new) }, many);
+        store.save(persisted(gone), vec![item("g", 1, "webhook secret")]);
+        store.mark_deleted(gone, DeletedRow { deleted_ms: 1, workspace_removed: false, kept: None });
+        let found = store.find("SECRET webhook".into(), 30).await.unwrap();
+        assert_eq!(found.iter().map(|f| f.session).collect::<Vec<_>>(), [new, new, new, old, old], "the chat used last first, three from each at most, and none that was deleted");
+        assert!(found[0].part.starts_with("…word") && found[0].part.contains("webhook secret café 8"), "{}", found[0].part);
+        let quoted = store.find("\"webhook\" 100%".into(), 30).await.unwrap();
+        assert_eq!(quoted.iter().map(|f| (f.by_you, f.part.as_str())).collect::<Vec<_>>(), [(true, "the \"Webhook\" secret is 100% wrong")]);
+        assert_eq!(store.find("CAFÉ".into(), 1).await.unwrap().len(), 1);
+        assert!(store.find("kind".into(), 30).await.unwrap().is_empty(), "only what was said, not how it's kept");
+        assert!(store.find(" w ".into(), 30).await.unwrap().is_empty());
     }
 
     #[tokio::test]

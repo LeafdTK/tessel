@@ -403,6 +403,11 @@ pub enum Request {
         name: String,
     },
     Calendar,
+    Find {
+        text: String,
+        #[serde(default)]
+        limit: u32,
+    },
     Profile,
     ProfileSet {
         profile: crate::profile::Profile,
@@ -1147,6 +1152,9 @@ pub enum Response {
     },
     Calendar {
         calendar: crate::calendar::Calendar,
+    },
+    Found {
+        messages: Vec<crate::item::Said>,
     },
     /// the daemon handed over to a new one: its pid, and what carried on.
     Restarted {

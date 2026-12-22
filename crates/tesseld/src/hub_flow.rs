@@ -539,6 +539,14 @@ impl Hub {
         }
     }
 
+    pub(super) fn find_said(&mut self, client: ClientId, id: u64, text: String, limit: u32) {
+        let (tx, store) = (self.tx.clone(), self.store.clone());
+        tokio::spawn(async move {
+            let result = store.find(text, if limit == 0 { 30 } else { limit.min(200) }).await.map(|messages| Response::Found { messages }).map_err(|e| RpcError::new(ErrorCode::Internal, format!("couldn't search the chats: {e:#}")));
+            let _ = tx.send(HubMsg::Reply { client, id, result });
+        });
+    }
+
     pub(super) fn task_events(&mut self, client: ClientId, id: u64, since: Option<i64>, task: Option<String>, limit: u32) {
         let (tx, store) = (self.tx.clone(), self.store.clone());
         tokio::spawn(async move {

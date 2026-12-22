@@ -1822,6 +1822,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return None;
             }
             Request::ClaudeToken { token, name } => self.set_claude_token(token, name),
+            Request::Find { text, limit } => {
+                self.find_said(client, id, text, limit);
+                return None;
+            }
             Request::TaskEvents { since, task, limit } => {
                 self.task_events(client, id, since, task, limit);
                 return None;

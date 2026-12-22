@@ -21,6 +21,15 @@ pub struct Item {
     pub body: ItemBody,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    pub session: crate::SessionId,
+    pub item: ItemId,
+    pub at_ms: Millis,
+    pub by_you: bool,
+    pub part: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ItemBody {
