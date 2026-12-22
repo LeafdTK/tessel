@@ -193,6 +193,10 @@ pub(crate) fn heading(p: &Palette, text: impl Into<SharedString>) -> Div {
 
 pub(crate) fn row(p: &Palette, id: impl Into<SharedString>) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
     let hover = p.hover;
+    line(p, id).cursor_pointer().hover(move |d| d.bg(hover))
+}
+
+pub(crate) fn line(p: &Palette, id: impl Into<SharedString>) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
     h_flex()
         .id(id.into())
         .test_support()
@@ -204,7 +208,6 @@ pub(crate) fn row(p: &Palette, id: impl Into<SharedString>) -> gpui_kit::base::t
         .items_center()
         .border_b_1()
         .border_color(p.separator.opacity(0.7))
-        .hover(move |d| d.bg(hover))
 }
 
 pub(crate) fn time(p: &Palette, text: String) -> Div {

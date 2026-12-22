@@ -89,7 +89,7 @@ impl Shell {
         for (i, row) in all.into_iter().take(SHOWN).enumerate() {
             let on = row.until.is_some();
             list = list.child(
-                super::frame::row(&p, format!("now-event-{i}"))
+                super::frame::line(&p, format!("now-event-{i}"))
                     .child(div().w(theme::z(22.)).flex_shrink_0())
                     .child(div().flex_1().min_w_0().set(Type::Body).when(on, |d| d.font_weight(FontWeight::MEDIUM)).text_color(p.label).truncate().child(row.title))
                     .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(if on { p.label } else { p.secondary }).child(row.until.map_or(row.when, |until| format!("Now, until {until}")))),

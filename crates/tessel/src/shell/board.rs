@@ -551,18 +551,14 @@ impl Shell {
             let doing = filed.map(|t| (t.id.clone(), self.mark_of(t).name()));
             list = list.child(
                 frame::row(&p, format!("board-issue-row-{i}"))
+                    .on_click(cx.listener(move |_, _, _, cx| super::open_url(cx, &open)))
                     .child(lead)
                     .child(div().w(theme::z(44.)).flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("#{}", issue.number)))
                     .child(
                         div()
-                            .id(SharedString::from(format!("board-issue-open-{i}")))
-                            .test_support()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .cursor_pointer()
-                            .hover(|d| d.underline())
-                            .on_click(cx.listener(move |_, _, _, cx| super::open_url(cx, &open)))
                             .set(Type::Body)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.label)
@@ -573,10 +569,14 @@ impl Shell {
                         Some((task, word)) => theme::button(&p, format!("board-issue-{i}"), word, None, theme::ButtonKind::Ghost)
                             .text_color(p.secondary)
                             .mr(theme::z(-12.))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_task(task.clone(), cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_task(task.clone(), cx);
+                            }))
                             .test_support()
                             .into_any_element(),
                         None => small_button(&p, format!("board-issue-{i}"), "Start", cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.cmd(Cmd::Ask { tag: "task", req: Request::TaskFromIssue { repo: repo.clone(), issue: url.clone(), ready: true } });
                             cx.notify();
                         }))
@@ -627,9 +627,9 @@ impl Shell {
             tessel_proto::proof::Check::Look => "Checked in screenshots",
             tessel_proto::proof::Check::Unknown => "",
         };
-        let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone())).collect();
-        let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone())).collect();
-        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Kept from the agents".into() } else if s.run.is_some() { "Run by a script".into() } else { "Run by a tester".into() }, s.path.clone())).collect();
+        let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone(), r.body.clone())).collect();
+        let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone(), k.body.clone())).collect();
+        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Kept from the agents".into() } else if s.run.is_some() { "Run by a script".into() } else { "Run by a tester".into() }, s.path.clone(), if s.body.trim().is_empty() { s.run.as_ref().map(|r| format!("`{r}`")).unwrap_or_default() } else { s.body.clone() })).collect();
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() {
             return page.child(quiet("No rules yet".into())).into_any_element();
         }
@@ -638,14 +638,35 @@ impl Shell {
                 continue;
             }
             page = page.child(super::frame::band(&p, None, title, Some(rows.len())));
-            for (i, (name, how, path)) in rows.into_iter().enumerate() {
+            for (i, (name, how, path, body)) in rows.into_iter().enumerate() {
                 let file = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                let key = format!("rule-{title}-{i}");
+                let body = body.trim().to_owned();
+                let open = !body.is_empty() && self.stage_open.contains(&key);
+                let k = key.clone();
+                let line = if body.is_empty() {
+                    super::frame::line(&p, key.clone())
+                } else {
+                    super::frame::row(&p, key.clone()).on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.stage_open.remove(&k) {
+                            this.stage_open.insert(k.clone());
+                        }
+                        cx.notify();
+                    }))
+                };
                 page = page.child(
-                    super::frame::row(&p, format!("rule-{title}-{i}"))
+                    line.when(open, |d| d.border_color(gpui::transparent_black()))
                         .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
                         .child(div().w(theme::z(180.)).flex_shrink_0().truncate().set(Type::Code).text_color(p.secondary).child(file))
                         .child(div().w(theme::z(156.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how)),
                 );
+                if open {
+                    page = page.child(
+                        div().w_full().px(theme::z(super::frame::GUTTER)).pb(theme::z(16.)).border_b_1().border_color(p.separator.opacity(0.7)).child(
+                            div().max_w(theme::z(720.)).set(Type::Prose).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("{key}-body")), body).selectable(true).style(theme::prose(&p))),
+                        ),
+                    );
+                }
             }
         }
         page.into_any_element()

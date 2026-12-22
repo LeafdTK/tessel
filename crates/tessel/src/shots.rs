@@ -554,6 +554,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "palette-said", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.palette", "{}")] },
     Screen { name: "board-issues", launch: Launch::default, calls: &[("factory.show", r#"{"view": "issues"}"#)] },
     Screen { name: "board-rules", launch: Launch::default, calls: &[("factory.show", r#"{"view": "rules"}"#)] },
+    Screen { name: "board-rules-open", launch: Launch::default, calls: &[("factory.show", r#"{"view": "rules"}"#)] },
     Screen { name: "sheet-create", launch: Launch::default, calls: &[] },
     Screen { name: "sheet-clone", launch: Launch::default, calls: &[] },
     Screen { name: "sheet-folder", launch: Launch::default, calls: &[] },
@@ -767,6 +768,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         if open {
             let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("stage", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))), cx));
         }
+    }
+    if screen.name == "board-rules-open" {
+        let _ = window.update(cx, |s, _, _| s.stage_open.extend(["rule-Rules-0", "rule-Scenarios-0"].map(str::to_owned)));
     }
     if screen.name == "board-open" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tab12".into()));
