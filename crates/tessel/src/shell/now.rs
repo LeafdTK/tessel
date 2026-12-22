@@ -17,7 +17,7 @@ pub(crate) fn origin_hop(o: &Origin) -> Hop {
         "agent" => "sparkles",
         _ => "user",
     };
-    Hop { icon, label: o.label.clone() }
+    Hop { icon, label: if icon == "hash" { o.label.trim_start_matches('#').to_owned() } else { o.label.clone() } }
 }
 
 const BUSY: [TaskState; 5] = [TaskState::Running, TaskState::Proving, TaskState::Landing, TaskState::Checking, TaskState::Planned];
@@ -561,7 +561,7 @@ impl Shell {
                     .child("All runs"),
             );
 
-        let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.ask_el(cx)).children(self.today_el());
+        let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(1280.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.ask_el(cx)).children(self.today_el());
         if paused {
             col = col.child(
                 h_flex()

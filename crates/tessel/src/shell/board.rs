@@ -59,14 +59,6 @@ impl Shell {
         }
     }
 
-    pub(crate) fn board_label(&self) -> String {
-        match (&self.board_project, self.board_group()) {
-            (None, _) => "all projects".into(),
-            (_, Some(g)) => g.name,
-            (Some(p), None) => super::projects::folder_name(p),
-        }
-    }
-
     pub(crate) fn board_repo(&self) -> Option<String> {
         if let Some(g) = self.board_group() {
             return g.repos.first().cloned();
@@ -268,7 +260,7 @@ impl Shell {
         let (start_label, draft_label) = match (self.slack_mention(&typed), split_tasks(&typed)) {
             (Some(c), _) => (format!("Read #{}", c.name), "Read into drafts".to_owned()),
             (None, split) => match split {
-            Split::List { items, .. } => (format!("Start {} Tasks", items.len()), format!("Save {} as Drafts", items.len())),
+            Split::List { items, .. } => (format!("Start {} tasks", items.len()), format!("Save {} as drafts", items.len())),
             Split::Plan { .. } => ("Plan it".to_owned(), "Save as draft".to_owned()),
             _ => ("Start".to_owned(), "Save as draft".to_owned()),
             },
@@ -534,20 +526,20 @@ impl Shell {
         }
     }
 
-    fn page_head(&self, title: &str) -> Div {
+    pub(crate) fn page_head(&self, title: &str) -> Div {
         let p = self.palette.get();
         h_flex()
             .w_full()
+            .flex_shrink_0()
             .h(theme::z(32.))
             .gap(theme::z(12.))
             .items_center()
             .child(div().flex_shrink_0().set(Type::Title).text_color(p.label).child(title.to_owned()))
-            .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(self.board_label()))
     }
 
     pub(crate) fn issues_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let page = v_flex().w_full().gap(theme::z(16.)).child(self.page_head("Issues"));
+        let page = page().child(self.page_head("Issues"));
         let quiet = |t: String| page_note(&p, t);
         let Some((repo, got)) = self.board_issues.clone() else { return page.child(quiet("Pick a project to see its issues.".into())).into_any_element() };
         let issues = match got {
@@ -618,7 +610,7 @@ impl Shell {
                 this.teach_board(window, cx);
                 this.ask_rules();
             })));
-        let mut page = v_flex().w_full().gap(theme::z(16.)).child(self.page_head("Rules"));
+        let mut page = page().child(self.page_head("Rules"));
         let Some((_, got)) = self.board_rules.clone() else { return page.child(quiet("Pick a project to see its rules.".into())).into_any_element() };
         page = page.child(teach);
         let book = match got {
@@ -639,7 +631,7 @@ impl Shell {
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() {
             return page.child(quiet("No rules yet.".into())).into_any_element();
         }
-        for (title, rows) in [("Rules", rules), ("Knowledge", knowledge), ("Scenarios", scenarios)] {
+        for (title, rows) in [(None, rules), (Some("Knowledge"), knowledge), (Some("Scenarios"), scenarios)] {
             if rows.is_empty() {
                 continue;
             }
@@ -653,7 +645,7 @@ impl Shell {
                         .child(div().w(theme::z(112.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how)),
                 );
             }
-            page = page.child(v_flex().w_full().gap(theme::z(8.)).child(div().set(Type::Headline).text_color(p.label).child(title)).child(list));
+            page = page.child(v_flex().w_full().gap(theme::z(8.)).children(title.map(|t| div().set(Type::Headline).text_color(p.label).child(t))).child(list));
         }
         page.into_any_element()
     }
@@ -789,7 +781,11 @@ fn is_issue(text: &str) -> bool {
 }
 
 
-pub(super) fn page_card(p: &Palette) -> Div {
+pub(crate) fn page() -> Div {
+    v_flex().w_full().min_w_0().max_w(theme::z(1280.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).gap(theme::z(16.))
+}
+
+pub(crate) fn page_card(p: &Palette) -> Div {
     v_flex().w_full().px(theme::z(14.)).rounded(theme::z(theme::R_CARD)).bg(p.raised).border_1().border_color(p.separator)
 }
 
