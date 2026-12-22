@@ -811,7 +811,15 @@ impl Shell {
                 .when(added > 0, |d| d.child(div().text_color(p.finished).child(format!("+{}", thousands(u64::from(added))))))
                 .when(removed > 0, |d| d.child(div().text_color(p.failed).child(format!("−{}", thousands(u64::from(removed))))))
         };
-        let since = git.base.as_deref().map(|b| format!(" since {}", short_ref(b))).unwrap_or_default();
+        let touched = self.turn_paths(self.changes_scope == "turn");
+        let query = self.changes_search.read(cx).value().trim().to_lowercase();
+        let shown: Vec<&tessel_proto::FileChange> = git
+            .files
+            .iter()
+            .filter(|f| self.changes_scope == "all" || touched.contains(&f.path))
+            .filter(|f| query.is_empty() || f.path.to_lowercase().contains(&query))
+            .collect();
+        let since = git.base.as_deref().filter(|_| self.changes_scope == "all").map(|b| format!(" since {}", short_ref(b))).unwrap_or_default();
         let header = h_flex()
             .h(px(32.))
             .px_3()
@@ -826,10 +834,10 @@ impl Shell {
                     .truncate()
                     .set(Type::Subheadline)
                     .text_color(p.secondary)
-                    .child(format!("{} {} changed", git.files.len(), if git.files.len() == 1 { "file" } else { "files" }))
+                    .child(format!("{} {} changed", shown.len(), if shown.len() == 1 { "file" } else { "files" }))
                     .child(div().text_color(p.tertiary).child(since)),
             )
-            .child(counts(git.added, git.removed))
+            .child(counts(shown.iter().map(|f| f.added).sum(), shown.iter().map(|f| f.removed).sum()))
             .child(
                 Button::new("diff-mode")
                     .small()
@@ -841,15 +849,6 @@ impl Shell {
         if git.files.is_empty() {
             return col.child(header).child(self.quiet("Nothing has changed yet."));
         }
-        // which of them: everything uncommitted, what this session's turns touched, or the last turn's.
-        let touched = self.turn_paths(self.changes_scope == "turn");
-        let query = self.changes_search.read(cx).value().trim().to_lowercase();
-        let shown: Vec<&tessel_proto::FileChange> = git
-            .files
-            .iter()
-            .filter(|f| self.changes_scope == "all" || touched.contains(&f.path))
-            .filter(|f| query.is_empty() || f.path.to_lowercase().contains(&query))
-            .collect();
         let scope = |id: &'static str, label: &'static str| {
             theme::segment(&p, SharedString::from(format!("changes-scope-{id}")), label, self.changes_scope == id).test_support().on_click(cx.listener(move |this, _, _, cx| {
                 this.changes_scope = id;
@@ -864,7 +863,7 @@ impl Shell {
             .flex_shrink_0()
             .border_b_1()
             .border_color(p.separator)
-            .child(theme::tray(&p).child(scope("all", "Uncommitted")).child(scope("session", "This chat")).child(scope("turn", "Last turn")))
+            .child(theme::tray(&p).child(scope("all", if git.base.is_some() { "This branch" } else { "Uncommitted" })).child(scope("session", "This chat")).child(scope("turn", "Last turn")))
             .child(
                 h_flex()
                     .flex_1()

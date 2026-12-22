@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
 use gpui_kit::component::input::{Textarea, TextareaState};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 use tessel_proto::task::TaskAct;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -28,11 +28,12 @@ pub(crate) struct Remarks {
     writing: Option<Writing>,
     pub(crate) input: Entity<TextareaState>,
     next: u64,
+    seen: Rc<Cell<(Pixels, Pixels)>>,
 }
 
 impl Remarks {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        Self { kept: HashMap::new(), writing: None, input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Comment")), next: 1 }
+        Self { kept: HashMap::new(), writing: None, input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Comment")), next: 1, seen: Default::default() }
     }
 
     pub(crate) fn of(&self, about: &About) -> &[Remark] {
@@ -147,21 +148,21 @@ impl Shell {
             notes.push(DiffAnnotation::line(name(None), at(&w.range)));
         }
         let input = self.remarks.input.clone();
+        let seen = self.remarks.seen.clone();
         let (adds, about_add) = (me.clone(), about.clone());
         Diff::new(state)
             .size_full()
             .border_0()
-            .soft_wrap(true)
             .annotations(notes)
             .on_add_annotation(move |range, window, cx| {
                 let _ = adds.update(cx, |this, cx| this.remark_on(about_add.clone(), range, window, cx));
             })
             .render_annotation(move |note, _, _| {
                 let remark = kept.iter().find(|r| *note.id() == name(Some(r.id)));
-                match remark.filter(|r| editing != Some(r.id)) {
+                in_view(&seen, match remark.filter(|r| editing != Some(r.id)) {
                     Some(r) => kept_el(&p, r, &about, &me),
                     None => writing_el(&p, &input, editing.is_some(), &me),
-                }
+                })
             })
     }
 
@@ -191,6 +192,29 @@ impl Shell {
                 .into_any_element(),
         )
     }
+}
+
+const NOTE_PAD: f32 = 12.;
+
+fn in_view(seen: &Rc<Cell<(Pixels, Pixels)>>, note: AnyElement) -> AnyElement {
+    let (from, wide) = seen.get();
+    let seen = seen.clone();
+    let measure = canvas(
+        move |bounds, window, _| {
+            let clip = window.content_mask().bounds;
+            let now = ((clip.left() - bounds.left()).round(), clip.size.width.round());
+            if seen.replace(now) != now {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    );
+    div()
+        .relative()
+        .w_full()
+        .child(measure.absolute().inset_0())
+        .child(div().relative().map(|d| if wide > px(2. * NOTE_PAD) { d.left(from + px(NOTE_PAD)).w(wide - px(2. * NOTE_PAD)) } else { d.w_full() }).child(note))
+        .into_any_element()
 }
 
 fn kept_el(p: &Palette, r: &Remark, about: &About, me: &WeakEntity<Shell>) -> AnyElement {
