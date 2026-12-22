@@ -338,7 +338,7 @@ impl Shell {
 
     pub(crate) fn goal_share(&self, goal: &Task) -> f32 {
         let kids = self.plan_steps(goal);
-        let steps = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped);
+        let steps = kids.iter().filter(|k| k.state != TaskState::Dropped);
         let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
         if all == 0 { 0. } else { done as f32 / all as f32 }
     }

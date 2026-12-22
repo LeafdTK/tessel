@@ -275,7 +275,7 @@ impl Shell {
         } else if asks(t) || (t.changes.is_empty() && t.shots.is_empty()) {
             if lacks(t) { vec![say("Answer")] } else { vec![say("Answer"), act("Let it decide", "decide", TaskAct::Decide)] }
         } else {
-            vec![act("Land", "land", TaskAct::Land), say("Ask for changes")]
+            vec![act("Merge", "land", TaskAct::Land), say("Ask for changes")]
         };
         let several = !t.options.is_empty();
         let rows: Vec<AnyElement> = picks
@@ -387,7 +387,7 @@ impl Shell {
                 let id = g.id.clone();
                 let kids = self.plan_steps(g);
                 let word = self.goal_state(g, &kids).0.name();
-                let steps = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped);
+                let steps = kids.iter().filter(|k| k.state != TaskState::Dropped);
                 let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
                 v_flex()
                     .id(SharedString::from(format!("work-goal-{}", g.id)))

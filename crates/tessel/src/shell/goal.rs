@@ -10,8 +10,6 @@ use tessel_proto::{Request, Response};
 const GAP: f32 = 12.;
 const TILE: f32 = 228.;
 const LINES: usize = 8;
-const CARDS: usize = 5;
-const DONE: usize = 3;
 const ACROSS: usize = 3;
 const ROUND: f32 = 6.;
 const WATCHED: Duration = Duration::from_millis(2500);
@@ -106,15 +104,6 @@ impl Lane {
             Lane::Done => "done",
         }
     }
-
-    fn tone(self, p: &Palette) -> Option<Hsla> {
-        match self {
-            Lane::Working | Lane::Checking => Some(theme::working(p)),
-            Lane::Needs => Some(theme::needs(p)),
-            Lane::Done => Some(p.finished),
-            Lane::Todo => None,
-        }
-    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -193,6 +182,10 @@ fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<
     }
     out.reverse();
     out
+}
+
+fn settled(goal: &Task, kids: &[&Task]) -> bool {
+    goal.state.finished() || (goal.state == TaskState::Review && !kids.is_empty() && kids.iter().all(|k| k.state.finished() && !pr_open(k)))
 }
 
 fn walked(tried: &[Tried]) -> Option<String> {
@@ -475,7 +468,7 @@ impl Shell {
         )
         .absolute()
         .inset_0();
-        let over = goal.state.finished();
+        let over = settled(goal, &kids);
         if !over && kids.iter().any(|k| k.state != TaskState::Dropped) {
             let agents: Vec<super::map::Agent> = std::iter::once(goal).filter(|g| self.wants_you(g) || (g.state == TaskState::Running && self.task_live(g))).chain(kids.iter().copied()).map(|t| self.agent_of(t)).collect();
             let learned = self.goal.lessons.iter().rev().map(|l| sentence(&l.why)).collect();
@@ -483,7 +476,7 @@ impl Shell {
             let mut below: Vec<AnyElement> = [self.goal_list(goal, &kids, cx), self.goal_timeline(goal, &kids, cx), self.goal_asked(goal, cx)].into_iter().flatten().collect();
             if !goal.shots.is_empty() {
                 let p = self.palette.get();
-                below.push(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), None, &p, cx).into_any_element());
+                below.push(self.stage_pictures(&goal.shots, None, &p, cx).into_any_element());
             }
             let head = self.goal_needs(goal, cx);
             return self.work_page("goal-page", super::team::Work { head, rail, machines: self.goal_machines(goal), kids, chats: Vec::new(), below }, cx);
@@ -509,11 +502,10 @@ impl Shell {
                     .gap(theme::z(24.))
                     .child(measure)
                     .children(self.goal_needs(goal, cx))
+                    .when(!goal.shots.is_empty(), |d| d.child(self.stage_pictures(&goal.shots, None, &p, cx)))
                     .children(self.computers(&self.goal_machines(goal), cx))
-                    .children(self.goal_board(&kids, cx).filter(|_| !over))
                     .child(h_flex().w_full().flex_wrap().items_start().gap(theme::z(24.)).children(if over { [right, left] } else { [left, right] }.into_iter().flatten()))
-                    .children(self.goal_board(&kids, cx).filter(|_| over))
-                    .when(!goal.shots.is_empty(), |d| d.child(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), None, &p, cx))),
+                    .children(self.goal_tasks(&kids, cx)),
             )
             .into_any_element()
     }
@@ -538,17 +530,18 @@ impl Shell {
         let p = self.palette.get();
         let kids = self.plan_steps(goal);
         let (state, live) = self.goal_state(goal, &kids);
-        let steps = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped);
+        let steps = kids.iter().filter(|k| k.state != TaskState::Dropped);
+        let over = settled(goal, &kids);
         let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
         let count = match all {
             0 => None,
-            1 if goal.state.finished() => Some("1 task".to_owned()),
-            n if goal.state.finished() => Some(format!("{n} tasks")),
+            1 if over => Some("1 task".to_owned()),
+            n if over => Some(format!("{n} tasks")),
             n => Some(format!("{done} of {n} done")),
         };
         self.view_bar()
             .child(chip(&p, Some(super::frame::mark(state, live, &p)), state.name()))
-            .children(count.map(|c| chip(&p, Some(portion(self.goal_share(goal), if goal.state.finished() { p.finished } else { theme::working(&p) })), c)))
+            .children(count.map(|c| chip(&p, Some(portion(self.goal_share(goal), if over { p.finished } else { theme::working(&p) })), c)))
             .children(goal.due_ms.filter(|_| !goal.state.finished()).map(|d| chip(&p, Some(glyph(&p, "calendar")), due_text(d, now_ms()))))
             .children(self.goal_usage(goal, &kids).map(|u| chip(&p, Some(glyph(&p, "gauge")), u)))
             .into_any_element()
@@ -788,51 +781,42 @@ impl Shell {
         }
     }
 
-    fn goal_board(&self, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
-        let kids: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped).collect();
+    fn goal_tasks(&self, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut kids: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped).collect();
         if kids.is_empty() {
             return None;
         }
+        kids.sort_by_key(|t| std::cmp::Reverse(self.goal_since(t)));
         let p = self.palette.get();
-        let lanes = Lane::ALL.into_iter().filter(|l| kids.iter().any(|t| Lane::of(t) == *l)).count();
-        let across = |n: usize| px(((self.goal.width.get() - f32::from(theme::z(GAP)) * (n - 1) as f32) / n as f32 - 0.05).max(1.));
-        let mut row = h_flex().id("goal-board").test_support().w_full().items_start().gap(theme::z(if lanes == 2 { 24. } else { GAP }));
-        for lane in Lane::ALL {
-            let mut mine: Vec<&Task> = kids.iter().copied().filter(|t| Lane::of(t) == lane).collect();
-            if mine.is_empty() {
-                continue;
-            }
-            match lane {
-                Lane::Done => mine.sort_by_key(|t| std::cmp::Reverse(self.goal_since(t))),
-                _ => mine.sort_by_key(|t| (t.created_ms, t.id.clone())),
-            }
-            let key = format!("goal-lane-{}", lane.id());
-            let open = self.stage_open.contains(&key);
-            let total = mine.len();
-            let most = match lane {
-                Lane::Needs => usize::MAX,
-                _ if lanes == 1 => CARDS + 1,
-                Lane::Done => DONE,
-                _ => CARDS,
-            };
-            let long = total > most.saturating_add(1);
-            if long && !open {
-                mine.truncate(most);
-            }
-            let mut col = v_flex().flex_1().min_w_0().gap(theme::z(8.)).child(
-                h_flex().h(theme::z(24.)).gap(theme::z(8.)).items_center().children(lane.tone(&p).map(|c| status_dot(c, false, &p))).child(div().set(Type::Headline).text_color(p.label).child(lane.name())),
-            );
-            let mut cards = if lanes == 1 { h_flex().w_full().flex_wrap().items_stretch().gap(theme::z(GAP)) } else { v_flex().w_full().gap(theme::z(8.)) };
-            for t in mine {
-                cards = cards.child(div().map(|d| if lanes == 1 { d.w(across(3)) } else { d.w_full() }).child(self.lane_card(t, lane, cx)));
-            }
-            col = col.child(cards);
-            if long {
-                col = col.child(h_flex().ml(theme::z(-8.)).child(self.goal_more(key, open, format!("Show all {total}"), "Show less", cx)));
-            }
-            row = row.child(col);
+        let key = "goal-tasks".to_owned();
+        let open = self.stage_open.contains(&key);
+        let total = kids.len();
+        let long = total > LINES + 2;
+        if long && !open {
+            kids.truncate(LINES);
         }
-        Some(row.into_any_element())
+        let mut list = page_card(&p);
+        for (i, t) in kids.into_iter().enumerate() {
+            let id = t.id.clone();
+            let agent = self.agent_of(t);
+            let line = self.goal_card_line(t, now_ms());
+            list = list.child(
+                page_row(&p, i)
+                    .id(SharedString::from(format!("goal-card-{}", t.id)))
+                    .test_support()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.stage_pick_now(Some(id.clone()));
+                        cx.notify();
+                    }))
+                    .child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p))
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(t.title.clone()))
+                    .when(!line.is_empty(), |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(line)))
+                    .children(self.goal_card_time(t, now_ms()).map(|at| div().w(theme::z(44.)).flex_shrink_0().text_right().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(at))),
+            );
+        }
+        let side = if long { self.goal_side(key, open, "Show all", "Show less", cx) } else { div().set(Type::Subheadline).text_color(p.secondary).child(total.to_string()).into_any_element() };
+        Some(section(&p, "Tasks", Some(side), list).into_any_element())
     }
 
     fn goal_timeline(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -879,7 +863,11 @@ impl Shell {
         }
         let p = self.palette.get();
         let mut list = page_card(&p);
-        for (i, a) in goal.accept.iter().enumerate() {
+        let mut items: Vec<&tessel_proto::task::Accept> = goal.accept.iter().collect();
+        if settled(goal, kids) {
+            items.sort_by_key(|a| proven(&a.id, goal, kids).is_some_and(|t| t.ok && t.how != Some(How::StandIn)));
+        }
+        for (i, a) in items.into_iter().enumerate() {
             let t = proven(&a.id, goal, kids);
             let (word, tone) = proven_word(t, &p);
             let key = format!("goal-item-{}", a.id);

@@ -359,7 +359,7 @@ pub struct Shell {
     pub(crate) stage_diff_for: Option<String>,
     pub(crate) stage_diff_parts: Vec<tessel_proto::FileDiff>,
     pub(crate) stage_diff: Option<Entity<gpui_kit::component::diff::DiffState>>,
-    pub(crate) stage_shot: usize,
+    pub(crate) stage_shot: Option<usize>,
     pub(crate) stage_open: HashSet<String>,
     pub(crate) goal: goal::GoalView,
     pub(crate) stage_swatch: Option<usize>,
@@ -975,7 +975,7 @@ impl Shell {
             stage_diff: None,
             stage_open: HashSet::new(),
             goal: Default::default(),
-            stage_shot: 0,
+            stage_shot: None,
             stage_swatch: None,
             board_land: None,
             board_branch: cx.new(|cx| InputState::new(window, cx).placeholder("Branch name")),
@@ -3368,20 +3368,6 @@ pub(crate) fn live_dot(core: Hsla, p: &Palette) -> Div {
         .flex_shrink_0()
         .child(held_canvas(Held::Ring { core, track: p.label.opacity(0.14) }).absolute().inset_0().size_full())
         .child(div().absolute().left(edge).top(edge).size(dot).rounded_full().bg(core))
-}
-
-pub(crate) fn status_dot(core: Hsla, live: bool, p: &Palette) -> Div {
-    let track = p.label.opacity(0.14);
-    let mut dot = div().relative().size(px(8.)).flex_shrink_0().child(div().size_full().rounded_full().bg(core));
-    if live {
-        let ring = held_canvas(Held::Ring { core, track })
-        .absolute()
-        .left(px(-5.))
-        .top(px(-5.))
-        .size(px(18.));
-        dot = dot.child(ring);
-    }
-    dot
 }
 
 fn paint_ring(bounds: Bounds<Pixels>, core: Hsla, track: Hsla, window: &mut Window) {

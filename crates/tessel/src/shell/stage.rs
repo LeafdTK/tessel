@@ -44,7 +44,7 @@ impl Shell {
 
     pub(crate) fn stage_pick_now(&mut self, pick: Option<String>) {
         self.stage_pick = pick;
-        self.stage_shot = 0;
+        self.stage_shot = None;
         self.stage_swatch = None;
         self.changing_task = None;
     }
@@ -352,7 +352,6 @@ impl Shell {
         let swatched = t.options.iter().any(|o| !o.shots.is_empty());
         let shown = if swatched { self.stage_swatch.unwrap_or(0).min(t.options.len().saturating_sub(1)) } else { 0 };
         let pictures: Vec<String> = if swatched { t.options[shown].shots.clone() } else { t.shots.clone() };
-        let at = self.stage_shot.min(pictures.len().saturating_sub(1));
         let (status, found) = self.stage_status(t);
         let mut card_el = super::board::page_card(&p).py(theme::z(14.)).gap(theme::z(12.)).child(div().max_w(theme::z(820.)).set(Type::Prose).text_color(p.label).child(status));
         if let Some(row) = self.stage_answers(t, shown, swatched, true, cx) {
@@ -385,7 +384,7 @@ impl Shell {
             main = main.child(v_flex().w_full().gap(theme::z(10.)).child(label(&p, "Now")).child(div().w_full().p(theme::z(16.)).rounded(theme::z(theme::R_CARD)).bg(p.raised).border_1().border_color(p.separator).child(feed)));
         }
         if !pictures.is_empty() {
-            main = main.child(self.stage_pictures(&pictures, at, swatched.then(|| t.options[shown].label.as_str()), &p, cx));
+            main = main.child(self.stage_pictures(&pictures, swatched.then(|| t.options[shown].label.as_str()), &p, cx));
         }
         if !found.trim().is_empty() {
             let key = format!("found-{}", t.id);
@@ -466,10 +465,37 @@ impl Shell {
         }
     }
 
-    pub(super) fn stage_pictures(&self, pictures: &[String], at: usize, caption: Option<&str>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn stage_pictures(&self, pictures: &[String], caption: Option<&str>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let screens = screens_of(pictures);
+        let at = self.stage_shot.filter(|i| *i < pictures.len()).or(screens.first().copied()).unwrap_or(0);
         let shot = self.shot_src(&pictures[at]);
-        let name = caption.map(str::to_owned).unwrap_or_else(|| picture_name(&pictures[at]));
-        let mut sec = v_flex().w_full().gap(theme::z(10.)).child(h_flex().items_center().gap(theme::z(10.)).child(label(p, "Screenshots")).child(div().set(Type::Subheadline).text_color(p.tertiary).child(name)));
+        let (screen, wide) = picture_of(&pictures[at]);
+        let name = caption.map(str::to_owned).unwrap_or_else(|| screen.clone());
+        let sizes: Vec<(usize, u32)> = pictures.iter().enumerate().filter_map(|(i, s)| picture_of(s).1.map(|w| (i, w))).filter(|(i, _)| picture_of(&pictures[*i]).0 == screen).collect();
+        let mut sizes = if sizes.len() > 1 { sizes } else { Vec::new() };
+        sizes.sort_by_key(|(_, w)| std::cmp::Reverse(*w));
+        let switch = sizes.into_iter().map(|(i, w)| {
+            let on = wide == Some(w);
+            theme::button(p, format!("stage-size-{i}"), format!("{w}"), None, if on { theme::ButtonKind::Secondary } else { theme::ButtonKind::Ghost })
+                .h(theme::z(24.))
+                .px(theme::z(8.))
+                .when(!on, |b| b.text_color(p.secondary))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.stage_shot = Some(i);
+                    cx.notify();
+                }))
+                .test_support()
+                .into_any_element()
+        });
+        let head = h_flex()
+            .w_full()
+            .h(theme::z(24.))
+            .items_center()
+            .gap(theme::z(10.))
+            .child(label(p, "Screenshots"))
+            .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(name))
+            .child(h_flex().flex_shrink_0().gap(theme::z(2.)).children(switch));
+        let mut sec = v_flex().w_full().gap(theme::z(8.)).child(head);
         sec = sec.child(
             div()
                 .id("stage-shot")
@@ -483,10 +509,11 @@ impl Shell {
                 .child(div().absolute().inset_0().child(self.mat_el(MAT, cx)))
                 .child(div().relative().size_full().p(theme::z(MAT_PAD)).child(div().size_full().rounded(theme::z(theme::nested(MAT, MAT_PAD))).overflow_hidden().bg(p.window).shadow_md().when_some(shot, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Contain))))),
         );
-        if pictures.len() > 1 {
+        if screens.len() > 1 {
             let mut strip = h_flex().gap(theme::z(8.)).flex_wrap();
-            for (i, path) in pictures.iter().enumerate() {
-                let on = i == at;
+            for i in screens {
+                let path = &pictures[i];
+                let on = picture_of(path).0 == screen;
                 strip = strip.child(
                     div()
                         .id(("stage-thumb", i))
@@ -500,7 +527,7 @@ impl Shell {
                         .border_color(if on { p.accent } else { p.separator })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.stage_shot = i;
+                            this.stage_shot = Some(i);
                             cx.notify();
                         }))
                         .when_some(self.shot_src(path), |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover))),
@@ -668,7 +695,7 @@ impl Shell {
                             .hover(|d| d.border_color(if on { p.accent } else { p.tertiary }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.stage_swatch = Some(i);
-                                this.stage_shot = 0;
+                                this.stage_shot = None;
                                 cx.notify();
                             }))
                             .child(div().w_full().h(theme::z(128.)).rounded_t(theme::z(theme::R_CARD - 1.)).overflow_hidden().bg(p.fill).when_some(thumb, |d, src| d.child(img(src).size_full().rounded_t(theme::z(theme::R_CARD - 1.)).object_fit(ObjectFit::Cover))))
@@ -703,7 +730,7 @@ impl Shell {
             TaskState::Review if blocked(t) => {
                 row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx));
                 if !t.changes.is_empty() {
-                    row = row.child(act("land", "Merge anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    row = row.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx));
                 }
             }
             TaskState::Review if lacks(t) => {
@@ -716,17 +743,17 @@ impl Shell {
                 row = row
                     .child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(act("land", "Merge anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    .child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx));
             }
             TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
                 row = row
                     .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(act("land", "Merge anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    .child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx));
             }
             TaskState::Review => {
                 row = row
-                    .child(act("land", "Land", theme::ButtonKind::Primary, TaskAct::Land, cx))
+                    .child(act("land", if t.plan { "Mark done" } else { "Merge" }, theme::ButtonKind::Primary, TaskAct::Land, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
                     .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
             }
@@ -831,15 +858,24 @@ fn label(p: &Palette, text: &str) -> Div {
     super::frame::heading(p, text.to_owned())
 }
 
-fn picture_name(path: &str) -> String {
+fn picture_of(path: &str) -> (String, Option<u32>) {
     let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let stem = stem.split_once('-').filter(|(id, rest)| id.len() >= 8 && !rest.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit())).map_or(stem.as_str(), |(_, rest)| rest).to_owned();
-    let (name, wide) = stem.split_once('@').map_or((stem.as_str(), None), |(n, w)| (n, Some(w)));
-    let name = super::sentence(&name.replace(['-', '_'], " "));
-    match wide {
-        Some(w) => format!("{name}, {w} wide"),
-        None => name,
+    let (name, wide) = stem.split_once('@').map_or((stem.as_str(), None), |(n, w)| (n, w.parse().ok()));
+    (super::sentence(&name.replace(['-', '_'], " ")), wide)
+}
+
+fn screens_of(pictures: &[String]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for (i, path) in pictures.iter().enumerate() {
+        let (name, wide) = picture_of(path);
+        match out.iter_mut().find(|o| picture_of(&pictures[**o]).0 == name) {
+            Some(o) if wide > picture_of(&pictures[*o]).1 => *o = i,
+            Some(_) => {}
+            None => out.push(i),
+        }
     }
+    out
 }
 
 pub(crate) fn clip(text: &str, lines: usize, chars: usize) -> String {
@@ -1676,9 +1712,11 @@ mod tests {
 
     #[test]
     fn a_picture_is_named_for_what_it_shows() {
-        assert_eq!(super::picture_name("/kept/t9b6ff/ee330b09bf9a-confirm@1100.png"), "Confirm, 1100 wide");
-        assert_eq!(super::picture_name("/x/cart-empty.png"), "Cart empty");
-        assert_eq!(super::picture_name("option-1.png"), "Option 1");
+        assert_eq!(super::picture_of("/kept/t9b6ff/ee330b09bf9a-confirm@1100.png"), ("Confirm".into(), Some(1100)));
+        assert_eq!(super::picture_of("/x/cart-empty.png"), ("Cart empty".into(), None));
+        assert_eq!(super::picture_of("option-1.png"), ("Option 1".into(), None));
+        let two = ["a/list@1100.png", "a/list@1440.png", "a/stop@1440.png", "a/stop@1100.png"].map(str::to_owned);
+        assert_eq!(super::screens_of(&two), [1, 2], "a screen is shown once, at its widest");
     }
 
     #[test]

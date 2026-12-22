@@ -398,7 +398,7 @@ impl Shell {
         let p = self.palette.get();
         let kids = self.plan_steps(g);
         let (state, live) = self.goal_state(g, &kids);
-        let steps: Vec<&&Task> = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped).collect();
+        let steps: Vec<&&Task> = kids.iter().filter(|k| k.state != TaskState::Dropped).collect();
         let done = steps.iter().filter(|k| Lane::of(k) == Lane::Done).count();
         let share = if steps.is_empty() { 0. } else { done as f32 / steps.len() as f32 };
         let key = format!("goal:{}", g.id);
