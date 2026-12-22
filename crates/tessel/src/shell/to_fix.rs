@@ -14,6 +14,18 @@ pub(crate) struct ToFix {
     sending: Option<SessionId>,
 }
 
+impl ToFix {
+    pub(crate) fn is_open(&self, key: &str) -> bool {
+        self.open.contains(key)
+    }
+
+    pub(crate) fn toggle(&mut self, key: &str) {
+        if !self.open.remove(key) {
+            self.open.insert(key.to_owned());
+        }
+    }
+}
+
 struct Fix {
     id: String,
     title: String,
@@ -126,8 +138,7 @@ impl Shell {
             let mut row = v_flex().child(
                 h_flex()
                     .items_start()
-                    .mx_1()
-                    .px_2()
+                    .px(px(super::proof::EDGE))
                     .py(px(5.))
                     .gap_2()
                     .child(
@@ -166,11 +177,11 @@ impl Shell {
             );
             if open {
                 let log = f.detail == "Failed check";
-                let mut body = v_flex().ml(px(36.)).mr_3().mb_2().gap_2();
+                let mut body = v_flex().ml(px(super::proof::INDENT)).mr_3().mb_2().gap_2();
                 if !f.body.is_empty() {
                     let text = div().id(SharedString::from(format!("fix-body-{}", f.id))).test_support().max_h(px(240.)).px_2().py(px(6.)).rounded(px(theme::R_TILE)).bg(p.fill).text_color(p.label);
                     body = body.child(if log {
-                        text.flex().items_start().overflow_scroll().set(Type::Subheadline).font_family(theme::mono()).whitespace_nowrap().child(div().flex_none().child(f.body.clone()))
+                        text.overflow_y_scroll().set(Type::Subheadline).font_family(theme::mono()).child(f.body.clone())
                     } else {
                         text.overflow_y_scroll().set(Type::Callout).child(f.body.clone())
                     });

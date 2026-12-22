@@ -3174,6 +3174,7 @@ fn house_rules_are_listed_set_up_and_taught_in_small_chats_of_their_own(cx: &mut
     let mut proved = a.clone();
     proved.proof = Some(Proof { verdict: Verdict::Concerns, findings: vec![finding], ..Default::default() });
     rig.feed(cx, vec![UiEvent::Session(proved)]);
+    rig.click(cx, "proof-finding-0");
     rig.click(cx, "proof-rule-0");
     let (_, worktree, prompt, _) = created(&mut rig).expect("a chat to make the rule");
     assert!(!worktree && prompt.contains("Retries hammer the auth server") && prompt.contains("src/login.rs:9"));

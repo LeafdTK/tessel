@@ -1182,19 +1182,21 @@ impl Shell {
             Some(g) if !g.is_repo => col = col.child(dim("Not a git repository.".into())),
             Some(g) => {
                 col = col.child(line(g.branch.clone().unwrap_or_else(|| "Detached".into())));
+                let mut said = Vec::new();
                 if let Some(base) = &g.base {
                     let ahead = match g.ahead {
                         0 => "no commits".to_owned(),
                         1 => "1 commit".to_owned(),
                         n => format!("{n} commits"),
                     };
-                    col = col.child(dim(format!("{ahead} ahead of {}", short_ref(base))));
+                    said.push(format!("{ahead} ahead of {}", short_ref(base)));
                 }
-                col = col.child(dim(format!("{} files changed, +{} −{}", g.files.len(), g.added, g.removed)));
+                said.push(format!("{} files, +{} −{}", g.files.len(), g.added, g.removed));
+                col = col.child(dim(said.join(" · ")));
             }
         }
 
-        let refresh = theme::button(&p, "checks-refresh", if self.ws.pr_loading { "Checking…" } else { "Refresh" }, None, theme::ButtonKind::Ghost).test_support().when(self.ws.pr_loading, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+        let refresh = theme::button(&p, "checks-refresh", if self.ws.pr_loading { "Checking…" } else { "Refresh" }, None, theme::ButtonKind::Ghost).mr(px(-super::proof::EDGE)).text_color(if self.ws.pr_loading { p.tertiary } else { p.secondary }).test_support().on_click(cx.listener(|this, _, _, cx| {
             if !this.ws.pr_loading {
                 this.refresh_workspace();
                 cx.notify();
@@ -1222,49 +1224,37 @@ impl Shell {
             .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)));
 
         let known = self.ws_session.map(|s| self.known_failing(s)).unwrap_or_default();
-        col = col.child(self.head_row("Checks", None));
-        if pr.checks.is_empty() {
-            col = col.child(dim("No checks have reported.".into()));
-        }
         let failing = pr.checks.iter().filter(|c| c.state == CheckState::Failing).count();
         let pending = pr.checks.iter().filter(|c| c.state == CheckState::Pending).count();
-        if !pr.checks.is_empty() {
-            let verdict = match (failing, pending) {
-                (0, 0) => "All passing".to_owned(),
-                (0, n) => format!("{n} still running"),
-                (f, _) => format!("{f} failing"),
-            };
-            col = col.child(div().px_3().pb_1().set(Type::Subheadline).text_color(if failing > 0 { p.failed } else { p.secondary }).child(verdict));
-        }
+        let verdict = match (pr.checks.len(), failing, pending) {
+            (0, ..) => "None yet".to_owned(),
+            (_, 0, 0) => "All passing".to_owned(),
+            (_, 0, n) => format!("{n} still running"),
+            (_, f, _) => format!("{f} failing"),
+        };
+        col = col.child(self.head_row("Checks", Some(div().set(Type::Subheadline).text_color(if failing > 0 { p.failed } else { p.secondary }).child(verdict).into_any_element())));
         for (ix, c) in pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing || !known.contains(&c.name)) {
-            // only a failure is coloured: it is the one that wants you.
-            let (glyph, color, word) = match c.state {
-                CheckState::Passing => ("✓", p.secondary, "passing"),
-                CheckState::Failing => ("✕", p.failed, "failing"),
-                CheckState::Pending => ("○", p.secondary, "running"),
-                CheckState::Skipped => ("–", p.tertiary, "skipped"),
-                CheckState::Unknown => ("?", p.tertiary, "unknown"),
+            use super::frame::Mark;
+            let (kind, word) = match c.state {
+                CheckState::Passing => (Mark::Done, "Passing"),
+                CheckState::Failing => (Mark::Failed, "Failing"),
+                CheckState::Pending => (Mark::Checking, "Running"),
+                CheckState::Skipped => (Mark::Queued, "Skipped"),
+                CheckState::Unknown => (Mark::Queued, "Unknown"),
             };
             let url = c.url.clone();
             col = col.child(
-                h_flex()
-                    .id(("check", ix))
+                super::proof::check_row(("check", ix), super::frame::mark(kind, false, &p))
                     .test_support()
                     .aria_label(SharedString::from(format!("{}, {word}", c.name)))
-                    .h(px(24.))
-                    .mx_1()
-                    .px_2()
-                    .gap_2()
-                    .rounded(px(theme::R_TILE))
                     .when(url.is_some(), |d| d.hover(|d| d.bg(p.hover)))
                     .on_click(move |_, _, cx| {
                         if let Some(url) = &url {
                             super::open_url(cx, url);
                         }
                     })
-                    .child(div().w(px(12.)).flex_shrink_0().set(Type::Callout).text_color(color).child(glyph))
-                    .child(div().flex_1().overflow_hidden().set(Type::Callout).text_color(p.label).truncate().child(c.name.clone()))
-                    .child(div().flex_shrink_0().set(Type::Subheadline).text_color(color).child(word)),
+                    .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(c.name.clone()))
+                    .child(div().flex_shrink_0().set(Type::Subheadline).text_color(if c.state == CheckState::Failing { p.failed } else { p.secondary }).child(word)),
             );
         }
         col
@@ -1327,8 +1317,7 @@ impl Shell {
             .h(px(28.))
             .mt(px(14.))
             .mb(px(2.))
-            .pl_3()
-            .pr_2()
+            .px_3()
             .items_center()
             .child(div().flex_1().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(self.palette.get().secondary).child(title))
             .children(action)
