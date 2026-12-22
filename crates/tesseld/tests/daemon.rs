@@ -32,6 +32,16 @@ fn fixture(name: &str) -> Vec<RecLine> {
             })
             .collect();
     }
+    if name == "late" {
+        let first: Vec<RecLine> = fixture("plain>plain");
+        let result = first.iter().position(|r| r.text().is_some_and(|l| l.contains("\"type\":\"result\""))).unwrap();
+        let second = first.iter().rposition(|r| r.dir == Dir::In).unwrap();
+        let mut recs = first[..result].to_vec();
+        recs.push(first[second].clone());
+        recs.push(first[result].clone());
+        recs.extend(first[second + 1..].iter().cloned());
+        return recs;
+    }
     if let Some((secs, base)) = name.strip_prefix("limit:").and_then(|n| n.split_once(':')) {
         let reset = (now_ms() / 1000) as i64 + secs.parse::<i64>().unwrap();
         return fixture(base)
@@ -3386,6 +3396,37 @@ async fn what_you_send_while_it_works_waits_its_turn_and_can_be_taken_back() {
 
     until(&c, s.id, "the queue drained", |s| s.queued.is_empty()).await;
     assert_eq!(users(&snapshot(&c, s.id).await), ["please write the file", "keep it short", "then say done"], "each goes when the turn before it ends, in order");
+}
+
+#[tokio::test]
+async fn a_queued_message_can_be_sent_into_the_running_turn() {
+    let d = Daemon::start(&["late>plain"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("write it")).await;
+    until(&c, s.id, "working", |s| s.run_state == RunState::Working && s.model.is_some()).await;
+    say(&c, s.id, "then the docs", true).await;
+    say(&c, s.id, "keep it short", true).await;
+
+    let now = Request::SessionSendNow { cmd_id: Uuid::new_v4(), session: s.id, index: 1, text: "keep it short".into() };
+    c.request(now.clone()).await.unwrap();
+    assert_eq!(c.request(now).await.unwrap(), Response::Ack, "asked again after a dropped link, it isn't sent twice");
+    let gone = Request::SessionSendNow { cmd_id: Uuid::new_v4(), session: s.id, index: 0, text: "never queued".into() };
+    assert!(c.request(gone).await.unwrap_err().to_string().contains("isn't in the queue any more"));
+
+    until(&c, s.id, "all done", |s| s.queued.is_empty() && s.run_state == RunState::Idle).await;
+    let snap = snapshot(&c, s.id).await;
+    let order: Vec<String> = snap
+        .items
+        .iter()
+        .filter_map(|i| match &i.body {
+            ItemBody::User { text, .. } => Some(text.clone()),
+            ItemBody::Turn { .. } => Some("--".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["write it", "keep it short", "--", "--", "then the docs", "--"], "it went at once, and the queue waited until it was answered");
+    let wrote = d.written();
+    assert!(!wrote.iter().any(|w| w["request"]["subtype"] == "interrupt" || w.get("priority").is_some()), "the step under way is left to finish");
 }
 
 fn said(snap: &SessionSnapshot) -> Vec<String> {

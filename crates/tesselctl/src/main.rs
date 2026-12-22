@@ -29,7 +29,10 @@ const HELP: &str = "tesselctl: drive the tessel daemon
       --name NAME      worktree and branch name
       --goal TEXT      the one-line \"what is this\"
       --model MODEL
-  tesselctl send SESSION text...            send a message
+  tesselctl send SESSION [--queue] text...  send a message: a working agent takes it after the step it's on.
+                                            --queue: once its turn ends, or the usage limit resets
+  tesselctl queue SESSION [--json]          what's queued
+  tesselctl queue SESSION now|rm [N]        send number N now (default: the first), or take it back
   tesselctl events SESSION [--follow] [--json]   show the transcript, then live events
   tesselctl watch [--json]                  live summary of every session
   tesselctl ask [--repo DIR] text...        talk to the factory agent: it answers, files work, builds goals
@@ -584,6 +587,31 @@ async fn run() -> anyhow::Result<()> {
             let session = resolve(&client, &args.next("a session")?).await?;
             let text = args.rest.join(" ");
             client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments: Vec::new(), queue }).await?;
+        }
+        "queue" => {
+            let session = resolve(&client, &args.next("a session")?).await?;
+            let Response::Sessions { sessions } = client.request(Request::SessionList).await? else { bail!("unexpected reply") };
+            let queued = sessions.into_iter().find(|s| s.id == session).context("that session is gone")?.queued;
+            let Some(what) = args.rest.first().cloned() else {
+                if json {
+                    println!("{}", serde_json::to_string(&queued)?);
+                } else {
+                    for (n, text) in queued.iter().enumerate() {
+                        println!("{}  {}", n + 1, one_line(text, 200));
+                    }
+                }
+                return Ok(());
+            };
+            let n: usize = args.rest.get(1).map_or(Ok(1), |n| n.parse()).context("which one is a number")?;
+            let index = n.checked_sub(1).filter(|i| *i < queued.len()).with_context(|| format!("there's no number {n} in the queue"))?;
+            let text = queued[index].clone();
+            let (req, said) = match what.as_str() {
+                "now" => (Request::SessionSendNow { cmd_id: Uuid::new_v4(), session, index, text: text.clone() }, "sent"),
+                "rm" => (Request::SessionUnqueue { session, index, text: text.clone() }, "taken back"),
+                other => bail!("now or rm, not {other}"),
+            };
+            client.request(req).await?;
+            println!("{said}: {}", one_line(&text, 200));
         }
         "events" => {
             let follow = args.flag("--follow") || args.flag("-f");

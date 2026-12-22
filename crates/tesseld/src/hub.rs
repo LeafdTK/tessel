@@ -1819,6 +1819,16 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.unqueue(session, index, &text);
                 Ok(Response::Ack)
             }
+            Request::SessionSendNow { cmd_id, session, index, text } => {
+                if self.done.contains_key(&cmd_id) {
+                    return Some(Ok(Response::Ack));
+                }
+                let r = self.send_now(cmd_id, session, index, &text);
+                if r.is_ok() {
+                    self.remember(cmd_id, Response::Ack);
+                }
+                r.map(|_| Response::Ack)
+            }
             Request::SessionSnooze { session, until_ms } => self.snooze_session(session, until_ms),
             Request::SessionCarryOn { session, on, .. } => self.set_carry_on(session, on),
             Request::SessionNotify { session, kind, text } => self.apply(session, Input::Notify { blocked: kind.trim() == "blocked", text }).map(|_| Response::Ack),
@@ -2959,6 +2969,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let now = now_ms();
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let was_open = live.state.turn_open();
+        if matches!(input, Input::Agent(AgentEvent::TurnFinished { .. })) {
+            live.interrupt_deadline = None;
+        }
         let fx = live.state.apply(input, now);
         let ended = !live.state.turn_open();
         if ended {
@@ -3780,7 +3793,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 

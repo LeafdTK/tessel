@@ -33,13 +33,32 @@ impl Hub {
     }
 
     pub(super) fn unqueue(&mut self, session: SessionId, index: usize, text: &str) {
-        let Some(q) = self.queued.get_mut(&session) else { return };
-        let at = if q.get(index).is_some_and(|m| m.text == text) { Some(index) } else { q.iter().position(|m| m.text == text) };
-        if let Some(at) = at {
-            q.remove(at);
+        if self.take_queued(session, index, text).is_some() {
             self.save_queue();
             self.publish_summary(session, now_ms());
         }
+    }
+
+    fn take_queued(&mut self, session: SessionId, index: usize, text: &str) -> Option<(usize, Queued)> {
+        let q = self.queued.get_mut(&session)?;
+        let at = if q.get(index).is_some_and(|m| m.text == text) { index } else { q.iter().position(|m| m.text == text)? };
+        q.remove(at).map(|m| (at, m))
+    }
+
+    pub(super) fn send_now(&mut self, cmd_id: Uuid, session: SessionId, index: usize, text: &str) -> Result<(), RpcError> {
+        if !self.sessions.contains_key(&session) {
+            return Err(not_found(session));
+        }
+        let Some((at, m)) = self.take_queued(session, index, text) else {
+            return Err(RpcError::new(ErrorCode::NotFound, "that message isn't in the queue any more"));
+        };
+        let sent = self.send_user(session, cmd_id, m.text.clone(), m.attachments.clone());
+        if sent.is_err() {
+            self.queued.entry(session).or_default().insert(at, m);
+        }
+        self.save_queue();
+        self.publish_summary(session, now_ms());
+        sent
     }
 
     pub(super) fn deliver_queued(&mut self, session: SessionId) -> bool {

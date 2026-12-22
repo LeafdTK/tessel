@@ -933,3 +933,60 @@ fn an_idle_that_arrives_late_doesnt_end_the_turn_asked_for_right_after() {
     s.apply(idle(), T0 + 90);
     assert!(!s.turn_open(), "the second turn's own idle does end it");
 }
+
+fn sent(id: &str) -> Input {
+    Input::UserSent { item_id: ItemId(id.into()), text: id.into(), attachments: vec![] }
+}
+
+fn echoed(id: &str) -> Input {
+    Input::Agent(AgentEvent::UserMessage { item_id: ItemId(format!("echo-{id}")), text: id.into() })
+}
+
+fn turn_done(outcome: TurnOutcome) -> Input {
+    Input::Agent(AgentEvent::TurnFinished { outcome, cost_usd: None, duration_ms: None, usage: None })
+}
+
+fn gone_idle() -> Input {
+    Input::Agent(AgentEvent::Phase { phase: AgentPhase::Idle })
+}
+
+#[test]
+fn a_message_sent_too_late_for_a_turn_keeps_it_working_until_that_is_answered() {
+    for (first, notices) in [(TurnOutcome::Completed, 0), (TurnOutcome::Interrupted, 1)] {
+        let mut s = SessionState::new(meta());
+        s.apply(sent("one"), T0);
+        s.apply(echoed("one"), T0 + 1);
+        s.apply(sent("two"), T0 + 2);
+        s.apply(turn_done(first), T0 + 3);
+        assert_eq!(s.run_state(T0 + 3), RunState::Working, "the agent hasn't read the second yet");
+        assert!(s.attention.is_none(), "so it isn't finished");
+        s.apply(echoed("two"), T0 + 4);
+        s.apply(turn_done(TurnOutcome::Completed), T0 + 5);
+        assert_eq!(s.run_state(T0 + 5), RunState::Idle);
+        assert_eq!(s.attention.as_ref().unwrap().reason, AttentionReason::Finished);
+        s.apply(gone_idle(), T0 + 6);
+        assert_eq!(s.run_state(T0 + 6), RunState::Idle);
+        let count = |f: fn(&ItemBody) -> bool| s.items().iter().filter(|i| f(&i.body)).count();
+        assert_eq!(count(|b| matches!(b, ItemBody::User { .. })), 2, "each message is shown once");
+        assert_eq!(count(|b| matches!(b, ItemBody::Notice { .. })), notices);
+    }
+}
+
+#[test]
+fn a_slash_command_the_agent_never_repeats_still_ends_its_turn() {
+    let mut s = SessionState::new(meta());
+    s.apply(sent("/context"), T0);
+    s.apply(turn_done(TurnOutcome::Completed), T0 + 1);
+    s.apply(gone_idle(), T0 + 2);
+    assert_eq!(s.run_state(T0 + 2), RunState::Idle);
+    assert_eq!(s.attention.as_ref().unwrap().reason, AttentionReason::Finished);
+
+    let mut s = SessionState::new(meta());
+    s.apply(sent("one"), T0);
+    s.apply(echoed("one"), T0 + 1);
+    s.apply(sent("/compact"), T0 + 2);
+    s.apply(turn_done(TurnOutcome::Completed), T0 + 3);
+    assert_eq!(s.run_state(T0 + 3), RunState::Working);
+    s.apply(turn_done(TurnOutcome::Completed), T0 + 4);
+    assert_eq!(s.run_state(T0 + 4), RunState::Idle, "its own result ends it");
+}

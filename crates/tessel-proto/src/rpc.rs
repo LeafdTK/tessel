@@ -87,6 +87,12 @@ pub enum Request {
         index: usize,
         text: String,
     },
+    SessionSendNow {
+        cmd_id: Uuid,
+        session: SessionId,
+        index: usize,
+        text: String,
+    },
     SessionSnooze {
         session: SessionId,
         until_ms: Option<Millis>,

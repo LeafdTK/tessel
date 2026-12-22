@@ -79,6 +79,8 @@ pub struct Carried {
     starting: bool,
     errored: bool,
     limited: Option<Option<i64>>,
+    #[serde(default)]
+    taking_next: Option<TurnOutcome>,
 }
 
 /// what changed, for the daemon to persist and broadcast.
@@ -139,6 +141,7 @@ pub struct SessionState {
     tasks: Vec<Task>,
     turn_open: bool,
     idle_owed: bool,
+    taking_next: Option<TurnOutcome>,
     starting: bool,
     alive: bool,
     errored: bool,
@@ -216,6 +219,7 @@ impl SessionState {
             tasks: Vec::new(),
             turn_open: false,
             idle_owed: false,
+            taking_next: None,
             starting: false,
             alive: false,
             errored: false,
@@ -366,6 +370,7 @@ impl SessionState {
             starting: self.starting,
             errored: self.errored,
             limited: self.limited,
+            taking_next: self.taking_next.clone(),
         }
     }
 
@@ -567,6 +572,7 @@ impl SessionState {
                     self.starting = c.starting;
                     self.errored = c.errored;
                     self.limited = c.limited;
+                    self.taking_next = c.taking_next;
                     fx.pending_changed = !self.pending.is_empty();
                 }
                 self.cost_base = (self.cost_base - cost_process).max(0.0);
@@ -643,6 +649,9 @@ impl SessionState {
                 }
             }
             Input::UserSent { item_id, text, attachments } => {
+                if self.taking_next.take().is_some() {
+                    self.idle_owed = true;
+                }
                 self.unechoed.push_back(item_id.clone());
                 self.upsert(item_id, None, ItemBody::User { text, attachments }, now, &mut fx);
                 self.begin_turn(now);
@@ -790,13 +799,18 @@ impl SessionState {
                     }
                 }
                 AgentPhase::Idle => {
+                    let outcome = self.taking_next.take();
+                    if outcome.is_some() {
+                        self.unechoed.clear();
+                    }
                     if !std::mem::take(&mut self.idle_owed) && self.turn_open {
-                        self.end_turn(None, now, fx);
+                        self.end_turn(outcome.filter(|o| *o == TurnOutcome::Completed), now, fx);
                     }
                 }
                 AgentPhase::RequiresAction | AgentPhase::Unknown => {}
             },
             AgentEvent::UserMessage { item_id, text } => {
+                self.taking_next = None;
                 // our own message coming back: we already showed it.
                 if self.unechoed.pop_front().is_none() {
                     self.upsert(item_id, None, ItemBody::User { text, attachments: Vec::new() }, now, fx);
@@ -912,9 +926,17 @@ impl SessionState {
                 if let Some(c) = cost_usd {
                     self.cost_process = c;
                 }
-                self.end_turn(Some(outcome), now, fx);
-                self.idle_owed = true;
+                if self.taking_next.take().is_some() {
+                    self.unechoed.pop_front();
+                }
+                let goes_on = matches!(outcome, TurnOutcome::Completed | TurnOutcome::Interrupted) && !self.unechoed.is_empty();
+                self.end_turn(Some(outcome.clone()).filter(|o| !goes_on || *o != TurnOutcome::Completed), now, fx);
+                self.idle_owed = !goes_on;
                 self.turn_item(turn_cost, duration_ms, usage, now, fx);
+                if goes_on {
+                    self.taking_next = Some(outcome);
+                    self.begin_turn(now);
+                }
                 fx.summary_changed = true;
             }
             AgentEvent::RateLimit { status, resets_at, .. } => {
@@ -978,6 +1000,7 @@ impl SessionState {
         self.alive = false;
         self.starting = false;
         self.idle_owed = false;
+        self.taking_next = None;
         self.cost_base += self.cost_process;
         self.cost_process = 0.0;
         self.unechoed.clear();
