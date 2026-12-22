@@ -113,6 +113,7 @@ pub fn worker_name(task: &str) -> String {
 }
 
 const UNANSWERED: u32 = 6;
+const KEEP_WITHIN: Duration = Duration::from_secs(120);
 const HEARTBEAT: Duration = Duration::from_secs(60);
 const ANSWER: Duration = Duration::from_secs(30);
 
@@ -496,7 +497,7 @@ async fn push_kept(home: &Path, repo: &Path, task: &str, branch: &str) -> anyhow
 }
 
 async fn keep_work(home: &Path, worker: &str, k: &Keep, hub: &mpsc::UnboundedSender<HubMsg>) {
-    let kept = keep_from(home, worker, k).await;
+    let kept = tokio::time::timeout(KEEP_WITHIN, keep_from(home, worker, k)).await.unwrap_or_else(|_| Err(anyhow::anyhow!("the machine didn't answer")));
     if let Ok(Some(_)) = &kept {
         KEEPING.lock().unwrap().insert(k.task.clone(), Kept::Here);
     } else {
