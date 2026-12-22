@@ -99,6 +99,11 @@ impl Shell {
             .iter()
             // themes come from their files (below), not the three bases.
             .filter(|s| s.palette && s.id != "app.palette" && s.id != "theme.set")
+            .filter(|s| match s.id {
+                "session.stop" => self.model.open_summary().is_some_and(|s| s.run_state.is_busy()),
+                "session.allow" => self.model.open.as_ref().is_some_and(|o| o.pending.iter().any(|p| !p.is_question)),
+                _ => true,
+            })
             .map(|s| Item {
                 title: s.title.into(),
                 note: None,
