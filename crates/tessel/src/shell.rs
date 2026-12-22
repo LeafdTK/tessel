@@ -1918,7 +1918,7 @@ impl Shell {
         }
 
         // the list scrolls; above it, the two places you always go.
-        let needing = self.model.attention_queue().len();
+        let needing = self.model.waiting_on_you();
         let nav_row = |id: &'static str, icon: &'static str, label: &'static str, trailing: AnyElement| {
             theme::side_row(&p, id, false, NAV_ROW_H)
                 .items_center()
@@ -2014,11 +2014,11 @@ impl Shell {
     fn overview_layer(&self, now: Millis, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
         let fade = self.overview_fade.value().clamp(0.0, 1.0);
-        let needing = self.model.attention_queue().len();
+        let needing = self.model.waiting_on_you();
         let title = match needing {
-            0 => "All Sessions".to_owned(),
-            1 => "All Sessions · 1 needs you".to_owned(),
-            n => format!("All Sessions · {n} need you"),
+            0 => "All sessions".to_owned(),
+            1 => "All sessions · 1 needs you".to_owned(),
+            n => format!("All sessions · {n} need you"),
         };
         let mut layer = div()
             .id("overview")
@@ -3299,6 +3299,7 @@ pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
     match (&s.run_state, s.attention.as_ref().map(|a| a.reason)) {
         (RunState::NeedsPermission | RunState::NeedsInput, _) => Mark::Diamond(theme::needs(p)),
         (RunState::Errored, _) | (_, Some(AttentionReason::Errored)) => Mark::Cross(p.failed),
+        _ if s.asking.is_some() => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Blocked)) => Mark::Diamond(theme::needs(p)),
         _ if working_below(s) => Mark::Working(theme::working(p)),
         (_, Some(AttentionReason::Finished)) => Mark::Check(p.finished),
