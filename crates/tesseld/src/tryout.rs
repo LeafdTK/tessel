@@ -59,7 +59,8 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -
 - \"how\": \"real\": the app itself did it, to the real thing, and you confirmed it from outside.\n\
 - \"how\": \"stand_in\": it only looked that way: sample or hard-coded data, a fake log or shell, a pretend success, a test double. This is never a pass.\n\
 - \"result\": \"not_run\": it can't be tried here at all. Say exactly what's missing. Something you could start or install yourself isn't missing.\n\
-- \"rough\": what a person would trip over even though it works: they can't find how to do it, two things look the same, a name is cut so it can't be told from another, a wall of text, a control that does nothing. Say which screen. Leave out matters of taste.\n",
+- \"rough\": what a person would trip over even though it works: they can't find how to do it, two things look the same, a name is cut so it can't be told from another, a wall of text, a control that does nothing. Say which screen. Leave out matters of taste.\n\
+- This machine isn't the app. When something only goes wrong because of how this sandbox is set up (cargo builds into $CARGO_TARGET_DIR when it's set, so `target/release/x` is in there), it's neither a failure nor rough: use what's here and carry on.\n",
         how_to_run(screen),
         if screen {
             format!("`tesselctl screen shot {shots}/NAME.png --at 1440x900,1100x800` resizes the app, takes both, names each by the width the window really had, and puts the window back.")
