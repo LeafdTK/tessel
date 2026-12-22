@@ -51,6 +51,8 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             --plan: an agent splits it into small tasks first
                                             a task for the board; ready ones are worked on in workspaces of
                                             their own, proved, and wait for you to land them
+  tesselctl task add TITLE… --try FILE [--ready]   someone uses the app as it is on main and says what works:
+                                            FILE is a JSON list of {title, steps, expect, needs}
   tesselctl task issues [--repo DIR]         the project's open GitHub issues
   tesselctl task solve ISSUE [--draft] [--repo DIR]   a GitHub issue (42, #42 or its link) becomes a task,
                                             started at once; landing it closes the issue
@@ -710,8 +712,14 @@ async fn run() -> anyhow::Result<()> {
                     let ready = args.flag("--ready");
                     let plan = args.flag("--plan");
                     let land = args.opt("--land")?;
+                    let accept = match args.opt("--try")? {
+                        Some(f) => things_to_try(&std::fs::read_to_string(&f).with_context(|| format!("reading {f}"))?).with_context(|| f.clone())?,
+                        None => Vec::new(),
+                    };
+                    let walk = !accept.is_empty();
+                    let spec = if walk && spec.trim().is_empty() { TRY_IT.to_owned() } else { spec };
                     let title = args.rest.join(" ");
-                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land, accept: Vec::new(), walk: false }).await?)?;
+                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land, accept, walk }).await?)?;
                     println!("{}", line(&t));
                 }
                 "issues" => {
@@ -1820,6 +1828,25 @@ fn slack_summary(read: u32, skipped: u32, filed: usize, channel: &str) -> String
     )
 }
 
+const TRY_IT: &str = "Someone who hasn't seen the code uses this app the way a person would. That's you. Build what's on the main branch, then try every item.";
+
+fn things_to_try(raw: &str) -> anyhow::Result<Vec<tessel_proto::task::Accept>> {
+    let mut items: Vec<serde_json::Value> = serde_json::from_str(raw).context("it isn't a list of {title, steps, expect, needs}")?;
+    for (i, item) in items.iter_mut().enumerate() {
+        if let Some(o) = item.as_object_mut() {
+            o.entry("id").or_insert_with(|| format!("item-{}", i + 1).into());
+        }
+    }
+    let items: Vec<tessel_proto::task::Accept> = serde_json::from_value(serde_json::Value::Array(items))?;
+    if let Some(bad) = items.iter().find(|a| a.title.trim().is_empty() || a.expect.trim().is_empty()) {
+        bail!("{} needs a title (what the person does) and expect (what they see when it works)", bad.id);
+    }
+    if items.is_empty() {
+        bail!("nothing to try");
+    }
+    Ok(items)
+}
+
 fn cap_of(word: &str) -> anyhow::Result<Option<u32>> {
     if matches!(word, "off" | "none") {
         return Ok(None);
@@ -1916,6 +1943,15 @@ fn option_lines(t: &tessel_proto::task::Task) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_list_of_things_to_try_says_what_to_expect() {
+        let two = super::things_to_try(r#"[{"title": "Read a pod's logs", "expect": "its last lines", "needs": ["cluster"]}, {"title": "Find a pod", "expect": "it"}]"#).unwrap();
+        assert_eq!((two[0].id.as_str(), two[1].id.as_str(), two[0].needs.len()), ("item-1", "item-2", 1));
+        for bad in ["[]", "{}", r#"[{"title": "Read"}]"#, r#"[{"expect": "it"}]"#] {
+            assert!(super::things_to_try(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn a_task_says_what_it_took_in_tokens_and_of_the_week() {
         let mut t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "created_ms": 0, "updated_ms": 0})).unwrap();
