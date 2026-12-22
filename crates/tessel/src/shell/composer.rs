@@ -47,7 +47,7 @@ pub(crate) fn pretty_model(id: &str) -> Option<String> {
 
 pub(crate) fn mode_name(mode: Option<&str>) -> &'static str {
     match mode {
-        None => "Mode",
+        None => "Default",
         Some(m) => MODES.iter().find(|(id, ..)| *id == m).map_or("Custom Mode", |(_, name, _)| name),
     }
 }
@@ -752,7 +752,7 @@ mod tests {
         assert_eq!(mode_name(Some("plan")), "Plan");
         assert_eq!(mode_name(Some("default")), "Ask First");
         assert_eq!(mode_name(Some("bypassPermissions")), "Custom Mode");
-        assert_eq!(mode_name(None), "Mode");
+        assert_eq!(mode_name(None), "Default");
     }
 }
 

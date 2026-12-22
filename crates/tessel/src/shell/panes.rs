@@ -541,7 +541,7 @@ impl Shell {
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                 )
             })
-            .children(self.pane_title(module, id, now, cx))
+            .children(self.pane_title(module, id, cx))
             // the conversation and the workspace fill their own headers.
             .when(!matches!(module, Some(Module::Conversation | Module::Workspace)), |d| d.child(div().flex_1()))
             .child(controls)
@@ -608,7 +608,7 @@ impl Shell {
     }
 
     /// what the header says: the module, or for the conversation the session itself.
-    fn pane_title(&self, module: Option<Module>, pane_id: &str, now: Millis, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn pane_title(&self, module: Option<Module>, pane_id: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette.get();
         let icon = |name: &str| div().flex_shrink_0().child(Icon::empty().path(format!("icons/{name}.svg")).small().text_color(p.tertiary)).into_any_element();
         match module {
@@ -631,14 +631,8 @@ impl Shell {
                 if !tabbed {
                     out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Headline).font_weight(FontWeight(550.)).text_color(ink).child(title).into_any_element());
                 }
-                if let Some(status) = self.status_line(now).filter(|s| s != "Idle") {
-                    out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Subheadline).text_color(p.tertiary).child(status).into_any_element());
-                }
                 // the header's own spacer comes next: these sit at its far end.
                 out.push(div().flex_1().into_any_element());
-                if self.model.open_summary().is_some_and(|s| s.run_state.is_busy()) && !self.show_new {
-                    out.push(Button::new("toolbar-stop").small().outline().label("Stop").tooltip("Stop the Agent").on_click(cx.listener(|this, _, _, cx| this.stop_agent(cx))).into_any_element());
-                }
                 // the workspace's scripts: the dev server a click away.
                 if !self.views.contains_key(pane_id) {
                     out.extend(self.visual_button(cx));
@@ -809,19 +803,9 @@ impl Shell {
                 .pb(theme::z(8.))
                 .gap(theme::z(10.))
                 .set(Type::Callout)
-                .child(live_dot(if stuck { p.failed } else { p.blocked }, &p))
+                .child(live_dot(if stuck { p.failed } else { theme::working(&p) }, &p))
                 .child(div().min_w_0().truncate().text_color(p.label).child(what))
                 .children(since.map(|t| div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(t)))
-                .when(stuck, |d| {
-                    d.child(
-                        Button::new("working-stop")
-                            .outline()
-                            .small()
-                            .label("Stop")
-                            .tooltip("Stop this turn. The conversation carries on from here")
-                            .on_click(cx.listener(|this, _, _, cx| this.stop_agent(cx))),
-                    )
-                })
         });
         let session = self.model.open.as_ref().map(|o| o.id).or(self.awaiting).unwrap_or(SessionId(uuid::Uuid::nil()));
         let _ = hints;

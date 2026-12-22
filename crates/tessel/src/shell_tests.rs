@@ -229,14 +229,14 @@ fn allow_and_deny_send_the_right_answer_for_the_right_request(cx: &mut TestAppCo
     let blocked = session(1, "Clean up", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
     let mut rig = Rig::with_sessions(cx, blocked.clone(), vec![permission("first"), permission("second")]);
 
-    rig.click(cx, ("allow", 1usize));
+    rig.click(cx, "allow-1");
     match rig.asked().as_slice() {
         [Cmd::Answer { session, request_id, decision: PermissionDecision::Allow { updated_input: None } }] => {
             assert_eq!((*session, request_id.0.as_str()), (blocked.id, "second"), "the second card's button answers the second request");
         }
         other => panic!("{other:?}"),
     }
-    rig.click(cx, ("deny", 0usize));
+    rig.click(cx, "deny-0");
     assert!(matches!(rig.asked().as_slice(), [Cmd::Answer { request_id, decision: PermissionDecision::Deny { .. }, .. }] if request_id.0 == "first"));
 }
 
@@ -262,7 +262,7 @@ fn picking_an_option_answers_the_question_with_that_option(cx: &mut TestAppConte
     let asking = session(1, "Choose", RunState::NeedsInput, Some(AttentionReason::NeedsInput));
     let mut rig = Rig::with_sessions(cx, asking, vec![question("q")]);
     // the second option of the first question of the first card.
-    rig.click(cx, ("option", 1usize));
+    rig.click(cx, "option-1");
     match rig.asked().as_slice() {
         [Cmd::Answer { request_id, decision: PermissionDecision::Allow { updated_input: Some(input) }, .. }] => {
             assert_eq!(request_id.0, "q");
@@ -322,14 +322,14 @@ fn what_you_send_while_it_works_waits_above_the_field_and_can_be_taken_back(cx: 
 fn command_period_stops_a_busy_agent_and_only_a_busy_one(cx: &mut TestAppContext) {
     let working = session(1, "Run tests", RunState::Working, None);
     let mut rig = Rig::with_sessions(cx, working.clone(), vec![]);
-    assert!(rig.exists(cx, "toolbar-stop"), "a busy session shows Stop");
+    assert!(rig.exists(cx, "stop"), "a busy session shows Stop");
     rig.press(cx, "cmd-.");
     assert!(matches!(rig.asked().as_slice(), [Cmd::Interrupt(id)] if *id == working.id));
-    rig.click(cx, "toolbar-stop");
+    rig.click(cx, "stop");
     assert!(matches!(rig.asked().as_slice(), [Cmd::Interrupt(_)]));
 
     rig.feed(cx, vec![UiEvent::Session(session(1, "Run tests", RunState::Idle, None))]);
-    assert!(!rig.exists(cx, "toolbar-stop"), "an idle session has nothing to stop");
+    assert!(!rig.exists(cx, "stop"), "an idle session has nothing to stop");
     rig.press(cx, "cmd-.");
     assert!(rig.asked().iter().all(|c| !matches!(c, Cmd::Interrupt(_))));
 }
@@ -875,10 +875,10 @@ fn a_plan_is_approved_or_sent_back_with_what_you_typed(cx: &mut TestAppContext) 
     plan.plan = Some("1. Read the test\n2. Fix it".into());
     let blocked = session(1, "Fix login", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
     let mut rig = Rig::with_sessions(cx, blocked.clone(), vec![plan.clone()]);
-    assert!(rig.exists(cx, ("plan-approve", 0usize)) && !rig.exists(cx, ("allow", 0usize)), "a plan is not offered as allow or deny");
+    assert!(rig.exists(cx, "plan-approve-0") && !rig.exists(cx, "allow-0"), "a plan is not offered as allow or deny");
     rig.click(cx, "composer");
     rig.typed(cx, "skip step one");
-    rig.click(cx, ("plan-back", 0usize));
+    rig.click(cx, "plan-back-0");
     match rig.asked().as_slice() {
         [Cmd::Answer { request_id, decision: PermissionDecision::Deny { message }, .. }] => {
             assert_eq!((request_id.0.as_str(), message.as_str()), ("plan-1", "skip step one"));
@@ -887,7 +887,7 @@ fn a_plan_is_approved_or_sent_back_with_what_you_typed(cx: &mut TestAppContext) 
     }
 
     let mut rig = Rig::with_sessions(cx, blocked, vec![plan]);
-    rig.click(cx, ("plan-approve", 0usize));
+    rig.click(cx, "plan-approve-0");
     assert!(matches!(rig.asked().as_slice(), [Cmd::Answer { decision: PermissionDecision::Allow { .. }, .. }]));
 }
 
@@ -1029,7 +1029,7 @@ fn a_stuck_agent_says_so_above_the_message_box_with_a_way_to_stop_it(cx: &mut Te
     let mut rig = Rig::with_sessions(cx, a.clone(), vec![]);
     assert!(rig.exists(cx, "working"), "the line is there while it's stuck");
     rig.asked();
-    rig.click(cx, "working-stop");
+    rig.click(cx, "stop");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Interrupt(id) if *id == a.id)));
 }
 

@@ -244,7 +244,7 @@ impl Shell {
         let waiting = self.model.open_of(view.session).is_some_and(|o| !o.pending.is_empty());
         let draft = self.drafts.get(&view.session).filter(|d| !d.trim().is_empty()).cloned();
         let status: Option<(Hsla, String)> = match summary {
-            _ if waiting => Some((theme::info(&p), "Waiting for you".to_owned())),
+            _ if waiting => Some((theme::needs(&p), "Waiting for you".to_owned())),
             Some(s) if matches!(s.run_state, RunState::Working | RunState::Starting) => {
                 Some((p.secondary, s.activity.as_deref().map_or_else(|| "Working".to_owned(), super::sentence)))
             }

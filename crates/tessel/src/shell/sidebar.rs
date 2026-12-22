@@ -71,7 +71,7 @@ impl Shell {
         let name = title.to_owned();
         let count = if queue { self.model.attention_queue().len() } else { self.model.sessions.iter().filter(|s| project_name(s) == title && s.attention.is_none()).count() };
         let tile = if queue {
-            div().size(theme::z(16.)).flex_shrink_0().flex().items_center().justify_center().rounded(theme::z(4.)).bg(theme::info(&p).opacity(0.16)).child(Icon::empty().path("icons/bell.svg").size(theme::z(10.)).text_color(theme::info(&p))).into_any_element()
+            div().size(theme::z(16.)).flex_shrink_0().flex().items_center().justify_center().rounded(theme::z(4.)).bg(theme::needs(&p).opacity(0.16)).child(Icon::empty().path("icons/bell.svg").size(theme::z(10.)).text_color(theme::needs(&p))).into_any_element()
         } else {
             super::avatar::letter(title, 18., 5., &p).into_any_element()
         };
@@ -332,18 +332,12 @@ impl Shell {
         let p = self.palette.get();
         let me = cx.entity().downgrade();
         let n = self.deleted.len();
-        let trigger = h_flex()
-            .id("nav-deleted")
+        let row = theme::side_row(&p, "nav-deleted", false, 30.)
             .test_support()
-            .h(px(30.))
-            .mx_2()
-            .px(px(8.))
-            .gap(px(8.))
-            .rounded(px(theme::R_TILE))
-            .hover(|d| d.bg(p.hover))
-            .child(Icon::empty().path("icons/trash.svg").size(theme::z(14.)).text_color(p.tertiary))
-            .child(div().flex_1().set(Type::Callout).text_color(p.secondary).child("Recently Deleted"))
+            .child(Icon::empty().path("icons/trash.svg").size(theme::z(15.)).text_color(p.secondary))
+            .child(div().flex_1().set(Type::Body).font_weight(FontWeight::NORMAL).text_color(p.label).child("Recently deleted"))
             .child(theme::count_pill(&p, n.to_string(), false));
+        let trigger = v_flex().w_full().child(row);
         let popover = Popover::new("deleted-popover").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::BottomLeft)

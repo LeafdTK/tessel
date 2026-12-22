@@ -637,8 +637,15 @@ pub fn float_list(_p: &Palette) -> gpui_kit::Div {
         .child(gpui_kit::canvas(|b, _, _| crate::shell::floating_at(b), |_, _, _, _| {}).absolute().inset_0())
 }
 
-/// blue: waiting on someone (you, or a queue). orchard's status colour for it.
 pub fn info(p: &Palette) -> Hsla {
+    p.info
+}
+
+pub fn needs(p: &Palette) -> Hsla {
+    p.blocked
+}
+
+pub fn working(p: &Palette) -> Hsla {
     p.info
 }
 
@@ -656,11 +663,11 @@ pub fn count_pill(p: &Palette, n: impl Into<SharedString>, hot: bool) -> gpui_ki
         .justify_center()
         .rounded_full()
         // a wash of the ink, not a fill colour: it sits on any surface, felt included.
-        .bg(if hot { info(p).opacity(0.16) } else { p.label.opacity(0.08) })
+        .bg(if hot { needs(p).opacity(0.16) } else { p.label.opacity(0.08) })
         .text_size(z(11.))
         .font_weight(FontWeight::MEDIUM)
         .font_features(tabular())
-        .text_color(if hot { info(p) } else { p.secondary })
+        .text_color(if hot { needs(p) } else { p.secondary })
         .child(n.into())
 }
 

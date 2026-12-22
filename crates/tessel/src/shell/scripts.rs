@@ -220,7 +220,7 @@ impl Shell {
                 }
                 list.into_any_element()
             });
-        Some(h_flex().gap(px(1.)).items_center().child(main).child(menu).when(running, |d| d.child(super::live_dot(p.blocked, &p))).into_any_element())
+        Some(h_flex().gap(px(1.)).items_center().child(main).child(menu).when(running, |d| d.child(super::live_dot(theme::working(&p), &p))).into_any_element())
     }
 }
 

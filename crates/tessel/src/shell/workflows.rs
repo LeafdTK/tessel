@@ -621,8 +621,8 @@ impl Shell {
                 row = row.child(div().w(px(12.)).h(px(1.)).bg(p.separator));
             }
             let mark: AnyElement = match step.state {
-                StepState::Working => status_dot(p.blocked, true, &p).into_any_element(),
-                StepState::Asking => Icon::empty().path("icons/circle-question-mark.svg").size(theme::z(13.)).text_color(theme::info(&p)).into_any_element(),
+                StepState::Working => status_dot(theme::working(&p), true, &p).into_any_element(),
+                StepState::Asking => Icon::empty().path("icons/circle-question-mark.svg").size(theme::z(13.)).text_color(theme::needs(&p)).into_any_element(),
                 StepState::Done => Icon::empty().path("icons/circle-check.svg").size(theme::z(13.)).text_color(p.finished).into_any_element(),
                 StepState::Failed => Icon::empty().path("icons/circle-x.svg").size(theme::z(13.)).text_color(p.failed).into_any_element(),
                 _ => div().size(px(8.)).rounded_full().border_1().border_color(p.tertiary).into_any_element(),
@@ -641,7 +641,7 @@ impl Shell {
                     .px_2()
                     .h(px(26.))
                     .rounded(px(theme::R_TILE))
-                    .when(step.state == StepState::Asking, |d| d.bg(theme::info(&p).opacity(0.12)))
+                    .when(step.state == StepState::Asking, |d| d.bg(theme::needs(&p).opacity(0.12)))
                     .hover(|d| d.bg(p.hover))
                     .child(div().size(px(14.)).flex().items_center().justify_center().child(mark))
                     .child(div().set(Type::Callout).text_color(if step.state == StepState::Waiting { p.tertiary } else { p.label }).child(match step.state {

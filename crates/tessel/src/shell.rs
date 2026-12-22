@@ -1963,7 +1963,7 @@ impl Shell {
         // a chat at rest that nobody has touched for a day steps back.
         let stale = matches!(state, Mark::Ring(_)) && !selected && now.saturating_sub(s.updated_ms.max(s.created_ms)) > 86_400_000;
         h_flex()
-            .group(group)
+            .group(group.clone())
             .id(ElementId::from(sid.0))
             .test_support()
             .aria_label(label)
@@ -1990,7 +1990,7 @@ impl Shell {
                     .flex_1()
                     .overflow_hidden()
                     .gap(px(2.))
-                    .child(div().pr(px(22.)).set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if stale { p.secondary } else { p.label }).truncate().child(workspace_title))
+                    .child(div().group_hover(group.clone(), |d| d.pr(px(22.))).set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if stale { p.secondary } else { p.label }).truncate().child(workspace_title))
                     .child(
                         h_flex()
                             .gap(px(6.))
@@ -2783,14 +2783,13 @@ impl Shell {
                 // the plan itself is in the transcript, right above.
                 let (approve, back) = (req.request_id.clone(), req.request_id.clone());
                 card = card
-                    .child(div().set(Type::Body).text_color(p.label).child("The plan above is ready for you."))
-                    .child(div().set(Type::Subheadline).text_color(p.secondary).child("Approve it to start the work. To change it, type what should be different and choose Keep Planning."))
                     .child(
                         h_flex()
-                            .gap_2()
-                            .justify_end()
-                            .child(Button::new(("plan-back", ix)).small().outline().label("Keep Planning").on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
-                            .child(Button::new(("plan-approve", ix)).small().primary().label("Approve Plan").on_click(cx.listener(move |this, _, _, _| {
+                            .gap(px(8.))
+                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)))
+                            .child(div().flex_1().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child("Plan ready"))
+                            .child(theme::button(&p, format!("plan-back-{ix}"), "Keep Planning", None, theme::ButtonKind::Secondary).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Type what should change first").build(w, cx)).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
+                            .child(theme::button(&p, format!("plan-approve-{ix}"), "Approve Plan", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(approve.clone(), PermissionDecision::Allow { updated_input: None })
                             }))),
                     );
@@ -2800,24 +2799,44 @@ impl Shell {
                 for (qi, q) in questions.iter().enumerate() {
                     let question = q.get("question").and_then(|v| v.as_str()).unwrap_or("The agent has a question.").to_owned();
                     let chosen = picked.and_then(|m| m.get(&question)).and_then(|v| v.as_str()).map(str::to_owned);
-                    let mut opts = h_flex().gap_2().flex_wrap();
-                    for (oi, o) in q.get("options").and_then(|v| v.as_array()).into_iter().flatten().enumerate() {
+                    let options = q.get("options").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let about = |o: &serde_json::Value| o.get("description").and_then(|v| v.as_str()).map(str::trim).filter(|d| !d.is_empty()).map(str::to_owned);
+                    let explained = options.iter().any(|o| about(o).is_some());
+                    let mut opts = if explained { v_flex().w_full().gap(px(6.)) } else { h_flex().gap_2().flex_wrap() };
+                    for (oi, o) in options.iter().enumerate() {
                         let label = o.get("label").and_then(|v| v.as_str()).unwrap_or("?").to_owned();
                         let is_chosen = chosen.as_deref() == Some(label.as_str());
                         let (r, qu, la) = (req.clone(), question.clone(), label.clone());
+                        if explained {
+                            opts = opts.child(
+                                v_flex()
+                                    .id(SharedString::from(format!("option-{}", ix * 10_000 + qi * 100 + oi)))
+                                    .test_support()
+                                    .w_full()
+                                    .px(px(12.))
+                                    .py(px(8.))
+                                    .gap(px(2.))
+                                    .rounded(px(theme::R_TILE))
+                                    .border_1()
+                                    .border_color(if is_chosen { p.accent } else { p.separator })
+                                    .when(is_chosen, |d| d.bg(p.selection))
+                                    .when(!is_chosen, |d| d.hover(|d| d.bg(p.hover)))
+                                    .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(label))
+                                    .children(about(o).map(|a| div().set(Type::Subheadline).text_color(p.secondary).child(a)))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.pick(&r, qu.clone(), la.clone(), cx))),
+                            );
+                            continue;
+                        }
                         opts = opts.child(
-                            Button::new(("option", ix * 10_000 + qi * 100 + oi))
-                                .small()
-                                .label(label)
-                                .when(is_chosen, |b| b.primary())
-                                .when(!is_chosen, |b| b.outline())
+                            theme::button(&p, format!("option-{}", ix * 10_000 + qi * 100 + oi), label, None, if is_chosen { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary })
+                                .test_support()
                                 .on_click(cx.listener(move |this, _, _, cx| this.pick(&r, qu.clone(), la.clone(), cx))),
                         );
                     }
                     card = card.child(div().set(Type::Body).text_color(p.label).child(question)).child(opts);
                 }
                 let rid = req.request_id.clone();
-                card = card.child(h_flex().justify_end().child(Button::new(("skip", ix)).small().ghost().label("Don't Answer").on_click(cx.listener(
+                card = card.child(h_flex().justify_end().child(theme::button(&p, format!("skip-{ix}"), "Don't Answer", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(
                     move |this, _, _, _| this.answer(rid.clone(), PermissionDecision::Deny { message: "the user chose not to answer".into() }),
                 ))));
             } else {
@@ -2830,18 +2849,15 @@ impl Shell {
                     .unwrap_or_else(|| req.input.to_string());
                 let (allow, deny) = (req.request_id.clone(), req.request_id.clone());
                 let (_, kind, what, _) = tool_parts(&req.tool, &req.input);
-                let control = |b: Button| b.h(theme::z(theme::CONTROL_H)).px(theme::z(14.)).rounded(theme::z(theme::R_CONTROL));
                 card = card
                     // what it wants, the way a tool row says it.
                     .child(
                         h_flex()
                             .gap(px(8.))
                             .set(Type::Body)
-                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(status_dot(info_blue(&p), false, &p)))
+                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)))
                             .child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).text_color(p.label).child(kind))
-                            .child(div().min_w_0().truncate().text_color(p.secondary).child(what))
-                            .child(div().flex_1())
-                            .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child("Needs your OK")),
+                            .child(div().min_w_0().truncate().text_color(p.secondary).child(what)),
                     )
                     // the whole of it, as it'll run.
                     .child(div().ml(px(22.)).px(px(10.)).py(px(8.)).rounded(px(theme::R_TILE)).bg(p.label.opacity(0.05)).set(Type::Code).text_color(p.secondary).line_clamp(6).child(detail))
@@ -2851,10 +2867,10 @@ impl Shell {
                             .pl(px(22.))
                             .child(h_flex().gap(px(6.)).set(Type::Subheadline).text_color(p.tertiary).child(theme::keycaps(&p, "⌘ ↩")).child("allow"))
                             .child(div().flex_1())
-                            .child(control(Button::new(("deny", ix)).outline().label("Deny")).on_click(cx.listener(move |this, _, _, _| {
+                            .child(theme::button(&p, format!("deny-{ix}"), "Deny", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(deny.clone(), PermissionDecision::Deny { message: String::new() })
                             })))
-                            .child(control(Button::new(("allow", ix)).primary().label("Allow")).on_click(cx.listener(move |this, _, _, _| {
+                            .child(theme::button(&p, format!("allow-{ix}"), "Allow", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(allow.clone(), PermissionDecision::Allow { updated_input: None })
                             }))),
                     );
@@ -3207,7 +3223,7 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option
     } else {
         match (&s.run_state, &s.activity, s.activity_since_ms) {
             (RunState::Working | RunState::Starting | RunState::Stalled, Some(a), Some(since)) => {
-                (if s.run_state == RunState::Stalled { format!("Stalled? {a}") } else { sentence(a) }, Some(ago(since, now)))
+                (if s.run_state == RunState::Stalled { format!("Stuck: {a}") } else { sentence(a) }, Some(ago(since, now)))
             }
             (RunState::Idle, None, _) => ("Idle".to_owned(), (s.updated_ms.max(s.created_ms) > 0).then(|| ago(s.updated_ms.max(s.created_ms), now))),
             (state, activity, _) => (activity.as_deref().map(sentence).unwrap_or_else(|| state_word(state).to_owned()), None),
@@ -3248,7 +3264,7 @@ pub(crate) fn state_word(s: &RunState) -> &'static str {
         RunState::NeedsPermission => "Needs permission",
         RunState::NeedsInput => "Asked a question",
         RunState::Idle => "Idle",
-        RunState::Stalled => "Stalled?",
+        RunState::Stalled => "Stuck",
         RunState::Limited { .. } => "Usage limit reached",
         RunState::Errored => "Stopped with an error",
         RunState::Unknown => "",
@@ -3274,12 +3290,12 @@ pub(crate) enum Mark {
 /// them apart. colour appears only on the three that want you.
 pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
     match (&s.run_state, s.attention.as_ref().map(|a| a.reason)) {
-        // orchard's colours: blue waits, amber works, green done, red broken, grey stopped.
-        (RunState::NeedsPermission | RunState::NeedsInput, _) => Mark::Diamond(info_blue(p)),
+        (RunState::NeedsPermission | RunState::NeedsInput, _) => Mark::Diamond(theme::needs(p)),
         (RunState::Errored, _) | (_, Some(AttentionReason::Errored)) => Mark::Cross(p.failed),
-        _ if working_below(s) => Mark::Working(p.blocked),
+        (_, Some(AttentionReason::Blocked)) => Mark::Diamond(theme::needs(p)),
+        _ if working_below(s) => Mark::Working(theme::working(p)),
         (_, Some(AttentionReason::Finished)) => Mark::Check(p.finished),
-        (RunState::Working | RunState::Starting, _) => Mark::Working(p.blocked),
+        (RunState::Working | RunState::Starting, _) => Mark::Working(theme::working(p)),
         (RunState::Stalled | RunState::Limited { .. }, _) => Mark::Dot(p.blocked.opacity(0.5)),
         _ => Mark::Ring(p.tertiary.opacity(0.7)),
     }
@@ -3298,11 +3314,6 @@ const SPIN_FRAME: Duration = Duration::from_millis(15);
 
 /// one orbit of the working ring, as orchard's StatusDot turns it.
 const ORBIT_MS: u64 = 950;
-
-/// queued or waiting on someone else: blue, the one status colour the palette doesn't carry.
-pub(crate) fn info_blue(p: &Palette) -> Hsla {
-    theme::info(p)
-}
 
 /// tessel's status, in orchard's one dot language: an 8pt core that never
 /// changes size, its colour the state, and, while work is going on, a ring
@@ -3621,8 +3632,8 @@ fn tool_row(tool: &str, input: &serde_json::Value, status: ToolStatus, output: O
     };
     let lead = match status {
         ToolStatus::Ok => own(p.secondary),
-        ToolStatus::Pending | ToolStatus::Running => own(p.blocked),
-        ToolStatus::AwaitingPermission => mark(Mark::Diamond(info_blue(p))).into_any_element(),
+        ToolStatus::Pending | ToolStatus::Running => own(theme::working(p)),
+        ToolStatus::AwaitingPermission => mark(Mark::Diamond(theme::needs(p))).into_any_element(),
         ToolStatus::Failed => mark(Mark::Cross(p.failed)).into_any_element(),
         ToolStatus::Denied | ToolStatus::Aborted | ToolStatus::Unknown => mark(Mark::Ring(p.tertiary)).into_any_element(),
     };
@@ -3644,7 +3655,7 @@ fn tool_row(tool: &str, input: &serde_json::Value, status: ToolStatus, output: O
             .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(mono, |d| d.set(Type::Code)).child(detail))
             .children(note.map(|n| div().flex_shrink_0().text_color(match status {
                 ToolStatus::Failed => p.failed,
-                ToolStatus::AwaitingPermission => info_blue(p),
+                ToolStatus::AwaitingPermission => theme::needs(p),
                 _ => p.tertiary,
             }).child(n)))
             .children(took.map(|t| div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(t)))
@@ -3801,7 +3812,7 @@ impl Shell {
 /// a green that fades in a few seconds. none at rest.
 pub(crate) fn glow_of(s: &SessionSummary, p: &Palette, now: Millis, done_at: Option<Millis>) -> Option<(Hsla, f32, bool)> {
     if matches!(s.run_state, RunState::Working | RunState::Starting) {
-        return Some((p.blocked, 1.0, true));
+        return Some((theme::working(p), 1.0, true));
     }
     // a turn that just ended, seen or not: green, fading.
     if let Some(at) = done_at {
@@ -3812,7 +3823,7 @@ pub(crate) fn glow_of(s: &SessionSummary, p: &Palette, now: Millis, done_at: Opt
     }
     let a = s.attention.as_ref()?;
     match a.reason {
-        AttentionReason::NeedsPermission | AttentionReason::NeedsInput => Some((theme::info(p), 0.8, false)),
+        AttentionReason::NeedsPermission | AttentionReason::NeedsInput => Some((theme::needs(p), 0.8, false)),
         AttentionReason::Errored => Some((p.failed, 0.7, false)),
         AttentionReason::Finished => {
             let age = now.saturating_sub(a.since_ms) as f32 / GLOW_FADE_MS as f32;
@@ -3890,7 +3901,7 @@ impl Shell {
         let models = gpui_kit::component::popover::Popover::new("failed-models").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::TopLeft)
-            .trigger(Button::new("failed-model").outline().small().label("Try another model").icon(gpui_kit::component::Icon::empty().path("icons/chevron-down.svg")))
+            .trigger(Button::new("failed-model").ghost().h_auto().p_0().child(theme::button(&p, "failed-model-face", "Try another model", Some("chevron-down"), theme::ButtonKind::Secondary)))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = weak.upgrade() else { return div().into_any_element() };
@@ -3987,7 +3998,7 @@ impl Shell {
             let status = t.get("status").and_then(|s| s.as_str()).unwrap_or("pending");
             let (mark, words, ink): (AnyElement, String, Hsla) = match status {
                 "completed" => (gpui_kit::component::Icon::empty().path("icons/circle-check.svg").size(px(14.)).text_color(p.finished).into_any_element(), text("content"), p.tertiary),
-                "in_progress" => (status_dot(p.blocked, true, &p).into_any_element(), Some(text("activeForm")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("content")), p.label),
+                "in_progress" => (status_dot(theme::working(&p), true, &p).into_any_element(), Some(text("activeForm")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("content")), p.label),
                 _ => (div().size(px(10.)).rounded_full().border_1().border_color(p.tertiary).into_any_element(), text("content"), p.secondary),
             };
             list = list.child(
@@ -4147,7 +4158,7 @@ impl Shell {
             .set(Type::Callout)
             .cursor_pointer()
             .child(div().size(px(15.)).flex_shrink_0().flex().items_center().justify_center().child(if live {
-                status_dot(p.blocked, true, &p).into_any_element()
+                status_dot(theme::working(&p), true, &p).into_any_element()
             } else {
                 gpui_kit::component::Icon::empty().path("icons/list-checks.svg").size(px(14.)).text_color(p.tertiary).into_any_element()
             }))
@@ -4157,7 +4168,7 @@ impl Shell {
                 div().flex_1().min_w_0().truncate().text_color(p.secondary).child(parts.join(" · ")).into_any_element()
             })
             .when(failed > 0, |d| d.child(div().flex_shrink_0().text_color(p.failed).child(format!("{failed} failed"))))
-            .when(waiting > 0, |d| d.child(div().flex_shrink_0().text_color(info_blue(&p)).child("waiting for you")))
+            .when(waiting > 0, |d| d.child(div().flex_shrink_0().text_color(theme::needs(&p)).child("waiting for you")))
             .when(live, |d| d.child(div().flex_shrink_0().text_color(p.tertiary).font_features(theme::tabular()).child(format!("{} steps", run.end - run.start))))
             .child(gpui_kit::component::Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(p.tertiary))
             .on_click(move |_, _, cx| {

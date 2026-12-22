@@ -213,7 +213,7 @@ impl Shell {
                 let on = theme.glow.unwrap_or(false);
                 d.child(self.setting_row(
                     "Glow",
-                    "An agent's work as light under the glass: amber while it works, blue when it wants you, green as it finishes.",
+                    "Light under the glass: blue while an agent works, orange when it needs you, green when it finishes.",
                     gpui_kit::component::switch::Switch::new("theme-glow").checked(on).on_click(cx.listener(move |this, on: &bool, w, cx| {
                         this.run_key("theme.glow", json!({"on": *on}), w, cx);
                     })),

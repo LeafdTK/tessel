@@ -606,7 +606,7 @@ impl Shell {
                         .bg(gpui_kit::black().opacity(0.72))
                         .text_color(gpui_kit::white())
                         .set(Type::Callout)
-                        .child(super::live_dot(p.blocked, &p))
+                        .child(super::live_dot(theme::working(&p), &p))
                         .child(format!("Agent {what}")),
                 ))
             })
@@ -652,7 +652,7 @@ impl Shell {
                     .child("Tessel runs pages in a Chromium-based browser it can drive, and none is installed. Chrome for Testing is Google's build of Chrome for programs to drive; it stays in Tessel's own folder and doesn't touch your browsers."),
             )
             .child(match busy {
-                Some(what) => h_flex().gap(px(8.)).items_center().child(super::live_dot(p.blocked, &p)).child(div().set(Type::Callout).text_color(p.label).child(what)).into_any_element(),
+                Some(what) => h_flex().gap(px(8.)).items_center().child(super::live_dot(theme::working(&p), &p)).child(div().set(Type::Callout).text_color(p.label).child(what)).into_any_element(),
                 None => Button::new("browser-install-go")
                     .primary()
                     .label("Install Chrome for Testing (about 150 MB)")

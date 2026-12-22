@@ -317,7 +317,7 @@ impl Shell {
             let (open, seen, last) = (s.id, s.id, s.last_seq);
             let a = s.attention.as_ref();
             let note = a.and_then(|a| a.note.clone()).unwrap_or_default();
-            let tone = if a.is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) { p.blocked } else { p.info };
+            let tone = if a.is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) { p.blocked } else { p.finished };
             if compact {
                 needs.push(need_row(format!("now-told-{}", s.id), s.goal.clone(), note, a.map_or(s.created_ms, |a| a.since_ms), tone, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx)).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
                 continue;

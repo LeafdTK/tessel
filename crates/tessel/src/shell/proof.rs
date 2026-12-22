@@ -234,7 +234,7 @@ impl Shell {
                 .border_color(p.separator)
                 .hover(|d| d.bg(p.hover))
                 .on_click(cx.listener(|this, _, _, cx| this.show_checks(cx)))
-                .when(proof.verdict == Verdict::Proving, |d| d.child(super::live_dot(p.blocked, &p)))
+                .when(proof.verdict == Verdict::Proving, |d| d.child(super::live_dot(theme::working(&p), &p)))
                 .when(proof.verdict != Verdict::Proving, |d| d.child(Icon::empty().path("icons/badge-check.svg").size(theme::z(12.)).text_color(ink)))
                 .child(div().set(Type::Subheadline).text_color(ink).child(verdict_word(proof)))
                 .into_any_element(),
@@ -282,7 +282,7 @@ impl Shell {
         let Some(proof) = &s.proof else { return Some(col.child(dim("Not proved yet.".into()))) };
         if proving {
             return Some(col.child(
-                h_flex().px_3().gap(px(8.)).items_center().set(Type::Callout).text_color(p.secondary).child(super::live_dot(p.blocked, &p)).child(if proof.stage.is_empty() { "Proving…".to_owned() } else { format!("{}…", proof.stage) }),
+                h_flex().px_3().gap(px(8.)).items_center().set(Type::Callout).text_color(p.secondary).child(super::live_dot(theme::working(&p), &p)).child(if proof.stage.is_empty() { "Proving…".to_owned() } else { format!("{}…", proof.stage) }),
             ));
         }
         let ink = match proof.verdict {

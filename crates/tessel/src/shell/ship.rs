@@ -71,7 +71,7 @@ impl Shell {
     pub(crate) fn shipped_el(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         if self.shipping {
-            return Some(h_flex().id("shipped").test_support().px_4().py_2().gap(px(8.)).items_center().set(Type::Callout).text_color(p.secondary).child(super::live_dot(p.blocked, &p)).child("Working on it…").into_any_element());
+            return Some(h_flex().id("shipped").test_support().px_4().py_2().gap(px(8.)).items_center().set(Type::Callout).text_color(p.secondary).child(super::live_dot(theme::working(&p), &p)).child("Working on it…").into_any_element());
         }
         let r = self.shipped.as_ref()?;
         let (text, ink) = match r {
