@@ -21,6 +21,14 @@ pub(crate) fn teach_prompt(typed: &str) -> String {
     format!("{TEACH}\n\nWhat to remember: {typed}\n\n{}", tessel_proto::proof::RULE_FORMAT)
 }
 
+fn act(p: &theme::Palette, id: &'static str, label: impl Into<SharedString>, kind: theme::ButtonKind) -> Stateful<Div> {
+    theme::button(p, id, label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(theme::by_height(28.)))
+}
+
+fn plain_rule(id: &str) -> String {
+    super::sentence(&id.replace(['-', '_'], " "))
+}
+
 fn problem_count(p: &Proof) -> usize {
     p.standing().filter(|f| f.severity != Severity::Note).count()
 }
@@ -124,7 +132,7 @@ impl Shell {
         let p = self.palette.get();
         let book = self.rulebook.as_ref().filter(|(id, _)| *id == s.id).map(|(_, b)| b);
         let mut col = v_flex().child(
-            self.head_row("House rules", Some(super::board::small_button(&p, "rules-teach", "Teach", cx.listener(|this, _, window, cx| this.teach(window, cx))).into_any_element())),
+            self.head_row("House rules", Some(super::board::small_button(&p, "rules-teach", "Add rule", cx.listener(|this, _, window, cx| this.teach(window, cx))).into_any_element())),
         );
         let Some(book) = book else { return Some(col) };
         let own: Vec<_> = book.rules.iter().filter(|r| !r.builtin).collect();
@@ -154,15 +162,15 @@ impl Shell {
         };
         for r in own {
             let kind = match &r.check {
-                tessel_proto::proof::Check::Run { .. } => "command",
-                tessel_proto::proof::Check::Match { .. } => "pattern",
-                _ => "reviewed",
+                tessel_proto::proof::Check::Run { .. } => "Command",
+                tessel_proto::proof::Check::Match { .. } => "Text search",
+                _ => "Reviewer",
             };
-            let tag = if r.holdout { format!("{kind} · holdout") } else { kind.to_owned() };
+            let tag = if r.holdout { format!("{kind} · hidden from the agent") } else { kind.to_owned() };
             col = col.child(row(format!("rule-{}", r.id), r.title.clone(), tag, r.path.clone(), cx));
         }
         for k in &book.knowledge {
-            col = col.child(row(format!("knowledge-{}", k.id), k.title.clone(), "knowledge".into(), k.path.clone(), cx));
+            col = col.child(row(format!("knowledge-{}", k.id), k.title.clone(), "Knowledge".into(), k.path.clone(), cx));
         }
         for problem in &book.problems {
             col = col.child(div().px_3().set(Type::Subheadline).text_color(p.failed).child(problem.clone()));
@@ -274,7 +282,7 @@ impl Shell {
         let session = s.id;
         let proving = s.proof.as_ref().is_some_and(|x| x.verdict == Verdict::Proving);
         let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
-        let again = (!proving).then(|| super::board::small_button(&p, "proof-run", if s.proof.is_some() { "Prove again" } else { "Prove" }, cx.listener(move |this, _, _, cx| this.prove(session, false, cx))).into_any_element());
+        let again = (!proving).then(|| super::board::small_button(&p, "proof-run", if s.proof.is_some() { "Run again" } else { "Run" }, cx.listener(move |this, _, _, cx| this.prove(session, false, cx))).into_any_element());
         let mut col = v_flex().child(self.head_row("Proof", again));
         let Some(proof) = &s.proof else { return Some(col.child(dim("Not proved yet.".into()))) };
         if proving {
@@ -289,8 +297,27 @@ impl Shell {
         let secs = proof.finished_ms.unwrap_or(proof.started_ms).saturating_sub(proof.started_ms) / 1000;
         let took = if secs >= 60 { format!("{}m {}s", secs / 60, secs % 60) } else { format!("{secs}s") };
         let cost = if proof.cost_usd > 0.0 && proof.cost_usd < 0.005 { "under 1¢".to_owned() } else { format!("${:.2}", proof.cost_usd) };
+        let mut standing: Vec<_> = proof.standing().collect();
+        standing.sort_by_key(|f| f.severity == Severity::Note);
+        let problems = problem_count(proof);
+        let failed = proof.verify.iter().any(|v| !v.ok);
+        let send = (!standing.is_empty() || failed).then(|| {
+            let kind = if problems > 0 || failed { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary };
+            act(&p, "proof-send", "Send to the agent", kind).test_support().on_click(cx.listener(|this, _, _, cx| this.send_findings(cx)))
+        });
         col = col
-            .child(div().px_3().pt(px(6.)).pb(px(2.)).set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(ink).child(verdict_word(proof)))
+            .child(
+                h_flex()
+                    .pl_3()
+                    .pr_2()
+                    .pt(px(4.))
+                    .pb(px(2.))
+                    .min_h(px(28.))
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(ink).child(verdict_word(proof)))
+                    .children(send),
+            )
             .child(dim(format!("{} files · {took} · {cost}{}", proof.files, if proof.overridden { " · shipped anyway" } else { "" })));
         if let Some(why) = &proof.problem {
             col = col.child(dim(why.clone()));
@@ -298,13 +325,16 @@ impl Shell {
         if proof.skipped {
             col = col.child(h_flex().px_3().pt_1().child(theme::button(&p, "proof-anyway", "Review anyway", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.prove(session, true, cx)))));
         }
-        let standing: Vec<_> = proof.standing().collect();
         for (ix, f) in standing.iter().enumerate() {
-            let (glyph, color) = match f.severity {
-                Severity::Block => ("●", p.failed),
-                Severity::Warn => ("●", p.secondary),
-                Severity::Note => ("○", p.tertiary),
-            };
+            let suggested = f.severity == Severity::Note;
+            if suggested && ix == problems {
+                let title = match standing.len() - problems {
+                    1 => "1 suggestion".to_owned(),
+                    n => format!("{n} suggestions"),
+                };
+                col = col.child(div().px_3().pt(px(10.)).pb(px(2.)).set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title));
+            }
+            let (glyph, color) = if suggested { ("○", p.secondary) } else { ("●", p.failed) };
             let at = match (&f.file, f.line) {
                 (Some(file), Some(l)) => Some(format!("{file}:{l}")),
                 (Some(file), None) => Some(file.clone()),
@@ -312,8 +342,14 @@ impl Shell {
             };
             let file = f.file.clone();
             let teach = (*f).clone();
+            let group = SharedString::from(format!("proof-finding-group-{ix}"));
+            let rule = f.rule.as_ref().map(|r| {
+                let book = self.rulebook.as_ref().filter(|(id, _)| *id == session).map(|(_, b)| b);
+                book.and_then(|b| b.rules.iter().find(|x| x.id == *r)).map_or_else(|| plain_rule(r), |x| x.title.clone())
+            });
             col = col.child(
                 v_flex()
+                    .group(group.clone())
                     .id(ElementId::from(SharedString::from(format!("proof-finding-{ix}"))))
                     .test_support()
                     .aria_label(SharedString::from(f.title.clone()))
@@ -333,22 +369,26 @@ impl Shell {
                             .gap_2()
                             .items_start()
                             .child(div().w(px(12.)).flex_shrink_0().set(Type::Callout).text_color(color).child(glyph))
-                            .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).child(f.title.clone()))
-                            .when_some(f.rule.clone(), |d, r| d.child(div().flex_shrink_0().px(px(6.)).rounded(px(8.)).bg(p.fill).set(Type::Subheadline).text_color(p.secondary).child(r)))
-                            .when(f.rule.is_none(), |d| {
-                                d.child(div().flex_shrink_0().my(px(-4.)).child(super::board::small_button(
-                                    &p,
-                                    SharedString::from(format!("proof-rule-{ix}")),
-                                    "Make a rule",
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.rule_from(&teach, cx);
-                                    }),
-                                )))
+                            .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).child(f.title.clone())),
+                    )
+                    .child(
+                        h_flex()
+                            .pl(px(20.))
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().set(Type::Code).text_color(p.secondary).truncate().children(at))
+                            .when(rule.is_none(), |d| {
+                                d.child(
+                                    div().flex_shrink_0().my(px(-6.)).mr(px(-12.)).invisible().group_hover(group, |d| d.visible()).child(
+                                        theme::button(&p, SharedString::from(format!("proof-rule-{ix}")), "Make a rule", None, theme::ButtonKind::Ghost).text_color(p.secondary).test_support().on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.rule_from(&teach, cx);
+                                        })),
+                                    ),
+                                )
                             }),
                     )
-                    .when_some(at, |d, at| d.child(div().pl(px(20.)).set(Type::Code).text_color(p.tertiary).truncate().child(at)))
-                    .when(!f.why.is_empty(), |d| d.child(div().pl(px(20.)).set(Type::Subheadline).text_color(p.secondary).child(f.why.clone()))),
+                    .when(!f.why.is_empty(), |d| d.child(div().pl(px(20.)).set(Type::Subheadline).text_color(p.secondary).child(f.why.clone())))
+                    .children(rule.map(|r| div().pl(px(20.)).set(Type::Subheadline).text_color(p.secondary).truncate().child(format!("Rule: {r}")))),
             );
         }
         let dropped = proof.findings.len() - standing.len();
@@ -361,10 +401,8 @@ impl Shell {
         for r in proof.reviewers.iter().filter(|r| r.error.is_some()) {
             col = col.child(dim(format!("The {} reviewer couldn't finish: {}", r.lens, r.error.as_deref().unwrap_or_default())));
         }
-        if !standing.is_empty() || proof.verify.iter().any(|v| !v.ok) {
-            col = col.child(
-                h_flex().px_3().pt_2().pb_3().child(theme::button(&p, "proof-send", "Send to the agent", None, theme::ButtonKind::Primary).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(theme::by_height(28.))).test_support().on_click(cx.listener(|this, _, _, cx| this.send_findings(cx)))),
-            );
+        if !standing.is_empty() && !proof.verify.is_empty() {
+            col = col.child(div().h(px(8.)));
         }
         for (ix, v) in proof.verify.iter().enumerate() {
             col = col.child(
@@ -396,7 +434,7 @@ impl Shell {
                             .gap_2()
                             .child(div().w(px(12.)).flex_shrink_0().set(Type::Callout).text_color(color).child(glyph))
                             .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(t.title.clone()))
-                            .when(t.holdout, |d| d.child(div().flex_shrink_0().px(px(6.)).rounded(px(8.)).bg(p.fill).set(Type::Subheadline).text_color(p.secondary).child("hidden"))),
+                            .when(t.holdout, |d| d.child(div().flex_shrink_0().px(px(6.)).rounded(px(8.)).bg(p.fill).set(Type::Subheadline).text_color(p.secondary).child("Hidden from the agent"))),
                     )
                     .when(!t.ok && !t.said.is_empty(), |d| d.child(div().pl(px(20.)).set(Type::Subheadline).text_color(p.secondary).child(t.said.chars().take(600).collect::<String>()))),
             );
