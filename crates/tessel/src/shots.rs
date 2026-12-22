@@ -12,6 +12,8 @@ use tessel_proto::views::{Graded, Metrics};
 use tessel_proto::*;
 use tokio::sync::mpsc;
 
+pub(crate) mod demo;
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -391,6 +393,51 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
     Screen { name: "board-snoozed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "settings-appearance", launch: Launch::default, calls: &[("app.settings", r#"{"section": "appearance"}"#)] },
+    Screen { name: "settings-themes", launch: Launch::default, calls: &[("app.settings", r#"{"section": "themes"}"#)] },
+    Screen { name: "settings-conversation", launch: Launch::default, calls: &[("app.settings", r#"{"section": "conversation"}"#)] },
+    Screen { name: "settings-models", launch: Launch::default, calls: &[("app.settings", r#"{"section": "models"}"#)] },
+    Screen { name: "settings-terminal", launch: Launch::default, calls: &[("app.settings", r#"{"section": "terminal"}"#)] },
+    Screen { name: "settings-agents", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
+    Screen { name: "settings-scripts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.settings", r#"{"section": "scripts"}"#)] },
+    Screen { name: "settings-hosts", launch: Launch::default, calls: &[("app.settings", r#"{"section": "hosts"}"#)] },
+    Screen { name: "settings-customize", launch: Launch::default, calls: &[("app.settings", r#"{"section": "customize"}"#)] },
+    Screen { name: "chat-working", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-permission", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-question", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-plan", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-failed", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-stalled", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-surfaces", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "panel-changes", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("changes".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "panel-files", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("files".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "panel-artifacts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("artifacts".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "panel-info", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("info".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "panel-editor", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("files".into()), file: Some("src/cart/coupon.rs".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "pane-terminal", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "terminal"}"#)] },
+    Screen { name: "pane-git", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "git"}"#)] },
+    Screen { name: "pane-browser", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "browser"}"#)] },
+    Screen { name: "pane-processes", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "processes"}"#)] },
+    Screen { name: "pane-surfaces", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "surfaces"}"#)] },
+    Screen { name: "pane-doc", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "doc"}"#)] },
+    Screen { name: "pane-sessions", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("layout.use", r#"{"name": "rail"}"#)] },
+    Screen { name: "pane-changes", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "changes"}"#)] },
+    Screen { name: "pane-checks", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "checks"}"#)] },
+    Screen { name: "pane-pick", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}")] },
+    Screen { name: "layout-focus", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("layout.use", r#"{"name": "focus"}"#)] },
+    Screen { name: "layout-tiles", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("layout.use", r#"{"name": "tiles"}"#)] },
+    Screen { name: "layout-rail-factory", launch: Launch::default, calls: &[("layout.use", r#"{"name": "rail"}"#), ("factory.show", r#"{"view": "now"}"#)] },
+    Screen { name: "overview", launch: Launch::default, calls: &[("app.overview", "{}")] },
+    Screen { name: "palette", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.palette", "{}")] },
+    Screen { name: "board-issues", launch: Launch::default, calls: &[("factory.show", r#"{"view": "issues"}"#)] },
+    Screen { name: "board-rules", launch: Launch::default, calls: &[("factory.show", r#"{"view": "rules"}"#)] },
+    Screen { name: "sheet-create", launch: Launch::default, calls: &[] },
+    Screen { name: "sheet-clone", launch: Launch::default, calls: &[] },
+    Screen { name: "sheet-folder", launch: Launch::default, calls: &[] },
+    Screen { name: "host-new", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "workflow-form", launch: Launch::default, calls: &[("workflow.run", r#"{"workflow": "release"}"#)] },
+    Screen { name: "deleted", launch: Launch::default, calls: &[] },
+    Screen { name: "layout-broken", launch: Launch::default, calls: &[] },
 ];
 
 fn settle(cx: &mut VisualTestAppContext, window: &WindowHandle<Shell>) {
@@ -400,6 +447,22 @@ fn settle(cx: &mut VisualTestAppContext, window: &WindowHandle<Shell>) {
         let _ = cx.update_window((*window).into(), |_, window, cx| window.render_frame(cx));
     }
     cx.run_until_parked();
+}
+
+fn fill(cx: &mut VisualTestAppContext, window: &WindowHandle<Shell>, cmds: &mut mpsc::UnboundedReceiver<crate::bridge::Cmd>, events: &mpsc::UnboundedSender<UiEvent>) {
+    for _ in 0..4 {
+        settle(cx, window);
+        let mut answered = false;
+        while let Ok(cmd) = cmds.try_recv() {
+            for ev in demo::reply(&cmd) {
+                answered = true;
+                let _ = events.send(ev);
+            }
+        }
+        if !answered {
+            break;
+        }
+    }
 }
 
 fn parts_of(window: &gpui_kit::Window) -> Vec<layout::Part> {
@@ -459,11 +522,11 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(sessions(shot)), snapshot(shot)] {
             let _ = events.send(ev);
         }
-        settle(&mut cx, &window);
+        fill(&mut cx, &window, &mut cmds, &events);
         for (cmd, args) in screen.calls {
             let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
             window.update(&mut cx, |s, window, cx| s.exec(cmd, &args, window, cx)).map_err(|e| format!("{e:#}"))?.map_err(|e| format!("{} on {}: {e}", cmd, screen.name))?;
-            settle(&mut cx, &window);
+            fill(&mut cx, &window, &mut cmds, &events);
         }
         for ev in [
             UiEvent::Answer {
@@ -574,21 +637,30 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             let issue = |n: u64, title: &str| tessel_proto::task::IssueInfo { number: n, title: title.into(), url: format!("https://github.com/you/shop/issues/{n}"), labels: vec![] };
             let _ = events.send(UiEvent::Answer { tag: "issues", result: Ok(Response::IssueList { issues: vec![issue(57, "Search field clips its placeholder"), issue(61, "Cart badge doesn't update after removing an item"), issue(64, "Add Apple Pay at checkout"), issue(66, "Product images load slowly on 3G")] }) });
         }
+        if let Some(kind) = screen.name.strip_prefix("chat-").filter(|k| ["working", "permission", "question", "plan", "failed", "stalled"].contains(k)).or_else(|| screen.name.ends_with("-surfaces").then_some("surfaces")) {
+            let snap = demo::busy(sessions(shot).remove(0), kind);
+            if let UiEvent::Snapshot(s) = &snap {
+                let _ = events.send(UiEvent::Session(s.summary.clone()));
+            }
+            let _ = events.send(snap);
+        }
+        if let Some(which) = screen.name.strip_prefix("sheet-") {
+            use crate::shell::projects::Sheet;
+            let sheet = match which {
+                "clone" => Sheet::Clone,
+                "folder" => Sheet::Folder,
+                _ => Sheet::Create,
+            };
+            let _ = window.update(&mut cx, |s, _, cx| s.open_sheet(sheet, cx));
+        }
+        if screen.name == "layout-broken" {
+            let _ = window.update(&mut cx, |s, _, _| s.ui_error = Some("root.children[1]: \"pannes\" isn't a type. Close to it: panes".into()));
+        }
         if screen.name.ends_with("-notice") {
             let _ = window.update(&mut cx, |s, _, _| s.error = Some("Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
         }
         settle(&mut cx, &window);
-        let mut answered = false;
-        while let Ok(cmd) = cmds.try_recv() {
-            if let crate::bridge::Cmd::Ask { tag: "stage.diff", req: tessel_proto::Request::GitDiff { path, .. } } = cmd {
-                let _ = events.send(UiEvent::Answer { tag: "stage.diff", result: Ok(Response::Diff { diff: tessel_proto::FileDiff { unified: demo_diff(&path), path, ..Default::default() } }) });
-                answered = true;
-            }
-        }
-        if answered {
-            settle(&mut cx, &window);
-            while cmds.try_recv().is_ok() {}
-        }
+        fill(&mut cx, &window, &mut cmds, &events);
         gpui_apple::seen::watch();
         let frame = cx.capture_screenshot(window.into()).map_err(|e| format!("picturing {}: {e:#}", screen.name))?;
         let path = dir.join(format!("{}.png", screen.name));

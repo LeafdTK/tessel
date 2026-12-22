@@ -44,7 +44,7 @@ pub(crate) mod later;
 mod map;
 mod workflows;
 mod panes;
-mod projects;
+pub(crate) mod projects;
 mod settings;
 mod scripts;
 mod ship;
@@ -161,7 +161,7 @@ pub struct Shell {
     ui_path: Option<PathBuf>,
     ui_stamp: Option<std::time::SystemTime>,
     /// what is wrong with the layout file, while something is.
-    ui_error: Option<String>,
+    pub(crate) ui_error: Option<String>,
     forced_dark: Option<bool>,
     /// the side panels, each with a width it wants when open and a spring for the width it has now.
     pub(crate) drawers: Vec<Drawer>,

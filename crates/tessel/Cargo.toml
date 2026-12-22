@@ -24,6 +24,7 @@ tessel-client = { path = "../tessel-client" }
 tessel-remote = { path = "../tessel-remote" }
 tokio.workspace = true
 uuid.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 # clock times for turns ("8:04 PM"); already in the build with this feature.
