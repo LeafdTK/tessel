@@ -742,7 +742,7 @@ fn png_size(p: &Path) -> Option<(u32, u32)> {
     head.starts_with(b"\x89PNG").then(|| (of(16), of(20)))
 }
 
-pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule], taste: Option<&str>) -> String {
+pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], others: &[String], rules: &[&Rule], taste: Option<&str>) -> String {
     let mut p = String::from("You are looking at screenshots of a product after a change, to judge how it looks. Open each picture below with Read: it shows you the image. You can't change anything.\n");
     p.push_str(&format!("\n## What was asked\n{}\n", ask.whole()));
     if !change.paths.is_empty() {
@@ -753,9 +753,12 @@ pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule
         let size = png_size(s).map(|(w, h)| format!(", {w}x{h}")).unwrap_or_default();
         p.push_str(&format!("- {}{size}: {}\n", s.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), s.display()));
     }
+    if !others.is_empty() {
+        p.push_str(&format!("\nThis is one of {} screens. Someone else looks at the others: {}. Something the task asked for that isn't on this screen is not a problem with this screen: it may be on another, or only show after a click. Judge what is here.\n", others.len() + 1, others.join(", ")));
+    }
     p.push_str(
         "\n## Look for\n\
-- what the change was meant to show: is it there, and does it look finished?\n\
+- whether what this screen shows of the change looks finished\n\
 - text cut off, overlapping, or running out of its box\n\
 - controls cramped against each other or against their container's edge. Everything needs room to breathe; padding that is too tight is a real problem, not a preference\n\
 - things that should line up and don't, uneven spacing between things of the same kind\n\
@@ -1151,10 +1154,12 @@ pub async fn look_over(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, place
 async fn look_at(w: &Work<'_>, shots: &[PathBuf], rules: &[&Rule], out: &mut Part) {
     let model = judge(&w.places.look_model, w.cfg, "opus");
     let ids: Vec<String> = rules.iter().map(|r| r.id.clone()).collect();
-    for few in crate::tryout::screens(shots).chunks(LOOKS_AT_ONCE) {
+    let screens = crate::tryout::screens(shots);
+    for few in screens.chunks(LOOKS_AT_ONCE) {
         let mut looking = tokio::task::JoinSet::new();
-        for (_, sizes) in few {
-            let mut job = tessel_agent::backend::Job::review(look_prompt(w.ask, w.change, sizes, rules, w.places.taste.as_deref()), w.ws.to_path_buf(), &model);
+        for (name, sizes) in few {
+            let others: Vec<String> = screens.iter().map(|(n, _)| n).filter(|n| *n != name).cloned().collect();
+            let mut job = tessel_agent::backend::Job::review(look_prompt(w.ask, w.change, sizes, &others, rules, w.places.taste.as_deref()), w.ws.to_path_buf(), &model);
             job.tools = "Read".into();
             job.system = "You judge how software looks from screenshots, like a careful designer. Be precise and brief.".into();
             job.dirs = w.places.shots.iter().cloned().collect();
@@ -1357,8 +1362,9 @@ mod tests {
         png.extend(700u32.to_be_bytes());
         std::fs::write(&shot, png).unwrap();
         let ask = Ask { goal: "Shell".into(), task: Some("Shell\n\nA calm window.\n- Command palette".into()), said: vec![] };
-        let p = look_prompt(&ask, &Change::default(), std::slice::from_ref(&shot), &[], None);
+        let p = look_prompt(&ask, &Change::default(), std::slice::from_ref(&shot), &["detail-dark".into()], &[], None);
         assert!(p.contains("A calm window.") && p.contains("Command palette") && p.contains("@1440.png, 960x700: "), "{p}");
+        assert!(p.contains("one of 2 screens") && p.contains("detail-dark") && p.contains("is not a problem with this screen"), "{p}");
         let _ = std::fs::remove_file(&shot);
     }
 

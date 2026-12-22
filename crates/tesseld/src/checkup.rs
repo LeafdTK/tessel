@@ -102,7 +102,7 @@ pub async fn run(backend: Arc<dyn Backend>, root: PathBuf, places: Places, room:
         let model = if matches!(cfg.model.as_str(), "auto" | "haiku") { "sonnet".to_owned() } else { cfg.model.clone() };
         if !shots.is_empty() {
             let rules: Vec<&tessel_proto::proof::Rule> = book.rules.iter().filter(|r| r.check == tessel_proto::proof::Check::Look).collect();
-            let mut job = tessel_agent::backend::Job::review(crate::proof::look_prompt(&ask, &change, &shots, &rules, places.taste.as_deref()), scratch.clone(), &model);
+            let mut job = tessel_agent::backend::Job::review(crate::proof::look_prompt(&ask, &change, &shots, &[], &rules, places.taste.as_deref()), scratch.clone(), &model);
             job.tools = "Read".into();
             job.dirs = places.shots.iter().cloned().collect();
             job.lean = places.look_lean.clone();

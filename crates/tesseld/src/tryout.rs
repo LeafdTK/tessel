@@ -135,11 +135,18 @@ pub fn visible(ws: &Path, paths: &[String]) -> bool {
     })
 }
 
+fn without_size(stem: &str) -> Option<String> {
+    let (name, size) = stem.rsplit_once(['-', '_'])?;
+    let (w, h) = size.split_once('x')?;
+    let digits = |s: &str| (2..=5).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    (!name.is_empty() && digits(w) && digits(h)).then(|| name.to_owned())
+}
+
 pub fn screens(shots: &[PathBuf]) -> Vec<(String, Vec<PathBuf>)> {
     let mut out: Vec<(String, Vec<PathBuf>)> = Vec::new();
     for s in shots {
         let stem = s.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let name = stem.split_once('@').map(|(n, _)| n.to_owned()).or_else(|| ["-desktop", "-mobile", "-phone"].iter().find_map(|x| stem.strip_suffix(x)).map(str::to_owned)).unwrap_or(stem);
+        let name = stem.split_once('@').map(|(n, _)| n.to_owned()).or_else(|| ["-desktop", "-mobile", "-phone"].iter().find_map(|x| stem.strip_suffix(x)).map(str::to_owned)).or_else(|| without_size(&stem)).unwrap_or(stem);
         match out.iter_mut().find(|(n, _)| *n == name) {
             Some((_, all)) => all.push(s.clone()),
             None => out.push((name, vec![s.clone()])),
@@ -155,6 +162,13 @@ mod tests {
 
     fn item(id: &str) -> Accept {
         Accept { id: id.into(), title: id.into(), expect: "it works".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn two_sizes_of_a_screen_are_one_screen() {
+        let shots = ["list-dark-960x640.png", "list-dark-720x480.png", "detail@1440.png", "detail@1100.png", "faux-axb.png"].map(PathBuf::from);
+        let got: Vec<(String, usize)> = screens(&shots).into_iter().map(|(n, all)| (n, all.len())).collect();
+        assert_eq!(got, [("list-dark".into(), 2), ("detail".into(), 2), ("faux-axb".into(), 1)]);
     }
 
     #[test]
