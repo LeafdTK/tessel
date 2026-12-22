@@ -374,7 +374,7 @@ impl Shell {
                                     .on_click(act(Box::new(move |this, _, _| this.restore_deleted(id)), true)),
                             )
                             .child(
-                                theme::button(&p, format!("deleted-{id}-purge"), if armed { "Delete forever" } else { "Delete" }, None, if armed { theme::ButtonKind::Danger } else { theme::ButtonKind::Ghost })
+                                theme::button(&p, format!("deleted-{id}-purge"), if armed { "Click again to delete" } else { "Delete for good" }, None, theme::ButtonKind::Danger)
                                     .test_support()
                                     .on_click(act(Box::new(move |this, _, cx| this.purge_deleted(id, cx)), false)),
                             ),
@@ -384,7 +384,7 @@ impl Shell {
                     .w(px(400.))
                     .p(px(6.))
                     .gap(px(4.))
-                    .child(div().px(px(8.)).pt(px(4.)).set(Type::Subheadline).text_color(p.tertiary).child("Kept for 30 days, then deleted for good."))
+                    .child(div().px(px(8.)).pt(px(4.)).set(Type::Subheadline).text_color(p.tertiary).child("Kept for 30 days"))
                     .child(list)
                     .into_any_element()
             });
