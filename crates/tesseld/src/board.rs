@@ -212,6 +212,10 @@ pub const MOST_ROUNDS: u32 = 2;
 
 pub const SENT_BACK: &str = "sent back by the reviewer: ";
 
+pub fn theirs_to_land(f: &Factory, risk: Option<Risk>) -> bool {
+    risk == Some(Risk::High) && !f.risky_auto
+}
+
 pub fn merges_itself(f: &Factory, everywhere: bool, risk: Option<Risk>) -> bool {
     if risk == Some(Risk::High) {
         return f.risky_auto;
@@ -450,7 +454,7 @@ when several tasks share code, the first task lays it down: the types, the inter
 Up to {PLAN_AT_ONCE} of a plan's tasks run at once. \
 Split by feature, not by layer, and give each task files of its own so no two tasks edit the same file: end each spec with a line `Owns:` and the files or folders it changes, in backticks. Two tasks that own the same files never run at once. \
 A task waits only on what it truly can't be built without; keep the longest chain to {LONGEST_CHAIN} or fewer (shared base, features, then whatever joins them up). \
-If the goal has a user interface, design comes before features: the first tasks write a short design brief (what each screen is for, what's on it and where, how it looks and feels, in the person's taste below when there is one), build the design system every other screen uses, and set up a way to take screenshots of the real app; every task that changes the interface ends with screenshots of what it changed, which its review checks against the brief. \
+If the goal has a user interface, design comes before features: the first tasks write a short design brief (what each screen is for, what's on it and where, how it looks and feels, in the person's taste below when there is one), build the design system every other screen uses, and set up a way to take screenshots of the real app, as `look` under [proof] in .tessel/settings.toml: one command that saves pictures of every screen into $TESSEL_SHOTS, and which later tasks add their screens to; every task that changes the interface ends with screenshots of what it changed, which its review checks against the brief. \
 Every task costs about 40 minutes before any work (a fresh sandbox, a build, review, CI and merge), so don't file one smaller than about an hour of work: fold small ones together. \
 The tasks can't talk to each other, only build on what's merged: if one needs the shared interfaces changed, that's a task of its own. \
 File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like and ends with its Owns line. \
@@ -1005,7 +1009,9 @@ mod tests {
         assert!(merges_itself(&f, false, Some(Risk::Medium)));
         assert!(!merges_itself(&f, false, Some(Risk::High)), "auth, infra and migrations still wait for you");
         assert!(!merges_itself(&f, true, Some(Risk::High)), "even when everything else merges itself");
+        assert!(theirs_to_land(&f, Some(Risk::High)) && !theirs_to_land(&f, Some(Risk::Medium)));
         f.risky_auto = true;
+        assert!(!theirs_to_land(&f, Some(Risk::High)));
         assert!(merges_itself(&f, false, Some(Risk::High)));
     }
 

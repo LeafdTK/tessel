@@ -84,7 +84,10 @@ impl Hub {
             .tasks
             .values()
             .filter(|t| decides_now(t, now.saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms))))
-            .filter(|t| crate::board::factory(std::path::Path::new(&t.repo)).decides_itself)
+            .filter(|t| {
+                let f = crate::board::factory(std::path::Path::new(&t.repo));
+                f.decides_itself && !(t.failure.is_none() && crate::board::theirs_to_land(&f, t.risk))
+            })
             .map(|t| (t.id.clone(), t.ask.clone().unwrap_or_else(|| "it was waiting on you".into())))
             .collect();
         for (id, ask) in due {

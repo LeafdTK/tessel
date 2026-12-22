@@ -2488,6 +2488,24 @@ async fn in_its_own_repo_a_deadlock_lands_and_what_is_left_becomes_its_own_task(
 }
 
 #[tokio::test]
+async fn risky_work_lands_by_itself_only_where_the_repo_says_so() {
+    use tessel_proto::task::TaskState;
+    for (risky, ends) in [("", TaskState::Review), ("risky = \"auto\"\n", TaskState::Landed)] {
+        let d = Daemon::start(&["plain+"]).await;
+        let repo = task_repo(&d, "repo", &format!("[factory]\ndecide = \"self\"\n{risky}[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\nrisk = [\"release.txt\"]\n[scripts]\nsetup = \"sleep 2\"\n"));
+        let (c, _) = d.client().await;
+        d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+        let Response::Task { task } = c.request(new_task(&repo, "Package it", vec![], Some("keep"))).await.unwrap() else { panic!() };
+        let first = task_until(&c, &task.id, "gets a session", |t| t.session.is_some()).await;
+        let ws = PathBuf::from(list(&c).await.into_iter().find(|x| Some(x.id) == first.session).unwrap().cwd);
+        std::fs::write(ws.join("release.txt"), "package it\n").unwrap();
+        let done = task_until(&c, &task.id, "stops moving", |t| t.state.finished() || t.state == TaskState::Review).await;
+        assert_eq!(done.state, ends, "{:?}", done.notes);
+        assert_eq!(done.ask.as_deref().is_some_and(|a| a.starts_with("It touches risky code")), ends == TaskState::Review, "{:?}", done.ask);
+    }
+}
+
+#[tokio::test]
 async fn finished_work_its_agent_calls_already_done_is_landed_not_dropped() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;

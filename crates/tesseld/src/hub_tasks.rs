@@ -1368,7 +1368,7 @@ Then stop."
         }
         let f = board::factory(std::path::Path::new(&t.repo));
         let tie = t.notes.iter().rev().find(|n| n.by == "tessel").is_some_and(|n| n.text.starts_with(TIE));
-        let risky = t.risk == Some(tessel_proto::task::Risk::High);
+        let theirs = board::theirs_to_land(&f, t.risk) && matches!(self.mode(), "me" | "agent");
         match result {
             Err(e) => {
                 let why = format!("The final review couldn't finish: {e}");
@@ -1391,7 +1391,7 @@ Then stop."
                     d => d,
                 };
                 match decision {
-                    board::Decision::Land(why) if risky && matches!(self.mode(), "me" | "agent") => {
+                    board::Decision::Land(why) if theirs => {
                         self.tasks.get_mut(&id).unwrap().review = Some(why.clone());
                         self.escalate(&id, None, format!("It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: {why}"));
                     }
@@ -1411,7 +1411,7 @@ Then stop."
                             self.escalate(&id, Some(FailureClass::Infra), why);
                         }
                     }
-                    board::Decision::Change(why, change) if f.decides_itself && !(risky && matches!(self.mode(), "me" | "agent")) && self.tie_broken(&id) && !self.commands_fail(&id) && !t.changes.is_empty() => self.approve_with_rest(&id, &why, &change),
+                    board::Decision::Change(why, change) if f.decides_itself && !theirs && self.tie_broken(&id) && !self.commands_fail(&id) && !t.changes.is_empty() => self.approve_with_rest(&id, &why, &change),
                     board::Decision::Change(why, _) => self.escalate(&id, Some(FailureClass::JudgeVeto), format!("The reviewer still wants changes after {}: {why}", match board::review_rounds(&t) { 1 => "1 round".to_owned(), n => format!("{n} rounds") })),
                     board::Decision::Ask { why, options, visual } => self.ask_with(&id, why, options, visual),
                 }
