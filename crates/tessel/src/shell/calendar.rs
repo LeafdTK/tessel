@@ -39,7 +39,7 @@ where
         let day = today.checked_add_days(Days::new(ahead)).unwrap_or(today);
         (0..4).find_map(|h| tz.from_local_datetime(&day.and_time(NaiveTime::from_hms_opt(h, 0, 0)?)).earliest()).map_or_else(|| ms(now), |t| ms(&t))
     };
-    let clock = |at: u64| tz.timestamp_millis_opt(at as i64).earliest().map(|t| t.format("%-H:%M").to_string()).unwrap_or_default();
+    let clock = |at: u64| tz.timestamp_millis_opt(at as i64).earliest().map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
     let at = ms(now);
     calendar
         .left(&today.to_string(), midnight(0), midnight(1), at)
@@ -90,9 +90,9 @@ impl Shell {
             let on = row.until.is_some();
             list = list.child(
                 super::frame::row(&p, format!("now-event-{i}"))
-                    .child(div().w(theme::z(56.)).flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(if on { p.label } else { p.secondary }).child(row.when))
+                    .child(div().w(theme::z(22.)).flex_shrink_0())
                     .child(div().flex_1().min_w_0().set(Type::Body).when(on, |d| d.font_weight(FontWeight::MEDIUM)).text_color(p.label).truncate().child(row.title))
-                    .when_some(row.until, |d, until| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("Now, until {until}")))),
+                    .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(if on { p.label } else { p.secondary }).child(row.until.map_or(row.when, |until| format!("Now, until {until}")))),
             );
         }
         if more > 0 {

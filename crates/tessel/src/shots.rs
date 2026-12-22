@@ -144,7 +144,7 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
 }
 
 fn tasks(swatches: bool) -> Vec<Task> {
-    let mut coupons = task("t1a2b", "Coupons at checkout", TaskState::Review, Some(1), Some("proven with concerns"), Some(Risk::Medium), None, None);
+    let mut coupons = task("t1a2b", "Coupons at checkout", TaskState::Review, Some(1), Some("passed its checks, with concerns"), Some(Risk::Medium), None, None);
     coupons.ask = Some("Should a coupon apply on top of a sale price?".into());
     if swatches && let Ok(dir) = std::env::var("TESSEL_DEMO_SHOTS") {
         let at = |n: u32| vec![std::path::Path::new(&dir).join(format!("option-{n}.png")).to_string_lossy().into_owned()];
@@ -691,7 +691,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
     let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), ..DaemonSettings::default() };
-    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(with_archived(screen.name, sessions(shot))), snapshot(shot)] {
+    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if screen.name == "board-empty" { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
         let _ = events.send(ev);
     }
     fill(cx, &window, &mut cmds, &events);
@@ -771,7 +771,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let id: &'static str = if id == "bother" { "bother" } else { "board-land" };
         let _ = cx.update_window(window.into(), |_, window, cx| window.click(id, cx));
     }
-    if screen.name == "board-task" {
+    if matches!(screen.name, "board-task" | "board-swatches") {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
     }
     if screen.name == "board-blocked" {

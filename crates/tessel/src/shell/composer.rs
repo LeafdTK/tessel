@@ -803,5 +803,5 @@ pub(crate) fn resets(unix: i64) -> String {
     use chrono::TimeZone as _;
     let Some(at) = chrono::Local.timestamp_opt(unix, 0).single() else { return String::new() };
     let now = chrono::Local::now();
-    if at.date_naive() == now.date_naive() { at.format("at %-I:%M %p").to_string() } else { at.format("%a at %-I:%M %p").to_string() }
+    if at.date_naive() == now.date_naive() { at.format("at %H:%M").to_string() } else { at.format("%a at %H:%M").to_string() }
 }

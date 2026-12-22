@@ -7,7 +7,8 @@ pub(super) fn merge(into: &mut Value, patch: &Value, at: &str) -> Result<(), Str
     };
     for (k, v) in patch {
         let Some(slot) = known.get_mut(k) else {
-            let names: Vec<&str> = known.keys().map(String::as_str).filter(|k| *k != "changed_ms").collect();
+            let mut names: Vec<&str> = known.keys().map(String::as_str).filter(|k| *k != "changed_ms").collect();
+            names.sort_unstable();
             return Err(format!("there's no setting \"{at}.{k}\". {at} has: {}", names.join(", ")));
         };
         if slot.is_object() {

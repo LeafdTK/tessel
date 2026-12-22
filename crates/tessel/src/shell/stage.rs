@@ -1478,8 +1478,11 @@ impl Shell {
                     rest = &after[1..];
                 }
                 Some(t) => {
+                    let quoted = t.title.contains(' ');
                     out.push_str(before.strip_suffix('@').or_else(|| before.strip_suffix('`')).unwrap_or(before));
+                    out.push_str(if quoted { "“" } else { "" });
                     out.push_str(&t.title);
+                    out.push_str(if quoted { "”" } else { "" });
                     rest = after.strip_prefix('`').filter(|_| before.ends_with('`')).unwrap_or(after);
                 }
                 None => {

@@ -562,8 +562,8 @@ pub fn apply_recheck(findings: &mut [Finding], text: &str) {
 pub fn verdict_word(p: &Proof) -> String {
     match p.verdict {
         Verdict::Proving => "proving".into(),
-        Verdict::Proven => "proven".into(),
-        Verdict::Concerns => "proven with concerns".into(),
+        Verdict::Proven => "passed its checks".into(),
+        Verdict::Concerns => "passed its checks, with concerns".into(),
         Verdict::Failed => format!("failed, {} blocking", p.blocking()),
         Verdict::Broken => "couldn't be proved".into(),
     }

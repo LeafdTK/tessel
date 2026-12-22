@@ -39,7 +39,7 @@ where
 {
     let Some(at) = now.timezone().timestamp_millis_opt(until_ms as i64).single() else { return String::new() };
     let days = (at.date_naive() - now.date_naive()).num_days();
-    let clock = at.format("%-H:%M");
+    let clock = at.format("%H:%M");
     match days {
         0 => format!("until {clock}"),
         1 => format!("until tomorrow {clock}"),
@@ -130,13 +130,13 @@ mod tests {
         let mon = at(2026, 12, 14, 15, 30);
         let [hour, tomorrow, week] = choices(mon);
         assert_eq!(hour.1 - mon.timestamp_millis() as u64, 3_600_000);
-        assert_eq!(until_label(tomorrow.1, mon), "until tomorrow 9:00");
+        assert_eq!(until_label(tomorrow.1, mon), "until tomorrow 09:00");
         assert_eq!(until_label(week.1, mon), "until Dec 21");
         let sun = at(2026, 12, 20, 22, 0);
         let [_, tomorrow, week] = choices(sun);
-        assert_eq!(until_label(tomorrow.1, sun), "until tomorrow 9:00");
+        assert_eq!(until_label(tomorrow.1, sun), "until tomorrow 09:00");
         assert!(week.1 > tomorrow.1 + 6 * 86_400_000, "on a sunday next week isn't tomorrow");
         assert_eq!(until_label(mon.timestamp_millis() as u64 + 3_600_000, mon), "until 16:30");
-        assert_eq!(until_label(at(2026, 12, 17, 9, 0).timestamp_millis() as u64, mon), "until Thu 9:00");
+        assert_eq!(until_label(at(2026, 12, 17, 9, 0).timestamp_millis() as u64, mon), "until Thu 09:00");
     }
 }
