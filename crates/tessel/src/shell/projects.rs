@@ -425,12 +425,10 @@ impl Shell {
         let hint = |text: String| div().set(Type::Subheadline).text_color(p.secondary).child(text);
         let field = |input: &Entity<InputState>, id: &'static str| div().flex_1().child(Input::new(input).id(id));
         let remote = self.on_host();
-        let (title, about) = match sheet {
-            Sheet::Create if remote => ("Create project", "A folder with a Git repository on the dev box, and a first session in it."),
-            Sheet::Create => ("Create project", "A local folder with a Git repository, and a first session in it."),
-            Sheet::Clone if remote => ("Open GitHub project", "Clone a repository on the dev box, and start a session in it."),
-            Sheet::Clone => ("Open GitHub project", "Clone a repository, and start a session in it."),
-            Sheet::Folder => ("Open project", "A folder on the dev box to work in."),
+        let title = match sheet {
+            Sheet::Create => "Create project",
+            Sheet::Clone => "Open GitHub project",
+            Sheet::Folder => "Open project",
         };
         // the mac's folder picker can't see a dev box's disk: the path is typed (`~` is its home).
         let parent = v_flex()
@@ -502,17 +500,14 @@ impl Shell {
                                 cx.notify();
                             });
                         }))
-                        .child(v_flex().child(div().set(Type::Body).child("Also make a private GitHub repository")).child(hint("With the gh command, signed in as you.".into()))),
+                        .child(v_flex().child(div().set(Type::Body).child("Also make a private GitHub repository")).child(hint("Uses the gh command".into()))),
                 );
             }
             Sheet::Folder => body = body.child(self.host_folder_browser(cx)),
             Sheet::Clone => {
                 let source = clone_source(self.github_repo.read(cx).value().as_ref());
                 body = body.child(
-                    v_flex().gap_2().child(label("Repository")).child(field(&self.github_repo, "github-repo")).child(match source {
-                        Some((_, name)) => h_flex().gap_1().child(hint("Clones into".into())).child(div().px_1p5().rounded(px(theme::R_TILE / 2.0)).bg(p.fill).set(Type::Code).text_color(p.label).child(name)).into_any_element(),
-                        None => hint("owner/repo, or the repository's URL".into()).into_any_element(),
-                    }),
+                    v_flex().gap_2().child(label("Repository")).child(field(&self.github_repo, "github-repo")).children(source.map(|(_, name)| h_flex().gap_1().child(hint("Clones into".into())).child(div().px_1p5().rounded(px(theme::R_TILE / 2.0)).bg(p.fill).set(Type::Code).text_color(p.label).child(name)))),
                 );
                 body = body.child(parent);
             }
@@ -548,7 +543,7 @@ impl Shell {
                     .bg(p.raised)
                     .shadow_lg()
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(v_flex().gap_1().child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight(650.)).child(title)).child(hint(about.into())))
+                    .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight(650.)).child(title))
                     .child(body)
                     .children(self.sheet_error.clone().map(|e| div().set(Type::Callout).text_color(p.failed).child(e)))
                     // a clone on a dev box that wanted a sign-in: bring this mac's, then try again.
