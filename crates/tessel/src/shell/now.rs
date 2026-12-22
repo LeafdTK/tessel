@@ -399,12 +399,12 @@ impl Shell {
             }
             if compact {
                 let open = s.id;
-                let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
+                let what = s.activity.clone().unwrap_or_else(|| "It needs your OK to go on".into());
                 needs.push(need_row(format!("now-open-{}", s.id), s.goal.clone(), what, s.activity_since_ms.unwrap_or(s.created_ms), p.blocked, needs.is_empty()).child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx)).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
                 continue;
             }
             let (yes, no, open) = (s.id, s.id, s.id);
-            let what = s.activity.clone().unwrap_or_else(|| "It wants your approval to go on".into());
+            let what = s.activity.clone().unwrap_or_else(|| "It needs your OK to go on".into());
             let small = |id: String, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(id), label, None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).test_support();
             needs.push(
                 card(SharedString::from(format!("now-ask-{}", s.id)))
@@ -427,7 +427,7 @@ impl Shell {
                             .child(div().flex_1().min_w_0().child(self.trail(self.session_hops(s))))
                             .child(self.later_el(Later::Session(s.id), &s.id.to_string(), cx))
                             .child(small(format!("now-deny-{}", s.id), "Deny", theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(no, false, cx))))
-                            .child(small(format!("now-allow-{}", s.id), "Approve", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(yes, true, cx)))),
+                            .child(small(format!("now-allow-{}", s.id), "Allow", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(yes, true, cx)))),
                     )
                     .into_any_element(),
             );

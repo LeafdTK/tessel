@@ -1356,22 +1356,22 @@ const RETIRED_MODULES: [&str; 3] = ["views", "home", "kubernetes"];
 
 /// name, module, title, lucide icon, what it is.
 pub const MODULES: [(&str, Module, &str, &str, &str); 16] = [
-    ("conversation", Module::Conversation, "Conversation", "message-square", "The session: what the agent says and does, and the message box"),
-    ("sessions", Module::Sessions, "Sessions", "list", "Every session, the ones that need you first"),
-    ("workspace", Module::Workspace, "Workspace", "panels-top-left", "Changes, files, checks, artifacts and info as tabs"),
-    ("changes", Module::Changes, "Changes", "git-compare", "What changed in the session's folder, with diffs"),
-    ("files", Module::Files, "Files", "folder", "The session's folder, with an editor"),
-    ("checks", Module::Checks, "Checks", "circle-check", "The branch, its pull request and CI"),
+    ("conversation", Module::Conversation, "Conversation", "message-square", "Talk to the agent"),
+    ("sessions", Module::Sessions, "Sessions", "list", "Every chat, waiting ones first"),
+    ("workspace", Module::Workspace, "Workspace", "panels-top-left", "Changes, files and checks in tabs"),
+    ("changes", Module::Changes, "Changes", "git-compare", "What changed, with diffs"),
+    ("files", Module::Files, "Files", "folder", "Browse and edit the folder"),
+    ("checks", Module::Checks, "Checks", "circle-check", "Pull request and CI"),
     ("artifacts", Module::Artifacts, "Artifacts", "sparkles", "Plans and files the agent made"),
-    ("info", Module::Info, "Info", "info", "The session: model, cost, tools, folders"),
-    ("surfaces", Module::Surfaces, "Surfaces", "layout-dashboard", "Live views the agent drew: progress, results, choices"),
-    ("terminal", Module::Terminal, "Terminal", "square-terminal", "A shell in the session's folder, on Ghostty's core"),
-    ("git", Module::Git, "Git", "git-graph", "History as a graph; stage, commit and undo"),
-    ("browser", Module::Browser, "Browser", "globe", "The page you and the agent both use: watch it work, point at things to show it"),
-    ("doc", Module::Doc, "Doc", "file-text", "The doc a workflow made, rendered, to read, copy and save"),
-    ("board", Module::Board, "Board", "square-kanban", "Tasks agents work on in workspaces of their own, proved, then landed"),
-    ("editor", Module::Editor, "Editor", "file-pen-line", "The file picked in Files, in a pane of its own"),
-    ("processes", Module::Processes, "Processes", "activity", "What agents started that's still running: servers, browsers, watchers, and the ones left behind"),
+    ("info", Module::Info, "Info", "info", "Model, cost, tools and folders"),
+    ("surfaces", Module::Surfaces, "Surfaces", "layout-dashboard", "Live views the agent drew"),
+    ("terminal", Module::Terminal, "Terminal", "square-terminal", "A shell in this folder"),
+    ("git", Module::Git, "Git", "git-graph", "History, staging and commits"),
+    ("browser", Module::Browser, "Browser", "globe", "A page you share with the agent"),
+    ("doc", Module::Doc, "Doc", "file-text", "The doc a workflow wrote"),
+    ("board", Module::Board, "Board", "square-kanban", "Tasks agents are working on"),
+    ("editor", Module::Editor, "Editor", "file-pen-line", "The file you picked in Files"),
+    ("processes", Module::Processes, "Processes", "activity", "Servers and browsers still running"),
 ];
 
 impl Module {

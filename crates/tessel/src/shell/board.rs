@@ -3,10 +3,8 @@ use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 use tessel_proto::{Request, Response};
 
-const GUTTER: f32 = 20.;
 const CONTROL: f32 = 36.;
 const ROW: f32 = 40.;
-const ROUND: f32 = theme::R_CONTROL + GUTTER / theme::SQUIRCLE;
 
 impl Shell {
     pub(crate) fn metrics_tick(&mut self) {
@@ -535,55 +533,62 @@ impl Shell {
         }
     }
 
+    fn page_head(&self, title: &str) -> Div {
+        let p = self.palette.get();
+        h_flex()
+            .w_full()
+            .h(theme::z(32.))
+            .gap(theme::z(12.))
+            .items_center()
+            .child(div().flex_shrink_0().set(Type::Title).text_color(p.label).child(title.to_owned()))
+            .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(self.board_label()))
+    }
+
     pub(crate) fn issues_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let quiet = |t: String| div().py(theme::z(12.)).text_size(theme::z(15.)).text_color(p.secondary).child(t).into_any_element();
-        let Some((repo, got)) = self.board_issues.clone() else { return quiet("Pick a project to see its issues.".into()) };
-        let mut col = v_flex().w_full().gap(theme::z(10.));
-        match got {
-            Err(e) => col = col.child(quiet(e)),
-            Ok(issues) if issues.is_empty() && self.issues_loading => col = col.child(quiet("Asking GitHub…".into())),
-            Ok(issues) if issues.is_empty() => col = col.child(quiet("No open issues.".into())),
-            Ok(issues) => {
-                for (i, issue) in issues.into_iter().enumerate() {
-                    let filed = self.tasks.iter().any(|t| t.issue.as_deref() == Some(issue.url.as_str()) && t.state != TaskState::Dropped);
-                    let (url, repo, open) = (issue.url.clone(), repo.clone(), issue.url.clone());
-                    col = col.child(
-                        h_flex()
-                            .id(SharedString::from(format!("board-issue-row-{i}")))
-                            .w_full()
-                            .pl(theme::z(GUTTER))
-                            .pr(theme::z(14.))
-                            .py(theme::z(14.))
-                            .gap(theme::z(16.))
-                            .items_center()
-                            .rounded(theme::z(theme::R_CONTROL + 14. / theme::SQUIRCLE))
-                            .bg(p.raised)
-                            .border_1()
-                            .border_color(p.separator)
-                            .child(div().w(theme::z(56.)).flex_shrink_0().font_family(theme::DEFAULT_FONT).font_weight(FontWeight::BOLD).text_size(theme::z(17.)).font_features(theme::tabular()).text_color(p.tertiary).child(format!("{}", issue.number)))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().truncate().font_family(theme::DEFAULT_FONT).font_weight(FontWeight::SEMIBOLD).text_size(theme::z(16.)).text_color(p.label).child(issue.title.clone()))
-                                    .when(!issue.labels.is_empty(), |d| d.child(div().truncate().text_size(theme::z(13.)).text_color(p.secondary).child(issue.labels.join(", ")))),
-                            )
-                            .child(big_button(&p, format!("board-issue-open-{i}"), "View", theme::ButtonKind::Ghost, cx.listener(move |_, _, _, cx| cx.open_url(&open))))
-                            .child(if filed {
-                                div().w(theme::z(84.)).text_center().text_size(theme::z(14.)).text_color(p.secondary).child("On the board").into_any_element()
-                            } else {
-                                big_button(&p, format!("board-issue-{i}"), "Start", theme::ButtonKind::Primary, cx.listener(move |this, _, _, cx| {
-                                    this.cmd(Cmd::Ask { tag: "task", req: Request::TaskFromIssue { repo: repo.clone(), issue: url.clone(), ready: true } });
-                                    cx.notify();
-                                }))
-                                .into_any_element()
-                            }),
-                    );
-                }
-            }
+        let page = v_flex().w_full().gap(theme::z(16.)).child(self.page_head("Issues"));
+        let quiet = |t: String| page_note(&p, t);
+        let Some((repo, got)) = self.board_issues.clone() else { return page.child(quiet("Pick a project to see its issues.".into())).into_any_element() };
+        let issues = match got {
+            Err(e) => return page.child(quiet(e)).into_any_element(),
+            Ok(issues) if issues.is_empty() => return page.child(quiet(if self.issues_loading { "Asking GitHub…" } else { "No open issues." }.into())).into_any_element(),
+            Ok(issues) => issues,
+        };
+        let mut list = page_card(&p);
+        for (i, issue) in issues.into_iter().enumerate() {
+            let filed = self.tasks.iter().any(|t| t.issue.as_deref() == Some(issue.url.as_str()) && t.state != TaskState::Dropped);
+            let (url, repo, open) = (issue.url.clone(), repo.clone(), issue.url.clone());
+            list = list.child(
+                page_row(&p, i)
+                    .id(SharedString::from(format!("board-issue-row-{i}")))
+                    .child(div().w(theme::z(44.)).flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(format!("#{}", issue.number)))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("board-issue-open-{i}")))
+                            .test_support()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .hover(|d| d.underline())
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open)))
+                            .set(Type::Body)
+                            .text_color(p.label)
+                            .child(issue.title.clone()),
+                    )
+                    .when(!issue.labels.is_empty(), |d| d.child(div().flex_shrink_0().max_w(theme::z(200.)).truncate().set(Type::Subheadline).text_color(p.tertiary).child(issue.labels.join(", "))))
+                    .child(h_flex().w(theme::z(96.)).flex_shrink_0().justify_end().child(if filed {
+                        div().set(Type::Subheadline).text_color(p.tertiary).child("In the queue").into_any_element()
+                    } else {
+                        small_button(&p, format!("board-issue-{i}"), "Start", cx.listener(move |this, _, _, cx| {
+                            this.cmd(Cmd::Ask { tag: "task", req: Request::TaskFromIssue { repo: repo.clone(), issue: url.clone(), ready: true } });
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                    })),
+            );
         }
-        col.into_any_element()
+        page.child(list).into_any_element()
     }
 
     pub(crate) fn ask_rules(&mut self) {
@@ -595,71 +600,61 @@ impl Shell {
 
     pub(crate) fn rules_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let quiet = |t: String| div().py(theme::z(12.)).text_size(theme::z(15.)).text_color(p.secondary).child(t).into_any_element();
-        let teach = v_flex()
+        let quiet = |t: String| page_note(&p, t);
+        let teach = h_flex()
             .w_full()
-            .p(theme::z(20.))
-            .gap(theme::z(16.))
-            .rounded(theme::z(ROUND))
+            .pl(theme::z(14.))
+            .pr(theme::z(8.))
+            .py(theme::z(8.))
+            .gap(theme::z(12.))
+            .items_center()
+            .rounded(theme::z(theme::R_CARD))
             .bg(p.raised)
             .border_1()
             .border_color(p.separator)
-            .child(div().w_full().text_size(theme::z(17.)).child(Input::new(&self.board_teach).id("board-teach").appearance(false)))
-            .child(h_flex().w_full().child(div().flex_1()).child(big_button(&p, "board-teach-go", "Teach", theme::ButtonKind::Primary, cx.listener(|this, _, window, cx| {
+            .child(div().flex_1().min_w_0().set(Type::Body).child(Input::new(&self.board_teach).id("board-teach").appearance(false)))
+            .child(small_button(&p, "board-teach-go", "Teach", cx.listener(|this, _, window, cx| {
                 this.teach_board(window, cx);
                 this.ask_rules();
-            }))));
-        let mut col = v_flex().w_full().gap(theme::z(10.)).child(teach);
-        let Some((_, got)) = self.board_rules.clone() else { return col.child(quiet("Pick a project to see its rules.".into())).into_any_element() };
-        match got {
-            None => col = col.child(quiet("Reading them…".into())),
-            Some(Err(e)) => col = col.child(quiet(e)),
-            Some(Ok(book)) => {
-                let group = |title: &str, rows: Vec<(String, String, String)>, col: Div| -> Div {
-                    if rows.is_empty() {
-                        return col;
-                    }
-                    let mut col = col.child(
-                        div().pt(theme::z(20.)).pb(theme::z(4.)).font_family(theme::DEFAULT_FONT).font_weight(FontWeight::BOLD).text_size(theme::z(20.)).text_color(p.label).child(title.to_owned()),
-                    );
-                    for (name, how, path) in rows {
-                        col = col.child(
-                            h_flex()
-                                .w_full()
-                                .px(theme::z(GUTTER))
-                                .py(theme::z(14.))
-                                .gap(theme::z(16.))
-                                .items_center()
-                                .rounded(theme::z(theme::R_CONTROL + 14. / theme::SQUIRCLE))
-                                .bg(p.raised)
-                                .border_1()
-                                .border_color(p.separator)
-                                .child(v_flex().flex_1().min_w_0().child(div().truncate().text_size(theme::z(15.)).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name)).child(div().truncate().text_size(theme::z(13.)).font_family(theme::mono()).text_color(p.tertiary).child(path)))
-                                .child(div().flex_shrink_0().text_size(theme::z(13.)).text_color(p.secondary).child(how)),
-                        );
-                    }
-                    col
-                };
-                let how = |c: &tessel_proto::proof::Check| match c {
-                    tessel_proto::proof::Check::Judge => "Reviewed",
-                    tessel_proto::proof::Check::Run { .. } => "Runs a command",
-                    tessel_proto::proof::Check::Match { .. } => "Pattern",
-                    tessel_proto::proof::Check::Look => "On screenshots",
-                    tessel_proto::proof::Check::Unknown => "",
-                };
-                let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone())).collect();
-                let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone())).collect();
-                let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Hidden".into() } else if s.run.is_some() { "Script".into() } else { "Tester".into() }, s.path.clone())).collect();
-                let empty = rules.is_empty() && knowledge.is_empty() && scenarios.is_empty();
-                col = group("Rules", rules, col);
-                col = group("Knowledge", knowledge, col);
-                col = group("Scenarios", scenarios, col);
-                if empty {
-                    col = col.child(quiet("No rules yet.".into()));
-                }
-            }
+            })));
+        let mut page = v_flex().w_full().gap(theme::z(16.)).child(self.page_head("Rules"));
+        let Some((_, got)) = self.board_rules.clone() else { return page.child(quiet("Pick a project to see its rules.".into())).into_any_element() };
+        page = page.child(teach);
+        let book = match got {
+            None => return page.child(quiet("Reading them…".into())).into_any_element(),
+            Some(Err(e)) => return page.child(quiet(e)).into_any_element(),
+            Some(Ok(book)) => book,
+        };
+        let how = |c: &tessel_proto::proof::Check| match c {
+            tessel_proto::proof::Check::Judge => "Reviewed",
+            tessel_proto::proof::Check::Run { .. } => "Runs a command",
+            tessel_proto::proof::Check::Match { .. } => "Pattern",
+            tessel_proto::proof::Check::Look => "On screenshots",
+            tessel_proto::proof::Check::Unknown => "",
+        };
+        let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone())).collect();
+        let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone())).collect();
+        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Hidden".into() } else if s.run.is_some() { "Script".into() } else { "Tester".into() }, s.path.clone())).collect();
+        if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() {
+            return page.child(quiet("No rules yet.".into())).into_any_element();
         }
-        col.into_any_element()
+        for (title, rows) in [("Rules", rules), ("Knowledge", knowledge), ("Scenarios", scenarios)] {
+            if rows.is_empty() {
+                continue;
+            }
+            let mut list = page_card(&p);
+            for (i, (name, how, path)) in rows.into_iter().enumerate() {
+                let file = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                list = list.child(
+                    page_row(&p, i)
+                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
+                        .child(div().w(theme::z(180.)).flex_shrink_0().truncate().set(Type::Code).text_color(p.tertiary).child(file))
+                        .child(div().w(theme::z(112.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how)),
+                );
+            }
+            page = page.child(v_flex().w_full().gap(theme::z(8.)).child(div().set(Type::Headline).text_color(p.label).child(title)).child(list));
+        }
+        page.into_any_element()
     }
 
     pub(crate) fn issues_answer(&mut self, result: Result<Response, String>) {
@@ -797,6 +792,18 @@ fn is_issue(text: &str) -> bool {
     t.strip_prefix('#').is_some_and(number) || (t.contains("github.com/") && t.split('/').collect::<Vec<_>>().windows(2).any(|w| w[0] == "issues" && number(w[1].split(['?', '#']).next().unwrap_or(""))))
 }
 
+
+fn page_card(p: &Palette) -> Div {
+    v_flex().w_full().px(theme::z(14.)).rounded(theme::z(theme::R_CARD)).bg(p.raised).border_1().border_color(p.separator)
+}
+
+fn page_row(p: &Palette, i: usize) -> Div {
+    h_flex().w_full().min_h(theme::z(44.)).py(theme::z(8.)).gap(theme::z(12.)).items_center().when(i > 0, |d| d.border_t_1().border_color(p.separator))
+}
+
+fn page_note(p: &Palette, text: String) -> AnyElement {
+    div().w_full().py(theme::z(32.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child(text).into_any_element()
+}
 
 fn big_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
     theme::button(p, id, label.to_owned(), None, kind).h(theme::z(CONTROL)).px(theme::z(16.)).text_size(theme::z(14.)).rounded(theme::z(theme::by_height(CONTROL))).on_click(on_click).test_support()

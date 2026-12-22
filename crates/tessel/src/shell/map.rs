@@ -290,11 +290,11 @@ impl Shell {
                     h_flex()
                         .gap(theme::z(8.))
                         .child(theme::button(&p, "map-deny", "Deny", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, _, cx| this.map_answer(no, false, cx))).test_support())
-                        .child(theme::button(&p, "map-allow", "Approve", None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.map_answer(yes, true, cx))).test_support()),
+                        .child(theme::button(&p, "map-allow", "Allow", None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.map_answer(yes, true, cx))).test_support()),
                 );
             }
             if let Some(link) = s.origin.as_ref().and_then(|o| o.link.clone()) {
-                col = col.child(theme::button(&p, "map-origin-link", "Open in Slack", Some("arrow-up-right"), theme::ButtonKind::Ghost).on_click(move |_, _, cx| cx.open_url(&link)).test_support());
+                col = col.child(theme::button(&p, "map-origin-link", "Open in Slack", Some("arrow-up-right"), theme::ButtonKind::Secondary).on_click(move |_, _, cx| cx.open_url(&link)).test_support());
             }
             col = col.child(
                 theme::button(&p, "map-open", "Open Chat", None, theme::ButtonKind::Secondary)

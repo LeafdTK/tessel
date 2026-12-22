@@ -2526,7 +2526,7 @@ fn a_chat_you_just_left_is_back_at_once_and_one_pointed_at_loads_ahead(cx: &mut 
     rig.asked();
 
     // pointing at `c` for a moment follows it; its copy waits aside, and opening it is instant.
-    rig.shell.update(cx, |s, cx| {
+    rig.shell.update(cx, |s, _| {
         s.keep_warm(c.id);
         s.sync_follow();
     });

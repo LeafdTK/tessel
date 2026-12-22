@@ -155,8 +155,8 @@ impl Shell {
             Focus::Task(t) => self.stage_task(t, cx),
             Focus::All => return div().id("stage").test_support().size_full().child(self.board_list(cx)).into_any_element(),
             Focus::New => v_flex().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(48.)).pt(theme::z(56.)).pb(theme::z(48.)).gap(theme::z(36.)).child(self.task_composer(cx)).children(self.task_starts(cx)).into_any_element(),
-            Focus::Issues => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.issues_tab(cx)).into_any_element(),
-            Focus::Rules => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.rules_tab(cx)).into_any_element(),
+            Focus::Issues => v_flex().w_full().max_w(theme::z(960.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.issues_tab(cx)).into_any_element(),
+            Focus::Rules => v_flex().w_full().max_w(theme::z(960.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.rules_tab(cx)).into_any_element(),
         };
         div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(main).into_any_element()
     }

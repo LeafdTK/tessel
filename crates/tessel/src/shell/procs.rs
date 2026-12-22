@@ -102,15 +102,8 @@ impl Shell {
         let p = self.palette.get();
         let rows = &self.procs.rows;
         let left = rows.iter().filter(|r| r.left_behind).count();
-        let browsers = rows.iter().filter(|r| r.kind == ProcessKind::Browser).count();
         let total: u64 = rows.iter().map(|r| r.rss_bytes).sum();
         let mut summary = vec![format!("{} running", rows.len())];
-        if left > 0 {
-            summary.push(format!("{left} left behind"));
-        }
-        if browsers > 0 {
-            summary.push(format!("{browsers} browser{}", if browsers == 1 { "" } else { "s" }));
-        }
         if total > 0 {
             summary.push(bytes(total));
         }
@@ -125,7 +118,7 @@ impl Shell {
             .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(summary.join(" · ")))
             .when(left > 0, |d| {
                 d.child(
-                    theme::button(&p, "procs-stop-left", if sure { format!("Stop all {left}") } else { "Stop all left behind".to_owned() }, Some("octagon-x"), if sure { ButtonKind::Primary } else { ButtonKind::Ghost })
+                    theme::button(&p, "procs-stop-left", if sure { format!("Stop {left} now") } else { format!("Stop {left} left behind") }, Some("octagon-x"), if sure { ButtonKind::Primary } else { ButtonKind::Ghost })
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.procs.confirm == Some(-1) {
@@ -148,7 +141,7 @@ impl Shell {
                 .justify_center()
                 .gap(z(8.))
                 .child(Icon::empty().path("icons/activity.svg").size(z(20.)).text_color(p.tertiary))
-                .child(div().set(Type::Callout).text_color(p.tertiary).child("Nothing an agent started is running."))
+                .child(div().set(Type::Callout).text_color(p.tertiary).child("Nothing running."))
                 .into_any_element()
         } else {
             // by chat: the ones left behind first.
@@ -170,7 +163,7 @@ impl Shell {
                         .gap(z(6.))
                         .set(Type::Subheadline)
                         .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(name))
-                        .child(div().flex_shrink_0().text_color(p.quaternary).child(group.len().to_string())),
+                        .child(div().flex_shrink_0().text_color(p.tertiary).child(group.len().to_string())),
                 );
                 for r in group {
                     list = list.child(self.proc_row(r, cx));

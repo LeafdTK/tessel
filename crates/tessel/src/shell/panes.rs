@@ -763,11 +763,21 @@ impl Shell {
                 h_flex()
                     .gap(theme::z(2.))
                     .items_center()
-                    // in a narrow pane the pickers give way; send never does.
-                    .child(h_flex().flex_1().min_w_0().overflow_hidden().gap(theme::z(2.)).child(self.plus_menu(cx)).child(self.model_chip(cx)).child(self.mode_menu(cx)))
-                    .child(self.mcp_menu(cx))
-                    .children(self.usage_meter_el(cx))
-                    .children(self.context_meter_el(cx))
+                    .child(h_flex().flex_shrink_0().gap(theme::z(2.)).child(self.plus_menu(cx)).child(self.model_chip(cx)))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h(theme::z(theme::CONTROL_H))
+                            .flex_wrap()
+                            .overflow_hidden()
+                            .justify_end()
+                            .gap_x(theme::z(2.))
+                            .child(div().flex_shrink_0().mr_auto().child(self.mode_menu(cx)))
+                            .children(self.context_meter_el(cx).map(|m| div().flex_shrink_0().child(m)))
+                            .children(self.usage_meter_el(cx).map(|m| div().flex_shrink_0().child(m)))
+                            .child(div().flex_shrink_0().child(self.mcp_menu(cx))),
+                    )
                     .child(div().pl(theme::z(4.)).child(send)),
             );
         // what the keys do, as keys: the same caps the menus use, the words in
