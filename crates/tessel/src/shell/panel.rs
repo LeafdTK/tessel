@@ -925,8 +925,8 @@ impl Shell {
         let about = self.ws_session.map(super::remarks::About::Chat);
         let diff: AnyElement = match (&self.ws.diff, &self.ws.diff_note) {
             (Some(state), _) => match about.clone() {
-                Some(about) => self.remarked_diff(state, about, cx).header_visible(false).into_any_element(),
-                None => Diff::new(state).size_full().border_0().header_visible(false).into_any_element(),
+                Some(about) => self.remarked_diff(state, about, cx).header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
+                None => Diff::new(state).size_full().border_0().header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
             },
             (None, Some(note)) => self.quiet(note.clone()).into_any_element(),
             (None, None) => self.quiet("Loading the diff…").into_any_element(),
@@ -1136,7 +1136,7 @@ impl Shell {
             _ if file.pages.is_some() => self.pages_el(file.pages.as_deref().unwrap_or_default()),
             (Some((image, note)), _) => self.preview_el(image, note.as_deref()),
             (None, Some(editor)) if file.rendered => self.document_el(editor.read(cx).value().to_string(), cx),
-            (None, Some(editor)) => div().size_full().child(Editor::new(editor).h(relative(1.)).bordered(false).readonly(!editable)).into_any_element(),
+            (None, Some(editor)) => div().size_full().child(Editor::new(editor).h(relative(1.)).bg(gpui_kit::transparent_black()).bordered(false).readonly(!editable)).into_any_element(),
             (None, None) => div().into_any_element(),
         };
         v_flex()

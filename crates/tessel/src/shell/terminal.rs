@@ -807,6 +807,7 @@ impl Shell {
         let mono = theme::mono();
         let mono_paint = mono.clone();
         let paint_view = view.clone();
+        let corner = px(if self.ui.theme.compact.unwrap_or(false) { 0. } else { theme::R_PANEL - 1. });
         let bridge = self.bridge.cmds.clone();
         let focus_for_paint = focus.clone();
         let ime = view.borrow().ime.clone();
@@ -883,7 +884,7 @@ impl Shell {
                 let v = view.borrow();
                 let (cw, lh) = v.cell;
                 let origin = point(bounds.origin.x + px(PAD), bounds.origin.y + px(PAD));
-                window.paint_quad(fill(bounds, rgb(v.screen.bg)));
+                window.paint_quad(fill(bounds, rgb(v.screen.bg)).corner_radii(gpui_kit::Corners { top_left: px(0.), top_right: px(0.), bottom_left: corner, bottom_right: corner }));
                 for (row, (_, runs)) in v.shaped.iter().enumerate() {
                     let y = origin.y + lh * row as f32;
                     for r in runs {
@@ -955,7 +956,6 @@ impl Shell {
             .test_support()
             .aria_label("Terminal")
             .size_full()
-            .bg(bg)
             .relative()
             .track_focus(&focus)
             .key_context("Terminal")

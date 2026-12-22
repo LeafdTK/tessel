@@ -749,21 +749,23 @@ impl Shell {
     }
 }
 
+const PICTURE_R: f32 = theme::R_CARD - 1.;
+
 /// a small drawing of what a setting does.
 type Picture = fn(&theme::Palette) -> Div;
 
 /// a little window: a sidebar on the left and two panes, drawn `how`.
 fn mini_window(p: &theme::Palette, frame: Hsla, islands: bool, under: Option<Div>, grain: bool) -> Div {
-    let pane = |p: &theme::Palette| {
-        div().flex_1().h_full().bg(p.window).when(islands, |d| d.rounded(px(4.)).border_1().border_color(p.separator)).child(
+    let pane = |p: &theme::Palette, last: bool| {
+        div().flex_1().h_full().bg(p.window).when(last && !islands, |d| d.rounded_r(px(PICTURE_R))).when(islands, |d| d.rounded(px(4.)).border_1().border_color(p.separator)).child(
             v_flex().p(px(5.)).gap(px(3.)).child(div().w(px(22.)).h(px(3.)).rounded_full().bg(p.tertiary)).child(div().w(px(16.)).h(px(3.)).rounded_full().bg(p.quaternary)),
         )
     };
-    let mut body = h_flex().size_full().bg(frame).when(islands, |d| d.p(px(5.)).gap(px(5.))).when(!islands, |d| d.gap(px(1.)));
+    let mut body = h_flex().size_full().rounded(px(PICTURE_R)).bg(frame).when(islands, |d| d.p(px(5.)).gap(px(5.))).when(!islands, |d| d.gap(px(1.)));
     body = body
         .child(div().w(px(28.)).h_full().child(v_flex().pt(px(10.)).pl(px(4.)).gap(px(3.)).child(div().w(px(16.)).h(px(3.)).rounded_full().bg(p.tertiary)).child(div().w(px(12.)).h(px(3.)).rounded_full().bg(p.quaternary))))
-        .child(pane(p))
-        .child(pane(p));
+        .child(pane(p, false))
+        .child(pane(p, true));
     let mut room = div().relative().size_full();
     if let Some(under) = under {
         room = room.child(under.absolute().inset_0());
@@ -774,6 +776,9 @@ fn mini_window(p: &theme::Palette, frame: Hsla, islands: bool, under: Option<Div
         for i in 0..90u32 {
             let h = i.wrapping_mul(2_654_435_761);
             let (x, y) = ((h % 128) as f32, ((h / 128) % 80) as f32);
+            if (x < 6. || x > 118.) && (y < 6. || y > 70.) {
+                continue;
+            }
             let ink = if h & 1 == 0 { gpui_kit::white().opacity(0.10) } else { gpui_kit::black().opacity(0.18) };
             specks = specks.child(div().absolute().left(px(x)).top(px(y)).size(px(1.5)).bg(ink));
         }
@@ -800,7 +805,11 @@ fn pic_solid(p: &theme::Palette) -> Div {
 
 fn pic_glass(p: &theme::Palette) -> Div {
     // the desktop behind, seen through a thin frame.
-    let desktop = h_flex().size_full().child(div().flex_1().h_full().bg(gpui_kit::rgb(0x4f7fe3))).child(div().flex_1().h_full().bg(gpui_kit::rgb(0xd9541e))).child(div().flex_1().h_full().bg(gpui_kit::rgb(0x2a9d9a)));
+    let desktop = h_flex()
+        .size_full()
+        .child(div().flex_1().h_full().rounded_l(px(PICTURE_R)).bg(gpui_kit::rgb(0x4f7fe3)))
+        .child(div().flex_1().h_full().bg(gpui_kit::rgb(0xd9541e)))
+        .child(div().flex_1().h_full().rounded_r(px(PICTURE_R)).bg(gpui_kit::rgb(0x2a9d9a)));
     mini_window(p, frame_of(p).opacity(0.45), true, Some(desktop), false)
 }
 

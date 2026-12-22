@@ -1466,7 +1466,6 @@ impl Shell {
             .test_support()
             .size_full()
             .min_w_0()
-            .bg(p.window)
             .child(div().flex_shrink_0().w_full().h(theme::z(72.)).border_b_1().border_color(p.separator).child(head))
             .child(div().id("talk-log").flex_1().min_h_0().flex().flex_col().justify_end().overflow_y_scroll().child(log))
             .child(div().flex_shrink_0().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(40.)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
