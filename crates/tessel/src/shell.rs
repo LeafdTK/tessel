@@ -624,6 +624,9 @@ impl Shell {
                 if let InputEvent::PressEnter { shift: false, .. } = ev {
                     this.keep_remark(window, cx);
                 }
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = ev {

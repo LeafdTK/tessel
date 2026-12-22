@@ -167,7 +167,8 @@ impl Shell {
     }
 
     pub(crate) fn remarks_bar(&self, about: About, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let n = self.remarks.of(&about).len();
+        let being_written = self.remarks.writing.as_ref().is_some_and(|w| w.about == about && w.id.is_none()) && !self.remarks.input.read(cx).value().trim().is_empty();
+        let n = self.remarks.of(&about).len() + usize::from(being_written);
         if n == 0 {
             return None;
         }
@@ -184,11 +185,14 @@ impl Shell {
                 .border_t_1()
                 .border_color(p.separator)
                 .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(if n == 1 { "1 comment".to_owned() } else { format!("{n} comments") }))
-                .child(theme::button(&p, "remarks-clear", "Discard", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| {
+                .child(theme::button(&p, "remarks-clear", if n == 1 { "Discard" } else { "Discard all" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, window, cx| {
                     this.remarks.kept.remove(&dropped);
+                    if this.remarks.writing.as_ref().is_some_and(|w| w.about == dropped) {
+                        this.stop_remark(window, cx);
+                    }
                     cx.notify();
                 })))
-                .child(theme::button(&p, "remarks-send", if matches!(about, About::Task(_)) { "Ask for changes" } else { "Send" }, None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, window, cx| this.send_remarks(&about, window, cx))))
+                .child(theme::button(&p, "remarks-send", if matches!(about, About::Task(_)) { "Ask for changes" } else { "Send to the agent" }, None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, window, cx| this.send_remarks(&about, window, cx))))
                 .into_any_element(),
         )
     }
