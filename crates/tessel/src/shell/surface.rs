@@ -45,6 +45,20 @@ fn day_of(ms: u64) -> (i64, String) {
     }
 }
 
+fn tone_mark(ink: Hsla, p: &theme::Palette) -> Div {
+    use super::frame::{Mark, mark};
+    let kind = if ink == p.finished {
+        Mark::Done
+    } else if ink == p.failed {
+        Mark::Failed
+    } else if ink == p.blocked {
+        Mark::Needs
+    } else {
+        Mark::Working
+    };
+    mark(kind, false, p)
+}
+
 impl Shell {
     fn task_cost_of(&self, t: &Task) -> f64 {
         t.proof_cost_usd + t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).map_or(0.0, |s| s.cost_usd)
@@ -393,12 +407,13 @@ impl Shell {
         match self.status_tone(p) {
             Some((c, failing)) => h_flex()
                 .h(z(22.))
-                .px(z(8.))
+                .pl(z(5.))
+                .pr(z(8.))
                 .gap(z(6.))
                 .rounded_full()
                 .bg(pal.label.opacity(0.06))
                 .set(Type::Callout)
-                .child(status_dot(c, false, &pal))
+                .child(tone_mark(c, &pal))
                 .child(div().text_color(if failing { pal.failed } else { pal.label }).when(failing, |d| d.font_weight(FontWeight::SEMIBOLD)).child(text))
                 .into_any_element(),
             None => theme::badge(text, self.tone(p, pal.secondary)).into_any_element(),
@@ -473,15 +488,11 @@ impl Shell {
                 {
                     let text = shown(p.get("text"));
                     let text = text.trim_start_matches(['✓', '✔', '✅', '✗', '✘', '❌', '•', '-', '*', '⚠', '️']).trim_start().to_owned();
-                    let mark = match s(&p, "tone") {
-                        Some("success") => Icon::empty().path("icons/check.svg").size(z(13.)).text_color(ink).into_any_element(),
-                        Some("error") => Icon::empty().path("icons/x.svg").size(z(13.)).text_color(ink).into_any_element(),
-                        _ => status_dot(ink, false, &pal).into_any_element(),
-                    };
+                    let mark = tone_mark(ink, &pal);
                     return h_flex()
                         .gap(z(8.))
                         .items_start()
-                        .child(h_flex().w(z(18.)).h(z(20.)).flex_shrink_0().justify_center().items_center().child(mark))
+                        .child(h_flex().w(z(14.)).h(z(20.)).flex_shrink_0().justify_center().items_center().child(mark))
                         .child(div().flex_1().min_w_0().set(Type::Callout).font_weight(if failing { FontWeight::MEDIUM } else { weight }).text_color(pal.label).child(text))
                         .into_any_element();
                 }
@@ -538,7 +549,7 @@ impl Shell {
             "shimmer" => h_flex()
                 .gap(z(8.))
                 .items_start()
-                .child(h_flex().w(z(18.)).h(z(20.)).flex_shrink_0().justify_center().items_center().child(live_dot(theme::working(&pal), &pal)))
+                .child(h_flex().w(z(14.)).h(z(20.)).flex_shrink_0().justify_center().items_center().child(live_dot(theme::working(&pal), &pal)))
                 .child(div().flex_1().min_w_0().set(Type::Callout).text_color(pal.label).child(s(&p, "text").unwrap_or("Working").to_owned()))
                 .into_any_element(),
             "checkbox" => {
@@ -575,7 +586,7 @@ impl Shell {
                     .child(
                         h_flex()
                             .gap(z(6.))
-                            .children(tone.map(|(c, _)| status_dot(c, false, &pal)))
+                            .children(tone.map(|(c, _)| tone_mark(c, &pal)))
                             .child(div().set(Type::Subheadline).text_color(pal.secondary).child(s(&p, "label").unwrap_or("").to_owned())),
                     )
                     .child(

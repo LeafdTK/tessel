@@ -182,7 +182,7 @@ impl Shell {
     fn proc_row(&self, r: &AgentProcess, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let pid = r.pid;
-        let dot = if r.left_behind || r.kind == ProcessKind::Terminal { p.tertiary } else { theme::working(&p) };
+        let mark = if r.left_behind || r.kind == ProcessKind::Terminal { super::frame::Mark::Rest } else { super::frame::Mark::Working };
         let sure = self.procs.confirm == Some(pid);
         let group = SharedString::from(format!("proc-{pid}"));
         let mut what = vec![];
@@ -216,7 +216,7 @@ impl Shell {
                 let command = r.command.clone();
                 move |w, cx| gpui_kit::component::tooltip::Tooltip::new(command.clone()).build(w, cx)
             })
-            .child(div().size(z(7.)).flex_shrink_0().rounded_full().bg(dot))
+            .child(super::frame::mark(mark, false, &p))
             .child(
                 v_flex()
                     .flex_1()

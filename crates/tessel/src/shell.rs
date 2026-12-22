@@ -2372,27 +2372,20 @@ impl Shell {
                     _ => "Plan",
                 };
                 Some(
-                    v_flex()
-                        .p_3()
-                        .gap_2()
-                        .rounded(px(theme::R_CARD))
-                        .border_1()
-                        .border_color(p.separator)
-                        .when(asked.is_some(), |d| d.bg(p.raised))
+                    ask_card(&p)
+                        .when(asked.is_some(), |d| d.bg(p.raised).shadow_sm())
+                        .child(if asked.is_some() { ask_head(&p, title) } else { h_flex().child(div().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(title)) })
                         .child(
-                            h_flex()
-                                .gap(px(8.))
-                                .when(asked.is_some(), |d| d.child(frame::mark(frame::Mark::Needs, false, &p)))
-                                .child(div().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(if asked.is_some() { p.label } else { p.secondary }).child(title)),
+                            div()
+                                .when(asked.is_some(), |d| d.pl(px(ASK_INDENT)))
+                                .set(Type::Prose)
+                                .text_color(p.label)
+                                .child(TextView::markdown(ElementId::from(SharedString::from(format!("plan-{}", item.id))), plan).selectable(true).style(theme::prose(&p))),
                         )
-                        .child(div().set(Type::Prose).text_color(p.label).child(TextView::markdown(ElementId::from(SharedString::from(format!("plan-{}", item.id))), plan).selectable(true).style(theme::prose(&p))))
                         .children(asked.map(|(at, request)| {
                             let (back, approve) = (me.downgrade(), me.downgrade());
                             let (to_back, to_approve) = (request.clone(), request);
-                            h_flex()
-                                .justify_end()
-                                .gap(px(8.))
-                                .pt_1()
+                            ask_foot()
                                 .child(plan_button(&p, at, false).on_click(move |_, window, cx| {
                                     let _ = back.update(cx, |this, cx| this.keep_planning(to_back.clone(), window, cx));
                                 }))
@@ -2766,22 +2759,16 @@ impl Shell {
         for (ix, req) in pending.iter().enumerate() {
             // orchard's card: raised on a hairline, a soft shadow; what it needs from
             // you is said by the blue dot and the words, not by a coloured frame.
-            let mut card = v_flex().relative().p(px(14.)).gap(px(10.)).rounded(px(theme::R_CARD)).border_1().border_color(p.separator);
+            let mut card = ask_card(&p);
             // liquid: glass with the colour of waiting on you in it, over the chat it floats on.
             card = if crate::glass::liquid() { card.child(glass_tinted(theme::R_CARD, p.blocked.opacity(0.22))) } else { card.bg(p.raised).shadow_sm() };
             if req.plan.is_some() {
                 let (approve, back) = (req.request_id.clone(), req.request_id.clone());
-                card = card
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(frame::mark(frame::Mark::Needs, false, &p)))
-                            .child(div().flex_1().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child("Plan ready"))
-                            .child(plan_button(&p, ix, false).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
-                            .child(plan_button(&p, ix, true).on_click(cx.listener(move |this, _, _, _| {
-                                this.answer(approve.clone(), PermissionDecision::Allow { updated_input: None })
-                            }))),
-                    );
+                card = card.child(ask_head(&p, "Plan ready")).child(
+                    ask_foot()
+                        .child(plan_button(&p, ix, false).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
+                        .child(plan_button(&p, ix, true).on_click(cx.listener(move |this, _, _, _| this.answer(approve.clone(), PermissionDecision::Allow { updated_input: None })))),
+                );
             } else if req.is_question {
                 let questions = questions_of(req);
                 let picked = self.answers.get(&req.request_id);
@@ -2823,21 +2810,14 @@ impl Shell {
                                 .on_click(cx.listener(move |this, _, _, cx| this.pick(&r, qu.clone(), la.clone(), many, cx))),
                         );
                     }
-                    card = card.child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_baseline()
-                            .child(div().min_w_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(question))
-                            .when(many, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Pick any"))),
-                    );
-                    card = card.child(opts);
+                    let title = if qi == 0 { ask_head(&p, question) } else { h_flex().gap(px(8.)).pl(px(ASK_INDENT)).child(div().min_w_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(question)) };
+                    card = card.child(title.when(many, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).line_height(px(18.)).text_color(p.secondary).child("Pick any"))));
+                    card = card.child(div().pl(px(ASK_INDENT)).child(opts));
                 }
                 let (rid, whole) = (req.request_id.clone(), req.clone());
                 let ready = picked.map_or(0, serde_json::Map::len) >= questions.len();
                 card = card.child(
-                    h_flex()
-                        .justify_end()
-                        .gap(px(8.))
+                    ask_foot()
                         .child(theme::button(&p, format!("skip-{ix}"), "Don't answer", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(
                             move |this, _, _, _| this.answer(rid.clone(), PermissionDecision::Deny { message: "the user chose not to answer".into() }),
                         )))
@@ -2860,20 +2840,13 @@ impl Shell {
                 card = card
                     // what it wants, the way a tool row says it.
                     .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .set(Type::Body)
-                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(frame::mark(frame::Mark::Needs, false, &p)))
-                            .child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).text_color(p.label).child(kind))
-                            .child(div().min_w_0().truncate().text_color(p.secondary).child(what)),
+                        ask_head(&p, kind).child(div().min_w_0().truncate().text_color(p.secondary).child(what)),
                     )
                     // the whole of it, as it'll run.
-                    .child(div().ml(px(22.)).px(px(10.)).py(px(8.)).rounded(px(theme::R_TILE)).bg(p.label.opacity(0.05)).set(Type::Code).text_color(p.secondary).line_clamp(6).child(detail))
+                    .child(div().ml(px(ASK_INDENT)).px(px(10.)).py(px(8.)).rounded(px(theme::R_TILE)).bg(p.label.opacity(0.05)).set(Type::Code).text_color(p.secondary).line_clamp(6).child(detail))
                     .children(self.always_el(ix, req, cx))
                     .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .pl(px(22.))
+                        ask_foot()
                             .child(h_flex().gap(px(6.)).set(Type::Subheadline).text_color(p.tertiary).when_some(self.keys_for("session.allow"), |d, k| d.child(theme::keycaps(&p, &k)).child("allow")))
                             .child(div().flex_1())
                             .child(theme::button(&p, format!("deny-{ix}"), "Deny", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, _| {
@@ -3213,6 +3186,25 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option
     }
 }
 
+const ASK_INDENT: f32 = 22.;
+
+fn ask_card(p: &Palette) -> Div {
+    v_flex().relative().p(px(14.)).gap(px(10.)).rounded(px(theme::R_CARD)).border_1().border_color(p.separator)
+}
+
+fn ask_head(p: &Palette, title: impl Into<SharedString>) -> Div {
+    h_flex()
+        .gap(px(8.))
+        .items_start()
+        .set(Type::Body)
+        .child(h_flex().w(px(14.)).h(px(18.)).flex_shrink_0().justify_center().child(frame::mark(frame::Mark::Needs, false, p)))
+        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(p.label).child(title.into()))
+}
+
+fn ask_foot() -> Div {
+    h_flex().gap(px(8.)).pl(px(ASK_INDENT)).justify_end()
+}
+
 fn plan_button(p: &Palette, ix: usize, approve: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
     if approve {
         theme::button(p, format!("plan-approve-{ix}"), "Approve plan", None, theme::ButtonKind::Primary).test_support()
@@ -3359,7 +3351,15 @@ pub(crate) fn choice_mark(on: bool, many: bool, p: &Palette) -> Div {
 }
 
 pub(crate) fn live_dot(core: Hsla, p: &Palette) -> Div {
-    h_flex().size(px(18.)).flex_shrink_0().justify_center().child(status_dot(core, true, p))
+    let size = theme::z(14.);
+    let dot = theme::z(4.);
+    let edge = (size - dot) / 2.;
+    div()
+        .relative()
+        .size(size)
+        .flex_shrink_0()
+        .child(held_canvas(Held::Ring { core, track: p.label.opacity(0.14) }).absolute().inset_0().size_full())
+        .child(div().absolute().left(edge).top(edge).size(dot).rounded_full().bg(core))
 }
 
 pub(crate) fn status_dot(core: Hsla, live: bool, p: &Palette) -> Div {

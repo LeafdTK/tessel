@@ -827,7 +827,7 @@ impl Shell {
                 .pb(theme::z(8.))
                 .gap(theme::z(10.))
                 .set(Type::Callout)
-                .child(if stuck { h_flex().size(px(18.)).flex_shrink_0().justify_center().child(super::frame::mark(super::frame::Mark::Needs, false, &p)) } else { live_dot(theme::working(&p), &p) })
+                .child(if stuck { super::frame::mark(super::frame::Mark::Needs, false, &p).into_any_element() } else { live_dot(theme::working(&p), &p).into_any_element() })
                 .child(div().min_w_0().truncate().text_color(p.label).child(what))
                 .children(since.map(|t| div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(t)))
                 .when(stuck, |d| {

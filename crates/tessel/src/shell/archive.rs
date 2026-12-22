@@ -143,7 +143,7 @@ impl Shell {
                             .child(shelf_words(&p, s.goal.clone(), about))
                             .child(theme::button(&p, format!("archived-{id}-restore"), "Restore", None, theme::ButtonKind::Secondary).test_support().on_click(act(|this, id, _| this.archive(id, false), id, true)))
                             .child(
-                                theme::button(&p, format!("archived-{id}-delete"), if armed { "Click again" } else { "Delete" }, None, if armed { theme::ButtonKind::Danger } else { theme::ButtonKind::Ghost })
+                                theme::delete_button(&p, format!("archived-{id}-delete"), "Delete", armed)
                                     .test_support()
                                     .on_click(act(|this, id, cx| this.delete(id, cx), id, false)),
                             ),

@@ -713,30 +713,39 @@ pub fn float_item(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, 
 
 /// a floating menu item with its shortcut shown at the end.
 pub fn float_item_with(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: impl Into<SharedString>, note: Option<&str>, keys: Option<&str>, current: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
-    float_row(p, id, icon, name.into(), note, keys, current, None)
+    float_row(p, id, icon.map(|i| float_icon(i, if current { p.accent } else { p.secondary })), name.into(), note, keys, current, None)
+}
+
+pub fn float_item_led(p: &Palette, id: impl Into<SharedString>, lead: gpui_kit::AnyElement, name: impl Into<SharedString>, note: Option<&str>, keys: Option<&str>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    float_row(p, id, Some(lead), name.into(), note, keys, false, None)
+}
+
+pub fn float_icon(icon: &str, ink: Hsla) -> gpui_kit::AnyElement {
+    use gpui_kit::component::Icon;
+    use gpui_kit::{IntoElement as _, Styled as _};
+    Icon::empty().path(format!("icons/{icon}.svg")).size(z(14.)).text_color(ink).into_any_element()
 }
 
 pub fn float_off(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: impl Into<SharedString>, why: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    float_row(p, id, icon, name.into(), Some(why), None, false, Some((p.tertiary, gpui_kit::transparent_black()))).cursor_default()
+    float_row(p, id, icon.map(|i| float_icon(i, p.tertiary)), name.into(), Some(why), None, false, Some((p.tertiary, gpui_kit::transparent_black()))).cursor_default()
 }
 
 /// a menu item that destroys something: red, with a red wash under the pointer.
 pub fn float_danger(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: impl Into<SharedString>, note: Option<&str>) -> gpui_kit::Stateful<gpui_kit::Div> {
-    float_row(p, id, icon, name.into(), note, None, false, Some((p.failed, p.failed.opacity(0.12))))
+    float_row(p, id, icon.map(|i| float_icon(i, p.failed)), name.into(), note, None, false, Some((p.failed, p.failed.opacity(0.12))))
 }
 
 /// a menu item, dense: 28 tall (40 with a description), 8 in from the sides
 /// and between icon and label, 13 text, a 14 point icon in the muted ink, and
 /// a corner concentric with the menu's.
 #[allow(clippy::too_many_arguments)]
-fn float_row(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: SharedString, note: Option<&str>, keys: Option<&str>, current: bool, tone: Option<(Hsla, Hsla)>) -> gpui_kit::Stateful<gpui_kit::Div> {
+fn float_row(p: &Palette, id: impl Into<SharedString>, lead: Option<gpui_kit::AnyElement>, name: SharedString, note: Option<&str>, keys: Option<&str>, current: bool, tone: Option<(Hsla, Hsla)>) -> gpui_kit::Stateful<gpui_kit::Div> {
     use gpui_kit::component::{Icon, h_flex};
     use gpui_kit::prelude::FluentBuilder as _;
     use gpui_kit::{InteractiveElement as _, ParentElement as _, div};
     let note = note.map(str::to_owned);
     let p = *p;
     let ink = tone.map_or(p.label, |t| t.0);
-    let icon_ink = tone.map_or(if current { p.accent } else { p.secondary }, |t| t.0);
     let wash = tone.map_or(p.hover, |t| t.1);
     let rich = note.is_some();
     h_flex()
@@ -750,7 +759,7 @@ fn float_row(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name:
         .font_weight(FontWeight::NORMAL)
         .text_color(ink)
         .hover(move |d| d.bg(wash))
-        .children(icon.map(|i| div().flex_shrink_0().size(z(14.)).flex().items_center().justify_center().child(Icon::empty().path(format!("icons/{i}.svg")).size(z(14.)).text_color(icon_ink))))
+        .children(lead.map(|l| div().flex_shrink_0().size(z(14.)).flex().items_center().justify_center().child(l)))
         .child(
             gpui_kit::component::v_flex()
                 .flex_1()
@@ -800,6 +809,10 @@ pub enum ButtonKind {
 /// a button: `CONTROL_H` tall, a 12 point label, an optional 14 point icon.
 pub fn when(on: bool, kind: ButtonKind) -> ButtonKind {
     if on { kind } else { ButtonKind::Off }
+}
+
+pub fn delete_button(p: &Palette, id: impl Into<SharedString>, label: &'static str, armed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    button(p, id, if armed { "Click again to delete" } else { label }, None, if armed { ButtonKind::Danger } else { ButtonKind::Ghost })
 }
 
 pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedString>, icon: Option<&str>, kind: ButtonKind) -> gpui_kit::Stateful<gpui_kit::Div> {

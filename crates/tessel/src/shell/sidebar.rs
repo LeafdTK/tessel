@@ -401,7 +401,7 @@ impl Shell {
                                     .on_click(act(Box::new(move |this, _, _| this.restore_deleted(id)), true)),
                             )
                             .child(
-                                theme::button(&p, format!("deleted-{id}-purge"), if armed { "Click again to delete" } else { "Delete for good" }, None, theme::ButtonKind::Danger)
+                                theme::delete_button(&p, format!("deleted-{id}-purge"), "Delete for good", armed)
                                     .test_support()
                                     .on_click(act(Box::new(move |this, _, cx| this.purge_deleted(id, cx)), false)),
                             ),

@@ -1392,7 +1392,7 @@ impl Shell {
         let armed = self.confirm_delete == Some(sid);
         col.child(
             h_flex().px_3().pt(px(20.)).child(
-                theme::button(&p, "delete-session", if armed { "Click again to delete" } else { "Delete chat" }, Some("trash"), if armed { theme::ButtonKind::Danger } else { theme::ButtonKind::Secondary })
+                theme::delete_button(&p, "delete-session", "Delete chat", armed)
                     .test_support()
                     .on_click(cx.listener(move |this, _, _, cx| this.delete(sid, cx))),
             ),

@@ -414,8 +414,10 @@ impl Shell {
         for (i, it) in results.into_iter().enumerate() {
             let kind = it.kind().filter(|_| kinds);
             let (cmd, args) = (it.cmd, it.args.clone());
+            let chat = (cmd == "session.open").then(|| it.args.get("session").and_then(Value::as_str)).flatten().and_then(|id| id.parse().ok()).and_then(|id| self.model.summary(SessionId(id))).filter(|s| s.archived_ms.is_none());
+            let lead = chat.map_or_else(|| theme::float_icon(it.icon, p.secondary), |s| super::mark(super::state_mark(s, &p)).into_any_element());
             list = list.child(
-                theme::float_item_with(&p, SharedString::from(format!("palette-{i}")), Some(it.icon), it.title.clone(), it.note.as_deref(), it.keys.as_deref(), false)
+                theme::float_item_led(&p, SharedString::from(format!("palette-{i}")), lead, it.title.clone(), it.note.as_deref(), it.keys.as_deref())
                     .when(i == selected, |d| d.bg(p.hover))
                     .children(kind.map(|k| div().flex_shrink_0().pl(theme::z(6.)).set(Type::Subheadline).text_color(p.tertiary).child(k)))
                     .test_support()

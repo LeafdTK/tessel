@@ -357,7 +357,7 @@ impl Shell {
                     .child(div().w(theme::z(104.)).flex_shrink_0().child(input(&p, &r.name, format!("script-{i}-name"))))
                     .child(div().flex_1().min_w_0().child(input(&p, &r.command, format!("script-{i}-command"))))
                     .child(div().w(theme::z(108.)).flex_shrink_0().child(default))
-                    .child(icon_button(&p, format!("script-{i}-remove"), "x").aria_label("Remove").on_click(cx.listener(move |this, _, _, cx| {
+                    .child(icon_button(&p, format!("script-{i}-remove"), "trash").aria_label("Remove").on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.scripts_form.as_mut()
                             && i < f.rows.len()
                         {
