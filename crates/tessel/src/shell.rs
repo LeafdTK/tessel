@@ -178,8 +178,6 @@ pub struct Shell {
     focus_settings: bool,
     settings_focus: FocusHandle,
     confirm_reset: bool,
-    font_input: Entity<InputState>,
-    mono_input: Entity<InputState>,
     /// what is typed in the model picker's search.
     pub(crate) model_search: Entity<InputState>,
     drag: Option<Drag>,
@@ -519,8 +517,6 @@ impl Shell {
         // three lines to start, growing with what's written; return sends, shift-return is a new line.
         let composer = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(3, 12).submit_on_enter(true).placeholder("Ask, or tell the agent what to do…"));
         let new_prompt = cx.new(|cx| InputState::new(window, cx).placeholder("What should it do?"));
-        let font_input = cx.new(|cx| InputState::new(window, cx).placeholder("System"));
-        let mono_input = cx.new(|cx| InputState::new(window, cx).placeholder(theme::MONO));
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         let project_name = cx.new(|cx| InputState::new(window, cx).placeholder("my-project"));
         let rename_input = cx.new(|cx| InputState::new(window, cx));
@@ -653,16 +649,6 @@ impl Shell {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&font_input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.apply_fonts(window, cx);
-                }
-            }),
-            cx.subscribe_in(&mono_input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.apply_fonts(window, cx);
-                }
-            }),
             // light and dark follow the system, live.
             cx.observe_window_appearance(window, move |this, window, cx| {
                 this.palette.set(theme::apply(forced, &this.ui.theme, window, cx));
@@ -770,8 +756,6 @@ impl Shell {
             focus_settings: false,
             settings_focus: cx.focus_handle(),
             confirm_reset: false,
-            font_input,
-            mono_input,
             model_search,
             drag: None,
             pane_folded: HashMap::new(),
@@ -3063,10 +3047,6 @@ impl Shell {
         }
         if std::mem::take(&mut self.focus_settings) {
             window.focus(&self.settings_focus, cx);
-            // the font fields show what the file says now.
-            let (font, mono) = (self.ui.theme.font.clone().unwrap_or_default(), self.ui.theme.mono.clone().unwrap_or_default());
-            self.font_input.update(cx, |s, cx| s.set_value(font, window, cx));
-            self.mono_input.update(cx, |s, cx| s.set_value(mono, window, cx));
         }
 
         let now = now_ms();

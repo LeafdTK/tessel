@@ -24,7 +24,7 @@ impl Shell {
                 done
             }
             "app.settings" => {
-                if let Some(section) = arg(args, "section") {
+                if let Some(section) = arg(args, "section").map(|s| if s == "themes" { "appearance" } else { s }) {
                     let found = super::settings::SECTIONS.iter().find(|(id, title, _)| *id == section || title.eq_ignore_ascii_case(section));
                     let Some((id, ..)) = found else {
                         let names: Vec<&str> = super::settings::SECTIONS.iter().map(|(id, ..)| *id).collect();

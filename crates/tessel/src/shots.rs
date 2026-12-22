@@ -555,7 +555,7 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         if screen.name == "settings-you-empty" {
             let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });
         }
-        if screen.name == "settings-you-end" {
+        if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
             settle(&mut cx, &window);
             let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
         }

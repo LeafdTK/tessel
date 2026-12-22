@@ -366,7 +366,7 @@ impl Shell {
                     }))),
             );
         }
-        rows = rows.child(h_flex().child(Button::new("script-add").ghost().small().icon(Icon::empty().path("icons/plus.svg")).label("Add a script").on_click(cx.listener(|this, _, window, cx| {
+        rows = rows.child(h_flex().child(theme::button(&p, "script-add", "Add a script", Some("plus"), theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, window, cx| {
             let first = this.scripts_form.as_ref().is_some_and(|f| f.rows.is_empty());
             let row = Self::script_row("", "", None, first, window, cx);
             if let Some(f) = this.scripts_form.as_mut() {
@@ -376,12 +376,8 @@ impl Shell {
         }))));
         let mode = if f.concurrent { "together" } else { "alone" };
         v_flex()
-            .child(note(format!(
-                "What every workspace of {} gets. Saved for the team, it's .tessel/settings.toml in the repository; saved for this Mac, .tessel/settings.local.toml beside it, which wins. Each workspace has ports {port} to {}, as $TESSEL_PORT.",
-                crate::model::project_name(summary),
-                port + 9
-            )))
-            .child(self.setting_row("Setup", "Runs once in each new workspace, in a terminal you can watch.", div().w(px(300.)).child(input(&f.setup, "scripts-setup".into()))))
+            .child(note(format!("{} · ports {port} to {}, as $TESSEL_PORT", crate::model::project_name(summary), port + 9)))
+            .child(self.setting_row("Setup", "Runs once in each new workspace.", div().w(px(300.)).child(input(&f.setup, "scripts-setup".into()))))
             .child(
                 v_flex()
                     .px_4()
@@ -389,14 +385,14 @@ impl Shell {
                     .gap(px(8.))
                     .border_t_1()
                     .border_color(p.separator)
-                    .child(v_flex().gap(px(2.)).child(div().set(Type::Body).child("Run scripts")).child(div().set(Type::Subheadline).text_color(p.secondary).child("Each is a button; the ticked one is the run button.")))
+                    .child(div().set(Type::Body).child("Run scripts"))
                     .child(rows),
             )
-            .child(self.setting_row("Archive", "Runs when a workspace is removed: shut down what it started.", div().w(px(300.)).child(input(&f.archive, "scripts-archive".into()))))
-            .child(self.setting_row("Files to copy", "Ignored files each new workspace gets from the main checkout. Separate them with commas.", div().w(px(300.)).child(input(&f.copy, "scripts-copy".into()))))
+            .child(self.setting_row("Archive", "Runs when a workspace is removed.", div().w(px(300.)).child(input(&f.archive, "scripts-archive".into()))))
+            .child(self.setting_row("Files to copy", "Ignored files to bring along, separated by commas.", div().w(px(300.)).child(input(&f.copy, "scripts-copy".into()))))
             .child(self.setting_row(
                 "Run mode",
-                "Together: every workspace can run them at once, each on its own ports. Alone: starting one stops it in the others.",
+                "Alone stops it in the other workspaces first.",
                 self.segmented("scripts-mode", &[("together", "Together"), ("alone", "Alone")], mode, cx, |this, v, _, cx| {
                     if let Some(f) = this.scripts_form.as_mut() {
                         f.concurrent = v == "together";
@@ -412,10 +408,10 @@ impl Shell {
                     .border_t_1()
                     .border_color(p.separator)
                     .items_center()
-                    .child(Button::new("scripts-save-team").primary().small().label("Save for the team").on_click(cx.listener(|this, _, _, cx| this.save_scripts(false, cx))))
-                    .child(Button::new("scripts-save-local").outline().small().label("Save for this Mac").on_click(cx.listener(|this, _, _, cx| this.save_scripts(true, cx))))
+                    .child(theme::button(&p, "scripts-save-team", "Save for the team", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(false, cx))))
+                    .child(theme::button(&p, "scripts-save-local", "Save for this Mac", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(true, cx))))
                     .child(div().flex_1())
-                    .child(Button::new("scripts-ai").ghost().small().icon(Icon::empty().path("icons/sparkles.svg")).label("Set up with an agent").on_click(cx.listener(|this, _, _, cx| {
+                    .child(theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| {
                         this.settings_open = false;
                         this.setup_scripts_with_ai(cx);
                     }))),

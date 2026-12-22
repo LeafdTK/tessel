@@ -862,7 +862,7 @@ fn a_linked_folder_can_be_removed_from_the_sessions_page(cx: &mut TestAppContext
     rig.click(cx, "tab-info");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::RefreshMcp(id) if *id == linked.id)), "looking at the servers asks how they are now");
     assert!(rig.exists(cx, "link-folder"));
-    rig.click(cx, ("unlink", 0usize));
+    rig.click(cx, "unlink-0");
     assert!(matches!(rig.asked().as_slice(), [Cmd::UnlinkDir { session, path }] if *session == linked.id && path == "/work/shared"));
 }
 
@@ -1177,10 +1177,7 @@ fn settings_open_from_the_keyboard_and_write_what_you_pick_to_the_layout_file(cx
     let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap();
 
     // hovering a theme tries it on without writing anything; clicking keeps it.
-    rig.click(cx, "settings-tab-themes");
-    // the gallery is below how the window is built: scroll to it.
-    cx.update_window(rig.window, |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-700.))), cx)).unwrap();
-    rig.settle(cx);
+    rig.click(cx, "settings-tab-appearance");
     let before = read();
     cx.update_window(rig.window, |_, window, cx| window.hover("theme-dusk", cx)).unwrap();
     rig.settle(cx);

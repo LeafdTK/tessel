@@ -17,7 +17,7 @@ const CATALOGUE: &[(&str, &str, &str, &[&str])] = &[
     ("claude-fable-5-2", "Fable 5.2", "Most capable, for the hardest long-running work", ALL),
     ("claude-fable-5-1", "Fable 5.1", "The previous Fable", ALL),
     ("claude-fable-5", "Fable 5", "The first Fable", ALL),
-    ("claude-opus-5-5", "Opus 5.5", "The current Opus", ALL),
+    ("claude-opus-5-5", "Opus 5.5", "", ALL),
     ("claude-opus-5", "Opus 5", "The previous Opus", ALL),
     ("claude-opus-4-8[1m]", "Opus 4.8 1M", "Opus 4.8 with a million tokens of context", ALL),
     ("claude-opus-4-8", "Opus 4.8", "Opus, fourth generation", ALL),
@@ -480,7 +480,7 @@ impl Shell {
                 })
                 .child(div().w(theme::z(14.)).flex_shrink_0().when(fav.is_some(), |d| d.cursor_grab().child(Icon::empty().path("icons/grip-vertical.svg").size(theme::z(13.)).text_color(p.tertiary))))
                 .child(model_tile(&m.name, 24., &p))
-                .child(v_flex().flex_1().min_w_0().gap(px(2.)).child(div().set(Type::Body).child(m.name.clone())).child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(m.description.clone())));
+                .child(v_flex().flex_1().min_w_0().gap(px(2.)).child(div().set(Type::Body).child(m.name.clone())).when(!m.description.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(m.description.clone()))));
             if let Some((_, f)) = &fav {
                 // how it runs when picked.
                 let mut tray = theme::tray(&p);
@@ -504,16 +504,18 @@ impl Shell {
             let v = value.clone();
             row = row.child(
                 theme::button(&p, SharedString::from(format!("models-{}-star", m.value)), "", Some(if starred { "star-fill" } else { "star" }), theme::ButtonKind::Ghost)
+                    .w(theme::z(theme::CONTROL_H))
+                    .px_0()
                     .text_color(if starred { p.accent } else { p.tertiary })
                     .test_support()
-                    .aria_label(SharedString::from(if starred { format!("Remove {} from favourites", m.name) } else { format!("Add {} to favourites", m.name) }))
+                    .aria_label(SharedString::from(if starred { format!("Remove {} from favorites", m.name) } else { format!("Add {} to favorites", m.name) }))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_favorite(&v, cx))),
             );
             col = col.child(row);
         }
         v_flex()
             .child(div().px_4().py_3().set(Type::Callout).text_color(p.secondary).child(format!(
-                "Star up to {MAX_FAVORITES} to keep them in the picker, each with how hard it thinks. Drag to change their order: the first is ⌃⌘1."
+                "The picker shows up to {MAX_FAVORITES} starred models. Drag to reorder."
             )))
             .child(col)
             .into_any_element()

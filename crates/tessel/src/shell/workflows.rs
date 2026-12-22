@@ -703,8 +703,8 @@ impl Shell {
             .border_color(p.separator)
             .child(Icon::empty().path("icons/file-text.svg").size(theme::z(14.)).text_color(p.secondary))
             .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.label).child(format!("{} · {name}", run.name)))
-            .child(Button::new("doc-copy").small().ghost().icon(Icon::empty().path("icons/copy.svg")).label("Copy").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))
-            .child(Button::new("doc-save").small().ghost().icon(Icon::empty().path("icons/download.svg")).label("Save as…").on_click(cx.listener(move |this, _, _, cx| this.save_doc(save.clone(), cx))))
+            .child(theme::button(&p, "doc-copy", "Copy", Some("copy"), theme::ButtonKind::Ghost).test_support().on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))
+            .child(theme::button(&p, "doc-save", "Save as…", Some("download"), theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| this.save_doc(save.clone(), cx))))
             .when(local, |d| d.child(Button::new("doc-reveal").small().ghost().icon(Icon::empty().path("icons/folder-open.svg")).tooltip("Show in Finder").on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&reveal)))));
         v_flex().size_full().child(header).child(div().flex_1().min_h_0().child(self.document_el(text, cx))).into_any_element()
     }

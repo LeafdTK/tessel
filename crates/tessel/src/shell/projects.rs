@@ -437,7 +437,7 @@ impl Shell {
             .gap_2()
             .child(label("Parent folder"))
             .child(h_flex().gap_2().child(field(&self.project_parent, "project-parent")).when(!remote, |d| {
-                d.child(Button::new("project-browse").outline().label("Browse").on_click(cx.listener(|this, _, window, cx| this.browse_parent(window, cx))))
+                d.child(theme::button(&p, "project-browse", "Browse", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.browse_parent(window, cx))))
             }));
 
         let mut body = v_flex().gap_5();
@@ -569,16 +569,21 @@ impl Shell {
                         h_flex()
                             .gap_2()
                             .justify_end()
-                            .child(Button::new("project-cancel").ghost().label("Cancel").on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))))
+                            .child(theme::button(&p, "project-cancel", "Cancel", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))))
                             .child(
-                                Button::new("project-make")
-                                    .primary()
-                                    .label(match (sheet, self.making) {
+                                theme::button(
+                                    &p,
+                                    "project-make",
+                                    match (sheet, self.making) {
                                         (_, true) => "Working…",
-                                        (Sheet::Create, false) => "Create  ⌘↵",
-                                        (Sheet::Clone, false) => "Clone  ⌘↵",
-                                        (Sheet::Folder, false) => "Open  ⌘↵",
-                                    })
+                                        (Sheet::Create, false) => "Create",
+                                        (Sheet::Clone, false) => "Clone",
+                                        (Sheet::Folder, false) => "Open",
+                                    },
+                                    None,
+                                    theme::ButtonKind::Primary,
+                                )
+                                .test_support()
                                     .on_click(cx.listener(|this, _, _, cx| this.make(cx))),
                             ),
                     ),
@@ -591,7 +596,7 @@ impl Shell {
         let path = h_flex()
             .gap_2()
             .child(div().flex_1().child(Input::new(&self.project_parent).id("host-folder-path")))
-            .child(Button::new("host-folder-go").outline().label("Go").on_click(cx.listener(|this, _, _, cx| {
+            .child(theme::button(&p, "host-folder-go", "Go", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
                 let path = this.project_parent.read(cx).value().trim().to_owned();
                 this.browse_host(if path.is_empty() { "~".into() } else { path });
                 cx.notify();

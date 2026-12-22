@@ -8,7 +8,6 @@
 
 use super::*;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffLineRange, DiffMode, DiffState};
-use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use tessel_proto::{ChangeStatus, CheckState, DirEntry, FileContent, FileDiff, GitSummary, PrStatus};
@@ -805,7 +804,7 @@ impl Shell {
         let col = v_flex().size_full();
         let Some(git) = &self.ws.git else { return col.child(self.quiet("Looking at the folder…")) };
         if !git.is_repo {
-            return col.child(self.quiet("This folder is not a git repository, so there is nothing to compare against."));
+            return col.child(self.quiet("Not a git repository."));
         }
         let mono = theme::mono();
         // what was added and taken away, in the colours diffs use. nothing is said about a zero.
@@ -1111,16 +1110,13 @@ impl Shell {
             .child(div().flex_1().overflow_hidden().set(Type::Subheadline).text_color(p.tertiary).truncate().child(dir.to_owned()))
             .when(file.dirty, |d| {
                 d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Edited"))
-                    .child(Button::new("file-revert").small().ghost().label("Revert").on_click(cx.listener(|this, _, window, cx| this.revert_file(window, cx))))
+                    .child(theme::button(&p, "file-revert", "Revert", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, window, cx| this.revert_file(window, cx))))
             })
             .when(super::files::is_markdown(&file.path) && file.editor.is_some(), |d| {
                 let rendered = file.rendered;
                 d.child(
-                    Button::new("file-render")
-                        .small()
-                        .ghost()
-                        .icon(gpui_kit::component::Icon::empty().path(if rendered { "icons/pencil.svg" } else { "icons/book-open.svg" }))
-                        .label(if rendered { "Edit" } else { "Read" })
+                    theme::button(&p, "file-render", if rendered { "Edit" } else { "Read" }, Some(if rendered { "pencil" } else { "book-open" }), theme::ButtonKind::Ghost)
+                        .test_support()
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(f) = this.ws.file.as_mut() {
                                 f.rendered = !f.rendered;
@@ -1130,7 +1126,11 @@ impl Shell {
                 )
             })
             .when(editable && !file.rendered, |d| {
-                d.child(Button::new("file-save").small().when(file.dirty, |b| b.primary()).when(!file.dirty, |b| b.outline()).disabled(!file.dirty).label("Save").on_click(cx.listener(|this, _, _, cx| this.save_file(cx))))
+                d.child(theme::button(&p, "file-save", "Save", None, if file.dirty { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }).test_support().when(!file.dirty, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+                    if this.ws.file.as_ref().is_some_and(|f| f.dirty) {
+                        this.save_file(cx)
+                    }
+                })))
             })
             .when(!popped, |d| {
                 d.child(
@@ -1142,7 +1142,7 @@ impl Shell {
                         .on_click(cx.listener(|this, _, window, cx| this.pop_out_file(window, cx))),
                 )
             })
-            .child(Button::new("file-close").small().ghost().label("Close").on_click(cx.listener(|this, _, _, cx| this.close_file(cx))));
+            .child(theme::button(&p, "file-close", "Close", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.close_file(cx))));
         let body: AnyElement = match (&file.preview, &file.editor) {
             _ if file.pages.is_some() => self.pages_el(file.pages.as_deref().unwrap_or_default()),
             (Some((image, note)), _) => self.preview_el(image, note.as_deref()),
@@ -1167,7 +1167,7 @@ impl Shell {
 
         col = col.children(self.proof_section(cx));
         col = col.children(self.house_rules_section(cx));
-        col = col.child(self.section("Branch"));
+        col = col.child(self.head_row("Branch", None));
         match &self.ws.git {
             None => col = col.child(dim("Looking…".into())),
             Some(g) if !g.is_repo => col = col.child(dim("Not a git repository.".into())),
@@ -1185,19 +1185,13 @@ impl Shell {
             }
         }
 
-        col = col.child(
-            h_flex().pr_3().items_end().child(self.section("Pull Request").flex_1()).child(
-                Button::new("checks-refresh")
-                    .small()
-                    .ghost()
-                    .label(if self.ws.pr_loading { "Checking…" } else { "Refresh" })
-                    .disabled(self.ws.pr_loading)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.refresh_workspace();
-                        cx.notify();
-                    })),
-            ),
-        );
+        let refresh = theme::button(&p, "checks-refresh", if self.ws.pr_loading { "Checking…" } else { "Refresh" }, None, theme::ButtonKind::Ghost).test_support().when(self.ws.pr_loading, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+            if !this.ws.pr_loading {
+                this.refresh_workspace();
+                cx.notify();
+            }
+        }));
+        col = col.child(self.head_row("Pull request", Some(refresh.into_any_element())));
         let Some(status) = &self.ws.pr else { return col.child(dim("Asking GitHub…".into())) };
         let Some(pr) = &status.pr else {
             return col.child(dim(status.note.clone().unwrap_or_else(|| "No pull request for this branch yet.".into())));
@@ -1218,7 +1212,7 @@ impl Shell {
             )
             .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)));
 
-        col = col.child(self.section("Checks"));
+        col = col.child(self.head_row("Checks", None));
         if pr.checks.is_empty() {
             col = col.child(dim("No checks have reported.".into()));
         }
@@ -1313,58 +1307,65 @@ impl Shell {
         col
     }
 
+    pub(crate) fn head_row(&self, title: &'static str, action: Option<AnyElement>) -> Div {
+        h_flex()
+            .h(px(28.))
+            .mt(px(14.))
+            .mb(px(2.))
+            .pl_3()
+            .pr_2()
+            .items_center()
+            .child(div().flex_1().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(self.palette.get().secondary).child(title))
+            .children(action)
+    }
+
+    pub(crate) fn fact_row(&self, label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
+        let p = self.palette.get();
+        h_flex()
+            .min_h(px(26.))
+            .px_3()
+            .gap_3()
+            .items_center()
+            .child(div().w(px(76.)).flex_shrink_0().set(Type::Callout).text_color(p.secondary).child(label.into()))
+            .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(value.into()))
+    }
+
     pub(crate) fn info_tab(&self, s: &SessionSummary, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
-        let line = |text: String| div().px_3().set(Type::Callout).text_color(p.label).truncate().child(text);
-        let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).truncate().child(text);
         let mut col = v_flex().id("info").size_full().overflow_y_scroll().pb_4();
-
-        col = col.child(self.section("Session")).child(line(project_name(s))).child(dim(s.cwd.clone()));
+        col = col.child(self.head_row("Session", None)).child(self.fact_row("Project", project_name(s))).child(self.fact_row("Folder", s.cwd.clone()));
         if let Some(w) = &s.worktree {
-            col = col.child(dim(format!("Branch {}", w.branch)));
+            col = col.child(self.fact_row("Branch", w.branch.clone()));
         }
         if let Some(model) = &s.model {
-            col = col.child(dim(self.model_name(model)));
+            col = col.child(self.fact_row("Model", self.model_name(model)));
         }
-        col = col.child(dim(format!("${:.3} so far", s.cost_usd)));
+        col = col.child(self.fact_row("Cost", format!("${:.2}", s.cost_usd)));
         if let (Some(used), Some(window)) = (s.context_used, s.context_window) {
-            col = col.child(dim(format!("{} of {} tokens of context used", thousands(used), thousands(window))));
+            col = col.child(self.fact_row("Context", format!("{} of {} tokens", thousands(used), thousands(window))));
         }
-
-        col = col.child(self.section("Activity"));
-        col = match (&s.activity, s.run_state.is_busy()) {
-            (Some(a), true) => col.child(line(sentence(a))),
-            _ => col.child(dim(state_word(&s.run_state).to_owned())),
-        };
         for t in &s.tasks {
-            col = col.child(dim(format!("{} {}", if t.background { "In the background:" } else { "Subagent:" }, t.description)));
+            col = col.child(self.fact_row(if t.background { "Command" } else { "Subagent" }, t.description.clone()));
         }
 
-        col = col.child(
-            h_flex().pr_3().items_end().child(self.section("Linked Folders").flex_1()).child(
-                Button::new("link-folder").small().ghost().label("Link Folder…").on_click(cx.listener(|this, _, _, cx| this.link_folder(cx))),
-            ),
-        );
-        if s.linked_dirs.is_empty() {
-            col = col.child(dim("The agent works only in this session's folder.".into()));
-        }
+        let link = theme::button(&p, "link-folder", "Link", Some("plus"), theme::ButtonKind::Ghost).test_support().aria_label("Link a folder").on_click(cx.listener(|this, _, _, cx| this.link_folder(cx)));
+        col = col.child(self.head_row("Other folders", Some(link.into_any_element())));
         for (ix, dir) in s.linked_dirs.iter().enumerate() {
             let (sid, path) = (s.id, dir.clone());
             col = col.child(
-                h_flex().pr_3().child(div().flex_1().overflow_hidden().child(line(dir.clone()))).child(
-                    Button::new(("unlink", ix)).small().ghost().label("Remove").on_click(cx.listener(move |this, _, _, _| this.cmd(Cmd::UnlinkDir { session: sid, path: path.clone() }))),
+                h_flex().h(px(28.)).pl_3().pr_2().gap_2().child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(dir.clone())).child(
+                    theme::button(&p, format!("unlink-{ix}"), "Remove", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, _| this.cmd(Cmd::UnlinkDir { session: sid, path: path.clone() }))),
                 ),
             );
         }
 
-        col = col.child(self.section("Tool Servers"));
-        if s.mcp.is_empty() {
-            col = col.child(dim("None reported yet. They are listed once the agent has started.".into()));
+        if !s.mcp.is_empty() {
+            col = col.child(self.head_row("Tool servers", None));
         }
         for m in &s.mcp {
             let (word, color) = match m.status.as_str() {
                 "connected" => ("Connected", p.secondary),
-                "needs-auth" => ("Needs sign-in", p.blocked),
+                "needs-auth" => ("Needs sign-in", theme::needs(&p)),
                 "failed" => ("Failed", p.failed),
                 "pending" => ("Connecting", p.secondary),
                 "disabled" => ("Off", p.tertiary),
@@ -1372,6 +1373,7 @@ impl Shell {
             };
             col = col.child(
                 h_flex()
+                    .h(px(26.))
                     .px_3()
                     .gap_2()
                     .child(div().flex_1().overflow_hidden().set(Type::Callout).text_color(p.label).truncate().child(m.name.clone()))
@@ -1382,12 +1384,9 @@ impl Shell {
         let sid = s.id;
         let armed = self.confirm_delete == Some(sid);
         col.child(
-            div().px_3().pt_6().child(
-                Button::new("delete-session")
-                    .small()
-                    .when(armed, |b| b.danger())
-                    .when(!armed, |b| b.outline())
-                    .label(if armed { "Click Again to Delete" } else { "Delete Session" })
+            h_flex().px_3().pt(px(20.)).child(
+                theme::button(&p, "delete-session", if armed { "Click again to delete" } else { "Delete session" }, Some("trash"), if armed { theme::ButtonKind::Danger } else { theme::ButtonKind::Secondary })
+                    .test_support()
                     .on_click(cx.listener(move |this, _, _, cx| this.delete(sid, cx))),
             ),
         )

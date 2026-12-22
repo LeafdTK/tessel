@@ -382,19 +382,13 @@ impl Shell {
                                     .child(div().truncate().set(Type::Subheadline).text_color(p.tertiary).child(about.join(" · "))),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("deleted-{id}-restore")))
-                                    .small()
-                                    .outline()
-                                    .label("Restore")
+                                theme::button(&p, format!("deleted-{id}-restore"), "Restore", None, theme::ButtonKind::Secondary)
+                                    .test_support()
                                     .on_click(act(Box::new(move |this, _, _| this.restore_deleted(id)), true)),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("deleted-{id}-purge")))
-                                    .small()
-                                    .ghost()
-                                    .when(armed, |b| b.danger())
-                                    .label(if armed { "Delete forever?" } else { "Delete" })
-                                    .tooltip("Delete it for good")
+                                theme::button(&p, format!("deleted-{id}-purge"), if armed { "Delete forever" } else { "Delete" }, None, if armed { theme::ButtonKind::Danger } else { theme::ButtonKind::Ghost })
+                                    .test_support()
                                     .on_click(act(Box::new(move |this, _, cx| this.purge_deleted(id, cx)), false)),
                             ),
                     );

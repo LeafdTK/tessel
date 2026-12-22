@@ -22,10 +22,9 @@ const ACCENTS: [(&str, &str, Option<&str>); 7] = [
 ];
 
 /// the pages of settings, in the rail.
-pub(crate) const SECTIONS: [(&str, &str, &str); 12] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 11] = [
     ("you", "You", "icons/circle-user-round.svg"),
     ("appearance", "Appearance", "icons/sun-moon.svg"),
-    ("themes", "Themes", "icons/swatch-book.svg"),
     ("conversation", "Conversation", "icons/message-square.svg"),
     ("models", "Models", "icons/box.svg"),
     ("terminal", "Terminal", "icons/square-terminal.svg"),
@@ -134,18 +133,6 @@ impl Shell {
         );
     }
 
-    pub(crate) fn apply_fonts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (ui, mono) = (self.font_input.read(cx).value().trim().to_string(), self.mono_input.read(cx).value().trim().to_string());
-        self.edit_ui(
-            |f| {
-                Self::set_in(f, "theme", "font", (!ui.is_empty()).then(|| json!(ui)));
-                Self::set_in(f, "theme", "mono", (!mono.is_empty()).then(|| json!(mono)));
-            },
-            window,
-            cx,
-        );
-    }
-
     /// open `ui.json` in the text editor, writing the current choice first if there is no file.
     fn open_ui_file(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.ui_path.clone() else { return };
@@ -201,7 +188,26 @@ impl Shell {
         } else {
             "solid"
         };
-        let themes_rows = v_flex()
+        let appearance_rows = v_flex()
+            .child(self.setting_row(
+                "Mode",
+                "",
+                self.segmented("appearance", &[("system", "System"), ("light", "Light"), ("dark", "Dark")], appearance, cx, |this, v, w, cx| {
+                    this.edit_ui(|f| Self::set_in(f, "theme", "appearance", (v != "system").then(|| json!(v))), w, cx)
+                }),
+            ))
+            .child(v_flex().border_t_1().border_color(p.separator).child(div().px_4().pt_3().set(Type::Body).child("Theme")).child(self.theme_gallery(cx)))
+            .child(self.setting_row("Accent", "", self.swatches(accent, cx)))
+            .child(self.setting_row(
+                "Interface size",
+                "",
+                self.segmented("size", &[("compact", "Compact"), ("default", "Default"), ("large", "Large")], size, cx, |this, v, w, cx| {
+                    this.edit_ui(|f| Self::set_in(f, "theme", "size", (v != "default").then(|| json!(v))), w, cx)
+                }),
+            ))
+            .child(self.setting_row("Font", "", self.font_picker("font-pick", crate::theme::ui_font(theme.font.as_deref()).unwrap_or("System").to_owned(), true, cx)))
+            .child(self.setting_row("Code and terminal font", "", self.font_picker("mono-pick", theme.mono.clone().unwrap_or_else(|| crate::theme::MONO.to_owned()), false, cx)))
+            .child(self.setting_row("Characters", "", self.feature_chips(cx)))
             .child(self.picture_row(
                 "Material",
                 "",
@@ -225,59 +231,6 @@ impl Shell {
                 self.pictures("density", &[("islands", "Islands", pic_islands), ("compact", "Compact", pic_compact)], density, cx, |this, v, w, cx| {
                     this.run_key("theme.density", json!({"density": v}), w, cx);
                 }),
-            ))
-            .child(
-                v_flex()
-                    .border_t_1()
-                    .border_color(p.separator)
-                    .child(
-                        v_flex()
-                            .px_4()
-                            .pt_3()
-                            .gap(px(2.))
-                            .child(
-                                h_flex()
-                                    .gap_4()
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap(px(2.))
-                                            .child(div().set(Type::Body).child("Theme"))
-                                            .child(div().set(Type::Subheadline).text_color(p.secondary).child("Every theme comes light and dark. Hover one to try it on; your own go in ~/.tessel/themes.")),
-                                    )
-                                    // right by the themes: which of their two looks you see.
-                                    .child(div().flex_shrink_0().child(self.segmented("theme-mode", &[("system", "System"), ("light", "Light"), ("dark", "Dark")], appearance, cx, |this, v, w, cx| {
-                                        this.edit_ui(|f| Self::set_in(f, "theme", "appearance", (v != "system").then(|| json!(v))), w, cx)
-                                    }))),
-                            ),
-                    )
-                    .child(self.theme_gallery(cx)),
-            );
-        let appearance_rows = v_flex()
-            .child(self.setting_row(
-                "Appearance",
-                "",
-                self.segmented("appearance", &[("system", "System"), ("light", "Light"), ("dark", "Dark")], appearance, cx, |this, v, w, cx| {
-                    this.edit_ui(|f| Self::set_in(f, "theme", "appearance", (v != "system").then(|| json!(v))), w, cx)
-                }),
-            ))
-            .child(self.setting_row(
-                "Interface size",
-                "",
-                self.segmented("size", &[("compact", "Compact"), ("default", "Default"), ("large", "Large")], size, cx, |this, v, w, cx| {
-                    this.edit_ui(|f| Self::set_in(f, "theme", "size", (v != "default").then(|| json!(v))), w, cx)
-                }),
-            ))
-            .child(self.setting_row("Accent", "", self.swatches(accent, cx)))
-            .child(self.setting_row("Characters", "", self.feature_chips(cx)))
-            .child(self.setting_row(
-                "Fonts",
-                "",
-                h_flex()
-                    .gap_2()
-                    .child(self.font_picker("font-pick", crate::theme::ui_font(theme.font.as_deref()).unwrap_or("System").to_owned(), true, cx))
-                    .child(self.font_picker("mono-pick", theme.mono.clone().unwrap_or_else(|| crate::theme::MONO.to_owned()), false, cx)),
             ));
 
         let message = self.ui.theme.message_size.unwrap_or(crate::ui::MESSAGE_SIZE);
@@ -306,14 +259,14 @@ impl Shell {
             ))
             .child(self.setting_row(
                 "Thinking",
-                "What the agent thinks before it answers, folded. Click one to read it.",
+                "",
                 self.segmented("thoughts", &[("shown", "Show"), ("hidden", "Hide")], if t.thoughts == Show::Hidden { "hidden" } else { "shown" }, cx, |this, v, w, cx| {
                     this.edit_ui(|f| Self::set_in(f, "transcript", "thoughts", Some(json!(v))), w, cx)
                 }),
             ))
             .child(self.setting_row(
                 "Tool calls",
-                "Anything waiting for you always shows.",
+                "",
                 self.segmented(
                     "tools",
                     &[("shown", "All"), ("failed", "Failures"), ("hidden", "None")],
@@ -339,23 +292,18 @@ impl Shell {
             ));
 
         let check = match (&self.ui_error, self.ui.freestyle) {
-            (Some(_), _) => ("ui.json has a mistake; the window shows the last layout that loaded.", p.failed),
-            (None, true) => ("Freestyle: drawn exactly as written.", p.secondary),
-            (None, false) if !self.ui.report.warnings.is_empty() => ("Loaded, with warnings. They're in ui/check.txt.", p.blocked),
-            (None, false) => ("Loaded cleanly.", p.secondary),
+            (Some(_), _) => ("Has a mistake, so the last layout that loaded is showing.", p.failed),
+            (None, true) => ("", p.secondary),
+            (None, false) if !self.ui.report.warnings.is_empty() => ("Has warnings, listed in ui/check.txt.", p.blocked),
+            (None, false) => ("", p.secondary),
         };
         let customize_rows = v_flex()
             .child(self.setting_row(
-                "From any session",
-                "Ask any agent to rearrange this window or draw something in it. Every session has tessel's tools.",
-                div(),
-            ))
-            .child(self.setting_row(
                 "ui.json",
                 check.0,
-                Button::new("settings-open-file").small().outline().label("Open in Editor").on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))),
+                theme::button(&p, "settings-open-file", "Open in Editor", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))),
             ))
-            .child(self.setting_row("Freestyle", "Turn off the guardrails: no scales, no contrast fixes, no warnings.", {
+            .child(self.setting_row("Freestyle", "No scales, contrast fixes or warnings.", {
                 let me = cx.entity().downgrade();
                 Switch::new("freestyle").checked(self.ui.freestyle).on_click(move |on, window, cx| {
                     let on = *on;
@@ -376,7 +324,7 @@ impl Shell {
             }))
             .child(self.setting_row(
                 "Arrangement",
-                "Studio has the workspace beside you. Focus is only the conversation. Tiles adds a terminal and git. Rail puts sessions in a pane.",
+                "",
                 self.segmented(
                     "layout",
                     &[("default", "Studio"), ("focus", "Focus"), ("tiles", "Tiles"), ("rail", "Rail")],
@@ -390,9 +338,9 @@ impl Shell {
                 ),
             ))
             .child(self.setting_row(
-                "Layout",
-                if own_layout { "Your panes, as you arranged them. Reset puts back the default and keeps your theme." } else { "Split, swap and close panes from their headers. Drag the gaps to resize." },
-                Button::new("settings-reset-layout").small().outline().label("Reset Layout").when(!own_layout, |b| b.disabled(true)).on_click(cx.listener(|this, _, window, cx| {
+                "Panes",
+                "",
+                theme::button(&p, "settings-reset-layout", "Reset", None, theme::ButtonKind::Secondary).test_support().when(!own_layout, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, window, cx| {
                     this.edit_ui(
                         |f| {
                             f.remove("root");
@@ -404,17 +352,17 @@ impl Shell {
                 })),
             ))
             .child(self.setting_row(
-                "Start over",
-                if self.confirm_reset { "Deletes ui.json. Click again to go back to the default window." } else { "" },
-                Button::new("settings-reset").small().outline().label(if self.confirm_reset { "Delete ui.json" } else { "Reset" }).on_click(cx.listener(|this, _, window, cx| this.reset_ui(window, cx))),
+                "Everything",
+                if self.confirm_reset { "This deletes ui.json." } else { "" },
+                theme::button(&p, "settings-reset", if self.confirm_reset { "Delete ui.json" } else { "Reset" }, None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.reset_ui(window, cx))),
             ));
 
         let agent_tools = self.daemon_settings.as_ref().map(|d| d.agent_tools);
         let agents_rows = v_flex().child(self.setting_row(
             "Agents can use tessel",
             match agent_tools {
-                Some(_) => "Arrange this window and draw live views in the chat. Applies as each agent next starts.",
-                None => "The daemon running now is too old to set this. Restart it to get it.",
+                Some(_) => "They can arrange this window and draw in the chat.",
+                None => "Restart the daemon to use this.",
             },
             {
                 let me = cx.entity().downgrade();
@@ -433,9 +381,9 @@ impl Shell {
         let agents_rows = agents_rows.child(self.setting_row(
             "Agents write code comments",
             match comments {
-                Some(true) => "On: agents comment code as they see fit.",
-                Some(false) => "Off: agents write no comments, and proof flags any that get added. Applies as each agent next starts.",
-                None => "The daemon running now is too old to set this. Restart it to get it.",
+                Some(true) => "",
+                Some(false) => "",
+                None => "Restart the daemon to use this.",
             },
             {
                 let me = cx.entity().downgrade();
@@ -450,7 +398,7 @@ impl Shell {
             },
         ));
 
-        let agents_rows = agents_rows.child(self.setting_row("Software factory", "Prove each chat's change against the repository's rules before it ships.", {
+        let agents_rows = agents_rows.child(self.setting_row("Software factory", "Tasks and goals, built and proven on their own.", {
             let me = cx.entity().downgrade();
             Switch::new("factory").checked(self.factory_on()).on_click(move |on, window, cx| {
                 let on = *on;
@@ -466,7 +414,6 @@ impl Shell {
         let (title, rows) = match current {
             "conversation" => ("Conversation", conversation_rows),
             "agents" => ("Agents", agents_rows),
-            "themes" => ("Themes", themes_rows),
             "models" => ("Models", v_flex().child(self.models_settings(cx))),
             "terminal" => ("Terminal", self.terminal_settings(cx)),
             "scripts" => ("Scripts", self.scripts_settings(cx)),
@@ -595,11 +542,6 @@ impl Shell {
         };
         v_flex()
             .child(self.setting_row(
-                "Font",
-                "The code font, shared with code everywhere. Return applies it; empty is the default.",
-                div().w(px(180.)).child(Input::new(&self.mono_input).id("terminal-font-input").small()),
-            ))
-            .child(self.setting_row(
                 "Size",
                 "",
                 self.segmented("terminal-size", &[("11", "11"), ("12", "12"), ("13", "13"), ("14", "14"), ("16", "16")], size_name, cx, |this, v, w, cx| {
@@ -607,8 +549,8 @@ impl Shell {
                 }),
             ))
             .child(self.setting_row(
-                "Colours",
-                "Theme follows the window. The others keep their look whatever the theme.",
+                "Colors",
+                "",
                 self.segmented("terminal-colors", &[("theme", "Theme"), ("ink", "Ink"), ("paper", "Paper"), ("midnight", "Midnight")], colors, cx, |this, v, w, cx| {
                     this.run_key("terminal.look", json!({"colors": v}), w, cx);
                 }),
@@ -618,7 +560,7 @@ impl Shell {
     fn factory_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
         let Some(d) = self.daemon_settings.clone() else {
-            return v_flex().child(div().p_4().set(Type::Callout).text_color(p.secondary).child("The daemon running now is too old for these. Restart it to get them."));
+            return v_flex().child(div().p_4().set(Type::Callout).text_color(p.secondary).child("Restart the daemon to use these."));
         };
         let choice = |key: String, current: String, options: &[(&'static str, String)], set: std::rc::Rc<dyn Fn(&str) -> serde_json::Value>, cx: &mut Context<Self>| {
             let mut tray = theme::tray(&p);

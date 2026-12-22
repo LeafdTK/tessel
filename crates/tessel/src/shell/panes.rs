@@ -874,7 +874,7 @@ impl Shell {
             .overflow_y_scroll()
             .child(list)
             .when(alone, |d| {
-                d.child(Button::new("empty-reset-layout").ghost().small().label("Reset to the default layout").on_click(cx.listener(|this, _, window, cx| {
+                d.child(theme::button(&p, "empty-reset-layout", "Reset to the default layout", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, window, cx| {
                     this.edit_ui(
                         |f| {
                             f.remove("root");

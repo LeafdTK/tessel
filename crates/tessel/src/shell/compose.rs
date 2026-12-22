@@ -95,10 +95,8 @@ impl Shell {
                 .children(why.filter(|_| gone >= 20).map(|w| div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(format!("still trying: {w}"))))
                 .when(self.down_since.is_some(), |d| {
                     d.child(div().flex_1()).child(
-                        Button::new("connection-redial")
-                            .small()
-                            .ghost()
-                            .label("Reconnect now")
+                        theme::button(&p, "connection-redial", "Reconnect now", None, theme::ButtonKind::Ghost)
+                            .test_support()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.down_since = Some(Instant::now());
                                 this.host_redial(cx);

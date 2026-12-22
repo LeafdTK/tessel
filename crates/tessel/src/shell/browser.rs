@@ -452,13 +452,9 @@ impl Shell {
             .child(tool("browser-reload", if state.loading { "loader" } else { "rotate-cw" }, "Reload").on_click(cx.listener(|this, _, _, cx| this.act(BrowserAct::Reload, cx))))
             .child(div().flex_1().min_w_0().px(theme::z(4.)).child(Input::new(&self.browser_url).id("browser-url").small()))
             .child(
-                Button::new("browser-pick")
-                    .small()
-                    .when(state.picking, |b| b.primary())
-                    .when(!state.picking, |b| b.ghost())
-                    .icon(Icon::empty().path("icons/mouse-pointer-click.svg"))
-                    .label("Pick")
-                    .tooltip("Point at part of the page to put it in your message")
+                theme::button(&p, "browser-pick", "Pick", Some("mouse-pointer-click"), if state.picking { theme::ButtonKind::Primary } else { theme::ButtonKind::Ghost })
+                    .test_support()
+                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Point at part of the page to put it in your message").build(w, cx))
                     .on_click(cx.listener(move |this, _, _, cx| this.act(BrowserAct::Pick { on: !state.picking }, cx))),
             )
             .child(tool("browser-external", "arrow-up-right", "Open in your browser").on_click(move |_, _, cx| {
@@ -653,9 +649,8 @@ impl Shell {
             )
             .child(match busy {
                 Some(what) => h_flex().gap(px(8.)).items_center().child(super::live_dot(theme::working(&p), &p)).child(div().set(Type::Callout).text_color(p.label).child(what)).into_any_element(),
-                None => Button::new("browser-install-go")
-                    .primary()
-                    .label("Install Chrome for Testing (about 150 MB)")
+                None => theme::button(&p, "browser-install-go", "Install Chrome for Testing (about 150 MB)", None, theme::ButtonKind::Primary)
+                    .test_support()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.cmd(Cmd::Ask { tag: "browser.install", req: tessel_proto::Request::BrowserInstall });
                         if let Some(e) = this.browser_engine.as_mut() {

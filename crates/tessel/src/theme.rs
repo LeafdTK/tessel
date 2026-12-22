@@ -783,6 +783,7 @@ pub enum ButtonKind {
     Secondary,
     /// in a toolbar or a row of many: no fill until hovered.
     Ghost,
+    Danger,
 }
 
 /// a button: `CONTROL_H` tall, a 12 point label, an optional 14 point icon.
@@ -796,6 +797,7 @@ pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedS
         ButtonKind::Primary => (p.accent, best_ink(p.accent), over(best_ink(p.accent).opacity(0.12), p.accent)),
         ButtonKind::Secondary => (p.fill, p.label, p.hover),
         ButtonKind::Ghost => (gpui_kit::transparent_black(), p.label, p.hover),
+        ButtonKind::Danger => (p.failed.opacity(0.12), p.failed, p.failed.opacity(0.18)),
     };
     h_flex()
         .id(id.into())

@@ -95,7 +95,7 @@ impl Shell {
             .id(SharedString::from(format!("theme-{key}")))
             .test_support()
             .aria_label(SharedString::from(format!("{}{}", t.name, if current { ", current" } else { "" })))
-            .w(theme::z(128.))
+            .w(theme::z(116.))
             .gap(theme::z(6.))
             .cursor_pointer()
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {

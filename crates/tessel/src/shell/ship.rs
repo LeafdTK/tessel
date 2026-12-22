@@ -90,16 +90,16 @@ impl Shell {
                 .gap(px(8.))
                 .items_center()
                 .child(div().flex_1().min_w_0().set(Type::Callout).text_color(ink).child(text.clone()))
-                .when_some(url, |d, url| d.child(Button::new("shipped-open").ghost().small().label("Open").icon(Icon::empty().path("icons/arrow-up-right.svg")).on_click(move |_, _, cx| cx.open_url(&url))))
+                .when_some(url, |d, url| d.child(theme::button(&p, "shipped-open", "Open", Some("arrow-up-right"), theme::ButtonKind::Ghost).test_support().on_click(move |_, _, cx| cx.open_url(&url))))
                 .when(self.rewound, |d| {
-                    d.child(Button::new("shipped-undo").outline().small().label("Undo").on_click(cx.listener(|this, _, _, cx| this.rewind(None, cx))))
+                    d.child(theme::button(&p, "shipped-undo", "Undo", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.rewind(None, cx))))
                 })
                 .when(held, |d| {
-                    d.child(Button::new("shipped-proof").ghost().small().label("Show Proof").on_click(cx.listener(|this, _, _, cx| this.show_checks(cx))))
-                        .child(Button::new("shipped-anyway").outline().small().label("Ship Anyway").on_click(cx.listener(|this, _, _, cx| this.ship_anyway(cx))))
+                    d.child(theme::button(&p, "shipped-proof", "Show Proof", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.show_checks(cx))))
+                        .child(theme::button(&p, "shipped-anyway", "Ship Anyway", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.ship_anyway(cx))))
                 })
                 .when(conflict, |d| {
-                    d.child(Button::new("shipped-agent").outline().small().label("Have the agent resolve it").on_click(cx.listener(move |this, _, _, cx| this.resolve_with_agent(&text, cx))))
+                    d.child(theme::button(&p, "shipped-agent", "Have the agent resolve it", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.resolve_with_agent(&text, cx))))
                 })
                 .child(Button::new("shipped-dismiss").ghost().small().icon(Icon::empty().path("icons/x.svg")).on_click(cx.listener(|this, _, _, cx| {
                     this.shipped = None;

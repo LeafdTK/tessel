@@ -120,11 +120,7 @@ impl Shell {
         let p = self.palette.get();
         let book = self.rulebook.as_ref().filter(|(id, _)| *id == s.id).map(|(_, b)| b);
         let mut col = v_flex().child(
-            h_flex()
-                .pr_3()
-                .items_end()
-                .child(self.section("House Rules").flex_1())
-                .child(super::board::small_button(&p, "rules-teach", "Teach", cx.listener(|this, _, window, cx| this.teach(window, cx)))),
+            self.head_row("House rules", Some(super::board::small_button(&p, "rules-teach", "Teach", cx.listener(|this, _, window, cx| this.teach(window, cx))).into_any_element())),
         );
         let Some(book) = book else { return Some(col) };
         let own: Vec<_> = book.rules.iter().filter(|r| !r.builtin).collect();
@@ -135,7 +131,7 @@ impl Shell {
                     .gap_2()
                     .items_center()
                     .child(div().flex_1().set(Type::Subheadline).text_color(p.secondary).child("Only tessel's own checks so far."))
-                    .child(Button::new("rules-set-up").small().outline().label("Set Up").on_click(cx.listener(|this, _, _, cx| this.set_up_rules(cx)))),
+                    .child(theme::button(&p, "rules-set-up", "Set Up", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.set_up_rules(cx)))),
             );
         }
         let row = |id: String, title: String, tag: String, path: String, cx: &mut Context<Self>| {
@@ -272,13 +268,8 @@ impl Shell {
         let session = s.id;
         let proving = s.proof.as_ref().is_some_and(|x| x.verdict == Verdict::Proving);
         let dim = |text: String| div().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
-        let mut col = v_flex().child(
-            h_flex()
-                .pr_3()
-                .items_end()
-                .child(self.section("Proof").flex_1())
-                .when(!proving, |r| r.child(super::board::small_button(&p, "proof-run", if s.proof.is_some() { "Prove Again" } else { "Prove" }, cx.listener(move |this, _, _, cx| this.prove(session, false, cx))))),
-        );
+        let again = (!proving).then(|| super::board::small_button(&p, "proof-run", if s.proof.is_some() { "Prove Again" } else { "Prove" }, cx.listener(move |this, _, _, cx| this.prove(session, false, cx))).into_any_element());
+        let mut col = v_flex().child(self.head_row("Proof", again));
         let Some(proof) = &s.proof else { return Some(col.child(dim("Not proved yet.".into()))) };
         if proving {
             return Some(col.child(
@@ -300,7 +291,7 @@ impl Shell {
             col = col.child(dim(why.clone()));
         }
         if proof.skipped {
-            col = col.child(h_flex().px_3().pt_1().child(Button::new("proof-anyway").small().outline().label("Review Anyway").on_click(cx.listener(move |this, _, _, cx| this.prove(session, true, cx)))));
+            col = col.child(h_flex().px_3().pt_1().child(theme::button(&p, "proof-anyway", "Review Anyway", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.prove(session, true, cx)))));
         }
         for (ix, v) in proof.verify.iter().enumerate() {
             col = col.child(

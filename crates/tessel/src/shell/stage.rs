@@ -115,7 +115,7 @@ impl Shell {
     }
 
     pub(crate) fn stage_main(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
+
         if matches!(self.stage_focus(), Focus::New) && (self.slack_channels.is_none() || matches!(self.slack_channels, Some(Err(_))) && super::now_ms().saturating_sub(self.slack_asked_ms) > 30_000) {
             let me = cx.entity().downgrade();
             cx.defer(move |cx| {
