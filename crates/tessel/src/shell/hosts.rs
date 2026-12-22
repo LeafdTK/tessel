@@ -716,12 +716,18 @@ impl Shell {
         let remote = self.on_host();
         let down = matches!(self.model.connection, crate::model::Connection::Down(_));
         let connecting = !matches!(self.model.connection, crate::model::Connection::Connected);
-        let working = self.model.working();
-        let chats = self.model.sessions.len();
-        let mut about = vec![if chats == 1 { "1 chat".to_owned() } else { format!("{chats} chats") }];
-        if working > 0 {
-            about.push(format!("{working} working"));
-        }
+        let mut about = if self.factory_view && self.factory_on() {
+            let busy = self.tasks.iter().filter(|t| !t.cleared && t.state != tessel_proto::task::TaskState::Planned && self.task_live(t)).count();
+            vec![match busy {
+                0 => "Nothing running".to_owned(),
+                1 => "1 task running".to_owned(),
+                n => format!("{n} tasks running"),
+            }]
+        } else {
+            let (chats, working) = (self.model.sessions.len(), self.model.working());
+            let chats = if chats == 1 { "1 chat".to_owned() } else { format!("{chats} chats") };
+            std::iter::once(chats).chain((working > 0).then(|| format!("{working} working"))).collect()
+        };
         if remote {
             about.push(via_words(&self.hosts.via).to_owned());
         }
