@@ -563,7 +563,7 @@ async fn session(
                     Event::UiCall { call, cmd, args } => UiEvent::Call { call, cmd, args },
                     Event::UiWatched { watched } => UiEvent::Watched(watched),
                     Event::Settings { settings } => UiEvent::DaemonSettings(settings),
-                    Event::Ui { .. } | Event::Unknown => continue,
+                    Event::Ui { .. } | Event::Calendar { .. } | Event::Unknown => continue,
                 };
                 if ui.send(out).is_err() {
                     return Ended::UiGone;

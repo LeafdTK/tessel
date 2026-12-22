@@ -394,6 +394,7 @@ pub enum Request {
     KeyRemove {
         name: String,
     },
+    Calendar,
     Profile,
     ProfileSet {
         profile: crate::profile::Profile,
@@ -1130,6 +1131,9 @@ pub enum Response {
         #[serde(default)]
         certificate: String,
     },
+    Calendar {
+        calendar: crate::calendar::Calendar,
+    },
     /// the daemon handed over to a new one: its pid, and what carried on.
     Restarted {
         pid: u32,
@@ -1390,6 +1394,9 @@ pub enum Event {
         windows: Vec<crate::UsageWindow>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<crate::Account>,
+    },
+    Calendar {
+        calendar: crate::calendar::Calendar,
     },
     TaskUpdated {
         task: crate::task::Task,

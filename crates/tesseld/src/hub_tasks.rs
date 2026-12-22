@@ -2390,6 +2390,10 @@ impl Hub {
         }).collect()
     }
 
+    pub(super) fn agent_keys(&self) -> Vec<(tessel_proto::keys::KeyInfo, String)> {
+        self.key_secrets().into_iter().filter(|(k, _)| crate::keys::for_agents(k)).collect()
+    }
+
     pub(super) fn keys_response(&self) -> Response {
         let uses = self.egress.as_ref().map(|e| e.uses()).unwrap_or_default();
         let keys = self
@@ -2404,7 +2408,11 @@ impl Hub {
         Response::Keys { keys, uses: recent, certificate: self.egress.as_ref().map(|e| e.certificate().to_string_lossy().into_owned()).unwrap_or_default() }
     }
 
-    pub(super) fn key_set(&mut self, key: tessel_proto::keys::KeyInfo, value: Option<String>) -> Result<Response, RpcError> {
+    pub(super) fn key_set(&mut self, mut key: tessel_proto::keys::KeyInfo, value: Option<String>) -> Result<Response, RpcError> {
+        let calendar = key.name == tessel_proto::calendar::KEY;
+        if calendar {
+            self.calendar_key(&mut key, value.as_deref())?;
+        }
         crate::keys::check(&key).map_err(|e| RpcError::new(ErrorCode::Invalid, e))?;
         let home = self.cfg.paths.home.clone();
         if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
@@ -2415,7 +2423,10 @@ impl Hub {
         all.push(key);
         crate::keys::save(&home, &all).map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
         if let Some(e) = &self.egress {
-            e.set_keys(self.key_secrets());
+            e.set_keys(self.agent_keys());
+        }
+        if calendar {
+            self.calendar_changed();
         }
         Ok(self.keys_response())
     }
@@ -2431,7 +2442,10 @@ impl Hub {
         crate::keys::forget(&home, name);
         crate::keys::save(&home, &all).map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
         if let Some(e) = &self.egress {
-            e.set_keys(self.key_secrets());
+            e.set_keys(self.agent_keys());
+        }
+        if name == tessel_proto::calendar::KEY {
+            self.calendar_changed();
         }
         Ok(self.keys_response())
     }
@@ -2439,7 +2453,7 @@ impl Hub {
     pub(super) fn egress_for(&self, session: SessionId, cwd: &str, repo: &str) -> (Vec<(String, String)>, Option<String>) {
         let Some(eg) = &self.egress else { return (Vec::new(), None) };
         let sb = crate::sandbox::config(std::path::Path::new(cwd), std::path::Path::new(repo));
-        let keys = crate::keys::load(&self.cfg.paths.home);
+        let keys: Vec<_> = crate::keys::load(&self.cfg.paths.home).into_iter().filter(crate::keys::for_agents).collect();
         let brokered = keys.iter().any(|k| crate::keys::secret(&self.cfg.paths.home, &k.name).is_some());
         if !brokered && !sb.sealed {
             let placeholders = keys.iter().filter_map(|k| k.env.clone().map(|e| (e, k.placeholder()))).collect();

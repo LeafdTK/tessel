@@ -74,6 +74,9 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             by tessel on the way out, only for those hosts, methods and paths
                                             (or pipe the secret in). agents get $VAR set to a placeholder
   tesselctl key ls|rm NAME|uses             your keys, and what used them
+  tesselctl key add calendar [--email YOU]  pipe in your calendar's private link (https or webcal): read only by
+                                            tessel, never given to agents. your email
+                                            tells it which events you declined
   tesselctl host run NAME -- COMMAND        run a shell command on a vercel box, and print what it says
   tesselctl host tailscale NAME [--key]     put a vercel box on your tailnet, with kubectl to your cluster
                                             (--key: pipe in a reusable, ephemeral auth key first)
@@ -940,6 +943,7 @@ async fn run() -> anyhow::Result<()> {
                     if let Some(f) = args.opt("--format")? {
                         key.format = f;
                     }
+                    key.email = args.opt("--email")?;
                     if let Some(e) = args.opt("--env")? {
                         key.env = Some(e);
                     }
@@ -1464,6 +1468,7 @@ async fn follow_events(events: &mut Events, json: bool) {
                     println!("usage: {} {:.0}% ({})", w.name, w.used * 100.0, w.status);
                 }
             }
+            Event::Calendar { calendar } => println!("calendar: {}", calendar.error.unwrap_or_else(|| format!("{} events", calendar.events.len()))),
             Event::BrowserState { .. } | Event::BrowserFrame { .. } | Event::BrowserEngine { .. } => {}
             Event::UiCall { .. } | Event::BrowserCall { .. } | Event::UiWatched { .. } | Event::Unknown => {}
         }

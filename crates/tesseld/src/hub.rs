@@ -55,6 +55,8 @@ pub struct Config {
     /// set once everything has been handed over: the socket path is the new daemon's now.
     pub handed_over: Arc<std::sync::atomic::AtomicBool>,
     pub slack: Option<Arc<dyn crate::slack::Api>>,
+    pub calendar: Option<String>,
+    pub calendar_every: Duration,
     pub stall: Duration,
 }
 
@@ -75,6 +77,8 @@ impl Config {
             lock_fd: None,
             handed_over: Default::default(),
             slack: None,
+            calendar: None,
+            calendar_every: crate::calendar::EVERY,
             stall: Duration::from_secs(20 * 60),
         }
     }
@@ -112,6 +116,7 @@ pub enum HubMsg {
     Issues { repo: String, issues: Vec<crate::issues::Issue> },
     Mention { repo: String, mention: Box<crate::mentions::Mention>, thread: Box<crate::mentions::Thread> },
     SlackHeard(Box<crate::support::Heard>),
+    Calendar(Box<crate::calendar::Heard>),
     SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, api: Arc<dyn crate::slack::Api> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
     SlackRead { repo: String, result: Result<Box<crate::slack::Outcome>, String>, ready: bool, reply: Option<(ClientId, u64)> },
@@ -318,6 +323,7 @@ pub struct Hub {
     shooting: HashSet<String>,
     checkups: HashSet<String>,
     slack_reads: HashSet<String>,
+    calendar: calendar_state::State,
     issues_polled: Option<std::time::Instant>,
     mentions_polled: Option<std::time::Instant>,
     asked: HashMap<String, support_state::Asked>,
@@ -486,6 +492,7 @@ impl Hub {
             shooting: Default::default(),
             checkups: Default::default(),
             slack_reads: Default::default(),
+            calendar: Default::default(),
             issues_polled: None,
             mentions_polled: None,
             asked: HashMap::new(),
@@ -509,7 +516,7 @@ impl Hub {
         hub.usage = std::fs::read_to_string(hub.cfg.paths.home.join("usage.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         hub.settings = load_settings(&hub.cfg.paths.settings());
         hub.meter = crate::meter::load(&hub.cfg.paths.home);
-        hub.egress = match crate::egress::Egress::start(hub.cfg.paths.home.join("egress"), hub.key_secrets()).await {
+        hub.egress = match crate::egress::Egress::start(hub.cfg.paths.home.join("egress"), hub.agent_keys()).await {
             Ok(e) => Some(e),
             Err(e) => {
                 eprintln!("tesseld: keys won't reach agents: {e}");
@@ -623,6 +630,7 @@ impl Hub {
         self.want_own();
         self.support_load();
         self.support_listen();
+        self.calendar_follow();
         crate::support::tailnet(&self.cfg.paths.home);
         let (tx, home) = (self.tx.clone(), self.cfg.paths.home.clone());
         tokio::spawn(async move {
@@ -940,6 +948,7 @@ impl Hub {
             }
             HubMsg::Mention { repo, mention, thread } => self.mentioned(repo, *mention, *thread),
             HubMsg::SlackHeard(heard) => self.slack_heard(*heard),
+            HubMsg::Calendar(heard) => self.calendar_heard(*heard),
             HubMsg::SupportRead { ask, asker, thread, api } => self.support_read(*ask, asker, thread, api),
             HubMsg::Issues { repo, issues } => {
                 for i in issues {
@@ -1892,6 +1901,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::Keys => Ok(self.keys_response()),
             Request::KeySet { key, value } => self.key_set(key, value),
             Request::KeyRemove { name } => self.key_remove(&name),
+            Request::Calendar => Ok(self.calendar_now()),
             Request::Profile => {
                 let profile = crate::profile::load(&self.cfg.paths.home);
                 if let Some(own) = self.own_fresh() {
@@ -3778,6 +3788,9 @@ mod triggers_state;
 
 #[path = "hub_slack.rs"]
 mod slack_reads;
+
+#[path = "hub_calendar.rs"]
+mod calendar_state;
 
 #[path = "hub_support.rs"]
 mod support_state;

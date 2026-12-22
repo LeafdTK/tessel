@@ -43,6 +43,10 @@ pub fn check(k: &KeyInfo) -> Result<(), String> {
     Ok(())
 }
 
+pub fn for_agents(k: &KeyInfo) -> bool {
+    k.name != tessel_proto::calendar::KEY
+}
+
 pub fn host_matches(pattern: &str, host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     match pattern.strip_prefix("*.") {
@@ -137,6 +141,7 @@ mod tests {
             env: Some("GH_TOKEN".into()),
             methods: vec!["GET".into(), "POST".into()],
             paths: vec!["/repos/acme/web/*".into(), "/user".into()],
+            email: None,
             stored: false,
             uses: 0,
         }
@@ -145,6 +150,7 @@ mod tests {
     #[test]
     fn a_key_is_used_only_for_its_hosts_methods_and_paths() {
         let keys = [github()];
+        assert!(for_agents(&keys[0]) && !for_agents(&KeyInfo { name: "calendar".into(), ..github() }), "the calendar's link is only the daemon's");
         assert!(for_host(&keys, "api.github.com").is_some());
         assert!(for_host(&keys, "raw.githubusercontent.com").is_some());
         assert!(for_host(&keys, "githubusercontent.com").is_none(), "a wildcard is for what's under it");

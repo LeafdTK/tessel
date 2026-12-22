@@ -308,11 +308,11 @@ pub async fn host(home: &Path, args: &mut Args, json: bool) -> anyhow::Result<()
             let host = hosts.find(&which).with_context(|| format!("no host {which}"))?.clone();
             let (local, _, _) = tessel_client::connect_or_start(home, "tesselctl").await?;
             let tessel_proto::Response::Keys { keys, .. } = local.request(tessel_proto::Request::Keys).await? else { anyhow::bail!("unexpected reply") };
-            let with: Vec<(tessel_proto::keys::KeyInfo, String)> = if off { Vec::new() } else { keys.iter().map(|k| (k.clone(), crate::key_secret(&k.name).unwrap_or_default())).filter(|(_, s)| !s.is_empty()).collect() };
+            let with: Vec<(tessel_proto::keys::KeyInfo, String)> = if off { Vec::new() } else { keys.iter().filter(|k| k.name != tessel_proto::calendar::KEY).map(|k| (k.clone(), crate::key_secret(&k.name).unwrap_or_default())).filter(|(_, s)| !s.is_empty()).collect() };
             tessel_remote::vercel::share_keys(home, &host, &with).await?;
             let there = tessel_remote::connect(home, &host, "tesselctl").await?;
             let tessel_proto::Response::Keys { keys: theirs, .. } = there.client.request(tessel_proto::Request::Keys).await? else { anyhow::bail!("unexpected reply") };
-            for k in theirs.iter().filter(|k| off || !with.iter().any(|(w, _)| w.name == k.name)) {
+            for k in theirs.iter().filter(|k| k.name != tessel_proto::calendar::KEY).filter(|k| off || !with.iter().any(|(w, _)| w.name == k.name)) {
                 there.client.request(tessel_proto::Request::KeyRemove { name: k.name.clone() }).await?;
             }
             for (k, _) in &with {

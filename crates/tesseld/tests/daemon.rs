@@ -3874,3 +3874,150 @@ async fn a_far_client_gets_big_answers_packed_and_reads_them_the_same() {
     }
     assert!(kinds.last().unwrap().1 * 10 < spec.len(), "{kinds:?}");
 }
+
+struct FakeCalendar {
+    link: String,
+    said: Arc<std::sync::Mutex<(u16, String)>>,
+    heads: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+async fn fake_calendar(status: u16, body: String) -> FakeCalendar {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let link = format!("http://{}/private-secret/basic.ics", listener.local_addr().unwrap());
+    let said = Arc::new(std::sync::Mutex::new((status, body)));
+    let heads: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let (now, log) = (said.clone(), heads.clone());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let mut got = Vec::new();
+            let mut buf = [0u8; 2048];
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut buf).await {
+                    Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
+            }
+            let head = String::from_utf8_lossy(&got).to_ascii_lowercase();
+            log.lock().unwrap().push(head.clone());
+            let (status, body) = now.lock().unwrap().clone();
+            let tag = format!("\"{}-{}\"", body.len(), status);
+            let answer = if status == 200 && head.contains(&format!("if-none-match: {tag}")) {
+                "HTTP/1.1 304 Not Modified\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned()
+            } else {
+                format!("HTTP/1.1 {status} X\r\netag: {tag}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+            };
+            let _ = s.write_all(answer.as_bytes()).await;
+        }
+    });
+    FakeCalendar { link, said, heads }
+}
+
+fn utc_stamp(secs: i64) -> String {
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    format!("{:04}{m:02}{d:02}T{:02}{:02}{:02}Z", yoe + era * 400 + i64::from(m <= 2), rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+fn event(title: &str, from: i64, to: i64, more: &str) -> String {
+    format!("BEGIN:VEVENT\r\nUID:{title}\r\nSUMMARY:{title}\r\nDTSTART:{}\r\nDTEND:{}\r\n{more}END:VEVENT\r\n", utc_stamp(from), utc_stamp(to))
+}
+
+fn calendar_of(events: &[String]) -> String {
+    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{}END:VCALENDAR\r\n", events.concat())
+}
+
+fn secs_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+async fn calendar_until(c: &Client, what: &str, pred: impl Fn(&tessel_proto::calendar::Calendar) -> bool) -> tessel_proto::calendar::Calendar {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let Response::Calendar { calendar } = c.request(Request::Calendar).await.unwrap() else { panic!() };
+        if pred(&calendar) {
+            return calendar;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{what}: {calendar:?}");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_calendar_reaches_clients_and_a_broken_link_says_so_once() {
+    let now = secs_now();
+    let web = fake_calendar(200, calendar_of(&[event("Design review", now - 600, now + 600, "")])).await;
+    let link = web.link.clone();
+    let d = Daemon::start_with(&["plain"], move |cfg| {
+        cfg.calendar = Some(link);
+        cfg.calendar_every = Duration::from_millis(100);
+    })
+    .await;
+    let (c, mut ev) = d.client().await;
+    let got = calendar_until(&c, "never read", |c| !c.events.is_empty()).await;
+    assert!(got.connected && got.error.is_none());
+    assert_eq!(got.events[0].title, "Design review");
+    assert!(got.events[0].on_now(now as u64 * 1000));
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !web.heads.lock().unwrap().iter().any(|h| h.contains("if-none-match")) {
+        assert!(tokio::time::Instant::now() < deadline, "it asks only for what changed");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    *web.said.lock().unwrap() = (200, calendar_of(&[event("Design review", now - 600, now + 600, ""), event("Lunch", now + 3600, now + 7200, "")]));
+    let told = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Event::Calendar { calendar } = ev.recv().await.unwrap()
+                && calendar.events.len() == 2
+            {
+                return calendar;
+            }
+        }
+    })
+    .await
+    .expect("clients hear when it changes");
+    assert_eq!(told.events[1].title, "Lunch");
+
+    *web.said.lock().unwrap() = (404, "gone".into());
+    let broken = calendar_until(&c, "no error", |c| c.error.is_some()).await;
+    let why = broken.error.unwrap();
+    assert!(why.contains("127.0.0.1") && !why.contains("private-secret"), "{why}");
+    assert_eq!(broken.events.len(), 2, "what was read before stays");
+    assert_eq!(list(&c).await.len(), 0, "and the rest works");
+}
+
+#[tokio::test]
+async fn a_link_that_leads_nowhere_or_to_a_web_page_gives_a_plain_message() {
+    let web = fake_calendar(200, "<!doctype html><title>Sign in</title>".into()).await;
+    let gone = {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        format!("http://{}/private-secret/basic.ics", l.local_addr().unwrap())
+    };
+    for (link, said) in [(web.link.clone(), "That link doesn't lead to a calendar"), (gone, "Couldn't reach 127.0.0.1")] {
+        let d = Daemon::start_with(&["plain"], move |cfg| cfg.calendar = Some(link)).await;
+        let (c, _) = d.client().await;
+        let got = calendar_until(&c, "no error", |c| c.error.is_some()).await;
+        assert_eq!(got.error.as_deref(), Some(said));
+        assert!(got.connected && got.events.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_calendar_link_that_is_not_https_or_webcal_is_refused_before_it_is_kept() {
+    let d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let key = tessel_proto::keys::KeyInfo { name: "calendar".into(), ..Default::default() };
+    for value in [Some("http://cal.example.com/private-secret/me.ics".to_owned()), None] {
+        let e = c.request(Request::KeySet { key: key.clone(), value }).await.unwrap_err().to_string();
+        assert!(e.contains("https:// or webcal://") && !e.contains("private-secret"), "{e}");
+    }
+    let Response::Calendar { calendar } = c.request(Request::Calendar).await.unwrap() else { panic!() };
+    assert!(!calendar.connected);
+    assert!(!d.cfg.paths.home.join("keys.toml").exists());
+}
