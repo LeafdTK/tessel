@@ -194,6 +194,15 @@ pub fn shared_build(ws: &Path, root: &Path) -> Vec<(String, String)> {
     vec![("CARGO_TARGET_DIR".into(), root.join("target").to_string_lossy().into_owned())]
 }
 
+pub fn own_target(ws: &Path, root: &Path) {
+    for (_, target) in shared_build(ws, root) {
+        let here = ws.join("target");
+        if std::fs::create_dir_all(&target).is_ok() && here.symlink_metadata().is_err() {
+            let _ = std::os::unix::fs::symlink(&target, &here);
+        }
+    }
+}
+
 pub fn base_ref(branch: &str) -> String {
     format!("refs/tessel/base/{branch}")
 }
@@ -272,6 +281,24 @@ pub async fn forget_work(repo: &str, session: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn someone_trying_the_app_finds_it_where_the_readme_says() {
+        let dir = std::env::temp_dir().join(format!("tessel-target-{}", uuid::Uuid::new_v4()));
+        let (root, ws) = (dir.join("root"), dir.join("ws"));
+        std::fs::create_dir_all(root.join("target/release")).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "").unwrap();
+        std::fs::write(root.join("target/release/ports"), "").unwrap();
+        if std::env::var_os("CARGO_TARGET_DIR").is_none_or(|v| v.is_empty()) {
+            own_target(&ws, &root);
+            assert!(ws.join("target/release/ports").is_file());
+        }
+        own_target(&root, &root);
+        assert!(!root.join("target").is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
 
     async fn repo(dir: &Path) {
         for args in [
