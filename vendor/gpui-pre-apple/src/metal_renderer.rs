@@ -911,6 +911,7 @@ impl MetalRenderer {
     /// back, without presenting anything.
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     fn render_offscreen(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<RgbaImage> {
+        crate::seen::note(scene);
         if size.width.0 <= 0 || size.height.0 <= 0 {
             anyhow::bail!("Invalid size for render_offscreen: {:?}", size);
         }

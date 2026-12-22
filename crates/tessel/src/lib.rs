@@ -13,6 +13,7 @@ pub mod motion;
 pub mod pdf;
 pub mod rich;
 pub mod shell;
+pub mod layout;
 pub mod shots;
 #[cfg(test)]
 mod shell_tests;

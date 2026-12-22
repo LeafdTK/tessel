@@ -1,6 +1,7 @@
 use crate::bridge::{Bridge, UiEvent};
 use crate::shell::{Launch, Shell};
-use gpui_kit::test::TestWindowExt as _;
+use crate::layout;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, VisualTestAppContext, WindowHandle, px, size};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -399,6 +400,30 @@ fn settle(cx: &mut VisualTestAppContext, window: &WindowHandle<Shell>) {
     cx.run_until_parked();
 }
 
+fn parts_of(window: &gpui_kit::Window) -> Vec<layout::Part> {
+    window
+        .elements()
+        .into_iter()
+        .map(|e| {
+            let b = e.bounds();
+            let at = layout::Rect { x: b.origin.x.into(), y: b.origin.y.into(), w: b.size.width.into(), h: b.size.height.into() };
+            layout::Part { path: e.path().iter().map(ToString::to_string).collect(), at }
+        })
+        .collect()
+}
+
+fn problems(seen: &gpui_apple::seen::Seen, parts: &[layout::Part], scale: f32) -> Vec<layout::Problem> {
+    let rect = |r: &gpui_apple::seen::Rect| layout::Rect { x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale };
+    let marks = |all: &[gpui_apple::seen::Mark]| all.iter().map(|m| layout::Mark { order: m.order, at: rect(&m.at), clip: rect(&m.clip), alpha: m.alpha }).collect::<Vec<_>>();
+    let (glyphs, boxes) = (marks(&seen.glyphs), marks(&seen.boxes));
+    let size = shot_size();
+    let window = layout::Rect { x: 0.0, y: 0.0, w: size.width.into(), h: size.height.into() };
+    let mut all = layout::cut(&glyphs, &boxes, parts, &window);
+    all.extend(layout::overlaps(&glyphs, &boxes, parts, &window));
+    all.extend(layout::uneven(parts));
+    all
+}
+
 fn save(frame: image::RgbaImage, path: &Path) -> Result<(), String> {
     frame.save(path).map_err(|e| format!("saving {}: {e}", path.display()))
 }
@@ -559,8 +584,14 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             settle(&mut cx, &window);
             while cmds.try_recv().is_ok() {}
         }
+        gpui_apple::seen::watch();
         let frame = cx.capture_screenshot(window.into()).map_err(|e| format!("picturing {}: {e:#}", screen.name))?;
         let path = dir.join(format!("{}.png", screen.name));
+        let scale = frame.width() as f32 / f32::from(shot_size().width);
+        let parts = cx.update_window(window.into(), |_, window, _| parts_of(window)).unwrap_or_default();
+        for p in problems(&gpui_apple::seen::take(), &parts, scale) {
+            println!("{}\t{}\t{}\t{}\t{:.0},{:.0}", screen.name, p.kind, p.near, p.said, p.at.x, p.at.y);
+        }
         save(frame, &path)?;
         saved.push(path);
         let _ = window.update(&mut cx, |_, window, _| window.remove_window());
