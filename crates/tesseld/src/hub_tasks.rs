@@ -1009,6 +1009,7 @@ impl Hub {
             t.risk = Some(board::risk(proof));
             t.changes = proof.changes.clone();
             t.shots = proof.shots.clone();
+            t.tried = proof.tried.iter().filter(|x| t.accept.iter().any(|a| a.id == x.id)).cloned().collect();
         }
         let word = crate::proof::verdict_word(proof);
         let problem = first_problem(proof).map(|p| format!(": {p}")).unwrap_or_default();
