@@ -12,6 +12,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+fn be_ordinary() {
+    unsafe {
+        if libc::geteuid() != 0 {
+            libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn be_ordinary() {}
+
 fn main() -> anyhow::Result<()> {
     if let Some(a) = std::env::args().nth(1) {
         match a.as_str() {
@@ -28,6 +40,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     // started by a daemon handing over: take what it sends before anything else.
+    be_ordinary();
     let taken = match std::env::var(tesseld::handoff::ENV) {
         Ok(fd) => {
             use std::os::fd::FromRawFd;
