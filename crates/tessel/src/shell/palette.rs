@@ -70,6 +70,19 @@ pub(crate) struct Item {
     scope: Scope,
 }
 
+impl Item {
+    fn kind(&self) -> Option<&'static str> {
+        match self.cmd {
+            "theme.use" | "factory.show" => None,
+            "workflow.run" => Some("Workflow"),
+            "session.open" if self.args.get("message").is_some() => Some("Message"),
+            "session.open" => Some("Chat"),
+            "files.open" => Some("File"),
+            _ => Some("Command"),
+        }
+    }
+}
+
 impl Shell {
     pub fn open_palette(&mut self, cx: &mut Context<Self>) {
         // the open session's files: asked for each time, they change.
@@ -397,11 +410,14 @@ impl Shell {
         if results.is_empty() {
             list = list.child(div().px(theme::z(10.)).py_3().set(Type::Callout).text_color(p.secondary).child("Nothing matches."));
         }
+        let kinds = self.palette_ui.scope == Scope::All && !self.palette_ui.input.read(cx).value().trim().is_empty();
         for (i, it) in results.into_iter().enumerate() {
+            let kind = it.kind().filter(|_| kinds);
             let (cmd, args) = (it.cmd, it.args.clone());
             list = list.child(
                 theme::float_item_with(&p, SharedString::from(format!("palette-{i}")), Some(it.icon), it.title.clone(), it.note.as_deref(), it.keys.as_deref(), false)
                     .when(i == selected, |d| d.bg(p.hover))
+                    .children(kind.map(|k| div().flex_shrink_0().pl(theme::z(6.)).set(Type::Subheadline).text_color(p.tertiary).child(k)))
                     .test_support()
                     .aria_label(it.title)
                     .on_click(cx.listener(move |this, _, window, cx| {
