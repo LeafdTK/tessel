@@ -1145,7 +1145,7 @@ impl Shell {
             .min_h_0()
             .child(header)
             .children(file.note.clone().map(|n| self.quiet(n)))
-            .child(div().id("file-editor").test_support().aria_label("File contents").flex_1().min_h_0().overflow_hidden().child(body))
+            .child(div().id("file-editor").test_support().aria_label("File contents").flex_1().min_h_0().pb(px(theme::R_PANEL)).overflow_hidden().child(body))
             .into_any_element()
     }
 
