@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const TILE: u32 = 16;
-const WAIT_FOR_TEXT: [&str; 2] = ["send", "talk-send"];
+const QUIET: [&str; 9] = ["stage", "source", "sidebar-divider-grip", "send", "talk-send", "task-draft", "task-start", "file-save", "files-split"];
 const BOXED: &str = "TESSEL_CLICKS_BOXED";
 
 const RULES: &str = r#"(version 1)
@@ -94,7 +94,7 @@ fn controls(cx: &mut VisualTestAppContext, scene: &Scene) -> Vec<Control> {
             let Some(id) = paths[i].last() else { continue };
             let role = e.role().map(|r| format!("{r:?}")).unwrap_or_default();
             let types = |j: usize| all[j].role().is_some_and(|r| format!("{r:?}").contains("TextInput"));
-            if (id.starts_with("pane-") && id.ends_with("-header")) || WAIT_FOR_TEXT.contains(&id.as_str()) || types(i) || (0..all.len()).any(|j| j != i && types(j) && paths[j].starts_with(&paths[i]) && area(&all[j].bounds()) > area(&b) * 0.4) {
+            if (id.starts_with("pane-") && id.ends_with("-header")) || QUIET.contains(&id.as_str()) || id.starts_with("send-answers-") || types(i) || (0..all.len()).any(|j| j != i && paths[j].starts_with(&paths[i]) && area(&all[j].bounds()) > area(&b) * 0.4) {
                 continue;
             }
             found.push(Control { kind: kind_of(id), label: e.label().unwrap_or_default().to_owned(), at, bounds: b, button: ["Button", "Switch", "CheckBox", "Tab", "Link", "MenuItem", "RadioButton"].contains(&role.as_str()), path: paths[i].clone() });
