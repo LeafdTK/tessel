@@ -806,7 +806,7 @@ impl Shell {
             let what = match (&s.run_state, &s.activity) {
                 (RunState::Starting, _) => "Starting".to_owned(),
                 (RunState::Stalled, Some(a)) => format!("Looks stuck: {a}"),
-                (RunState::Stalled, None) => "Looks stuck: nothing heard for a while".to_owned(),
+                (RunState::Stalled, None) => "Looks stuck".to_owned(),
                 (_, Some(a)) => sentence(a),
                 _ => "Working".to_owned(),
             };
@@ -818,9 +818,14 @@ impl Shell {
                 .pb(theme::z(8.))
                 .gap(theme::z(10.))
                 .set(Type::Callout)
-                .child(live_dot(if stuck { p.failed } else { theme::working(&p) }, &p))
+                .child(if stuck { h_flex().size(px(18.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)) } else { live_dot(theme::working(&p), &p) })
                 .child(div().min_w_0().truncate().text_color(p.label).child(what))
                 .children(since.map(|t| div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(t)))
+                .when(stuck, |d| {
+                    d.child(div().flex_1())
+                        .child(theme::button(&p, "stuck-nudge", "Nudge", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Tell it to leave the stuck step and carry on").build(w, cx)).on_click(cx.listener(|this, _, _, cx| this.nudge(cx))))
+                        .child(theme::button(&p, "stuck-restart", "Restart", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Stop it and send your last message again").build(w, cx)).on_click(cx.listener(|this, _, window, cx| this.restart_turn(window, cx))))
+                })
         });
         let session = self.model.open.as_ref().map(|o| o.id).or(self.awaiting).unwrap_or(SessionId(uuid::Uuid::nil()));
         let _ = hints;

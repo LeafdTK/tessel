@@ -274,6 +274,31 @@ fn picking_an_option_answers_the_question_with_that_option(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_question_that_takes_several_answers_sends_them_all(cx: &mut TestAppContext) {
+    let asking = session(1, "Choose", RunState::NeedsInput, Some(AttentionReason::NeedsInput));
+    let mut ask = question("q");
+    ask.input["questions"][0]["multiSelect"] = true.into();
+    let mut rig = Rig::with_sessions(cx, asking, vec![ask]);
+    for id in ["option-0", "option-1", "option-0", "option-0"] {
+        rig.click(cx, id);
+    }
+    rig.click(cx, "send-answers-0");
+    match rig.asked().as_slice() {
+        [Cmd::Answer { decision: PermissionDecision::Allow { updated_input: Some(input) }, .. }] => assert_eq!(input["answers"]["Red or blue?"], "Blue, Red"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[gpui_kit::test]
+fn a_stuck_chat_can_be_nudged_or_restarted(cx: &mut TestAppContext) {
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Stalled, None), vec![]);
+    rig.click(cx, "stuck-nudge");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Send { queue: false, .. }]));
+    rig.click(cx, "stuck-restart");
+    assert!(matches!(rig.asked().first(), Some(Cmd::Interrupt(_))), "it's stopped before anything else is sent");
+}
+
+#[gpui_kit::test]
 fn typing_and_return_sends_the_message_and_clears_the_field(cx: &mut TestAppContext) {
     let idle = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions(cx, idle.clone(), vec![]);

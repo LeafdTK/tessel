@@ -1674,6 +1674,17 @@ impl Shell {
         cx.notify();
     }
 
+    fn nudge(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.model.open.as_ref().map(|o| o.id) else { return };
+        self.cmd(Cmd::Send { session, text: "You've been on this step for a while. If it's hanging, stop it and carry on another way.".into(), attachments: Vec::new(), queue: false });
+        cx.notify();
+    }
+
+    fn restart_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_agent(cx);
+        self.run_key("session.retry", serde_json::json!({}), window, cx);
+    }
+
     /// allow the oldest pending permission request. questions are skipped:
     /// they need an actual answer.
     pub fn allow_pending(&mut self, cx: &mut Context<Self>) {
@@ -3282,7 +3293,8 @@ pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
         _ if working_below(s) => Mark::Working(theme::working(p)),
         (_, Some(AttentionReason::Finished)) => Mark::Check(p.finished),
         (RunState::Working | RunState::Starting, _) => Mark::Working(theme::working(p)),
-        (RunState::Stalled | RunState::Limited { .. }, _) => Mark::Dot(p.blocked.opacity(0.5)),
+        (RunState::Stalled, _) => Mark::Dot(theme::needs(p)),
+        (RunState::Limited { .. }, _) => Mark::Dot(p.tertiary),
         _ => Mark::Ring(p.tertiary.opacity(0.7)),
     }
 }
