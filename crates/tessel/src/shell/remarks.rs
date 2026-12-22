@@ -220,7 +220,6 @@ impl Shell {
             (n, false) => format!("{n} comments"),
             (n, true) => format!("{n} comments and a draft"),
         };
-        let one = saved + usize::from(being_written) == 1;
         let p = self.palette.get();
         let dropped = about.clone();
         Some(
@@ -234,14 +233,14 @@ impl Shell {
                 .border_t_1()
                 .border_color(p.separator)
                 .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(words))
-                .child(theme::button(&p, "remarks-clear", if one { "Discard" } else { "Discard all" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, window, cx| {
+                .child(theme::button(&p, "remarks-clear", "Discard", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, window, cx| {
                     this.remarks.kept.remove(&dropped);
                     if this.remarks.writing.as_ref().is_some_and(|w| w.about == dropped) {
                         this.stop_remark(window, cx);
                     }
                     cx.notify();
                 })))
-                .child(theme::button(&p, "remarks-send", if matches!(about, About::Task(_)) { "Ask for changes" } else { "Send to the agent" }, None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, window, cx| this.send_remarks(&about, window, cx))))
+                .child(theme::button(&p, "remarks-send", if matches!(about, About::Task(_)) { "Ask for changes" } else { "Send" }, None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, window, cx| this.send_remarks(&about, window, cx))))
                 .into_any_element(),
         )
     }

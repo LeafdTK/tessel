@@ -1567,7 +1567,6 @@ impl Shell {
         let title = |text: String| div().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(text);
         h_flex()
             .id("chat-place")
-            .test_support()
             .when(self.drawer("sidebar").is_some(), |d| d.ml(px(8.)))
             .min_w_0()
             .flex_shrink(1.0)

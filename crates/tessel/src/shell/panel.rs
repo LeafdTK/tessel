@@ -942,7 +942,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .set(Type::Code)
-                            .child(div().min_w(px(7. * if dir.is_empty() { 0. } else { (dir.chars().count() + 1).min(6) as f32 })).flex_shrink(20.0).truncate().text_color(p.tertiary).child(if dir.is_empty() { String::new() } else { format!("{dir}/") }))
+                            .child(div().min_w(px(7.3 * if dir.is_empty() { 0. } else { (dir.chars().count() + 1).min(6) as f32 })).flex_shrink(20.0).truncate().text_color(p.tertiary).child(if dir.is_empty() { String::new() } else { format!("{dir}/") }))
                             .child(div().min_w_0().flex_shrink(1.0).truncate().text_color(p.label).child(name.to_owned())),
                     )
                     .children(remarked.filter(|n| *n > 0).map(|n| {
