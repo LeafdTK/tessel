@@ -1,0 +1,1027 @@
+use super::board::{limit_wait, page_card, page_row};
+use super::stage::{clip, first_sentences, needs_split, pr_open, tokens};
+use super::*;
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use tessel_proto::proof::{How, Tried};
+use tessel_proto::task::{Lesson, Task, TaskAct, TaskEvent, TaskEventKind as Kind, TaskLook, TaskState};
+use tessel_proto::{Request, Response};
+
+const GAP: f32 = 12.;
+const TILE: f32 = 228.;
+const LINES: usize = 8;
+const CARDS: usize = 5;
+const DONE: usize = 3;
+const TILE_MOST: f32 = 380.;
+const WATCHED: Duration = Duration::from_millis(2500);
+const UNANSWERED: Duration = Duration::from_secs(10);
+const FRAME_AGAIN: u32 = 10;
+const TEXT_TILE: f32 = 132.;
+
+#[derive(Default)]
+struct Machine {
+    look: TaskLook,
+    frame: Option<Arc<RenderImage>>,
+    asked: Option<Instant>,
+    framed: bool,
+    bare: u32,
+}
+
+#[derive(Default)]
+pub(crate) struct GoalView {
+    id: Option<String>,
+    asked: HashSet<String>,
+    log: BTreeMap<i64, TaskEvent>,
+    lessons: Vec<Lesson>,
+    machines: HashMap<String, Machine>,
+    drawn: Cell<Option<Instant>>,
+    old: Vec<Arc<RenderImage>>,
+    width: Rc<Cell<f32>>,
+}
+
+impl GoalView {
+    fn watched(&self) -> bool {
+        self.drawn.get().is_some_and(|at| at.elapsed() < WATCHED)
+    }
+
+    fn forget_machines(&mut self, keep: impl Fn(&str) -> bool) {
+        let old = &mut self.old;
+        self.machines.retain(|id, m| {
+            let stays = keep(id);
+            if !stays {
+                old.extend(m.frame.take());
+            }
+            stays
+        });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Lane {
+    Todo,
+    Working,
+    Checking,
+    Needs,
+    Done,
+}
+
+impl Lane {
+    const ALL: [Lane; 5] = [Lane::Todo, Lane::Working, Lane::Checking, Lane::Needs, Lane::Done];
+
+    fn of(t: &Task) -> Lane {
+        match t.state {
+            TaskState::Running | TaskState::Planned => Lane::Working,
+            TaskState::Proving | TaskState::Landing | TaskState::Checking => Lane::Checking,
+            TaskState::Review => Lane::Needs,
+            TaskState::Landed if pr_open(t) => Lane::Needs,
+            TaskState::Landed | TaskState::Dropped => Lane::Done,
+            _ => Lane::Todo,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Lane::Todo => "To do",
+            Lane::Working => "Working",
+            Lane::Checking => "Checking",
+            Lane::Needs => "Needs you",
+            Lane::Done => "Done",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Lane::Todo => "todo",
+            Lane::Working => "working",
+            Lane::Checking => "checking",
+            Lane::Needs => "needs",
+            Lane::Done => "done",
+        }
+    }
+
+    fn tone(self, p: &Palette) -> Option<Hsla> {
+        match self {
+            Lane::Working | Lane::Checking => Some(theme::working(p)),
+            Lane::Needs => Some(theme::needs(p)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Line {
+    at_ms: u64,
+    task: String,
+    text: String,
+    under: Option<String>,
+}
+
+fn plain(text: &str) -> String {
+    let text = first_sentences(&text.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" "), 180);
+    text.trim_end_matches('.').to_owned()
+}
+
+fn sent_back(detail: &str, proof: Option<&str>) -> String {
+    if let Some(why) = detail.strip_prefix("sent back by the reviewer: ") {
+        return plain(why);
+    }
+    if let Some(why) = detail.strip_prefix("stopped it to report what it found: ") {
+        return plain(&format!("stopped after several tries: {why}"));
+    }
+    let Some((before, after)) = detail.split_once(": sent back to fix") else { return plain(detail) };
+    if let Some((_, why)) = after.split_once("): ") {
+        return plain(why);
+    }
+    match proof.and_then(|p| p.strip_prefix("proved: ")?.split_once(": ")) {
+        Some((_, why)) if !after.is_empty() => plain(why),
+        _ => plain(before),
+    }
+}
+
+fn needs(ask: &str) -> String {
+    let what = plain(&needs_split(ask).0);
+    if what.starts_with("Needs ") { what } else { format!("Needs you: {what}") }
+}
+
+fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<Line> {
+    let mut events: Vec<&TaskEvent> = log.values().collect();
+    events.sort_by_key(|e| (e.at_ms, e.id));
+    let mut said: HashSet<(String, &'static str)> = HashSet::new();
+    let mut proofs: HashMap<&str, &str> = HashMap::new();
+    let mut out = Vec::new();
+    for e in events {
+        let own = e.task_id == goal.id;
+        let Some(t) = (if own { Some(goal) } else { kids.iter().find(|k| k.id == e.task_id).copied() }) else { continue };
+        let mut first = |what: &'static str| said.insert((e.task_id.clone(), what));
+        let d = e.detail.as_str();
+        let titled = Some(t.title.clone()).filter(|_| !own);
+        let got = match e.kind {
+            Kind::Created if own => Some(("Goal set".to_owned(), None)),
+            Kind::Dispatched if own => first("start").then(|| ("Planning started".to_owned(), None)),
+            Kind::Split if d.starts_with("its planner filed") => None,
+            Kind::Split => Some((sentence(d.split([':', ',']).next().unwrap_or(d)), None)),
+            Kind::Dispatched => first("start").then(|| (if t.walk { "Final walk started".to_owned() } else { format!("Started: {}", t.title) }, None)),
+            Kind::Recovered => d.strip_prefix("started again in a fresh sandbox").map(|why| (format!("Started again: {}", t.title), Some(plain(&sentence(why.rsplit(": ").next().unwrap_or(why)))))),
+            Kind::Proof if !own => {
+                proofs.insert(&t.id, d);
+                None
+            }
+            Kind::SentBack if own => Some((plain(&sentence(d)), None)),
+            Kind::SentBack => Some((format!("Sent back: {}", sent_back(d, proofs.get(t.id.as_str()).copied())), titled)),
+            Kind::Asked | Kind::Escalated | Kind::Held | Kind::SetAside => Some((needs(d.strip_prefix("set aside for you: ").unwrap_or(d)), titled)),
+            Kind::Chose | Kind::Changed => Some((plain(&sentence(d.strip_suffix(": proving it").unwrap_or(d))), titled)),
+            Kind::OpenedPr => first("pr").then(|| (format!("Pull request opened: {}", t.title), None)),
+            Kind::Landed | Kind::Merged if !first("landed") => None,
+            Kind::Landed if own => Some(("Goal done".to_owned(), None)),
+            Kind::Landed if t.walk => Some((format!("Final walk: {}", walked(&t.tried).unwrap_or_else(|| plain(d))), None)),
+            Kind::Landed | Kind::Merged => Some((format!("Landed: {}", t.title), None)),
+            Kind::Dropped => Some((if own { "Dropped".to_owned() } else { format!("Dropped: {}", t.title) }, None)),
+            _ => None,
+        };
+        if let Some((text, under)) = got {
+            out.push(Line { at_ms: e.at_ms, task: t.id.clone(), text, under });
+        }
+    }
+    out.reverse();
+    out
+}
+
+fn walked(tried: &[Tried]) -> Option<String> {
+    let real = tried.iter().filter(|t| t.ok && !matches!(t.how, Some(How::StandIn | How::NotRun))).count();
+    (!tried.is_empty()).then(|| format!("{real} of {} work for real", tried.len()))
+}
+
+fn proven<'a>(id: &str, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Tried> {
+    let latest = kids.iter().filter(|k| k.state != TaskState::Dropped).filter_map(|k| Some((k.updated_ms, k.tried.iter().find(|t| t.id == id)?))).max_by_key(|(at, _)| *at).map(|(_, t)| t);
+    latest.or_else(|| goal.tried.iter().find(|t| t.id == id))
+}
+
+fn proven_word(t: Option<&Tried>, p: &Palette) -> (&'static str, Hsla) {
+    match t {
+        Some(t) if t.how == Some(How::StandIn) => ("Only a stand-in", p.label),
+        Some(t) if t.how == Some(How::NotRun) || (t.broken && !t.ok) => ("Not run", p.tertiary),
+        Some(t) if !t.ok => ("Doesn't work", p.failed),
+        Some(t) if t.how == Some(How::Real) => ("Works for real", p.finished),
+        Some(_) => ("Works", p.finished),
+        None => ("Not run", p.tertiary),
+    }
+}
+
+fn local(ms: u64) -> Option<chrono::DateTime<chrono::Local>> {
+    use chrono::TimeZone as _;
+    chrono::Local.timestamp_millis_opt(i64::try_from(ms).ok()?).single()
+}
+
+fn days_apart(a: u64, b: u64) -> i64 {
+    local(a).zip(local(b)).map_or(0, |(a, b)| (b.date_naive() - a.date_naive()).num_days())
+}
+
+fn when(ms: u64, now: u64) -> String {
+    let format = match days_apart(ms, now) {
+        ..=0 => "%H:%M",
+        1..=6 => "%a %H:%M",
+        _ => "%-d %b",
+    };
+    local(ms).map(|d| d.format(format).to_string()).unwrap_or_default()
+}
+
+fn due_text(due: u64, now: u64) -> String {
+    let left = days_apart(now, due);
+    if due < now {
+        return match -left {
+            0 => "Due earlier today".to_owned(),
+            1 => "1 day late".to_owned(),
+            n => format!("{n} days late"),
+        };
+    }
+    let Some(at) = local(due) else { return String::new() };
+    let time = at.format(" %H:%M").to_string();
+    let time = if time == " 23:59" { "" } else { &time };
+    match left {
+        0 => format!("Due today{time}"),
+        1 => format!("Due tomorrow{time}"),
+        2..=6 => format!("Due {}{time}", at.format("%A")),
+        _ => format!("Due {}{time}", at.format("%-d %b")),
+    }
+}
+
+fn picture(b64: &str) -> Option<Arc<RenderImage>> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    let mut img = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    for px in img.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
+}
+
+fn command(look: &TaskLook) -> Option<(String, bool)> {
+    let tool = look.tool.as_deref()?;
+    if let Some(c) = look.input.get("command").and_then(|c| c.as_str()).filter(|_| tool == "Bash") {
+        return Some((without_cd(c).lines().next().unwrap_or_default().trim().to_owned(), true));
+    }
+    let (_, verb, what, code) = tool_parts(tool, &look.input);
+    Some((format!("{verb} {what}").trim().to_owned(), code))
+}
+
+fn rows(text: &str, across: usize) -> usize {
+    text.chars().count().div_ceil(across.max(1)).max(1)
+}
+
+fn last_lines(output: &[String], across: usize, room: usize) -> Vec<String> {
+    let mut left = room;
+    let mut out: Vec<String> = Vec::new();
+    for l in output.iter().rev() {
+        let need = rows(l, across);
+        if need > left {
+            if out.is_empty() && left > 0 {
+                out.push(l.chars().take(across * left).collect());
+            }
+            break;
+        }
+        left -= need;
+        out.push(l.clone());
+    }
+    out.reverse();
+    out
+}
+
+fn section(p: &Palette, title: &'static str, side: Option<AnyElement>, body: impl IntoElement) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(theme::z(8.))
+        .child(h_flex().w_full().h(theme::z(24.)).gap(theme::z(12.)).items_center().child(div().flex_1().min_w_0().set(Type::Headline).text_color(p.label).child(title)).children(side))
+        .child(body)
+}
+
+impl Shell {
+    pub(crate) fn is_goal(&self, t: &Task) -> bool {
+        t.parent.is_none() && (t.plan || self.tasks.iter().any(|k| k.parent.as_deref() == Some(t.id.as_str())))
+    }
+
+    fn goal_shown(&self) -> Option<&Task> {
+        match self.stage_focus() {
+            super::stage::Focus::Task(t) if self.is_goal(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn goal_machines<'a>(&'a self, goal: &'a Task) -> Vec<&'a Task> {
+        let mut all: Vec<&Task> = std::iter::once(goal)
+            .chain(self.plan_steps(goal))
+            .filter(|t| !t.state.finished() && (t.worker.is_some() || (t.session.is_some() && matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking))))
+            .collect();
+        all.sort_by_key(|t| (t.created_ms, t.id.clone()));
+        all
+    }
+
+    pub(crate) fn goal_reset(&mut self) {
+        self.goal.id = None;
+        self.goal.asked.clear();
+    }
+
+    fn want_goal(&mut self) {
+        let Some(goal) = self.goal_shown() else { return };
+        let id = goal.id.clone();
+        let family: Vec<String> = std::iter::once(id.clone()).chain(self.plan_steps(goal).into_iter().map(|k| k.id.clone())).collect();
+        if self.goal.id.as_deref() != Some(id.as_str()) {
+            self.goal.id = Some(id.clone());
+            self.goal.asked.clear();
+            self.goal.log = self.task_events.iter().filter(|e| family.contains(&e.task_id)).map(|e| (e.id, e.clone())).collect();
+            self.goal.lessons.clear();
+            self.goal.forget_machines(|_| false);
+            self.cmd(Cmd::Ask { tag: "goal.lessons", req: Request::Lessons { task: id } });
+        }
+        for task in family {
+            if self.goal.asked.insert(task.clone()) {
+                self.cmd(Cmd::Ask { tag: "goal.log", req: Request::TaskEvents { since: None, task: Some(task), limit: 10_000 } });
+            }
+        }
+        self.goal_ask_machines();
+    }
+
+    pub(crate) fn goal_log_answer(&mut self, result: Result<Response, String>) {
+        let Ok(Response::TaskEvents { events }) = result else { return };
+        for e in events.into_iter().filter(|e| self.goal.asked.contains(&e.task_id)) {
+            self.goal.log.insert(e.id, e);
+        }
+    }
+
+    pub(crate) fn goal_event(&mut self, e: &TaskEvent) {
+        let Some(id) = self.goal.id.clone() else { return };
+        if e.task_id != id && !self.tasks.iter().any(|t| t.id == e.task_id && t.parent.as_deref() == Some(id.as_str())) {
+            return;
+        }
+        self.goal.log.insert(e.id, e.clone());
+        if matches!(e.kind, Kind::Changed | Kind::Dropped | Kind::Resumed) {
+            self.cmd(Cmd::Ask { tag: "goal.lessons", req: Request::Lessons { task: id } });
+        }
+    }
+
+    pub(crate) fn goal_lessons_answer(&mut self, result: Result<Response, String>) {
+        if let Ok(Response::Lessons { lessons }) = result {
+            self.goal.lessons = lessons;
+        }
+    }
+
+    pub(crate) fn goal_look_answer(&mut self, result: Result<Response, String>, cx: &mut Context<Self>) {
+        let Ok(Response::TaskLook { mut look }) = result else { return };
+        let Some(m) = self.goal.machines.get_mut(&look.id) else { return };
+        let (id, frame) = (look.id.clone(), look.frame.take());
+        m.look = look;
+        let Some(b64) = frame else {
+            m.asked = None;
+            m.bare += 1;
+            if m.framed {
+                self.goal.old.extend(m.frame.take());
+            }
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let got = cx.background_executor().spawn(async move { picture(&b64) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(m) = this.goal.machines.get_mut(&id) else { return };
+                m.asked = None;
+                if let Some(old) = std::mem::replace(&mut m.frame, got) {
+                    this.goal.old.push(old);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn goal_tick(&mut self, window: &mut Window) {
+        for old in std::mem::take(&mut self.goal.old) {
+            let _ = window.drop_image(old);
+        }
+        if self.goal.machines.is_empty() && !self.goal.watched() {
+            return;
+        }
+        self.goal_ask_machines();
+    }
+
+    fn goal_ask_machines(&mut self) {
+        let ids: Vec<String> = match self.goal_shown().filter(|_| self.goal.watched()) {
+            Some(goal) => self.goal_machines(goal).into_iter().map(|t| t.id.clone()).collect(),
+            None => Vec::new(),
+        };
+        self.goal.forget_machines(|id| ids.iter().any(|i| i == id));
+        for id in ids {
+            let m = self.goal.machines.entry(id.clone()).or_default();
+            if m.asked.is_some_and(|at| at.elapsed() < UNANSWERED) {
+                continue;
+            }
+            m.asked = Some(Instant::now());
+            m.framed = m.frame.is_some() || m.bare % FRAME_AGAIN == 0;
+            let frame = m.framed;
+            self.cmd(Cmd::Ask { tag: "goal.look", req: Request::TaskLook { id, frame } });
+        }
+    }
+
+    pub(crate) fn goal_page(&self, goal: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let kids = self.plan_steps(goal);
+        self.goal.drawn.set(Some(Instant::now()));
+        let fresh = self.goal.id.as_deref() == Some(goal.id.as_str());
+        if !fresh || kids.iter().any(|k| !self.goal.asked.contains(&k.id)) {
+            let me = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.want_goal();
+                    cx.notify();
+                });
+            });
+        }
+        let seen = self.goal.width.clone();
+        let measure = canvas(
+            move |b, window, _| {
+                let w = f32::from(b.size.width);
+                if (seen.get() - w).abs() > 1.0 {
+                    seen.set(w);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        let over = goal.state.finished();
+        let side = |all: Vec<AnyElement>| (!all.is_empty()).then(|| v_flex().flex_grow(1.0).flex_shrink(1.0).flex_basis(theme::z(400.)).min_w_0().gap(theme::z(24.)).children(all));
+        let left = side(self.goal_timeline(goal, &kids, cx).into_iter().collect());
+        let right = side([self.goal_list(goal, &kids, cx), self.goal_lessons(), self.goal_asked(goal, cx)].into_iter().flatten().collect());
+        v_flex()
+            .id("goal-page")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .max_w(theme::z(1280.))
+            .mx_auto()
+            .px(theme::z(40.))
+            .pt(theme::z(28.))
+            .pb(theme::z(48.))
+            .child(
+                v_flex()
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .gap(theme::z(24.))
+                    .child(measure)
+                    .child(self.goal_head(goal, &kids, cx))
+                    .children(self.goal_needs(goal, cx))
+                    .children(self.goal_strip(goal, cx))
+                    .children(self.goal_board(&kids, cx).filter(|_| !over))
+                    .child(h_flex().w_full().flex_wrap().items_start().gap(theme::z(24.)).children(if over { [right, left] } else { [left, right] }.into_iter().flatten()))
+                    .children(self.goal_board(&kids, cx).filter(|_| over))
+                    .when(!goal.shots.is_empty(), |d| d.child(self.stage_pictures(&goal.shots, self.stage_shot.min(goal.shots.len() - 1), &p, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn goal_state(&self, goal: &Task, kids: &[&Task]) -> (&'static str, Hsla, bool) {
+        let p = self.palette.get();
+        match goal.state {
+            TaskState::Dropped => ("Dropped", p.tertiary, false),
+            TaskState::Landed => ("Done", p.finished, false),
+            TaskState::Review => ("Needs you", theme::needs(&p), false),
+            TaskState::Draft => ("Draft", p.tertiary, false),
+            TaskState::Ready => ("Queued", p.tertiary, false),
+            TaskState::Running if limit_wait(goal).is_none() => ("Planning", theme::working(&p), true),
+            _ if kids.iter().any(|k| self.task_live(k)) => ("Working", theme::working(&p), true),
+            _ if kids.iter().any(|k| Lane::of(k) == Lane::Needs) => ("Needs you", theme::needs(&p), false),
+            _ if kids.iter().any(|k| k.state == TaskState::Draft) => ("Ready to start", theme::needs(&p), false),
+            _ => ("Waiting", p.tertiary, false),
+        }
+    }
+
+    fn goal_usage(&self, goal: &Task, kids: &[&Task]) -> Option<String> {
+        let all = || std::iter::once(goal).chain(kids.iter().copied());
+        let used: u64 = all().filter_map(|t| self.task_tokens(t)).sum();
+        if used > 0 {
+            return Some(format!("{} tokens", tokens(used)));
+        }
+        let cost: f64 = all().map(|t| self.task_cost(t)).sum();
+        (cost >= 0.005).then(|| format!("${cost:.2}"))
+    }
+
+    fn goal_head(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Div {
+        let p = self.palette.get();
+        let now = now_ms();
+        let (word, tone, live) = self.goal_state(goal, kids);
+        let steps: Vec<&&Task> = kids.iter().filter(|k| !k.walk && k.state != TaskState::Dropped).collect();
+        let done = steps.iter().filter(|k| Lane::of(k) == Lane::Done).count();
+        let mut facts = Vec::new();
+        match steps.len() {
+            0 => {}
+            1 if goal.state.finished() => facts.push("1 task".to_owned()),
+            n if goal.state.finished() => facts.push(format!("{n} tasks")),
+            n => facts.push(format!("{done} of {n} done")),
+        }
+        facts.extend(goal.due_ms.filter(|_| !goal.state.finished()).map(|d| due_text(d, now)));
+        facts.extend(self.goal_usage(goal, kids));
+        let line = h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap_x(theme::z(16.))
+            .gap_y(theme::z(4.))
+            .items_center()
+            .set(Type::Body)
+            .text_color(p.secondary)
+            .font_features(theme::tabular())
+            .child(h_flex().gap(theme::z(8.)).items_center().child(status_dot(tone, live, &p).when(live, |d| d.ml(px(5.)))).child(div().ml(if live { px(4.) } else { px(0.) }).font_weight(FontWeight::MEDIUM).text_color(p.label).child(word)))
+            .children(facts.into_iter().map(|f| div().flex_shrink_0().child(f)));
+        let id = goal.id.clone();
+        let act = |name: &str, label: &'static str, kind: theme::ButtonKind, act: TaskAct, cx: &mut Context<Self>| {
+            let id = id.clone();
+            theme::button(&p, format!("goal-{name}"), label, None, kind).on_click(cx.listener(move |this, _, _, cx| this.act_task(&id, act.clone(), cx))).test_support()
+        };
+        let mut row = h_flex().flex_shrink_0().gap(theme::z(8.)).items_center();
+        if let Some(s) = goal.session {
+            row = row.child(
+                theme::button(&p, "goal-chat", "Open chat", None, theme::ButtonKind::Secondary)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.factory_view = false;
+                        this.switch_open(s, false, cx);
+                        cx.notify();
+                    }))
+                    .test_support(),
+            );
+        }
+        row = match goal.state {
+            TaskState::Review => row,
+            TaskState::Landed => row.when(!goal.cleared, |d| d.child(act("clear", "Clear", theme::ButtonKind::Secondary, TaskAct::Clear, cx))),
+            TaskState::Dropped => row.child(act("revive", "Start again", theme::ButtonKind::Secondary, TaskAct::Ready, cx)),
+            _ => {
+                let (a, b) = (goal.id.clone(), goal.id.clone());
+                row.child(theme::button(&p, "goal-change", "Change", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&a, false, window, cx))).test_support())
+                    .child(theme::button(&p, "goal-drop", "Drop", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&b, true, window, cx))).test_support())
+                    .when(goal.state == TaskState::Draft, |d| d.child(act("start", "Start", theme::ButtonKind::Primary, TaskAct::Ready, cx)))
+            }
+        };
+        h_flex()
+            .w_full()
+            .gap(theme::z(24.))
+            .items_start()
+            .child(v_flex().flex_1().min_w_0().gap(theme::z(8.)).child(div().set(Type::Title).text_color(p.label).child(goal.title.clone())).child(line))
+            .child(row)
+    }
+
+    fn goal_needs(&self, goal: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let changing = self.changing_task.as_deref() == Some(goal.id.as_str());
+        if goal.state != TaskState::Review && !changing {
+            return None;
+        }
+        let mut body = page_card(&p).py(theme::z(14.)).gap(theme::z(12.));
+        if goal.state == TaskState::Review {
+            let (ask, more) = needs_split(goal.ask.as_deref().unwrap_or("It waits for you."));
+            let key = format!("goal-ask-{}", goal.id);
+            let open = self.stage_open.contains(&key);
+            body = body.child(div().max_w(theme::z(820.)).set(Type::Prose).text_color(p.label).child(sentence(&ask)));
+            if !more.trim().is_empty() && open {
+                body = body.child(div().max_w(theme::z(820.)).set(Type::Prose).text_color(p.secondary).child(TextView::markdown(SharedString::from(key.clone()), more.clone()).selectable(true).style(theme::prose(&p))));
+            }
+            body = body.child(
+                h_flex()
+                    .w_full()
+                    .gap(theme::z(12.))
+                    .items_center()
+                    .child(div().flex_1().min_w_0().children(self.stage_answers(goal, 0, false, true, cx)))
+                    .when(!more.trim().is_empty(), |d| d.child(self.goal_side(key, open, "Show why", "Show less", cx))),
+            );
+        }
+        if changing {
+            let send = if self.dropping_task { "Drop" } else { "Send" };
+            body = body.child(
+                h_flex()
+                    .w_full()
+                    .gap(theme::z(8.))
+                    .items_center()
+                    .child(div().flex_1().min_w_0().h(theme::z(theme::CONTROL_H)).px(theme::z(10.)).flex().items_center().rounded(theme::z(theme::R_CONTROL)).border_1().border_color(p.separator).bg(p.window).child(div().w_full().child(Input::new(&self.task_change).id("task-change").appearance(false))))
+                    .child(theme::button(&p, "task-change-cancel", "Cancel", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.cancel_answer(window, cx))).test_support())
+                    .child(theme::button(&p, "task-change-send", send, None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.change_task(window, cx))).test_support()),
+            );
+        }
+        Some(body.into_any_element())
+    }
+
+    fn goal_more(&self, key: String, open: bool, more: impl Into<SharedString>, less: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        theme::button(&p, format!("more-{key}"), if open { SharedString::from(less) } else { more.into() }, None, theme::ButtonKind::Ghost)
+            .h(theme::z(24.))
+            .px(theme::z(8.))
+            .text_color(p.accent)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.stage_open.remove(&key) {
+                    this.stage_open.insert(key.clone());
+                }
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
+    fn goal_side(&self, key: String, open: bool, more: &'static str, less: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        div().mr(theme::z(-8.)).child(self.goal_more(key, open, more, less, cx)).into_any_element()
+    }
+
+    fn goal_strip(&self, goal: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let all = self.goal_machines(goal);
+        if all.is_empty() {
+            return None;
+        }
+        let (w, gap) = (self.goal.width.get(), f32::from(theme::z(GAP)));
+        let fit = (((w + gap) / (f32::from(theme::z(TILE)) + gap)).floor() as usize).max(1);
+        let fit = fit.min(all.len());
+        let each = ((w - gap * (fit - 1) as f32) / fit as f32 - 0.05).clamp(1., f32::from(theme::z(TILE_MOST)));
+        let framed = all.iter().any(|t| self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some()));
+        let tall = if framed { (each / 1.6).round() } else { f32::from(theme::z(TEXT_TILE)) };
+        let mut row = h_flex().w_full().flex_wrap().items_stretch().gap(theme::z(GAP));
+        for t in all {
+            row = row.child(self.goal_machine(t, t.id == goal.id, (each, tall), cx));
+        }
+        Some(section(&p, "Machines", None, row).into_any_element())
+    }
+
+    fn goal_machine(&self, t: &Task, planner: bool, (w, tall): (f32, f32), cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let m = self.goal.machines.get(&t.id);
+        let screen = div().w_full().h(px(tall)).flex_shrink_0().overflow_hidden().border_b_1().border_color(p.separator);
+        let screen = match m.and_then(|m| m.frame.clone()) {
+            Some(frame) => screen.bg(p.fill).rounded_t(theme::z(theme::R_CARD)).child(img(ImageSource::Render(frame)).size_full().rounded_t(theme::z(theme::R_CARD - 1.)).object_fit(ObjectFit::Contain)),
+            None => {
+                let look = m.map(|m| &m.look).filter(|_| matches!(t.state, TaskState::Running | TaskState::Review));
+                let mut text = v_flex().size_full().p(theme::z(12.)).gap(theme::z(8.)).overflow_hidden();
+                match look.and_then(command) {
+                    Some((said, code)) => {
+                        text = text.child(div().w_full().flex_shrink_0().set(if code { Type::Code } else { Type::Body }).text_color(p.label).line_clamp(3).child(said.clone()));
+                        let inner = w - f32::from(theme::z(26.));
+                        let across = |glyph: f32| (inner / f32::from(theme::z(glyph))).floor() as usize;
+                        let head = rows(&said, across(7.6)).min(3) as f32 * f32::from(theme::z(19.));
+                        let room = ((tall - f32::from(theme::z(33.)) - head) / f32::from(theme::z(15.))).floor().clamp(0., 6.) as usize;
+                        let output = last_lines(look.map(|l| l.output.as_slice()).unwrap_or_default(), across(6.8), room);
+                        if !output.is_empty() {
+                            text = text.child(v_flex().w_full().flex_1().min_h_0().overflow_hidden().justify_end().set(Type::Code).text_size(theme::z(11.)).line_height(theme::z(15.)).text_color(p.secondary).children(output.into_iter().map(|l| div().w_full().child(l))));
+                        }
+                    }
+                    None => text = text.child(div().w_full().set(Type::Body).text_color(p.label).child(self.goal_doing(t))),
+                }
+                screen.child(text)
+            }
+        };
+        let age = super::stage::age_of(self.goal_since(t), now_ms());
+        let foot = if planner { age } else { format!("{} · {age}", Lane::of(t).name()) };
+        let id = t.id.clone();
+        v_flex()
+            .id(SharedString::from(format!("goal-machine-{}", t.id)))
+            .test_support()
+            .w(px(w))
+            .flex_shrink_0()
+            .rounded(theme::z(theme::R_CARD))
+            .overflow_hidden()
+            .bg(p.raised)
+            .border_1()
+            .border_color(p.separator)
+            .cursor_pointer()
+            .hover(|d| d.border_color(p.tertiary))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.stage_pick_now(Some(id.clone()));
+                cx.notify();
+            }))
+            .child(screen)
+            .child(
+                v_flex()
+                    .w_full()
+                    .flex_1()
+                    .justify_between()
+                    .px(theme::z(12.))
+                    .py(theme::z(10.))
+                    .gap(theme::z(4.))
+                    .child(div().w_full().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(if planner { "Planner".to_owned() } else { t.title.clone() }))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(theme::z(8.))
+                            .set(Type::Subheadline)
+                            .text_color(p.secondary)
+                            .child(div().flex_1().min_w_0().truncate().font_features(theme::tabular()).child(foot))
+                            .children(t.worker.clone().map(|w| div().flex_shrink_0().text_color(p.tertiary).child(w))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn goal_doing(&self, t: &Task) -> String {
+        match t.state {
+            TaskState::Proving => match self.stage_doing(t).as_str() {
+                "Checking" => "Running its checks".to_owned(),
+                other => other.to_owned(),
+            },
+            TaskState::Review => "Waiting for your answer".to_owned(),
+            _ => self.stage_doing(t),
+        }
+    }
+
+    fn goal_since(&self, t: &Task) -> u64 {
+        self.goal.log.values().rev().find(|e| e.task_id == t.id && e.from != Some(e.to)).map_or(t.updated_ms, |e| e.at_ms)
+    }
+
+    fn goal_card_line(&self, t: &Task, now: u64) -> String {
+        match Lane::of(t) {
+            Lane::Todo => {
+                let waits: Vec<&Task> = t.deps.iter().filter_map(|d| self.tasks.iter().find(|x| &x.id == d)).filter(|x| x.state != TaskState::Landed).collect();
+                match waits.as_slice() {
+                    [] if t.state == TaskState::Draft => "Not started".to_owned(),
+                    [] => self.file_wait(t).and_then(|(id, _)| self.tasks.iter().find(|x| x.id == id)).map_or_else(|| "Queued".to_owned(), |x| format!("After {}", x.title)),
+                    [one] => format!("After {}", one.title),
+                    [one, rest @ ..] => format!("After {} and {} more", one.title, rest.len()),
+                }
+            }
+            Lane::Working if t.session.is_none() && t.worker.is_none() && limit_wait(t).is_none() => "Starting".to_owned(),
+            Lane::Working | Lane::Checking => match limit_wait(t) {
+                Some(w) => w,
+                None => {
+                    let age = super::stage::age_of(self.goal_since(t), now);
+                    match self.stage_doing(t) {
+                        doing if matches!(doing.as_str(), "Building" | "Checking" | "Working") => age,
+                        doing => format!("{doing} · {age}"),
+                    }
+                }
+            },
+            Lane::Needs if t.state == TaskState::Landed => "Ready to merge".to_owned(),
+            Lane::Needs => first_sentences(&sentence(&needs_split(t.ask.as_deref().unwrap_or("It waits for you")).0), 90),
+            Lane::Done if t.walk => walked(&t.tried).unwrap_or_else(|| when(self.goal_since(t), now)),
+            Lane::Done => when(self.goal_since(t), now),
+        }
+    }
+
+    fn goal_board(&self, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+        let kids: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped).collect();
+        if kids.is_empty() {
+            return None;
+        }
+        let p = self.palette.get();
+        let now = now_ms();
+        let lanes = Lane::ALL.into_iter().filter(|l| kids.iter().any(|t| Lane::of(t) == *l)).count();
+        let across = |n: usize| px(((self.goal.width.get() - f32::from(theme::z(GAP)) * (n - 1) as f32) / n as f32 - 0.05).max(1.));
+        let mut row = h_flex().id("goal-board").test_support().w_full().items_start().gap(theme::z(if lanes == 2 { 24. } else { GAP }));
+        for lane in Lane::ALL {
+            let mut mine: Vec<&Task> = kids.iter().copied().filter(|t| Lane::of(t) == lane).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            match lane {
+                Lane::Done => mine.sort_by_key(|t| std::cmp::Reverse(self.goal_since(t))),
+                _ => mine.sort_by_key(|t| (t.created_ms, t.id.clone())),
+            }
+            let key = format!("goal-lane-{}", lane.id());
+            let open = self.stage_open.contains(&key);
+            let total = mine.len();
+            let most = match lane {
+                Lane::Needs => usize::MAX,
+                _ if lanes == 1 => CARDS + 1,
+                Lane::Done => DONE,
+                _ => CARDS,
+            };
+            let long = total > most.saturating_add(1);
+            if long && !open {
+                mine.truncate(most);
+            }
+            let mut col = v_flex().flex_1().min_w_0().gap(theme::z(8.)).child(
+                h_flex().h(theme::z(24.)).gap(theme::z(8.)).items_center().children(lane.tone(&p).map(|c| status_dot(c, false, &p))).child(div().set(Type::Headline).text_color(p.label).child(lane.name())),
+            );
+            let mut cards = if lanes == 1 { h_flex().w_full().flex_wrap().items_stretch().gap(theme::z(GAP)) } else { v_flex().w_full().gap(theme::z(8.)) };
+            for t in mine {
+                let id = t.id.clone();
+                cards = cards.child(
+                    v_flex()
+                        .id(SharedString::from(format!("goal-card-{}", t.id)))
+                        .test_support()
+                        .map(|d| if lanes == 1 { d.w(across(3)) } else { d.w_full() })
+                        .p(theme::z(12.))
+                        .gap(theme::z(6.))
+                        .rounded(theme::z(theme::R_CARD))
+                        .bg(p.raised)
+                        .border_1()
+                        .border_color(p.separator)
+                        .cursor_pointer()
+                        .hover(|d| d.border_color(p.tertiary))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.stage_pick_now(Some(id.clone()));
+                            cx.notify();
+                        }))
+                        .child(div().w_full().set(Type::Body).text_color(p.label).child(t.title.clone()))
+                        .child(div().w_full().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.goal_card_line(t, now))),
+                );
+            }
+            col = col.child(cards);
+            if long {
+                col = col.child(h_flex().ml(theme::z(-8.)).child(self.goal_more(key, open, format!("Show all {total}"), "Show less", cx)));
+            }
+            row = row.child(col);
+        }
+        Some(row.into_any_element())
+    }
+
+    fn goal_timeline(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let now = now_ms();
+        let mut lines = timeline(goal, kids, &self.goal.log);
+        if lines.is_empty() {
+            return None;
+        }
+        let key = "goal-timeline".to_owned();
+        let open = self.stage_open.contains(&key);
+        let long = lines.len() > LINES + 2;
+        if long && !open {
+            lines.truncate(LINES);
+        }
+        let clock = if lines.iter().any(|l| days_apart(l.at_ms, now) > 0) { 72. } else { 40. };
+        let mut list = page_card(&p);
+        for (i, l) in lines.into_iter().enumerate() {
+            let own = l.task == goal.id;
+            let id = l.task.clone();
+            list = list.child(
+                page_row(&p, i)
+                    .id(SharedString::from(format!("goal-line-{i}")))
+                    .test_support()
+                    .items_start()
+                    .py(theme::z(14.))
+                    .when(!own, |d| {
+                        d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                            this.stage_pick_now(Some(id.clone()));
+                            cx.notify();
+                        }))
+                    })
+                    .child(div().w(theme::z(clock)).flex_shrink_0().set(Type::Body).font_features(theme::tabular()).text_color(p.tertiary).child(when(l.at_ms, now)))
+                    .child(v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().w_full().set(Type::Body).text_color(p.label).child(l.text)).children(l.under.map(|u| div().w_full().set(Type::Subheadline).text_color(p.secondary).child(u)))),
+            );
+        }
+        let side = long.then(|| self.goal_side(key, open, "Show all", "Show less", cx));
+        Some(section(&p, "Timeline", side, list).into_any_element())
+    }
+
+    fn goal_list(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+        if goal.accept.is_empty() {
+            return None;
+        }
+        let p = self.palette.get();
+        let mut list = page_card(&p);
+        for (i, a) in goal.accept.iter().enumerate() {
+            let t = proven(&a.id, goal, kids);
+            let (word, tone) = proven_word(t, &p);
+            let key = format!("goal-item-{}", a.id);
+            let open = self.stage_open.contains(&key);
+            let said = t.map(|t| t.said.trim()).filter(|s| !s.is_empty()).map(|s| sentence(&plain(s)));
+            let expect = sentence(&plain(&a.expect));
+            let short = t.is_some_and(|t| !t.ok || t.how == Some(How::StandIn));
+            let under = |text: String| div().w_full().set(Type::Subheadline).text_color(p.secondary).child(text);
+            let k = key.clone();
+            list = list.child(
+                page_row(&p, i)
+                    .id(SharedString::from(key))
+                    .test_support()
+                    .items_start()
+                    .py(theme::z(14.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.stage_open.remove(&k) {
+                            this.stage_open.insert(k.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(theme::z(4.))
+                            .child(div().w_full().set(Type::Body).text_color(p.label).child(a.title.clone()))
+                            .when(open && !expect.is_empty(), |d| d.child(under(format!("Expected: {expect}"))))
+                            .children(said.filter(|_| open || short).map(under)),
+                    )
+                    .child(div().flex_shrink_0().set(Type::Body).text_color(tone).child(word)),
+            );
+        }
+        let walk = walked(&goal.tried).map(|w| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("Final walk: {w}")).into_any_element());
+        Some(section(&p, "Acceptance", walk, list).into_any_element())
+    }
+
+    fn goal_lessons(&self) -> Option<AnyElement> {
+        if self.goal.lessons.is_empty() {
+            return None;
+        }
+        let p = self.palette.get();
+        let mut list = page_card(&p);
+        for (i, l) in self.goal.lessons.iter().rev().enumerate() {
+            let what = format!("{}: {}", if l.dropped { "Dropped" } else { "Sent back" }, l.title);
+            list = list.child(page_row(&p, i).items_start().py(theme::z(14.)).child(v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().w_full().set(Type::Body).text_color(p.label).child(sentence(&l.why))).child(div().w_full().set(Type::Subheadline).text_color(p.secondary).child(what))));
+        }
+        Some(section(&p, "Lessons", None, list).into_any_element())
+    }
+
+    fn goal_asked(&self, goal: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let spec = goal.spec.trim();
+        if spec.is_empty() || spec == goal.title.trim() {
+            return None;
+        }
+        let p = self.palette.get();
+        let key = format!("goal-asked-{}", goal.id);
+        let open = self.stage_open.contains(&key);
+        let short = clip(spec, 4, 280);
+        let long = short.len() < spec.len();
+        let text = if open { spec.to_owned() } else { short };
+        let body = page_card(&p).py(theme::z(14.)).set(Type::Prose).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("{key}-{open}")), text).selectable(true).style(theme::prose(&p)));
+        let side = long.then(|| self.goal_side(key, open, "Show all", "Show less", cx));
+        Some(section(&p, "Request", side, body).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shots::goal::{events, family};
+    use std::prelude::v1::test;
+
+    fn log(ids: &[&str]) -> BTreeMap<i64, TaskEvent> {
+        ids.iter().flat_map(|id| events(id)).map(|e| (e.id, e)).collect()
+    }
+
+    fn lines(scene: &str) -> Vec<(String, Option<String>)> {
+        let all = family(scene);
+        let ids: Vec<&str> = all.iter().map(|t| t.id.as_str()).collect();
+        let kids: Vec<&Task> = all[1..].iter().collect();
+        timeline(&all[0], &kids, &log(&ids)).into_iter().map(|l| (l.text, l.under)).collect()
+    }
+
+    #[test]
+    fn the_timeline_says_what_happened_newest_first() {
+        let busy = lines("busy");
+        assert!(busy[0].0.starts_with("Needs you: How far back should a search look by default?"), "{busy:?}");
+        assert_eq!(busy.last().unwrap().0, "Goal set");
+        let has = |text: &str| busy.iter().any(|l| l.0 == text);
+        assert!(has("Split into 10 tasks") && has("Planning started") && has("Landed: Read kubeconfig and list its clusters") && has("Dropped: A settings window for fonts"), "{busy:?}");
+        assert!(busy.iter().any(|l| l.0.starts_with("Sent back: the export breaks on empty rows") && l.1.as_deref() == Some("Export the rows on screen to CSV")), "{busy:?}");
+        let done = lines("done");
+        assert_eq!((done[0].0.as_str(), done[1].0.as_str()), ("Goal done", "Final walk: 7 of 8 work for real"));
+    }
+
+    #[test]
+    fn nothing_is_said_without_an_event_for_it() {
+        let all = family("busy");
+        let kids: Vec<&Task> = all[1..].iter().collect();
+        assert_eq!(timeline(&all[0], &kids, &BTreeMap::new()), vec![]);
+        assert_eq!(timeline(&all[0], &[], &log(&["gb01", "gd01"])), vec![], "another goal's events are not this one's");
+    }
+
+    #[test]
+    fn work_sent_back_says_why_in_new_logs_and_old_ones() {
+        assert_eq!(sent_back("failed, 1 blocking: sent back to fix (1 of 3): The list drops lines", None), "The list drops lines");
+        assert_eq!(sent_back("failed, 1 blocking: sent back to fix (1 of 3)", Some("proved: failed, 1 blocking: The list drops lines")), "The list drops lines");
+        assert_eq!(sent_back("failed, 1 blocking: sent back to fix (1 of 3)", None), "failed, 1 blocking");
+        assert_eq!(sent_back("sent back by the reviewer: the export breaks on empty rows.", None), "the export breaks on empty rows");
+    }
+
+    #[test]
+    fn an_item_counts_only_as_far_as_it_was_proven() {
+        let p = Palette::light();
+        let word = |how: Option<How>, ok: bool| {
+            let mut t = family("done")[0].tried[0].clone();
+            (t.how, t.ok, t.broken) = (how, ok, false);
+            proven_word(Some(&t), &p).0
+        };
+        assert_eq!(word(Some(How::Real), true), "Works for real");
+        assert_eq!(word(Some(How::StandIn), true), "Only a stand-in");
+        assert_eq!(word(Some(How::NotRun), true), "Not run");
+        assert_eq!(word(None, true), "Works");
+        assert_eq!(word(Some(How::Real), false), "Doesn't work");
+        assert_eq!(proven_word(None, &p).0, "Not run");
+        assert_eq!(walked(&family("done")[0].tried).as_deref(), Some("7 of 8 work for real"));
+        assert_eq!(walked(&[]), None);
+    }
+
+    #[test]
+    fn a_due_date_reads_as_a_day() {
+        use chrono::TimeZone as _;
+        let at = |d: u32, h: u32, m: u32| chrono::Local.with_ymd_and_hms(2026, 6, d, h, m, 0).unwrap().timestamp_millis() as u64;
+        let now = at(10, 12, 0);
+        assert_eq!(due_text(at(10, 23, 59), now), "Due today");
+        assert_eq!(due_text(at(10, 17, 30), now), "Due today 17:30");
+        assert_eq!(due_text(at(10, 9, 0), now), "Due earlier today");
+        assert_eq!(due_text(at(11, 23, 59), now), "Due tomorrow");
+        assert_eq!(due_text(at(12, 23, 59), now), "Due Friday");
+        assert_eq!(due_text(at(28, 23, 59), now), "Due 28 Jun");
+        assert_eq!(due_text(at(9, 23, 59), now), "1 day late");
+        assert_eq!(due_text(at(7, 23, 59), now), "3 days late");
+    }
+
+    #[test]
+    fn a_tile_shows_whole_lines_of_the_newest_output() {
+        let out: Vec<String> = ["one", "two two two two", "three"].map(str::to_owned).to_vec();
+        assert_eq!(last_lines(&out, 10, 3), ["two two two two", "three"]);
+        assert_eq!(last_lines(&out, 10, 2), ["three"]);
+        assert_eq!(last_lines(&out, 10, 0), Vec::<String>::new());
+        assert_eq!(last_lines(&out[1..2], 5, 2), ["two two tw"]);
+    }
+}

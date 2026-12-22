@@ -13,6 +13,7 @@ use tessel_proto::*;
 use tokio::sync::mpsc;
 
 pub(crate) mod demo;
+pub(crate) mod goal;
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -388,6 +389,11 @@ struct Screen {
 }
 
 const SCREENS: &[Screen] = &[
+    Screen { name: "goal-busy", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-busy-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-done", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "new", launch: Launch::default, calls: &[] },
     Screen {
         name: "chat-checks",
@@ -473,6 +479,11 @@ const SCREENS: &[Screen] = &[
     Screen { name: "deleted", launch: Launch::default, calls: &[] },
     Screen { name: "layout-broken", launch: Launch::default, calls: &[] },
 ];
+
+fn goal_scene(name: &str) -> Option<&'static str> {
+    let name = name.strip_prefix("goal-")?;
+    goal::GOALS.into_iter().find(|g| name.starts_with(g))
+}
 
 fn settle(cx: &mut VisualTestAppContext, window: &WindowHandle<Shell>) {
     for _ in 0..30 {
@@ -568,6 +579,8 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
                 result: Ok(Response::Tasks {
                     tasks: if screen.name.ends_with("-empty") {
                         Vec::new()
+                    } else if let Some(scene) = goal_scene(screen.name) {
+                        tasks(false).into_iter().chain(goal::family(scene)).collect()
                     } else if screen.name.starts_with("board-many") {
                         many()
                     } else if screen.name == "board-decided" {
@@ -599,6 +612,20 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         if screen.name == "settings-you-adding" {
             let _ = window.update(&mut cx, |s, _, _| s.settings_adding = Some("mcp"));
+        }
+        if let Some(scene) = goal_scene(screen.name) {
+            let open = screen.name.ends_with("-open");
+            let _ = window.update(&mut cx, |s, _, _| {
+                s.stage_pick = Some(goal::id(scene));
+                if open {
+                    s.stage_open.extend(["goal-timeline", "goal-item-search", "goal-item-wrap", "goal-asked-goal-busy"].map(str::to_owned));
+                }
+            });
+            settle(&mut cx, &window);
+            fill(&mut cx, &window, &mut cmds, &events);
+            if open {
+                let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("stage", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))), cx));
+            }
         }
         if screen.name == "board-open" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("tab12".into()));

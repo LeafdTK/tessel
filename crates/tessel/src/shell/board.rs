@@ -794,11 +794,11 @@ fn is_issue(text: &str) -> bool {
 }
 
 
-fn page_card(p: &Palette) -> Div {
+pub(super) fn page_card(p: &Palette) -> Div {
     v_flex().w_full().px(theme::z(14.)).rounded(theme::z(theme::R_CARD)).bg(p.raised).border_1().border_color(p.separator)
 }
 
-fn page_row(p: &Palette, i: usize) -> Div {
+pub(super) fn page_row(p: &Palette, i: usize) -> Div {
     h_flex().w_full().min_h(theme::z(44.)).py(theme::z(8.)).gap(theme::z(12.)).items_center().when(i > 0, |d| d.border_t_1().border_color(p.separator))
 }
 

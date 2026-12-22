@@ -3357,3 +3357,87 @@ fn what_went_wrong_shows_wherever_you_are_and_can_be_closed(cx: &mut TestAppCont
     rig.settle(cx);
     assert!(!rig.exists(cx, "notice"));
 }
+
+fn watching(cx: &mut TestAppContext, scene: &str) -> Rig {
+    let dir = layout_dir(&format!("goal-{scene}"));
+    let mut rig = Rig::with_sessions_launched(cx, session(1, "Fix login", RunState::Idle, None), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.factory", &serde_json::json!({"on": true}), window, cx))).unwrap().unwrap();
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.view", &serde_json::json!({"view": "factory"}), window, cx))).unwrap().unwrap();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: crate::shots::goal::family(scene) }) }]);
+    looks(&mut rig);
+    rig.shell.update(cx, |s, cx| {
+        s.stage_pick_now(Some(crate::shots::goal::id(scene)));
+        cx.notify();
+    });
+    rig.settle(cx);
+    rig
+}
+
+fn looks(rig: &mut Rig) -> Vec<(String, bool)> {
+    rig.asked().into_iter().filter_map(|c| match c {
+        Cmd::Ask { tag: "goal.look", req: tessel_proto::Request::TaskLook { id, frame } } => Some((id, frame)),
+        _ => None,
+    }).collect()
+}
+
+fn answer_goal(rig: &mut Rig, cx: &mut TestAppContext) {
+    let answers: Vec<UiEvent> = rig.asked().into_iter().filter_map(|c| match c {
+        Cmd::Ask { tag, req } => crate::shots::goal::answer(&req).map(|r| UiEvent::Answer { tag, result: Ok(r) }),
+        _ => None,
+    }).collect();
+    rig.feed(cx, answers);
+}
+
+#[gpui_kit::test]
+fn a_goal_s_machines_are_looked_at_only_while_its_page_is_shown(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let mut first: Vec<String> = looks(&mut rig).into_iter().map(|(id, _)| id).collect();
+    first.sort();
+    assert_eq!(first, ["gb05", "gb06", "gb07"], "each machine at work is asked once, and only once until it answers");
+    rig.settle(cx);
+    assert_eq!(looks(&mut rig), vec![]);
+    let screen = crate::shots::goal::answer(&tessel_proto::Request::TaskLook { id: "gb05".into(), frame: true }).unwrap();
+    let text = crate::shots::goal::answer(&tessel_proto::Request::TaskLook { id: "gb06".into(), frame: true }).unwrap();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "goal.look", result: Ok(screen) }, UiEvent::Answer { tag: "goal.look", result: Ok(text) }]);
+    let again = looks(&mut rig);
+    assert!(again.contains(&("gb05".into(), true)), "a machine with a screen is asked for its next frame: {again:?}");
+    assert!(again.contains(&("gb06".into(), false)), "one without is asked for its command only: {again:?}");
+    rig.shell.update(cx, |s, cx| {
+        s.stage_pick_now(Some("gb08".into()));
+        cx.notify();
+    });
+    rig.settle(cx);
+    looks(&mut rig);
+    rig.settle(cx);
+    assert_eq!(looks(&mut rig), vec![], "nothing is asked from another page");
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.shell.update(cx, |s, cx| {
+            s.stage_pick_now(Some("goal-busy".into()));
+            s.exec("app.view", &serde_json::json!({"view": "chats"}), window, cx)
+        })
+    }).unwrap().unwrap();
+    std::thread::sleep(Duration::from_millis(2600));
+    rig.settle(cx);
+    assert_eq!(looks(&mut rig), vec![], "nor with the goal picked but the chats on screen");
+}
+
+#[gpui_kit::test]
+fn a_goal_s_card_opens_its_task_and_its_task_leads_back(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-machine-gb05") && rig.exists(cx, "goal-line-0") && rig.exists(cx, "goal-item-search"));
+    assert!(!rig.exists(cx, "goal-card-gb11"), "a dropped task is not work that is done");
+    rig.click(cx, "goal-card-gb08");
+    assert!(!rig.exists(cx, "goal-page"));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("gb08"));
+    rig.click(cx, "task-goal-gb08");
+    assert!(rig.exists(cx, "goal-page"));
+}
+
+#[gpui_kit::test]
+fn a_new_goal_leaves_out_what_it_has_none_of(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "new");
+    answer_goal(&mut rig, cx);
+    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-machine-goal-new"));
+    assert!(!rig.exists(cx, "goal-board") && !rig.exists(cx, "goal-item-sign-in"));
+}

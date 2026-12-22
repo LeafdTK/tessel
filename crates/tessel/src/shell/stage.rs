@@ -152,6 +152,7 @@ impl Shell {
             Focus::Talk => return self.talk_el(cx),
             Focus::Now => self.now_el(cx),
             Focus::Map => return div().id("stage").test_support().size_full().child(self.map_el(cx)).into_any_element(),
+            Focus::Task(t) if self.is_goal(t) => self.goal_page(t, cx),
             Focus::Task(t) => self.stage_task(t, cx),
             Focus::All => return div().id("stage").test_support().size_full().child(self.board_list(cx)).into_any_element(),
             Focus::New => v_flex().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(48.)).pt(theme::z(56.)).pb(theme::z(48.)).gap(theme::z(36.)).child(self.task_composer(cx)).children(self.task_starts(cx)).into_any_element(),
@@ -581,7 +582,7 @@ impl Shell {
         }
     }
 
-    fn stage_pictures(&self, pictures: &[String], at: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn stage_pictures(&self, pictures: &[String], at: usize, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let shot = self.shot_src(&pictures[at]);
         let name = std::path::Path::new(&pictures[at]).file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default();
         let mut sec = v_flex().w_full().gap(theme::z(10.)).child(h_flex().items_center().gap(theme::z(10.)).child(label(p, "Screenshots")).child(div().set(Type::Subheadline).text_color(p.tertiary).child(name)));
@@ -791,7 +792,7 @@ impl Shell {
                 row = row
                     .child(div().w(theme::z(12.)))
                     .child(answer_button(&p, SharedString::from(format!("task-choose-{id}")), &label, theme::ButtonKind::Primary, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: shown }, cx))))
-                    .child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
+                    .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
                     .child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
             }
             TaskState::Review if !t.options.is_empty() => {
@@ -799,7 +800,7 @@ impl Shell {
                     let j = id.clone();
                     row = row.child(answer_button(&p, SharedString::from(format!("task-choose-{id}-{i}")), &o.label, if i == 0 { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: i }, cx))));
                 }
-                row = row.child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx)).child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
+                row = row.child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx)).child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
             }
             TaskState::Review if blocked(t) => {
                 row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx));
@@ -808,7 +809,7 @@ impl Shell {
                 }
             }
             TaskState::Review if t.changes.is_empty() && t.shots.is_empty() => {
-                row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)).child(act("decide", "Let It Decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx));
+                row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)).child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx));
             }
             TaskState::Review if asks(t) => {
                 row = row
@@ -883,6 +884,12 @@ impl Shell {
             theme::button(&p, id, label.to_owned(), None, theme::ButtonKind::Ghost).h(theme::z(32.)).px(theme::z(12.)).text_size(theme::z(14.)).rounded(theme::z(16.)).text_color(p.secondary).on_click(on_click).test_support()
         };
         let mut row = h_flex().flex_shrink_0().gap(theme::z(2.)).items_center();
+        if let Some(goal) = t.parent.clone().filter(|g| self.tasks.iter().any(|x| &x.id == g)) {
+            row = row.child(small(SharedString::from(format!("task-goal-{id}")), "Open goal", Box::new(cx.listener(move |this, _, _, cx| {
+                this.stage_pick_now(Some(goal.clone()));
+                cx.notify();
+            }))));
+        }
         if let Some(url) = t.pr.clone() {
             row = row.child(small(SharedString::from(format!("task-pr-{id}")), "Pull Request", Box::new(move |_, _, cx| cx.open_url(&url))));
         }
@@ -1003,7 +1010,7 @@ fn clock(ms: u64) -> String {
     chrono::Local.timestamp_millis_opt(ms as i64).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default()
 }
 
-fn tokens(n: u64) -> String {
+pub(super) fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
         1_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3),
@@ -1011,7 +1018,7 @@ fn tokens(n: u64) -> String {
     }
 }
 
-fn pr_open(t: &Task) -> bool {
+pub(super) fn pr_open(t: &Task) -> bool {
     t.state == TaskState::Landed && t.landed.is_none() && t.pr.is_some()
 }
 

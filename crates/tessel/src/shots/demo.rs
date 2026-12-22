@@ -23,6 +23,9 @@ fn changes() -> Value {
 }
 
 fn answer(req: &Request) -> Option<Response> {
+    if let Some(r) = super::goal::answer(req) {
+        return Some(r);
+    }
     let t = now();
     let v = match req {
         Request::GitLog { .. } => {
@@ -209,6 +212,8 @@ mod tests {
             Request::IssueList { repo: "/x".into() },
             Request::RulesFor { repo: "/x".into() },
             Request::TaskEvents { since: None, task: None, limit: 1 },
+            Request::TaskLook { id: "gb05".into(), frame: true },
+            Request::Lessons { task: "goal-busy".into() },
             Request::BrowserEngine,
             Request::SlackChannels,
         ]

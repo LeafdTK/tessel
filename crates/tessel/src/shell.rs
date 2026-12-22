@@ -29,6 +29,7 @@ mod palette;
 mod panel;
 mod proof;
 mod board;
+mod goal;
 pub(crate) mod stage;
 pub(crate) mod part;
 mod select;
@@ -330,6 +331,7 @@ pub struct Shell {
     pub(crate) stage_diff: Option<Entity<gpui_kit::component::diff::DiffState>>,
     pub(crate) stage_shot: usize,
     pub(crate) stage_open: HashSet<String>,
+    pub(crate) goal: goal::GoalView,
     pub(crate) stage_swatch: Option<usize>,
     pub(crate) board_land: Option<String>,
     pub(crate) board_branch: Entity<InputState>,
@@ -717,6 +719,7 @@ impl Shell {
                     this.workspace_tick();
                     this.procs_tick();
                     this.notice_tick();
+                    this.goal_tick(window);
                     if now_ms() / 1000 % 60 == 0 {
                         this.metrics_tick();
                     }
@@ -887,6 +890,7 @@ impl Shell {
             stage_diff_parts: Vec::new(),
             stage_diff: None,
             stage_open: HashSet::new(),
+            goal: Default::default(),
             stage_shot: 0,
             stage_swatch: None,
             board_land: None,
@@ -1087,6 +1091,7 @@ impl Shell {
                 self.down_since = None;
                 self.cmd(Cmd::Ask { tag: "usage", req: tessel_proto::Request::Usage });
                 self.factory_said = None;
+                self.goal_reset();
                 if self.factory_on() {
                     self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 300 } });
                     self.ask_foreman(String::new());
@@ -1365,7 +1370,11 @@ impl Shell {
                     }
                 }
             }
+            UiEvent::Answer { tag: "goal.log", result } => self.goal_log_answer(result),
+            UiEvent::Answer { tag: "goal.look", result } => self.goal_look_answer(result, cx),
+            UiEvent::Answer { tag: "goal.lessons", result } => self.goal_lessons_answer(result),
             UiEvent::TaskEvent(entry) => {
+                self.goal_event(&entry);
                 self.task_events.push_back(entry);
                 while self.task_events.len() > 600 {
                     self.task_events.pop_front();
