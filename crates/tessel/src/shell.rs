@@ -14,6 +14,7 @@ mod exec;
 mod mentions;
 mod backdrop;
 mod browser;
+mod calendar;
 pub(crate) use browser::{floating_at, view_of};
 mod chats;
 mod models;
@@ -337,6 +338,8 @@ pub struct Shell {
     pub(crate) board_rules: Option<(String, Option<Result<tessel_proto::proof::Rulebook, String>>)>,
     pub(crate) board_teach: Entity<InputState>,
     pub(crate) key_inputs: keys::KeyForm,
+    pub(crate) calendar_inputs: calendar::CalendarForm,
+    pub(crate) calendar: tessel_proto::calendar::Calendar,
     pub(crate) profile_inputs: profile::ProfileForm,
     pub(crate) profile: Option<tessel_proto::profile::Profile>,
     pub(crate) profile_fill: Option<String>,
@@ -530,6 +533,7 @@ impl Shell {
         let board_teach = cx.new(|cx| InputState::new(window, cx).placeholder("Something every change should follow, like \"use the design system in docs/design.md\"…"));
         let task_title = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe a change, paste a list or a spec, or an issue like #42…"));
         let key_inputs = keys::KeyForm::new(window, cx);
+        let calendar_inputs = calendar::CalendarForm::new(window, cx);
         let profile_inputs = profile::ProfileForm::new(window, cx);
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
@@ -844,6 +848,8 @@ impl Shell {
             board_attachments: Vec::new(),
             board_files: Vec::new(),
             key_inputs,
+            calendar_inputs,
+            calendar: Default::default(),
             profile_inputs,
             profile: None,
             profile_fill: None,
@@ -1089,6 +1095,7 @@ impl Shell {
                 self.ask_workflows();
                 self.cmd(Cmd::Ask { tag: "tasks", req: tessel_proto::Request::TaskList });
                 self.cmd(Cmd::Ask { tag: "metrics", req: tessel_proto::Request::Metrics });
+                self.cmd(Cmd::Ask { tag: "calendar", req: tessel_proto::Request::Calendar });
                 if self.models.is_empty() {
                     self.cmd(Cmd::Models);
                 }
@@ -1342,6 +1349,8 @@ impl Shell {
             }
             UiEvent::Answer { tag: "tasks", result } => self.tasks_answer(result),
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
+            UiEvent::Answer { tag: "calendar", result } => self.calendar_answer(result),
+            UiEvent::Calendar(calendar) => self.calendar = calendar,
             UiEvent::Answer { tag: "profile", result } => self.profile_answer(result, cx),
             UiEvent::Answer { tag: "metrics", result } => self.metrics_answer(result),
             UiEvent::Answer { tag: "shot", result } => self.shot_answer(result),

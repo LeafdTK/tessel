@@ -88,6 +88,7 @@ impl Shell {
                     ),
             );
         }
+        let (calendar, keys): (Vec<&KeyInfo>, Vec<&KeyInfo>) = keys.iter().partition(|k| k.name == tessel_proto::calendar::KEY);
         if keys.is_empty() && !adding {
             body = body.child(empty(&p, "No keys yet."));
         }
@@ -113,7 +114,7 @@ impl Shell {
                 cx.notify();
             })).into_any_element(),
         ];
-        let mut page = page.child(card(&p, "keys-list", "Keys", actions).child(body));
+        let mut page = page.child(card(&p, "keys-list", "Keys", actions).child(body)).child(self.calendar_card(calendar.first().copied(), cx));
         if !uses.is_empty() {
             let mut recent = card_body();
             for (i, u) in uses.iter().take(12).enumerate() {

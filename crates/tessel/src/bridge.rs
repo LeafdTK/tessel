@@ -133,6 +133,7 @@ pub enum UiEvent {
     BrowserCall { call: u64, session: SessionId, act: tessel_proto::BrowserAct, agent: bool, first: String },
     /// the account's usage limits.
     Usage(Vec<tessel_proto::UsageWindow>, Option<tessel_proto::Account>),
+    Calendar(tessel_proto::calendar::Calendar),
     TaskEvent(tessel_proto::task::TaskEvent),
     Task(tessel_proto::task::Task),
     Answer { tag: &'static str, result: Result<Response, String> },
@@ -563,7 +564,8 @@ async fn session(
                     Event::UiCall { call, cmd, args } => UiEvent::Call { call, cmd, args },
                     Event::UiWatched { watched } => UiEvent::Watched(watched),
                     Event::Settings { settings } => UiEvent::DaemonSettings(settings),
-                    Event::Ui { .. } | Event::Calendar { .. } | Event::Unknown => continue,
+                    Event::Calendar { calendar } => UiEvent::Calendar(calendar),
+                    Event::Ui { .. } | Event::Unknown => continue,
                 };
                 if ui.send(out).is_err() {
                     return Ended::UiGone;

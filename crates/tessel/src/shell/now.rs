@@ -561,7 +561,7 @@ impl Shell {
                     .child("All runs"),
             );
 
-        let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.ask_el(cx));
+        let mut col = v_flex().id("now").test_support().w_full().max_w(theme::z(980.)).mx_auto().px(theme::z(40.)).pt(theme::z(28.)).pb(theme::z(48.)).child(self.ask_el(cx)).children(self.today_el());
         if paused {
             col = col.child(
                 h_flex()

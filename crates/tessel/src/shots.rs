@@ -310,6 +310,34 @@ fn keys() -> Response {
     }
 }
 
+fn keys_with_calendar() -> Response {
+    let mut all = keys();
+    if let Response::Keys { keys, .. } = &mut all {
+        keys.push(tessel_proto::keys::KeyInfo { name: "calendar".into(), hosts: vec!["calendar.example.com".into()], email: Some("sam@example.com".into()), stored: true, ..Default::default() });
+    }
+    all
+}
+
+fn calendar(broken: bool) -> tessel_proto::calendar::Calendar {
+    use tessel_proto::calendar::{Calendar, CalendarEvent, Days};
+    let day = chrono::Local::now().date_naive().to_string();
+    let minutes = |title: &str, from: i64, to: i64| CalendarEvent { title: title.into(), start_ms: now().saturating_add_signed(from * 60_000), end_ms: now().saturating_add_signed(to * 60_000), ..Default::default() };
+    Calendar {
+        connected: true,
+        events: if broken {
+            Vec::new()
+        } else {
+            vec![
+                CalendarEvent { title: "Ana is away".into(), days: Some(Days { first: day.clone(), last: day }), free: true, ..Default::default() },
+                minutes("Design review", -20, 25),
+                minutes("Quarterly planning with platform, support, billing and everyone who runs their own deployment of the shop", 60, 120),
+                minutes("1:1 with Kim", 150, 180),
+            ]
+        },
+        error: broken.then(|| "calendar.example.com doesn't know this link anymore: copy a new one from your calendar's settings".into()),
+    }
+}
+
 fn found() -> Vec<tessel_proto::profile::FoundServer> {
     let f = |name: &str, transport: &str, scope: &str, status: &str| tessel_proto::profile::FoundServer { name: name.into(), transport: transport.into(), scope: scope.into(), status: status.into() };
     vec![
@@ -390,6 +418,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-you-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
+    Screen { name: "settings-keys-calendar", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
+    Screen { name: "settings-keys-calendar-error", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
+    Screen { name: "settings-keys-calendar-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
+    Screen { name: "board-calendar", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-factory", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "factory"}"#)] },
     Screen { name: "board-snoozed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -551,6 +583,12 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
         ] {
             let _ = events.send(ev);
+        }
+        if screen.name == "settings-keys-calendar-adding" {
+            let _ = window.update(&mut cx, |s, _, _| s.settings_adding = Some("calendar"));
+        } else if screen.name.contains("-calendar") {
+            let _ = events.send(UiEvent::Answer { tag: "keys", result: Ok(keys_with_calendar()) });
+            let _ = events.send(UiEvent::Calendar(calendar(screen.name.ends_with("-error"))));
         }
         if screen.name == "settings-you-empty" {
             let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });

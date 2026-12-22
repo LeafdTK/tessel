@@ -175,7 +175,7 @@ impl Rig {
         let mut out = Vec::new();
         while let Ok(c) = self.cmds.try_recv() {
             // asking whether a folder is a repository is the form's own plumbing.
-            if !matches!(c, Cmd::Ask { tag: "folder.info" | "usage" | "deleted.list" | "workflows" | "tasks" | "metrics", .. } | Cmd::Ask { req: tessel_proto::Request::Scripts { .. }, .. }) {
+            if !matches!(c, Cmd::Ask { tag: "folder.info" | "usage" | "deleted.list" | "workflows" | "tasks" | "metrics" | "calendar", .. } | Cmd::Ask { req: tessel_proto::Request::Scripts { .. }, .. }) {
                 out.push(c);
             }
         }
@@ -3037,6 +3037,49 @@ fn keys_are_listed_added_with_a_hidden_secret_and_removed(cx: &mut TestAppContex
     assert!(!rig.exists(cx, "key-form"), "and the form closes");
     rig.click(cx, "key-rm-github");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "keys", req: tessel_proto::Request::KeyRemove { name } } if name == "github")));
+}
+
+#[gpui_kit::test]
+fn a_calendar_is_connected_with_a_link_that_never_lingers_and_shows_on_now(cx: &mut TestAppContext) {
+    use tessel_proto::calendar::{Calendar, CalendarEvent};
+    use tessel_proto::keys::KeyInfo;
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Idle, None), vec![]);
+    rig.layout(cx, r#"{"preset": "default", "factory": true}"#);
+    rig.shell.update(cx, |s, cx| s.open_settings(cx));
+    rig.settle(cx);
+    rig.click(cx, "settings-tab-keys");
+    let keys = |keys: Vec<KeyInfo>| UiEvent::Answer { tag: "keys", result: Ok(Response::Keys { keys, uses: vec![], certificate: String::new() }) };
+    rig.feed(cx, vec![keys(vec![])]);
+    rig.click(cx, "calendar-new");
+    let set = |rig: &mut Rig, cx: &mut TestAppContext, v: &str| {
+        let v = v.to_owned();
+        cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.calendar_inputs.link.clone().update(cx, |i, cx| i.set_value(v, window, cx)))).unwrap();
+    };
+    let sent = |rig: &mut Rig| rig.asked().into_iter().find_map(|c| match c {
+        Cmd::Ask { tag: "keys", req: tessel_proto::Request::KeySet { key, value } } => Some((key, value)),
+        _ => None,
+    });
+    set(&mut rig, cx, "http://calendar.example.com/me.ics");
+    rig.click(cx, "calendar-connect");
+    assert!(sent(&mut rig).is_none(), "only https and webcal links are sent");
+    assert!(rig.exists(cx, "calendar-form"), "and the form stays to fix it");
+    set(&mut rig, cx, "webcal://calendar.example.com/me.ics");
+    rig.click(cx, "calendar-connect");
+    let (key, value) = sent(&mut rig).expect("asked to keep it");
+    assert_eq!((key.name.as_str(), key.hosts.as_slice(), value.as_deref()), ("calendar", &["calendar.example.com".to_owned()][..], Some("webcal://calendar.example.com/me.ics")));
+    assert!(rig.shell.read_with(cx, |s, cx| s.calendar_inputs.link.read(cx).value().is_empty()));
+    assert!(!rig.exists(cx, "calendar-form"));
+    rig.feed(cx, vec![keys(vec![KeyInfo { stored: true, ..key }]), UiEvent::Calendar(Calendar { connected: true, error: Some("Couldn't reach calendar.example.com".into()), ..Default::default() })]);
+    assert!(rig.exists(cx, "calendar-row") && rig.exists(cx, "calendar-error"));
+    assert!(!rig.exists(cx, "keyrow-calendar"), "it has its own card");
+
+    let now = crate::shell::now_ms();
+    let on = CalendarEvent { title: "Design review".into(), start_ms: now - 60_000, end_ms: now + 60_000, ..Default::default() };
+    rig.feed(cx, vec![UiEvent::Calendar(Calendar { connected: true, events: vec![on], error: None })]);
+    assert!(!rig.exists(cx, "calendar-error"));
+    assert!(rig.shell.read_with(cx, |s, _| s.today_el().is_some()));
+    rig.feed(cx, vec![UiEvent::Calendar(Calendar::default())]);
+    assert!(rig.shell.read_with(cx, |s, _| s.today_el().is_none()), "nothing without a calendar");
 }
 
 #[gpui_kit::test]
