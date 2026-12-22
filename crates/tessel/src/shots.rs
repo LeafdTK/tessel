@@ -478,6 +478,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "sheet-clone", launch: Launch::default, calls: &[] },
     Screen { name: "sheet-folder", launch: Launch::default, calls: &[] },
     Screen { name: "host-new", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "host-vercel", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "host-bring", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "host-setup", launch: Launch::default, calls: &[("host.add", "{}")] },
+    Screen { name: "host-ready", launch: Launch::default, calls: &[("host.add", "{}")] },
     Screen { name: "workflow-form", launch: Launch::default, calls: &[("workflow.run", r#"{"workflow": "release"}"#)] },
     Screen { name: "deleted", launch: Launch::default, calls: &[] },
     Screen { name: "layout-broken", launch: Launch::default, calls: &[] },
@@ -790,6 +794,9 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
                 }
             });
         }
+        if let Some(step) = screen.name.strip_prefix("host-").filter(|s| *s != "new") {
+            let _ = window.update(&mut cx, |s, _, _| set_up_box(s, step));
+        }
         if screen.name == "deleted" {
             settle(&mut cx, &window);
             let _ = cx.update_window(window.into(), |_, window, cx| window.click("nav-deleted", cx));
@@ -817,6 +824,36 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         let _ = std::fs::remove_dir_all(&scratch);
     }
     Ok(saved)
+}
+
+fn set_up_box(s: &mut Shell, step: &str) {
+    use crate::shell::setup_flow::Step;
+    if step == "vercel" {
+        if let Some(f) = s.hosts.form.as_mut() {
+            f.set_vercel(true);
+        }
+        return;
+    }
+    let Ok(host) = serde_json::from_value(serde_json::json!({"id": "devbox", "name": "devbox", "ssh": "sam@devbox.example.com"})) else { return };
+    let host = s.hosts.list.add(host);
+    let Some(f) = s.hosts.flow.as_mut() else { return };
+    f.inv = tessel_remote::carry::Inventory { claude_md: Some(6200), settings: true, skills: 14, commands: 3, agents: 0, mcp: 4, git: Some(("Sam".into(), "sam@example.com".into())), gh: true, claude: true };
+    f.carry = tessel_remote::carry::Carry::suggested(&f.inv);
+    if step == "bring" {
+        f.step = Step::Bring;
+        return;
+    }
+    f.step = Step::Setup;
+    f.host = Some(host.clone());
+    let ready = step == "ready";
+    s.hosts.run = Some(crate::shell::hosts::SetupRun {
+        host,
+        steps: vec![("Connected as sam".into(), vec!["Ubuntu 24.04, 8 cores, 16 GB".into()]), ("Copying tessel".into(), vec![])],
+        progress: (!ready).then_some((4_300_000, 12_900_000)),
+        done: ready.then_some(Ok(())),
+        switch_after: false,
+        started: std::time::Instant::now() - Duration::from_secs(38),
+    });
 }
 
 fn demo_diff(path: &str) -> String {

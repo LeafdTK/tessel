@@ -24,7 +24,7 @@ mod git;
 mod procs;
 pub(crate) mod hosts;
 mod avatar;
-mod setup_flow;
+pub(crate) mod setup_flow;
 mod palette;
 mod panel;
 mod proof;
