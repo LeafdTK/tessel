@@ -804,7 +804,7 @@ fn big_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme
 }
 
 pub(super) fn small_button(p: &Palette, id: impl Into<SharedString>, label: &str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    theme::button(p, id, label.to_owned(), None, theme::ButtonKind::Secondary).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(theme::by_height(28.))).on_click(on_click).test_support()
+    theme::button(p, id, label.to_owned(), None, theme::ButtonKind::Secondary).on_click(on_click).test_support()
 }
 
 pub(crate) fn limit_wait(t: &Task) -> Option<String> {

@@ -367,12 +367,16 @@ impl Shell {
                     .min_w_0()
                     .flex_shrink(1.0)
                     .gap(theme::z(6.))
-                    .child(div().font_family(theme::DEFAULT_FONT).font_weight(FontWeight::SEMIBOLD).text_size(theme::z(22.)).line_height(theme::z(28.)).text_color(p.label).truncate().child(t.title.clone()))
+                    .child(div().set(Type::Title).line_clamp(2).text_ellipsis().text_color(p.label).child(t.title.clone()))
                     .child(self.trail(self.task_hops(t))),
             )
             .child(div().flex_1())
             .when(cost >= 0.005, |d| d.child(div().text_size(theme::z(14.)).font_features(theme::tabular()).text_color(p.tertiary).child(format!("${cost:.2}"))))
-            .child(self.stage_side_actions(t, cx));
+            .child(self.stage_side_actions(t, cx))
+            .when(t.state == TaskState::Landed && t.landed.is_some() && t.pr.is_none(), |d| {
+                let id = t.id.clone();
+                d.child(answer_button(&p, SharedString::from(format!("task-clear-{id}")), "Clear", theme::ButtonKind::Secondary, true, cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx))))
+            });
 
         let (status, found) = self.stage_status(t);
         let mut card_el = v_flex()
@@ -383,7 +387,7 @@ impl Shell {
             .bg(p.raised)
             .border_1()
             .border_color(p.separator)
-            .child(div().max_w(theme::z(820.)).font_family(theme::DEFAULT_FONT).font_weight(FontWeight::SEMIBOLD).text_size(theme::z(18.)).line_height(theme::z(26.)).text_color(if t.state == TaskState::Landed { p.finished } else { p.label }).child(status));
+            .child(div().max_w(theme::z(820.)).set(Type::Headline).text_color(p.label).child(status));
         if let Some(row) = self.stage_answers(t, shown, swatched, false, cx) {
             card_el = card_el.child(row);
         }
@@ -406,7 +410,8 @@ impl Shell {
             );
         }
 
-        let mut main = v_flex().flex_1().min_w_0().gap(theme::z(28.)).child(card_el);
+        let over = t.state == TaskState::Landed && t.landed.is_some() && t.pr.is_none();
+        let mut main = v_flex().flex_1().min_w_0().gap(theme::z(28.)).when(!over, |d| d.child(card_el));
         if matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking)
             && let Some(feed) = t.session.and_then(|s| self.feed_el(s, 14))
         {
@@ -421,7 +426,7 @@ impl Shell {
             let lines = found.lines().count();
             let long = lines > 8 || found.chars().count() > 700;
             let shown_text = if long && !open { clip(&found, 8, 700) } else { found.clone() };
-            let title = if t.state == TaskState::Review { "What it found" } else { "What it did" };
+            let title = if t.changes.is_empty() { "What it found" } else { "What it did" };
             let mut sec = v_flex().w_full().gap(theme::z(10.)).child(label(&p, title)).child(
                 div().max_w(theme::z(820.)).set(Type::Prose).text_color(p.secondary).child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("stage-found-{}-{open}", t.id)), shown_text).selectable(true).style(theme::prose(&p))),
             );
@@ -651,7 +656,7 @@ impl Shell {
     pub(crate) fn stage_answers(&self, t: &Task, shown: usize, swatched: bool, small: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         let id = t.id.clone();
-        let mut row = h_flex().flex_wrap().gap(theme::z(if small { 8. } else { 12. })).items_center();
+        let mut row = h_flex().flex_wrap().gap(theme::z(8.)).items_center();
         let ask = |j: String, label: &'static str, kind: theme::ButtonKind, cx: &mut Context<Self>| {
             answer_button(&p, SharedString::from(format!("task-change-{j}")), label, kind, small, cx.listener(move |this, _, window, cx| {
                 this.answer_task(&j, false, window, cx);
@@ -785,9 +790,9 @@ impl Shell {
         let p = self.palette.get();
         let id = t.id.clone();
         let small = |id: SharedString, label: &str, on_click: Click| {
-            theme::button(&p, id, label.to_owned(), None, theme::ButtonKind::Ghost).h(theme::z(32.)).px(theme::z(12.)).text_size(theme::z(14.)).rounded(theme::z(16.)).text_color(p.secondary).on_click(on_click).test_support()
+            theme::button(&p, id, label.to_owned(), None, theme::ButtonKind::Secondary).on_click(on_click).test_support()
         };
-        let mut row = h_flex().flex_shrink_0().gap(theme::z(2.)).items_center();
+        let mut row = h_flex().flex_shrink_0().gap(theme::z(8.)).items_center();
         if let Some(goal) = t.parent.clone().filter(|g| self.tasks.iter().any(|x| &x.id == g)) {
             row = row.child(small(SharedString::from(format!("task-goal-{id}")), "Open goal", Box::new(cx.listener(move |this, _, _, cx| {
                 this.stage_pick_now(Some(goal.clone()));
@@ -884,11 +889,11 @@ fn answer_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: th
     if !small {
         return stage_button(p, id, label, kind, false, on_click).into_any_element();
     }
-    theme::button(p, id, label.to_owned(), None, kind).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).on_click(on_click).test_support().into_any_element()
+    theme::button(p, id, label.to_owned(), None, kind).on_click(on_click).test_support().into_any_element()
 }
 
 fn stage_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, wide: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    theme::button(p, id, label.to_owned(), None, kind).h(theme::z(38.)).px(theme::z(16.)).text_size(theme::z(14.)).rounded(theme::z(19.)).when(wide, |d| d.w_full().justify_center()).on_click(on_click).test_support()
+    theme::button(p, id, label.to_owned(), None, kind).when(wide, |d| d.w_full().justify_center()).on_click(on_click).test_support()
 }
 
 pub(crate) fn short_id(id: &str) -> String {
@@ -1048,6 +1053,22 @@ pub(crate) fn width_of(seen: std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElem
 
 fn card(p: &Palette) -> Div {
     super::cards::frame(p).min_w_0().p(theme::z(18.)).gap(theme::z(10.))
+}
+
+fn own_command(cmd: &str) -> Option<&'static str> {
+    let mut words = cmd.split_whitespace().skip_while(|w| !w.ends_with("tesselctl")).skip(1).filter(|w| !w.starts_with('-'));
+    let what = words.next()?;
+    Some(match (what, words.next().unwrap_or_default()) {
+        ("task", "ls" | "show" | "events" | "time" | "tree") => "Looked at the tasks",
+        ("task", "add" | "new" | "create" | "split") => "Started a task",
+        ("task", "change") => "Sent a change to the task",
+        ("task", "land") => "Landed the task",
+        ("task", _) => "Updated a task",
+        ("slack", _) => "Looked in Slack",
+        ("rule" | "rules", _) => "Looked at the rules",
+        ("settings", _) => "Changed a setting",
+        _ => "Checked on tessel",
+    })
 }
 
 pub(crate) fn foreman_plain(text: &str) -> String {
@@ -1431,20 +1452,25 @@ impl Shell {
                     .py(theme::z(40.))
                     .gap(theme::z(6.))
                     .items_center()
-                    .child(div().set(Type::Headline).text_color(p.label).child("Ask the factory anything"))
-                    .child(div().max_w(theme::z(480.)).set(Type::Subheadline).text_color(p.secondary).child("It files tasks, reads Slack, changes settings and explains how things work. Name a task with @ and its id.")),
+                    .child(div().set(Type::Headline).text_color(p.label).child("Nothing said yet"))
+                    .child(div().max_w(theme::z(480.)).set(Type::Subheadline).text_color(p.secondary).child("Start work, change a task, or find out what happened. Type @ to name a task.")),
             );
         }
         let start = items.len().saturating_sub(80);
         for it in &items[start..] {
             match &it.body {
                 ItemBody::User { text, .. } => {
-                    log = log.child(h_flex().w_full().justify_end().child(div().max_w(theme::z(560.)).px(theme::z(14.)).py(theme::z(10.)).rounded(theme::z(theme::R_CARD)).bg(p.selection).set(Type::Prose).text_color(p.label).child(plain(text))));
+                    log = log.child(h_flex().w_full().justify_end().child(div().max_w(theme::z(560.)).px(theme::z(14.)).py(theme::z(10.)).rounded(theme::z(theme::R_CARD)).bg(p.selection).set(Type::Prose).text_color(p.label).child(self.by_name(&plain(text)))));
                 }
                 ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => {
-                    log = log.child(div().w_full().set(Type::Prose).text_color(p.label).child(text.trim().to_owned()));
+                    let said = gpui_kit::component::text::TextView::markdown(SharedString::from(format!("talk-{}", it.id)), self.by_name(text.trim()));
+                    log = log.child(div().w_full().set(Type::Prose).text_color(p.label).child(said.selectable(true).style(theme::prose(&p))));
                 }
                 ItemBody::Tool { tool, input, .. } if it.parent.is_none() => {
+                    if let Some(did) = input.get("command").and_then(|c| c.as_str()).and_then(own_command) {
+                        log = log.child(div().w_full().truncate().set(Type::Subheadline).text_color(p.tertiary).child(did));
+                        continue;
+                    }
                     let (_, verb, what, _) = super::tool_parts(tool, input);
                     log = log.child(h_flex().w_full().gap(theme::z(8.)).items_center().child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(verb)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(what)));
                 }
@@ -1495,6 +1521,35 @@ impl Shell {
                 cx.notify();
             }))
             .into_any_element()
+    }
+
+    pub(crate) fn by_name(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(|c: char| c.is_ascii_alphanumeric()) {
+            let (before, from) = rest.split_at(at);
+            let end = from.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').unwrap_or(from.len());
+            let (word, after) = from.split_at(end);
+            let named = self.tasks.iter().find(|t| t.id == word);
+            match named {
+                Some(t) if before.ends_with('(') && after.starts_with(')') && out.contains(&t.title) => {
+                    out.push_str(before.trim_end_matches('(').trim_end());
+                    rest = &after[1..];
+                }
+                Some(t) => {
+                    out.push_str(before.strip_suffix('@').or_else(|| before.strip_suffix('`')).unwrap_or(before));
+                    out.push_str(&t.title);
+                    rest = after.strip_prefix('`').filter(|_| before.ends_with('`')).unwrap_or(after);
+                }
+                None => {
+                    out.push_str(before);
+                    out.push_str(word);
+                    rest = after;
+                }
+            }
+        }
+        out.push_str(rest);
+        out
     }
 
     pub(crate) fn talk_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {

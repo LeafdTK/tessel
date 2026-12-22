@@ -60,7 +60,7 @@ impl Shell {
 
     pub(crate) fn later_el(&self, what: Later, key: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let quiet = |id: String, label: &'static str| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Ghost).h(theme::z(28.)).px(theme::z(12.)).text_size(theme::z(13.)).rounded(theme::z(14.)).text_color(p.secondary).test_support();
+        let quiet = |id: String, label: &'static str| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Ghost).text_color(p.secondary).test_support();
         if self.snoozing.as_ref() != Some(&what) {
             return quiet(format!("later-{key}"), "Later")
                 .on_click(cx.listener(move |this, _, _, cx| {
