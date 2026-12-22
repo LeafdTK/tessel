@@ -660,6 +660,11 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     let read = |f: &str| std::fs::read_to_string(home.join("remote").join(f)).unwrap_or_default().trim().to_owned();
     let (claude, gh) = (read("claude-token"), read("gh-token"));
     let url = crate::board::git(Path::new(&task.repo), &["remote", "get-url", "origin"]).unwrap_or_default();
+    if crate::board::factory(Path::new(&task.repo)).decides_itself
+        && let Err(e) = crate::hub::bring_up_to_date(Path::new(&task.repo), Some(gh.as_str()).filter(|t| !t.is_empty())).await
+    {
+        eprintln!("tesseld: keeping {} current: {e}", task.repo);
+    }
     let carry = |f: &str| {
         use base64::Engine as _;
         std::fs::read(home.join(f)).map(|b| base64::engine::general_purpose::STANDARD.encode(b)).unwrap_or_default()

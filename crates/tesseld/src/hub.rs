@@ -3883,6 +3883,7 @@ mod look_state;
 
 #[path = "hub_goals.rs"]
 mod goals_state;
+pub(crate) use goals_state::bring_up_to_date;
 
 #[path = "hub_queue.rs"]
 mod queue_state;

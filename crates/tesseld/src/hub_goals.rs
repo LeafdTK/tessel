@@ -7,7 +7,9 @@ const OWN_WAIT_MS: u64 = 60 * 1000;
 const OWN_CALLS: usize = 2;
 const OWN_CALL: &str = "This repository makes its own calls, so it decided: ";
 
-pub(super) async fn bring_up_to_date(repo: &std::path::Path, token: Option<&str>) -> Result<(), String> {
+static MOVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) async fn bring_up_to_date(repo: &std::path::Path, token: Option<&str>) -> Result<(), String> {
     let run = |args: Vec<String>| async move {
         let mut cmd = tokio::process::Command::new("git");
         cmd.arg("-C").arg(repo).args(&args).stdin(std::process::Stdio::null()).kill_on_drop(true);
@@ -21,20 +23,32 @@ pub(super) async fn bring_up_to_date(repo: &std::path::Path, token: Option<&str>
             Err(_) => Err("git took over two minutes".into()),
         }
     };
+    let _one = MOVING.lock().await;
     let (remote, branch) = crate::ship::remote_main(repo).await.ok_or("no remote to follow")?;
-    let mut fetch: Vec<String> = Vec::new();
+    let mut signed: Vec<String> = Vec::new();
     if token.is_some() {
-        fetch.extend(["-c", "credential.helper=", "-c", "credential.helper=!f() { echo username=x-access-token; echo password=$TESSEL_GH; }; f"].map(String::from));
+        signed.extend(["-c", "credential.helper=", "-c", "credential.helper=!f() { echo username=x-access-token; echo password=$TESSEL_GH; }; f"].map(String::from));
     }
-    fetch.extend(["fetch", "-q", &remote].map(String::from));
-    run(fetch).await?;
+    let asks = |args: &[&str]| signed.iter().cloned().chain(args.iter().map(|a| (*a).to_owned())).collect::<Vec<_>>();
+    run(asks(&["fetch", "-q", &remote])).await?;
     if !run(vec!["status".into(), "--porcelain".into()]).await?.is_empty() {
         return Ok(());
     }
     let tip = format!("{remote}/{branch}");
     match run(vec!["rev-parse".into(), "--abbrev-ref".into(), "HEAD".into()]).await?.as_str() {
         "HEAD" => run(vec!["checkout".into(), "-q".into(), "--detach".into(), tip]).await.map(drop),
-        on if on == branch => run(vec!["merge".into(), "--ff-only".into(), "-q".into(), tip]).await.map(drop),
+        on if on == branch => {
+            if run(vec!["merge".into(), "--ff-only".into(), "-q".into(), tip.clone()]).await.is_err()
+                && let Err(e) = run(vec!["rebase".into(), "-q".into(), tip.clone()]).await
+            {
+                let _ = run(vec!["rebase".into(), "--abort".into()]).await;
+                return Err(e);
+            }
+            if run(vec!["rev-list".into(), "--count".into(), format!("{tip}..HEAD")]).await? == "0" {
+                return Ok(());
+            }
+            run(asks(&["push", "-q", &remote, &format!("HEAD:refs/heads/{branch}")])).await.map(drop)
+        }
         _ => Ok(()),
     }
 }
@@ -258,6 +272,16 @@ mod tests {
         git(&here, &["checkout", "-q", "-b", "experiment"]);
         bring_up_to_date(&here, None).await.unwrap();
         assert_eq!(git(&here, &["log", "-1", "--format=%s"]), "two", "on another branch: it doesn't move");
+
+        git(&here, &["checkout", "-q", "main"]);
+        git(&here, &["config", "user.name", "t"]);
+        git(&here, &["config", "user.email", "t@t"]);
+        std::fs::write(here.join("goal.md"), "the goal\n").unwrap();
+        git(&here, &["add", "-A"]);
+        git(&here, &["commit", "-qm", "goal"]);
+        bring_up_to_date(&here, None).await.unwrap();
+        assert_eq!(git(&here, &["log", "--format=%s"]), "goal\nthree\ntwo\none", "what was committed here goes on top of the new main");
+        assert_eq!(git(&origin, &["log", "-1", "--format=%s", "main"]), "goal", "and out to where workers get it");
         let _ = std::fs::remove_dir_all(&root);
     }
 
