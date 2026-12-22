@@ -131,7 +131,7 @@ pub fn permission_response(request: &PermissionRequest, decision: &PermissionDec
         }),
         PermissionDecision::Deny { message } => json!({
             "behavior": "deny",
-            "message": if message.is_empty() { "denied by user" } else { message.as_str() },
+            "message": if message.is_empty() { "The person you're working with denied this, so it did not run. Don't do the same thing another way: carry on without it, or ask." } else { message.as_str() },
         }),
     };
     json!({
@@ -217,6 +217,6 @@ mod tests {
     fn deny_always_has_a_message() {
         let v = permission_response(&req(), &PermissionDecision::Deny { message: String::new() });
         assert_eq!(v["response"]["response"]["behavior"], "deny");
-        assert_eq!(v["response"]["response"]["message"], "denied by user");
+        assert_eq!(v["response"]["response"]["message"], "The person you're working with denied this, so it did not run. Don't do the same thing another way: carry on without it, or ask.");
     }
 }

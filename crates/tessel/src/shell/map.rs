@@ -310,7 +310,7 @@ impl Shell {
 
     fn map_answer(&mut self, session: SessionId, allow: bool, cx: &mut Context<Self>) {
         let Some(request_id) = self.model.summary(session).and_then(|s| s.asking.clone()) else { return };
-        let decision = if allow { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message: "Denied from tessel's Map".into() } };
+        let decision = if allow { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message: String::new() } };
         self.cmd(Cmd::Answer { session, request_id, decision });
         cx.notify();
     }

@@ -704,7 +704,7 @@ async fn run() -> anyhow::Result<()> {
                 println!("always allowed in this repository: {}", rules_line(&request.always));
                 return Ok(());
             }
-            let decision = if cmd == "approve" { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message } };
+            let decision = if cmd == "approve" { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message: if message.is_empty() { message } else { format!("The person you're working with denied this, so it did not run. They said: {message}") } } };
             client
                 .request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session, request_id: request.request_id.clone(), decision })
                 .await?;
