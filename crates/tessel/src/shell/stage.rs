@@ -102,7 +102,7 @@ impl Shell {
                 .border_1()
                 .border_color(p.separator)
                 .bg(p.raised)
-                .child(div().flex_1().min_h_0().w_full().child(if open { self.remarked_diff(state, about.clone(), cx) } else { gpui_kit::component::diff::Diff::new(state).size_full().border_0() }))
+                .child(div().flex_1().min_h_0().w_full().child(super::remarks::fitted(if open { self.remarked_diff(state, about.clone(), cx) } else { gpui_kit::component::diff::Diff::new(state).size_full().border_0() }, &self.remarks.width)))
                 .children(open.then(|| self.remarks_bar(about, cx)).flatten())
                 .into_any_element(),
         )
