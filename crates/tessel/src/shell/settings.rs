@@ -402,7 +402,7 @@ impl Shell {
             },
         ));
 
-        let agents_rows = agents_rows.child(self.setting_row("Factory", "Tasks and goals, built and proven on their own.", {
+        let agents_rows = agents_rows.child(self.setting_row("Factory", "Tasks and goals, built and checked on their own.", {
             let me = cx.entity().downgrade();
             Switch::new("factory").checked(self.factory_on()).on_click(move |on, window, cx| {
                 let on = *on;

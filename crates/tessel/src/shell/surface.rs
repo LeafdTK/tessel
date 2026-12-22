@@ -104,7 +104,7 @@ impl Shell {
                 match kind {
                     "metric" => put("value", json!(format!("{}/{}", proved.iter().filter(|(_, p)| p.verdict == tessel_proto::proof::Verdict::Proven).count(), proved.len()))),
                     _ => {
-                        put("columns", json!(["Chat", "Proof", "Cost"]));
+                        put("columns", json!(["Chat", "Checks", "Cost"]));
                         put("rows", json!(proved.iter().map(|(s, p)| json!([s.goal, super::proof::verdict_word(p), money(p.cost_usd)])).collect::<Vec<_>>()));
                     }
                 }

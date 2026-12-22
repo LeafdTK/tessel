@@ -1247,7 +1247,7 @@ impl Shell {
             (_, 0, n) => format!("{n} still running"),
             (_, f, _) => format!("{f} failing"),
         };
-        col = col.child(self.head_row("Checks", Some(div().set(Type::Subheadline).text_color(if failing > 0 { p.failed } else { p.secondary }).child(verdict).into_any_element())));
+        col = col.child(self.head_row("On GitHub", Some(div().set(Type::Subheadline).text_color(if failing > 0 { p.failed } else { p.secondary }).child(verdict).into_any_element())));
         for (ix, c) in pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing) {
             use super::frame::Mark;
             let (kind, word) = match c.state {

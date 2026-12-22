@@ -86,8 +86,8 @@ fn from_proof(p: &Proof) -> Vec<Fix> {
         return Vec::new();
     }
     let fix = |id: String, rank, source, title: &str, detail: String, body: &str, log| Fix { key: format!("{} {id}", p.started_ms), id, rank, source, title: title.to_owned(), detail, body: body.trim().to_owned(), log, url: None };
-    let verify = p.verify.iter().enumerate().filter(|(_, v)| !v.ok).map(|(i, v)| fix(format!("verify-{i}"), 2, Source::Verify(i), &v.command, "Failed test".into(), &v.output, true));
-    let tried = p.tried.iter().enumerate().filter(|(_, t)| !t.ok && !t.broken).map(|(i, t)| fix(format!("tried-{i}"), 2, Source::Tried(i), &t.title, "Failed test".into(), &t.said, false));
+    let verify = p.verify.iter().enumerate().filter(|(_, v)| !v.ok).map(|(i, v)| fix(format!("verify-{i}"), 2, Source::Verify(i), &super::proof::command_name(p, i).unwrap_or_else(|| v.command.clone()), "Failed check".into(), &v.output, true));
+    let tried = p.tried.iter().enumerate().filter(|(_, t)| !t.ok && !t.broken).map(|(i, t)| fix(format!("tried-{i}"), 2, Source::Tried(i), &t.title, "Failed check".into(), &t.said, false));
     let found = p.findings.iter().enumerate().filter(|(_, f)| f.confirmed != Some(false)).map(|(i, f)| {
         let rank = match f.severity {
             Severity::Block => 3,
@@ -248,7 +248,11 @@ impl Shell {
             _ => None,
         };
         let more = !f.body.is_empty() || f.url.is_some() || finding.is_some();
-        let command = matches!(f.source, Source::Verify(_));
+        let command = match f.source {
+            Source::Verify(i) => self.model.summary(session).and_then(|s| s.proof.as_ref()).and_then(|p| p.verify.get(i)).map(|v| v.command.clone()),
+            _ => None,
+        };
+        let raw = command.as_ref() == Some(&f.title);
         let row = h_flex()
             .items_start()
             .px(px(super::proof::EDGE))
@@ -276,7 +280,15 @@ impl Shell {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().set(if command { Type::Code } else { Type::Callout }).text_color(p.label).map(|d| if open { d } else { d.truncate() }).child(f.title.clone()))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("fix-name-{}", f.id)))
+                                    .set(if raw { Type::Code } else { Type::Callout })
+                                    .text_color(p.label)
+                                    .map(|d| if open { d } else { d.truncate() })
+                                    .child(f.title.clone())
+                                    .when_some(command.filter(|_| !raw), |d, c| d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(c.clone()).build(window, cx))),
+                            )
                             .when(!f.detail.is_empty(), |d| d.child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(f.detail.clone()))),
                     )
                     .when(more, |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).flex_shrink_0().text_color(p.tertiary))),
@@ -355,6 +367,8 @@ mod tests {
         let said = only(&p, &[Source::Verify(1), Source::Finding(1)]).report();
         assert!(said.contains("cargo test said") && said.contains("Leaks"), "{said}");
         assert!(!said.contains("Rename") && !said.contains("Refuted") && !said.contains("cargo fmt"), "{said}");
+        assert_eq!(from_proof(&p)[0].title, "Tests");
+        assert_eq!(from_proof(&Proof { verify: vec![check("cargo test -p a", false), check("cargo test -p b", false)], ..p.clone() })[1].title, "cargo test -p b");
         assert!(from_proof(&Proof { verdict: Verdict::Proving, ..p }).is_empty());
     }
 }

@@ -95,7 +95,7 @@ impl Shell {
                     d.child(theme::button(&p, "shipped-undo", "Undo", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.rewind(None, cx))))
                 })
                 .when(held, |d| {
-                    d.child(theme::button(&p, "shipped-proof", "Show proof", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.show_checks(cx))))
+                    d.child(theme::button(&p, "shipped-proof", "Show checks", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.show_checks(cx))))
                         .child(theme::button(&p, "shipped-anyway", "Ship anyway", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.ship_anyway(cx))))
                 })
                 .when(conflict, |d| {

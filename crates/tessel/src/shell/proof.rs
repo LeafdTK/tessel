@@ -37,11 +37,28 @@ fn plain_rule(id: &str) -> String {
     super::sentence(&id.replace(['-', '_'], " "))
 }
 
+pub(crate) fn command_name(proof: &Proof, ix: usize) -> Option<String> {
+    let of = |v: &tessel_proto::proof::Verified| super::stage::check_name(&v.command, v.rule.as_deref());
+    let name = of(proof.verify.get(ix)?);
+    let raw = proof.verify[ix].command.starts_with(name.trim_end_matches('…'));
+    let alone = proof.verify.iter().filter(|v| of(v) == name).count() == 1;
+    (!raw && alone).then_some(name)
+}
+
+pub(crate) fn command_el(id: impl Into<ElementId>, proof: &Proof, ix: usize, p: &theme::Palette) -> AnyElement {
+    let command = proof.verify.get(ix).map(|v| v.command.clone()).unwrap_or_default();
+    let line = div().id(id).flex_1().min_w_0().truncate().text_color(p.label);
+    match command_name(proof, ix) {
+        Some(name) => line.set(Type::Callout).child(name).tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(command.clone()).build(window, cx)).into_any_element(),
+        None => line.set(Type::Code).child(command).into_any_element(),
+    }
+}
+
 pub(crate) fn verdict_word(p: &Proof) -> String {
     match p.verdict {
-        Verdict::Proving => "Proving…".into(),
-        Verdict::Proven => "Proven".into(),
-        Verdict::Broken => "Couldn't prove".into(),
+        Verdict::Proving => "Checking…".into(),
+        Verdict::Proven => "Passed".into(),
+        Verdict::Broken => "Couldn't check".into(),
         Verdict::Concerns | Verdict::Failed => match super::to_fix::proof_count(p) {
             0 => "Checked".into(),
             n => format!("{n} to fix"),
@@ -284,18 +301,18 @@ impl Shell {
             theme::button(&p, "proof-run", label, None, theme::ButtonKind::Ghost).mr(px(-EDGE)).text_color(p.secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.prove(session, false, cx))).into_any_element()
         };
         let col = v_flex().flex_shrink_0();
-        let Some(proof) = &s.proof else { return Some(col.child(self.head_row("Proof", Some(run("Run", cx)))).child(dim("Not checked yet".into()))) };
+        let Some(proof) = &s.proof else { return Some(col.child(self.head_row("Checks", Some(run("Run", cx)))).child(dim("Not checked yet".into()))) };
         if proof.verdict == Verdict::Proving {
-            let stage = if proof.stage.is_empty() { "Proving…".to_owned() } else { format!("{}…", proof.stage) };
-            return Some(col.child(self.head_row("Proof", None)).child(check_row("proof-stage", frame::mark(Mark::Working, true, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.label).child(stage))));
+            let stage = if proof.stage.is_empty() { "Checking…".to_owned() } else { format!("{}…", proof.stage) };
+            return Some(col.child(self.head_row("Checks", None)).child(check_row("proof-stage", frame::mark(Mark::Working, true, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.label).child(stage))));
         }
         let secs = proof.finished_ms.unwrap_or(proof.started_ms).saturating_sub(proof.started_ms) / 1000;
         let took = if secs >= 60 { format!("{}m {}s", secs / 60, secs % 60) } else { format!("{secs}s") };
         let cost = if proof.cost_usd > 0.0 && proof.cost_usd < 0.005 { "under 1¢".to_owned() } else { format!("${:.2}", proof.cost_usd) };
         let files = if proof.files == 1 { "1 file".to_owned() } else { format!("{} files", proof.files) };
         let mut col = col
-            .child(self.head_row("Proof", Some(run("Run again", cx))))
-            .child(dim(format!("{}{files} · {took} · {cost}{}", if super::to_fix::proof_count(proof) > 0 { String::new() } else { format!("{} · ", verdict_word(proof)) }, if proof.overridden { " · shipped anyway" } else { "" })));
+            .child(self.head_row("Checks", Some(run("Run again", cx))))
+            .child(dim(format!("{}{files} · {took} · {cost}{}", if super::to_fix::proof_count(proof) > 0 { String::new() } else { format!("{} · ", verdict_word(proof)) }, if proof.overridden { " · shipped anyway" } else { "" })).pb(px(4.)));
         if let Some(why) = &proof.problem {
             col = col.child(dim(why.clone()));
         }
@@ -314,11 +331,8 @@ impl Shell {
         }
         let passed: Vec<_> = proof.verify.iter().enumerate().filter(|(_, v)| v.ok).collect();
         let tried: Vec<_> = proof.tried.iter().enumerate().filter(|(_, t)| t.ok || t.broken).collect();
-        if !passed.is_empty() || !tried.is_empty() {
-            col = col.child(self.head_row("Tests", None));
-        }
-        for (ix, v) in passed {
-            col = col.child(check_row(("proof-verify", ix), frame::mark(Mark::Done, false, &p)).child(div().flex_1().min_w_0().set(Type::Code).text_color(p.label).truncate().child(v.command.clone())));
+        for (ix, _) in passed {
+            col = col.child(check_row(("proof-verify", ix), frame::mark(Mark::Done, false, &p)).child(command_el(("proof-command", ix), proof, ix, &p)));
         }
         for (ix, t) in tried {
             let key = format!("{} tried-{ix}", proof.started_ms);
