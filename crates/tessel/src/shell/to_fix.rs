@@ -168,8 +168,12 @@ impl Shell {
                 let log = f.detail == "Failed check";
                 let mut body = v_flex().ml(px(36.)).mr_3().mb_2().gap_2();
                 if !f.body.is_empty() {
-                    let text = div().id(SharedString::from(format!("fix-body-{}", f.id))).max_h(px(240.)).overflow_y_scroll().px_2().py(px(6.)).rounded(px(theme::R_TILE)).bg(p.fill).text_color(p.label).child(f.body.clone());
-                    body = body.child(if log { text.set(Type::Subheadline).font_family(theme::mono()) } else { text.set(Type::Callout) });
+                    let text = div().id(SharedString::from(format!("fix-body-{}", f.id))).test_support().max_h(px(240.)).px_2().py(px(6.)).rounded(px(theme::R_TILE)).bg(p.fill).text_color(p.label);
+                    body = body.child(if log {
+                        text.flex().items_start().overflow_scroll().set(Type::Subheadline).font_family(theme::mono()).whitespace_nowrap().child(div().flex_none().child(f.body.clone()))
+                    } else {
+                        text.overflow_y_scroll().set(Type::Callout).child(f.body.clone())
+                    });
                 }
                 if let Some(url) = f.url.clone() {
                     body = body.child(h_flex().ml(px(-12.)).child(theme::button(&p, SharedString::from(format!("fix-open-{}", f.id)), "Open on GitHub", None, ButtonKind::Ghost).test_support().on_click(move |_, _, cx| super::open_url(cx, &url))));

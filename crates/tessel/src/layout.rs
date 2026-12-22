@@ -68,7 +68,7 @@ const NAMES: [&str; 47] = [
 ];
 const TITLE: f32 = 14.0;
 const SENTENCE: usize = 5;
-const CODE: [&str; 2] = ["diff-view", "file-editor"];
+const CODE: [&str; 3] = ["diff-view", "file-editor", "fix-body-"];
 
 const CUT: f32 = 1.5;
 const LINE: f32 = 60.0;
@@ -97,7 +97,7 @@ pub fn cut(glyphs: &[Mark], boxes: &[Mark], parts: &[Part], window: &Rect) -> Ve
     let mut out: Vec<Problem> = Vec::new();
     let mut edges = scrolls(glyphs);
     edges.extend(scrolls(boxes));
-    let code = |at: &Rect| parts.iter().any(|p| p.path.last().is_some_and(|id| CODE.contains(&id.as_str())) && p.at.y <= at.mid() && p.at.bottom() >= at.mid() && p.at.x <= at.x && p.at.right() > at.x);
+    let code = |at: &Rect| parts.iter().any(|p| p.path.last().is_some_and(|id| CODE.iter().any(|c| id.starts_with(c))) && p.at.y <= at.mid() && p.at.bottom() >= at.mid() && p.at.x <= at.x && p.at.right() > at.x);
     for g in glyphs.iter().filter(|g| g.alpha > 0.05 && g.at.area() > 1.0) {
         let clip = g.clip.meet(window);
         let seen = g.at.meet(&clip);
