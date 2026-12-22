@@ -3,6 +3,7 @@ use gpui_kit::component::Icon;
 
 const LEAST: Duration = Duration::from_secs(8);
 const PER_CHAR: Duration = Duration::from_millis(70);
+const BELOW_BAR: f32 = 52.;
 
 #[derive(Default)]
 pub(crate) struct Notice {
@@ -58,11 +59,15 @@ impl Shell {
     }
 
     pub(crate) fn with_notices(&self, body: impl IntoElement, cx: &mut Context<Self>) -> Div {
-        let shut = self.drawer("sidebar").is_some_and(|d| !d.open) && !self.fullscreen;
-        v_flex()
+        div()
+            .relative()
             .size_full()
-            .children((!self.notice_floats()).then(|| self.notices(cx)).flatten().map(|n| h_flex().w_full().flex_shrink_0().justify_center().pb(px(8.)).when(shut, |d| d.pl(px(theme::WINDOW_BUTTONS_W))).child(n)))
-            .child(div().w_full().flex_1().min_h_0().child(body))
+            .child(body)
+            .children((!self.notice_floats()).then(|| self.notices(cx)).flatten().map(|n| {
+                h_flex().absolute().top(theme::z(BELOW_BAR)).left_0().right_0().px(theme::z(12.)).justify_center().child(
+                    div().relative().min_w_0().child(n).child(canvas(|b, _, _| super::browser::floating_at(b), |_, _, _, _| {}).absolute().inset_0()),
+                )
+            }))
     }
 
     pub(crate) fn notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -79,7 +84,7 @@ impl Shell {
                 .child(close(&p, "notice-close").on_click(cx.listener(|this, _, _, cx| this.close_notice(cx))))
         });
         let layout = self.ui_error.as_deref().filter(|_| !self.notice.layout_closed).map(|e| {
-            notice_card(&p, "ui-error", Some("Your layout file has a mistake, so the last one that worked is showing".into()), plainly(e), true)
+            notice_card(&p, "ui-error", Some("Layout file has a mistake".into()), plainly(e), true)
                 .child(theme::button(&p, "ui-error-open", "Open ui.json", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))))
                 .child(close(&p, "ui-error-close").on_click(cx.listener(|this, _, _, cx| {
                     this.notice.layout_closed = true;
@@ -153,7 +158,7 @@ fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<String>, said:
         .border_1()
         .border_color(if failed { p.failed.opacity(0.45) } else { p.separator })
         .bg(p.raised)
-        .shadow_sm()
+        .shadow_lg()
         .set(Type::Callout)
         .text_color(p.label)
         .when(failed, |d| d.child(h_flex().h(px(24.)).flex_shrink_0().child(Icon::empty().path("icons/circle-alert.svg").size(px(14.)).text_color(p.failed))))
