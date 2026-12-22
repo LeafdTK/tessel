@@ -417,7 +417,23 @@ impl Shell {
                             .bg(p.window)
                             .shadow_sm()
                             .overflow_hidden()
-                            .child(self.stage_cached(cx)),
+                            .relative()
+                            .child(match self.drawer("sidebar").map(|d| d.open) {
+                                None => self.stage_el(cx),
+                                _ => self.stage_cached(cx),
+                            })
+                            .when(self.drawer("sidebar").is_some_and(|d| !d.open), |d| {
+                                d.child(
+                                    div().absolute().top(px(10.)).left(px(if self.fullscreen { 12. } else { theme::WINDOW_BUTTONS_W + 4. })).child(
+                                        Button::new("stage-sidebar")
+                                            .ghost()
+                                            .small()
+                                            .icon(Icon::empty().path("icons/panel-left.svg"))
+                                            .tooltip("Show Sidebar")
+                                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                                    ),
+                                )
+                            }),
                     ),
                     s,
                 )

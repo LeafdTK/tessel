@@ -220,7 +220,7 @@ impl Shell {
                 field = field.child(node(format!("map-origin-{i}"), COL_X[0], y, group_on, false, v_flex().child(line(Some(r.origin.icon), r.origin.label.clone(), true))));
             }
             let key = r.key.clone();
-            let dot = if r.needs { p.blocked } else { p.tertiary };
+            let dot = if r.needs { theme::needs(&p) } else if r.live { theme::working(&p) } else { p.tertiary };
             field = field.child(
                 node(
                     format!("map-run-{}", r.key.replace(':', "-")),

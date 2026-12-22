@@ -678,7 +678,12 @@ impl Shell {
         let quiet = |text: &str| div().p_4().set(Type::Callout).text_color(self.palette.get().secondary).child(text.to_owned()).into_any_element();
         match m {
             Module::Conversation => self.conversation_el(pane, cx),
-            Module::Sessions => v_flex().size_full().child(self.sessions_list(now, cx)).into_any_element(),
+            Module::Sessions => v_flex()
+                .size_full()
+                .pt(theme::z(10.))
+                .when(self.factory_on(), |d| d.child(self.view_switch(cx)))
+                .child(div().flex_1().min_h_0().child(self.sessions_list(now, cx)))
+                .into_any_element(),
             Module::Workspace => v_flex().size_full().child(self.panel_body(cx)).into_any_element(),
             // a terminal needs no session: without one it's a shell in your home folder.
             Module::Terminal => self.terminal_el(pane.map_or("", |p| p.id.as_str()), cx),

@@ -151,14 +151,14 @@ impl Shell {
         let main = match self.stage_focus() {
             Focus::Talk => return self.talk_el(cx),
             Focus::Now => self.now_el(cx),
-            Focus::Map => return div().id("stage").test_support().size_full().bg(p.window).child(self.map_el(cx)).into_any_element(),
+            Focus::Map => return div().id("stage").test_support().size_full().child(self.map_el(cx)).into_any_element(),
             Focus::Task(t) => self.stage_task(t, cx),
-            Focus::All => return div().id("stage").test_support().size_full().bg(p.window).child(self.board_list(cx)).into_any_element(),
+            Focus::All => return div().id("stage").test_support().size_full().child(self.board_list(cx)).into_any_element(),
             Focus::New => v_flex().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(48.)).pt(theme::z(56.)).pb(theme::z(48.)).gap(theme::z(36.)).child(self.task_composer(cx)).children(self.task_starts(cx)).into_any_element(),
             Focus::Issues => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.issues_tab(cx)).into_any_element(),
             Focus::Rules => v_flex().w_full().max_w(theme::z(880.)).mx_auto().px(theme::z(48.)).pt(theme::z(36.)).pb(theme::z(48.)).child(self.rules_tab(cx)).into_any_element(),
         };
-        div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().rounded(px(theme::R_PANEL)).bg(p.window).child(main).into_any_element()
+        div().id("stage").test_support().size_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(main).into_any_element()
     }
 
     pub(crate) fn stage_cached(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -171,7 +171,16 @@ impl Shell {
             .id("board")
             .size_full()
             .items_start()
-            .child(div().w(theme::z(RAIL)).flex_shrink_0().h_full().border_r_1().border_color(p.separator).child(self.stage_rail_body(cx)))
+            .child(
+                v_flex()
+                    .w(theme::z(RAIL))
+                    .flex_shrink_0()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(p.separator)
+                    .when(self.factory_view, |d| d.child(self.drag_region("stage-titlebar", cx).h(px(theme::TOOLBAR_H))).child(self.view_switch(cx)))
+                    .child(div().flex_1().min_h_0().child(self.stage_rail_body(cx))),
+            )
             .child(div().flex_1().min_w_0().h_full().child(self.stage_cached(cx)))
             .into_any_element()
     }
@@ -1023,7 +1032,7 @@ fn state_mark(tone: Hsla, live: bool, p: &Palette) -> Option<Div> {
     if tone == p.blocked || tone == p.failed || tone == p.accent {
         Some(super::status_dot(tone, false, p))
     } else if live {
-        Some(super::status_dot(p.tertiary, true, p))
+        Some(super::status_dot(theme::working(p), true, p))
     } else {
         None
     }
@@ -1053,6 +1062,8 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
         TaskState::Review => ("Needs you", p.blocked),
         TaskState::Ready => ("Queued", p.secondary),
         TaskState::Draft => ("Draft", p.tertiary),
+        TaskState::Landed if t.walk && t.tried.iter().any(|c| !c.ok) => ("Found faults", p.failed),
+        TaskState::Landed if t.walk => ("All works", p.finished),
         TaskState::Landed => ("Landed", p.finished),
         TaskState::Dropped => ("Dropped", p.tertiary),
         _ => ("Unknown", p.tertiary),

@@ -148,7 +148,7 @@ impl Shell {
                 .child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(question));
             ex = match reply {
                 Some(r) => ex.child(div().set(Type::Body).text_color(p.label).line_clamp(6).text_ellipsis().child(inline(&r, &p))),
-                None if busy => ex.child(h_flex().gap(theme::z(8.)).items_center().child(super::status_dot(p.tertiary, true, &p)).child(div().set(Type::Body).text_color(p.secondary).child("Working on it"))),
+                None if busy => ex.child(h_flex().gap(theme::z(8.)).items_center().child(super::status_dot(theme::working(&p), true, &p)).child(div().set(Type::Body).text_color(p.secondary).child("Working on it"))),
                 None => ex,
             };
             ex = ex.child(
@@ -377,8 +377,7 @@ impl Shell {
                     .px(theme::z(4.))
                     .items_center()
                     .when(i > 0, |d| d.border_t_1().border_color(p.separator.opacity(0.6)))
-                    .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.info))
-                    .child(div().w(theme::z(220.)).flex_shrink_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
+                    .child(div().w(theme::z(239.)).flex_shrink_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
                     .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).truncate().child(n.text.replace('`', "")))
                     .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(n.at_ms, now)))
                     .child(quiet(format!("now-change-{key}"), "Change").on_click(cx.listener(move |this, _, window, cx| {
@@ -453,7 +452,7 @@ impl Shell {
                         .flex_shrink_0()
                         .gap(theme::z(8.))
                         .items_center()
-                        .child(super::status_dot(p.tertiary, live, &p))
+                        .child(super::status_dot(if live { theme::working(&p) } else { p.tertiary }, live, &p))
                         .child(div().min_w_0().truncate().set(if mono { Type::Code } else { Type::Subheadline }).text_color(p.secondary).child(doing)),
                 )
                 .child(div().w(theme::z(44.)).flex_shrink_0().flex().justify_end().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(since, now)))
