@@ -2174,59 +2174,46 @@ impl Shell {
                     }))
                 })
         };
-        let card = v_flex()
-            .relative()
-            .w_full()
-            .p_3()
-            .gap_3()
-            .rounded(px(theme::R_CARD))
-            .border_1()
-            .border_color(p.separator)
-            .when(!crate::glass::liquid(), |d| d.bg(p.raised).shadow_md())
-            .when(crate::glass::liquid(), |d| d.child(glass_spot(theme::R_CARD)))
+        let places = theme::tray(&p).child(segment("in-place", "In place", !worktree, false)).child(segment("worktree-toggle", "New workspace", worktree, true));
+        let size = self.ui.theme.message_size.unwrap_or(crate::ui::MESSAGE_SIZE);
+        let card = composer::message_box(&p)
+            .children(composer::box_glass())
             .children(chips)
-            .child(Input::new(&self.new_prompt).id("new-prompt").appearance(false).on_paste(move |item, window, cx| paste.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)))
+            .child(div().text_size(theme::z(size)).child(Input::new(&self.new_prompt).id("new-prompt").appearance(false).on_paste(move |item, window, cx| paste.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))))
             .children(authoring_chip)
             .children(workflow_chip.filter(|_| !self.authoring))
             .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                    h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(picker)
-                    .child(theme::tray(&p).child(segment("in-place", "In place", !worktree, false)).child(segment("worktree-toggle", "New workspace", worktree, true)))
-                    .when(offers_starts, |d| d.child(self.start_chip(cx)))
-                    .when(!self.teaching, |d| d.child(self.new_model_chip(cx))))
-                    .child(
-                        composer::tool_button("new-attach")
-                            .icon(gpui_kit::component::Icon::empty().path("icons/paperclip.svg").text_color(p.secondary))
-                            .tooltip("Attach pictures or PDFs (or paste, or drop them here)")
-                            .on_click(cx.listener(|this, _, window, cx| this.choose_attachments(window, cx))),
-                    )
-                    .child({
-                        // pressed: it says what's happening, and how long it's been.
-                        let label = match self.creating {
-                            None => "Start".to_owned(),
-                            Some(t) => {
-                                let secs = t.elapsed().as_secs();
-                                let what = if worktree { "Making a workspace" } else { "Starting" };
-                                if secs >= 2 { format!("{what}… {secs}s") } else { format!("{what}…") }
-                            }
-                        };
-                        let busy = self.creating.is_some();
-                        let needs_words = (self.teaching || self.authoring) && self.new_prompt.read(cx).value().trim().is_empty();
-                        let ready = (folder.is_some() || self.authoring) && !needs_words;
-                        theme::button(&p, "create", label, busy.then_some("loader-circle"), theme::when(ready, theme::ButtonKind::Primary))
-                            .test_support()
-                            .aria_label(if busy { "Starting" } else { "Start" })
-                            .when(busy, |b| b.opacity(0.8).cursor_default())
-                            .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)))
-                    }),
+                composer::tools().gap_2().map(|d| match self.creating {
+                    Some(t) => {
+                        let secs = t.elapsed().as_secs();
+                        let what = if worktree { "Making a workspace" } else { "Starting" };
+                        let said = if secs >= 2 { format!("{what}… {secs}s") } else { format!("{what}…") };
+                        d.child(div().flex_1().min_w_0().truncate().pl(theme::z(8.)).set(Type::Callout).font_features(theme::tabular()).text_color(p.secondary).child(said))
+                            .child(composer::round(&p, "create", "loader-circle", "Starting", theme::ButtonKind::Off).test_support())
+                    }
+                    None => {
+                        let words = !self.new_prompt.read(cx).value().trim().is_empty() || (!self.attachments.is_empty() && !self.teaching && !self.authoring);
+                        let ready = words && (folder.is_some() || self.authoring);
+                        d.child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(picker)
+                                .child(places)
+                                .when(offers_starts, |d| d.child(self.start_chip(cx)))
+                                .when(!self.teaching, |d| d.child(self.new_model_chip(cx))),
+                        )
+                        .child(
+                            composer::tool_button("new-attach")
+                                .icon(gpui_kit::component::Icon::empty().path("icons/paperclip.svg").text_color(p.secondary))
+                                .tooltip("Attach pictures or PDFs (or paste, or drop them here)")
+                                .on_click(cx.listener(|this, _, window, cx| this.choose_attachments(window, cx))),
+                        )
+                        .child(composer::submit(&p, "create", "Start", ready).test_support().on_click(cx.listener(|this, _, window, cx| this.create(window, cx))))
+                    }
+                }),
             );
         v_flex().size_full().items_center().justify_center().px_4().pb(px(48.)).child(
             v_flex()

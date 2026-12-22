@@ -451,6 +451,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "goal-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "new", launch: Launch::default, calls: &[] },
+    Screen { name: "new-typed", launch: Launch::default, calls: &[] },
+    Screen { name: "new-starting", launch: Launch::default, calls: &[] },
     Screen { name: "new-from-branch", launch: Launch::default, calls: &[] },
     Screen { name: "new-from-pr", launch: Launch::default, calls: &[] },
     Screen { name: "new-from-issue", launch: Launch::default, calls: &[] },
@@ -845,6 +847,13 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = events.send(UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback: demo::to_fix() }) });
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("fix-check-unit", cx));
+    }
+    if matches!(screen.name, "new-typed" | "new-starting") {
+        let _ = window.update(cx, |s, window, cx| s.new_prompt.update(cx, |i, cx| i.set_value("Let people pay with a saved card", window, cx)));
+        settle(cx, &window);
+        if screen.name == "new-starting" {
+            let _ = cx.update_window(window.into(), |_, window, cx| window.click("create", cx));
+        }
     }
     if screen.name == "palette-said" {
         let said = |n: u128, by_you: bool, part: &str| tessel_proto::Said { session: sid(n), item: tessel_proto::ItemId::from("said"), at_ms: now(), by_you, part: part.into() };

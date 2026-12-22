@@ -740,47 +740,26 @@ impl Shell {
         // start; controls at full size below; menus for / and @ above.
         let busy = self.model.open_summary().is_some_and(|s| s.run_state.is_busy());
         let send = if busy {
-            theme::button(&p, "stop", "Stop", Some("square"), theme::ButtonKind::Secondary)
-                .test_support()
-                .aria_label("Stop")
-                .on_click(cx.listener(|this, _, _, cx| this.stop_agent(cx)))
-                .into_any_element()
+            super::composer::round(&p, "stop", "square", "Stop", theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.stop_agent(cx))).into_any_element()
         } else {
-            let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty();
-            theme::button(&p, "send", "", Some("arrow-up"), theme::when(!empty, theme::ButtonKind::Primary))
-                .w(theme::z(theme::CONTROL_H + 4.))
-                .h(theme::z(theme::CONTROL_H + 4.))
-                .px_0()
-                .rounded_full()
-                .test_support()
-                .aria_label("Send")
-                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                .into_any_element()
+            let ready = !self.composer.read(cx).value().trim().is_empty() || !self.attachments.is_empty();
+            super::composer::submit(&p, "send", "Send", ready).test_support().on_click(cx.listener(|this, _, window, cx| this.send(window, cx))).into_any_element()
         };
-        let composer = v_flex()
+        let glow = crate::glass::liquid()
+            .then(|| self.model.open_summary().filter(|_| !self.show_new && self.glow_on()).and_then(|s| super::glow_of(s, &p, now_ms(), self.done_at.get(&s.id).copied())))
+            .flatten();
+        let composer = super::composer::message_box(&p)
             .id("composer-box")
-            .relative()
-            .px(theme::z(14.))
-            .pt(theme::z(12.))
-            .pb(theme::z(10.))
-            .gap(theme::z(10.))
-            .rounded(theme::z(theme::R_CARD + 4.))
-            .border_1()
-            .border_color(p.separator)
-            .when(!crate::glass::liquid(), |d| d.bg(p.raised).shadow_md())
-            .when(crate::glass::liquid(), |d| {
-                // what the agent is up to, as light under the glass (see `glow_of`).
-                let glow = self.model.open_summary().filter(|_| !self.show_new && self.glow_on()).and_then(|s| super::glow_of(s, &p, now_ms(), self.done_at.get(&s.id).copied()));
-                d.children(glow.map(|(c, k, breathe)| super::glow_el(c, k, breathe, 46.))).child(super::glass_float(f32::from(theme::z(theme::R_CARD + 4.))))
-            })
+            // what the agent is up to, as light under the glass (see `glow_of`).
+            .children(glow.map(|(c, k, breathe)| super::glow_el(c, k, breathe, 46.)))
+            .children(super::composer::box_glass())
             // while a menu is up, its keys are its own.
             .children(self.mention_menu(cx))
             .children(self.attachment_chips(cx))
             .child(div().text_size(theme::z(14.)).line_height(theme::z(21.)).child(self.input_el(true, cx)))
             .child(
-                h_flex()
+                super::composer::tools()
                     .gap(theme::z(2.))
-                    .items_center()
                     .child(h_flex().flex_shrink_0().gap(theme::z(2.)).child(self.plus_menu(cx)).child(self.model_chip(cx)))
                     .child(
                         h_flex()

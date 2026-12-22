@@ -728,6 +728,40 @@ pub(crate) fn pick_face(p: &Palette, lead: impl IntoElement, name: impl Into<Sha
         .child(gpui_kit::component::Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
 }
 
+const BOX_R: f32 = theme::R_CARD + 4.;
+const TOOLS_IN: f32 = 2.;
+
+pub(crate) fn message_box(p: &Palette) -> Div {
+    let liquid = crate::glass::liquid();
+    v_flex()
+        .relative()
+        .w_full()
+        .px(theme::z(14.))
+        .pt(theme::z(12.))
+        .pb(theme::z(10.))
+        .gap(theme::z(10.))
+        .rounded(theme::z(BOX_R))
+        .border_1()
+        .border_color(p.separator)
+        .when(!liquid, |d| d.bg(p.raised).shadow_md())
+}
+
+pub(crate) fn box_glass() -> Option<AnyElement> {
+    crate::glass::liquid().then(|| super::glass_float(f32::from(theme::z(BOX_R))).into_any_element())
+}
+
+pub(crate) fn tools() -> Div {
+    h_flex().pl(theme::z(TOOLS_IN)).items_center()
+}
+
+pub(crate) fn submit(p: &Palette, id: impl Into<SharedString>, label: &'static str, ready: bool) -> gpui_kit::Stateful<Div> {
+    round(p, id, "arrow-up", label, theme::when(ready, theme::ButtonKind::Primary))
+}
+
+pub(crate) fn round(p: &Palette, id: impl Into<SharedString>, icon: &str, label: &'static str, kind: theme::ButtonKind) -> gpui_kit::Stateful<Div> {
+    theme::button(p, id, "", Some(icon), kind).size(theme::z(theme::CONTROL_H + 4.)).px_0().rounded_full().aria_label(label).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
+}
+
 pub(crate) const HINT: &str = "Tell the agent what to do. @ for files, / for commands";
 pub(crate) const SHORT_HINT: &str = "Tell the agent what to do";
 const HINT_ROOM: f32 = 24.;
