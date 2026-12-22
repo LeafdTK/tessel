@@ -83,7 +83,7 @@ impl Shell {
     }
 
     pub(crate) fn pr_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.model.open_summary().filter(|s| !self.show_new && !s.run_state.is_busy())?;
+        let s = self.model.open_summary().filter(|s| !self.show_new && !s.run_state.is_busy() && !self.checks_visible())?;
         let text = trouble(s.pr.as_ref()?)?;
         let id = s.id;
         let p = self.palette.get();

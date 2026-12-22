@@ -97,6 +97,10 @@ impl Shell {
         self.cmd(Cmd::Ask { tag, req });
     }
 
+    pub(crate) fn checks_visible(&self) -> bool {
+        (self.ws.tab == Tab::Checks && self.panel_visible()) || self.ui.panes().into_iter().any(|p| p.module == Some(Module::Checks) && self.pane_open(p))
+    }
+
     pub(crate) fn git_visible(&self) -> bool {
         self.ui.panes().into_iter().any(|p| p.module == Some(Module::Git) && self.pane_open(p))
     }

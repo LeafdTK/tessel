@@ -679,8 +679,10 @@ impl Shell {
                 out.push(div().flex_1().into_any_element());
                 if !self.views.contains_key(pane_id) {
                     out.extend(self.run_button(tight, cx));
-                    out.extend(self.proof_chip(tight, cx));
-                    out.extend(self.pr_chip(tight, cx));
+                    if !(tight && self.panel_visible()) {
+                        out.extend(self.proof_chip(tight, cx));
+                        out.extend(self.pr_chip(tight, cx));
+                    }
                     out.extend(self.ship_button(cx));
                 }
                 if !self.drawer("sidebar").is_some_and(|d| d.open) {
