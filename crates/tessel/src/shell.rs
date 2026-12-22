@@ -1593,6 +1593,7 @@ impl Shell {
         self.confirm_delete = None;
         self.leave_overview();
         self.switch_open(id, false, cx);
+        self.focus_composer_next = true;
         cx.notify();
     }
 
