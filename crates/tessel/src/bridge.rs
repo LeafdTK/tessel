@@ -85,6 +85,39 @@ pub enum Cmd {
     Redial,
 }
 
+impl Cmd {
+    fn session(&self) -> Option<SessionId> {
+        match self {
+            Cmd::Browser { session, .. }
+            | Cmd::Fork { session, .. }
+            | Cmd::Send { session, .. }
+            | Cmd::Unqueue { session, .. }
+            | Cmd::Snooze { session, .. }
+            | Cmd::SetModel { session, .. }
+            | Cmd::SetEffort { session, .. }
+            | Cmd::SetFast { session, .. }
+            | Cmd::SetVisual { session, .. }
+            | Cmd::SetMode { session, .. }
+            | Cmd::LinkDir { session, .. }
+            | Cmd::UnlinkDir { session, .. }
+            | Cmd::Diff { session, .. }
+            | Cmd::List { session, .. }
+            | Cmd::Read { session, .. }
+            | Cmd::Write { session, .. }
+            | Cmd::Answer { session, .. }
+            | Cmd::MarkSeen { session, .. }
+            | Cmd::Delete { session, .. }
+            | Cmd::SetGoal { session, .. }
+            | Cmd::RefreshMcp(session)
+            | Cmd::Git(session)
+            | Cmd::Pr(session)
+            | Cmd::Interrupt(session) => Some(*session),
+            Cmd::TermOpen { session, .. } => *session,
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum UiEvent {
     Connected,
@@ -140,7 +173,7 @@ pub enum UiEvent {
     Choices { workflow: String, input: String, result: Result<Vec<tessel_proto::Choice>, String> },
     ChatImage { session: SessionId, path: String, result: Result<Vec<u8>, String> },
     /// something the user did failed. shown, not fatal.
-    Error(String),
+    Error { said: String, about: Option<SessionId> },
 }
 
 /// a dev box's ports, reached from this mac: what the window's browser loads
@@ -471,13 +504,13 @@ fn stale(e: &tessel_proto::RpcError) -> bool {
     e.code == tessel_proto::ErrorCode::NotFound && e.message.starts_with("no session ")
 }
 
-fn ask(client: &Arc<Client>, ui: &mpsc::UnboundedSender<UiEvent>, req: Request, answer: impl FnOnce(Response) -> Option<UiEvent> + Send + 'static) {
+fn ask(client: &Arc<Client>, ui: &mpsc::UnboundedSender<UiEvent>, about: Option<SessionId>, req: Request, answer: impl FnOnce(Response) -> Option<UiEvent> + Send + 'static) {
     let (client, ui) = (client.clone(), ui.clone());
     tokio::spawn(async move {
         let ev = match client.request(req).await {
             Ok(r) => answer(r),
             Err(ClientError::Rpc(e)) if stale(&e) => None,
-            Err(ClientError::Rpc(e)) => Some(UiEvent::Error(e.message)),
+            Err(ClientError::Rpc(e)) => Some(UiEvent::Error { said: e.message, about }),
             // the connection went; the main loop notices and reconnects.
             Err(_) => None,
         };
@@ -511,7 +544,7 @@ async fn session(
         }
     }
     // the daemon's settings, for the settings page. an older daemon has none.
-    ask(client, ui, Request::Settings, |r| match r {
+    ask(client, ui, None, Request::Settings, |r| match r {
         Response::Settings { settings } => Some(UiEvent::DaemonSettings(settings)),
         _ => None,
     });
@@ -574,6 +607,7 @@ async fn session(
             }
             cmd = cmds.recv() => {
                 let Some(cmd) = cmd else { return Ended::UiGone };
+                let about = cmd.session();
                 let result = match cmd {
                     Cmd::Host(h) => return Ended::Switch(h),
                     Cmd::KeepAwake(host) => {
@@ -591,7 +625,7 @@ async fn session(
                         follow(client, ui, open).await
                     }
                     Cmd::Browser { session, act } => {
-                        ask(client, ui, Request::Browser { session, act, agent: false }, move |r| match r {
+                        ask(client, ui, about, Request::Browser { session, act, agent: false }, move |r| match r {
                             Response::Browser { state, .. } => Some(UiEvent::BrowserState { session, state }),
                             _ => None,
                         });
@@ -678,7 +712,7 @@ async fn session(
                         Ok(())
                     }
                     Cmd::TermOpen { pane, session, cwd, command, cols, rows } => {
-                        ask(client, ui, Request::TermOpen { session, cwd, command, cols, rows, agent: false }, move |r| match r {
+                        ask(client, ui, about, Request::TermOpen { session, cwd, command, cols, rows, agent: false }, move |r| match r {
                             Response::Term { info } => Some(UiEvent::TermOpened { pane, session, info }),
                             _ => None,
                         });
@@ -711,20 +745,20 @@ async fn session(
                         Ok(())
                     }
                     Cmd::TermAttach(term) => {
-                        ask(client, ui, Request::TermAttach { term }, |_| None);
+                        ask(client, ui, about, Request::TermAttach { term }, |_| None);
                         Ok(())
                     }
                     Cmd::TermInput(term, bytes) => client.send_term_input(term, &bytes),
                     Cmd::TermResize(term, cols, rows) => {
-                        ask(client, ui, Request::TermResize { term, cols, rows }, |_| None);
+                        ask(client, ui, about, Request::TermResize { term, cols, rows }, |_| None);
                         Ok(())
                     }
                     Cmd::TermClose(term) => {
-                        ask(client, ui, Request::TermClose { term }, |_| None);
+                        ask(client, ui, about, Request::TermClose { term }, |_| None);
                         Ok(())
                     }
                     Cmd::SetSettings(patch) => {
-                        ask(client, ui, Request::SetSettings { patch }, |r| match r {
+                        ask(client, ui, about, Request::SetSettings { patch }, |r| match r {
                             Response::Settings { settings } => Some(UiEvent::DaemonSettings(settings)),
                             _ => None,
                         });
@@ -754,21 +788,21 @@ async fn session(
                     Cmd::LinkDir { session, path } => client.request(Request::SessionLinkDir { cmd_id: Uuid::new_v4(), session, path }).await.map(drop),
                     Cmd::UnlinkDir { session, path } => client.request(Request::SessionUnlinkDir { cmd_id: Uuid::new_v4(), session, path }).await.map(drop),
                     Cmd::Models => {
-                        ask(client, ui, Request::ModelList, |r| match r {
+                        ask(client, ui, about, Request::ModelList, |r| match r {
                             Response::Models { models, commands } => Some(UiEvent::Models(models, commands)),
                             _ => None,
                         });
                         Ok(())
                     }
                     Cmd::Git(session) => {
-                        ask(client, ui, Request::GitStatus { session }, move |r| match r {
+                        ask(client, ui, about, Request::GitStatus { session }, move |r| match r {
                             Response::Git { summary } => Some(UiEvent::Git { session, summary }),
                             _ => None,
                         });
                         Ok(())
                     }
                     Cmd::Diff { session, path } => {
-                        ask(client, ui, Request::GitDiff { session, path, at: None, index: None }, move |r| match r {
+                        ask(client, ui, about, Request::GitDiff { session, path, at: None, index: None }, move |r| match r {
                             Response::Diff { diff } => Some(UiEvent::Diff { session, diff }),
                             _ => None,
                         });
@@ -776,14 +810,14 @@ async fn session(
                     }
                     Cmd::List { session, path } => {
                         let at = path.clone();
-                        ask(client, ui, Request::FsList { session, path }, move |r| match r {
+                        ask(client, ui, about, Request::FsList { session, path }, move |r| match r {
                             Response::Dir { entries } => Some(UiEvent::Dir { session, path: at, entries }),
                             _ => None,
                         });
                         Ok(())
                     }
                     Cmd::Read { session, path } => {
-                        ask(client, ui, Request::FsRead { session, path }, move |r| match r {
+                        ask(client, ui, about, Request::FsRead { session, path }, move |r| match r {
                             Response::File { file } => Some(UiEvent::File { session, file }),
                             _ => None,
                         });
@@ -791,14 +825,14 @@ async fn session(
                     }
                     Cmd::Write { session, path, content } => {
                         let at = path.clone();
-                        ask(client, ui, Request::FsWrite { cmd_id: Uuid::new_v4(), session, path, content }, move |r| match r {
+                        ask(client, ui, about, Request::FsWrite { cmd_id: Uuid::new_v4(), session, path, content }, move |r| match r {
                             Response::Ack => Some(UiEvent::Saved { session, path: at }),
                             _ => None,
                         });
                         Ok(())
                     }
                     Cmd::Pr(session) => {
-                        ask(client, ui, Request::PrStatus { session }, move |r| match r {
+                        ask(client, ui, about, Request::PrStatus { session }, move |r| match r {
                             Response::Pr { status } => Some(UiEvent::Pr { session, status }),
                             _ => None,
                         });
@@ -822,7 +856,7 @@ async fn session(
                     Ok(()) => {}
                     Err(ClientError::Rpc(e)) if stale(&e) => eprintln!("tessel: {}", e.message),
                     Err(ClientError::Rpc(e)) => {
-                        if ui.send(UiEvent::Error(e.message)).is_err() {
+                        if ui.send(UiEvent::Error { said: e.message, about }).is_err() {
                             return Ended::UiGone;
                         }
                     }

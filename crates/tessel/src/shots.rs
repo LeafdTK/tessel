@@ -991,7 +991,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = window.update(cx, |s, _, _| s.ui_error = Some("root.children[1]: \"pannes\" isn't a type. Close to it: panes".into()));
     }
     if screen.name.ends_with("-notice") {
-        let _ = window.update(cx, |s, _, _| s.error = Some("Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
+        let _ = window.update(cx, |s, _, _| s.failed_in(screen.name.starts_with("chat").then(|| sid(1)), "Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
     }
     if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
         settle(cx, &window);

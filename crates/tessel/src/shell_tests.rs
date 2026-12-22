@@ -3592,6 +3592,16 @@ fn a_working_rows_ring_in_runs_turns_with_the_display_not_with_the_list(cx: &mut
 }
 
 #[gpui_kit::test]
+fn what_went_wrong_in_a_chat_names_it(cx: &mut TestAppContext) {
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix the bug", RunState::Idle, None), vec![]);
+    let named = |rig: &mut Rig, cx: &mut TestAppContext| rig.shell.update(cx, |s, _| s.notice_chat());
+    rig.feed(cx, vec![UiEvent::Error { said: "No such branch.".into(), about: Some(sid(1)) }]);
+    assert_eq!(named(&mut rig, cx).as_deref(), Some("Fix the bug"));
+    rig.feed(cx, vec![UiEvent::Error { said: "Not signed in.".into(), about: None }]);
+    assert_eq!(named(&mut rig, cx), None, "one that isn't about a chat names none");
+}
+
+#[gpui_kit::test]
 fn what_went_wrong_shows_wherever_you_are_and_can_be_closed(cx: &mut TestAppContext) {
     let mut rig = Rig::with_sessions(cx, session(1, "Fix the bug", RunState::Idle, None), vec![]);
     for (cmd, args) in [("app.factory", serde_json::json!({"on": true})), ("app.view", serde_json::json!({"view": "factory"}))] {
@@ -3774,7 +3784,7 @@ fn a_new_chat_starts_from_the_pull_request_picked_for_it(cx: &mut TestAppContext
         [Cmd::Create { worktree: true, from: Some(from), .. }] => assert_eq!((from.pr.as_deref(), from.branch.as_deref(), from.issue.as_deref()), (Some("42"), None, None)),
         other => panic!("{other:?}"),
     }
-    rig.feed(cx, vec![UiEvent::Error("the branch is gone".into())]);
+    rig.feed(cx, vec![UiEvent::Error { said: "the branch is gone".into(), about: None }]);
     assert!(rig.shell.update(cx, |s, _| s.starting_from().is_some()), "a failure keeps the choice");
     rig.click(cx, "create");
     rig.asked();

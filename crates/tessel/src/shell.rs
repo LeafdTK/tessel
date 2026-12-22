@@ -1476,9 +1476,9 @@ impl Shell {
                     self.clear_new_prompt = true;
                 }
             }
-            UiEvent::Error(msg) => {
+            UiEvent::Error { said, about } => {
                 self.creating = None;
-                self.error = Some(msg);
+                self.failed_in(about, said);
             }
         }
     }

@@ -9,6 +9,7 @@ pub(crate) struct Notice {
     said: Option<String>,
     left: Duration,
     told: Option<String>,
+    about: Option<(String, SessionId)>,
 }
 
 impl Notice {
@@ -41,6 +42,16 @@ impl Shell {
         self.error = Some(what);
     }
 
+    pub(crate) fn failed_in(&mut self, chat: Option<SessionId>, said: String) {
+        self.notice.about = chat.map(|id| (said.clone(), id));
+        self.error = Some(said);
+    }
+
+    pub(crate) fn notice_chat(&self) -> Option<String> {
+        let (said, id) = self.notice.about.as_ref()?;
+        self.model.summary(*id).filter(|_| self.error.as_ref() == Some(said)).map(|s| s.goal.clone())
+    }
+
     pub(crate) fn notice_floats(&self) -> bool {
         self.overview || self.settings_open || self.sheet.is_some() || self.flow_open() || self.wf_form.is_some() || self.ui.find(crate::ui::Kind::Panes).is_none()
     }
@@ -59,7 +70,7 @@ impl Shell {
         let failed = said != self.notice.told;
         let notice = said.map(|said| {
             let ask = said.clone();
-            notice_card(&p, "notice", None, said, failed)
+            notice_card(&p, "notice", self.notice_chat(), said, failed)
                 .on_hover(cx.listener(|this, on: &bool, _, _| this.notice_hovered = *on))
                 .when(failed, |d| {
                     d.child(theme::button(&p, "notice-ask", "Ask the agent", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(move |this, _, window, cx| this.ask_about(&ask, window, cx))))
@@ -81,7 +92,7 @@ impl Shell {
                 )
         });
         let layout = self.ui_error.clone().map(|e| {
-            notice_card(&p, "ui-error", Some("The layout file has a mistake, so the last good one is showing."), e, true)
+            notice_card(&p, "ui-error", Some("The layout file has a mistake, so the last good one is showing.".into()), e, true)
                 .child(theme::button(&p, "ui-error-open", "Open ui.json", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))))
         });
         (notice.is_some() || layout.is_some()).then(|| v_flex().min_w_0().items_center().gap(px(6.)).children(layout).children(notice).into_any_element())
@@ -94,7 +105,10 @@ impl Shell {
     }
 
     fn ask_about(&mut self, said: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let ask = format!("Tessel said: \"{said}\" Find out why and fix it.");
+        let ask = match self.notice_chat() {
+            Some(chat) => format!("Tessel said, about the chat \"{chat}\": \"{said}\" Find out why and fix it."),
+            None => format!("Tessel said: \"{said}\" Find out why and fix it."),
+        };
         if self.factory_view && self.factory_on() {
             self.stage_pick_now(Some("talk".into()));
             self.talk_input.update(cx, |s, cx| s.set_value(ask, window, cx));
@@ -109,7 +123,7 @@ impl Shell {
     }
 }
 
-fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<&'static str>, said: String, failed: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<String>, said: String, failed: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
     h_flex()
         .id(id)
         .test_support()
@@ -130,7 +144,10 @@ fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<&'static str>,
         .set(Type::Callout)
         .text_color(p.label)
         .when(failed, |d| d.child(h_flex().h(px(24.)).flex_shrink_0().child(Icon::empty().path("icons/circle-alert.svg").size(px(14.)).text_color(p.failed))))
-        .child(v_flex().flex_1().min_w_0().py(px(3.)).gap(px(2.)).children(lead.map(|l| div().font_weight(FontWeight::MEDIUM).child(l))).child(div().when(lead.is_some(), |d| d.text_color(p.secondary)).child(said)))
+        .child({
+            let ink = if lead.is_some() { p.secondary } else { p.label };
+            v_flex().flex_1().min_w_0().py(px(3.)).gap(px(2.)).children(lead.map(|l| div().w_full().truncate().font_weight(FontWeight::MEDIUM).child(l))).child(div().text_color(ink).child(said))
+        })
 }
 
 #[cfg(test)]
