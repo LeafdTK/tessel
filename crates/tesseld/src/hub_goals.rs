@@ -166,6 +166,8 @@ impl Hub {
 
 const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\n";
 
+const ACTIONS_OFF: [&str; 6] = ["api", "-X", "PUT", "repos/{owner}/{repo}/actions/permissions", "-F", "enabled=false"];
+
 async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env: &[(String, String)]) -> Result<(String, String), String> {
     if slug.is_empty() {
         return Err("the repository needs a name".into());
@@ -188,6 +190,17 @@ async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env:
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if why.contains("403") || why.to_lowercase().contains("permission") { format!("no access to create a repository in {}: {why}", owner.unwrap_or("your account")) } else { why });
+    }
+    let off = tokio::process::Command::new("gh")
+        .args(ACTIONS_OFF)
+        .current_dir(&path)
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|e| format!("running gh: {e}"))?;
+    if !off.status.success() {
+        eprintln!("tesseld: couldn't turn GitHub Actions off in {full}: {}", String::from_utf8_lossy(&off.stderr).trim());
     }
     let dir = path.join(".tessel");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
