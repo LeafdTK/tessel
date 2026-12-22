@@ -36,6 +36,7 @@ pub struct Factory {
     pub merge_auto: bool,
     pub risky_auto: bool,
     pub decides_itself: bool,
+    pub actions_off: bool,
 }
 
 pub fn factory(root: &Path) -> Factory {
@@ -52,9 +53,31 @@ pub fn factory(root: &Path) -> Factory {
         merge_auto: get("merge").and_then(toml::Value::as_str).map(str::trim) == Some("auto"),
         risky_auto: get("risky").and_then(toml::Value::as_str).map(str::trim) == Some("auto"),
         decides_itself: get("decide").and_then(toml::Value::as_str).map(str::trim) == Some("self"),
+        actions_off: get("actions").and_then(toml::Value::as_str).map(str::trim) == Some("off"),
         review_rounds: get("review_rounds").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 6) as u32),
         required_checks: get("required_checks").and_then(toml::Value::as_array).map(|a| a.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect()).unwrap_or_default(),
     }
+}
+
+fn machines_on(os: &str, arch: &str, actions_off: bool) -> String {
+    let actions = "GitHub Actions is off in this repository and stays off: never turn it on, never push a trigger for it, and don't count on a workflow running";
+    let rest = "This holds even where the spec asks for it: don't plan it, file it, wait on it, or hold work back for it. When the product also has to run somewhere else, write that part, check it as far as this machine can (types, a check for that target, tests around the calls to the system), and list it in the README as not tried there yet.";
+    match (os, actions_off) {
+        ("linux", _) => format!(
+            "## Where this runs\nEvery build, test and screenshot runs on Linux ({arch}). There is no Mac, Windows machine or phone here, and none will come.{} {rest}",
+            if actions_off { format!(" {actions}.") } else { String::new() }
+        ),
+        (_, true) => format!("## Where this runs\n{actions}. {rest}"),
+        _ => String::new(),
+    }
+}
+
+pub fn machines(repo: &Path) -> String {
+    machines_on(std::env::consts::OS, std::env::consts::ARCH, factory(repo).actions_off)
+}
+
+pub fn knowing(machines: &str, prompt: &str) -> String {
+    if machines.is_empty() { prompt.to_owned() } else { format!("{machines}\n\n{prompt}") }
 }
 
 pub fn new_id(taken: impl Fn(&str) -> bool) -> String {
@@ -719,6 +742,16 @@ mod tests {
     use super::*;
     use tessel_proto::proof::{Finding, Severity};
 
+    #[test]
+    fn everyone_is_told_which_machines_exist() {
+        let hub = machines_on("linux", "x86_64", true);
+        assert!(hub.contains("no Mac") && hub.contains("Actions is off") && hub.contains("even where the spec asks"), "{hub}");
+        assert!(!machines_on("linux", "x86_64", false).contains("Actions"));
+        assert_eq!(machines_on("macos", "aarch64", false), "", "on a person's own Mac there's nothing to rule out");
+        assert_eq!(knowing("", "Do it."), "Do it.");
+        assert!(knowing(&hub, "Do it.").ends_with("\n\nDo it."));
+    }
+
     fn task(id: &str, state: TaskState, deps: &[&str], at: u64) -> Task {
         Task {
             id: id.into(),
@@ -966,7 +999,7 @@ mod tests {
 
     #[test]
     fn a_failed_proof_goes_back_to_the_agent_a_few_times_then_to_you() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
         let failed = Proof { verdict: Verdict::Failed, ..Default::default() };
         let mut t = task("a", TaskState::Proving, &[], 0);
         assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
@@ -1004,7 +1037,7 @@ mod tests {
 
     #[test]
     fn you_merge_unless_the_repository_says_auto_and_risky_code_waits_unless_it_says_so_too() {
-        let mut f = Factory { model: None, land: None, auto_land: false, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false };
+        let mut f = Factory { model: None, land: None, auto_land: false, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
         assert!(!merges_itself(&f, false, Some(Risk::Low)), "by default the pull request waits for your click");
         f.merge_auto = true;
         assert!(merges_itself(&f, false, Some(Risk::Medium)));
@@ -1035,7 +1068,7 @@ mod tests {
 
     #[test]
     fn only_a_small_clean_proven_change_lands_by_itself_and_only_when_asked_to() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false };
+        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
         let t = task("a", TaskState::Proving, &[], 0);
         let tested = vec![tessel_proto::proof::Verified { command: "cargo test".into(), ok: true, output: String::new(), ms: 1, rule: None }];
         let clean = Proof { verdict: Verdict::Proven, files: 2, verify: tested, ..Default::default() };

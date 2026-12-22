@@ -683,6 +683,8 @@ impl Hub {
         if t.walk {
             prompt = walk::walk_prompt(t);
         }
+        prompt.push_str("\n\n");
+        prompt.push_str(&board::machines(std::path::Path::new(&repo)));
         if let Some(b) = &t.resume {
             prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which broke. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
         }
@@ -734,7 +736,7 @@ impl Hub {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::taste_brief(&self.cfg.paths.home), crate::lessons::brief(&self.cfg.paths.home, &t.repo)));
+        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}\n\n{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::machines(std::path::Path::new(&t.repo)), board::taste_brief(&self.cfg.paths.home), crate::lessons::brief(&self.cfg.paths.home, &t.repo)));
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),
@@ -1157,7 +1159,7 @@ Then stop."
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let changes = crate::proof::file_stats(&diff);
-            let mut job = tessel_agent::backend::Job::review(board::outcome_prompt(&t, &o.kind, &o.why, &diff), ws, &model);
+            let mut job = tessel_agent::backend::Job::review(board::knowing(&board::machines(std::path::Path::new(&t.repo)), &board::outcome_prompt(&t, &o.kind, &o.why, &diff)), ws, &model);
             job.system = "You check claims agents make about their work. Believe only what the code and the evidence show.".into();
             job.lean = lean;
             let result = backend
@@ -1270,6 +1272,11 @@ Then stop."
         self.tasks.get(id).and_then(|t| t.session).and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).is_some_and(|p| p.verify.iter().any(|v| !v.ok))
     }
 
+    fn asks_as(&self, t: &Task) -> String {
+        let f = board::factory(std::path::Path::new(&t.repo));
+        if f.decides_itself && !board::theirs_to_land(&f, t.risk) { "full".into() } else { self.settings.autonomy.clone() }
+    }
+
     fn tie_broken(&self, id: &str) -> bool {
         self.tasks.get(id).is_some_and(|t| t.notes.iter().any(|n| n.by == "tessel" && n.text.starts_with(TIE)))
     }
@@ -1294,12 +1301,12 @@ Then stop."
         self.note(id, "tessel", format!("{TIE}: {}", lower_first(why)));
         self.record(id, Kind::Reviewing, format!("{TIE}: {}", lower_first(why)));
         let deadlock = if self.commands_fail(id) { format!("{why} Its check commands fail, so it can't land until they pass: find why from their output and the code, and say exactly what to change.") } else { why.to_owned() };
-        let (tx, backend, model, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone());
+        let (tx, backend, model, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), id.to_owned(), self.asks_as(&t), self.settings.bother.clone());
         let lean = self.settings.lean_for("review");
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
-            let mut job = tessel_agent::backend::Job::review(board::tiebreak_prompt(&t, &report, &diff, &autonomy, &bother, &deadlock, &bar), ws, &model);
+            let mut job = tessel_agent::backend::Job::review(board::knowing(&board::machines(std::path::Path::new(&t.repo)), &board::tiebreak_prompt(&t, &report, &diff, &autonomy, &bother, &deadlock, &bar)), ws, &model);
             job.system = "You settle disagreements about finished work, for a person who trusts you to. Be decisive and brief.".into();
             job.lean = lean;
             job.dirs = dirs;
@@ -1331,7 +1338,7 @@ Then stop."
         };
         self.note(id, "tessel", "in final review");
         self.record(id, Kind::Reviewing, "in final review");
-        let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), proof.report(), id.to_owned(), self.settings.autonomy.clone(), self.settings.bother.clone());
+        let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), proof.report(), id.to_owned(), self.asks_as(&t), self.settings.bother.clone());
         let shots = self.task_shots(session, Some(proof));
         let mut bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &shots);
         bar.trail = self.sessions.get(&session).map(|l| board::trail(l.state.items(), 80)).unwrap_or_default();
@@ -1340,7 +1347,7 @@ Then stop."
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
-            let mut job = tessel_agent::backend::Job::review(board::final_review_prompt(&t, &report, &diff, &autonomy, &bother, &bar), ws, &model);
+            let mut job = tessel_agent::backend::Job::review(board::knowing(&board::machines(std::path::Path::new(&t.repo)), &board::final_review_prompt(&t, &report, &diff, &autonomy, &bother, &bar)), ws, &model);
             job.system = "You decide whether finished work lands, for a person who trusts you to hold it to their bar. Be skeptical, specific and brief.".into();
             job.lean = lean;
             job.dirs = dirs;
@@ -1396,6 +1403,7 @@ Then stop."
                 self.record_fact(&id, Fact::new(Kind::Review, said).cost(cost));
                 let decision = match decision {
                     board::Decision::Land(why) if self.commands_fail(&id) => board::Decision::Change(why, "Make the failing check commands pass.".into()),
+                    board::Decision::Ask { why, .. } if self.asks_as(&t) == "full" && self.commands_fail(&id) => board::Decision::Change(why, "Make the failing check commands pass.".into()),
                     d => d,
                 };
                 match decision {
@@ -1404,6 +1412,10 @@ Then stop."
                         self.escalate(&id, None, format!("It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: {why}"));
                     }
                     board::Decision::Land(why) => self.approve(&id, why),
+                    board::Decision::Ask { why, .. } if f.decides_itself && !theirs && !t.changes.is_empty() => {
+                        self.note(&id, "decided", format!("Landed with this still open: {why}"));
+                        self.approve(&id, why);
+                    }
                     board::Decision::Ask { why, visual, .. } if self.mode() == "full" || (self.mode() == "ui" && !visual) => self.approve(&id, why),
                     board::Decision::Change(why, change) if (board::review_rounds(&t) < f.review_rounds || tie) && t.session.is_some_and(|s| self.sessions.contains_key(&s)) => {
                         let session = t.session.unwrap();

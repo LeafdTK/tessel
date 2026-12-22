@@ -2605,6 +2605,23 @@ async fn in_its_own_repo_a_deadlock_lands_and_what_is_left_becomes_its_own_task(
 }
 
 #[tokio::test]
+async fn in_its_own_repo_a_reviewer_with_a_question_lands_it_and_says_what_is_open() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[factory]\ndecide = \"self\"\nactions = \"off\"\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 2\"\n");
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"ask\", \"why\": \"It was never tried on a Mac.\", \"options\": [{\"label\": \"Turn Actions on\", \"what\": \"Run it there.\"}], \"visual\": false}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Mac pictures", vec![], Some("keep"))).await.unwrap() else { panic!() };
+    let first = task_until(&c, &task.id, "gets a session", |t| t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|x| Some(x.id) == first.session).unwrap().cwd);
+    std::fs::write(ws.join("shoot.sh"), "echo shoot\n").unwrap();
+    let done = task_until(&c, &task.id, "stops moving", |t| t.state.finished() || t.state == TaskState::Review).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?} {:?}", done.ask, done.notes);
+    assert!(done.notes.iter().any(|n| n.by == "decided" && n.text == "Landed with this still open: It was never tried on a Mac."), "{:?}", done.notes);
+    assert!(!done.notes.iter().any(|n| n.text.starts_with("the tie-breaker is deciding")), "and nobody asks twice: {:?}", done.notes);
+}
+
+#[tokio::test]
 async fn risky_work_lands_by_itself_only_where_the_repo_says_so() {
     use tessel_proto::task::TaskState;
     for (risky, ends) in [("", TaskState::Review), ("risky = \"auto\"\n", TaskState::Landed)] {

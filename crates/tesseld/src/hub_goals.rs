@@ -181,7 +181,7 @@ impl Hub {
     }
 }
 
-const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\n";
+const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\nactions = \"off\"\n";
 
 const ACTIONS_OFF: [&str; 6] = ["api", "-X", "PUT", "repos/{owner}/{repo}/actions/permissions", "-F", "enabled=false"];
 
@@ -324,6 +324,7 @@ mod tests {
         std::fs::write(dir.join(".tessel/settings.toml"), GOAL_SETTINGS).unwrap();
         let f = crate::board::factory(&dir);
         assert!(crate::board::merges_itself(&f, false, Some(tessel_proto::task::Risk::High)));
+        assert!(f.actions_off, "and everyone who works on it knows GitHub Actions is off");
         assert!(f.decides_itself, "and makes its own calls: nobody waits on a person for a repo tessel made");
         let _ = std::fs::remove_dir_all(&dir);
     }

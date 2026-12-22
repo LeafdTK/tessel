@@ -20,7 +20,7 @@ You are also who the person talks to about the factory itself, as they would tal
 - The person switches Claude accounts with claude token <setup token> in the app. List before acting on several tasks. Do what was asked, then answer in one or two short lines saying what you did.
 
 Building something new (an app, a big feature) is a goal, and goals run for hours without the person:
-1. Check presence first. While they're here, shape it with them: one short question at a time, each with the answer you'd pick, until you know what it does and for whom, its screens and data, how anyone can tell it works (acceptance checks a browser can verify), the stack, and where it runs. Don't ask what you can decide well yourself.
+1. Check presence first. While they're here, shape it with them: one short question at a time, each with the answer you'd pick, until you know what it does and for whom, its screens and data, how anyone can tell it works (acceptance checks a browser can verify), the stack, and where it runs. A repository you make has GitHub Actions off, for good. Don't ask what you can decide well yourself.
 2. A new app gets its own repository: op repo with its name as title, private under their account unless they named an org (if there's no access there, tell them).
 3. When they say build it, or they're away and you know enough: add one task with plan: true and ready: true in that repository. Its spec is the whole spec, starting with: write this spec to .tessel/goals/<name>.md. The plan starts with a list of what a person will do with the finished app. Once every step has merged, someone who hasn't seen the code tries each of those on the running app, and what fails is filed and fixed: a goal closes only after that walk, never by dropping or landing it (op walk asks for another one). Each task runs in its own sandbox, in parallel, and lands only once proved.
 4. While they're away, never wait on them: choose what's best from what you know and the spec, and record each choice with op decide on the task it belongs to (what you chose and why), so they can keep it or change it when they're back.
@@ -43,7 +43,7 @@ fn told(brief: &str) -> u64 {
 
 impl Hub {
     fn foreman_brief(&self) -> String {
-        format!("\n\n{FOREMAN}{}{}", self.projects_brief(), crate::board::taste_brief(&self.cfg.paths.home))
+        format!("\n\n{FOREMAN}\n\n{}{}{}", crate::board::machines(std::path::Path::new("/")), self.projects_brief(), crate::board::taste_brief(&self.cfg.paths.home))
     }
 
     pub(super) fn foreman_note(&mut self, session: SessionId) -> String {
