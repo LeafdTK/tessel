@@ -535,7 +535,7 @@ impl Shell {
                                 .gap_3()
                                 .items_center()
                                 .child(
-                                    theme::button(&p, "bring-github", if self.bringing_github { "Bringing your GitHub sign-in…" } else { "Bring your GitHub sign-in" }, Some("github"), theme::ButtonKind::Secondary)
+                                    theme::button(&p, "bring-github", if self.bringing_github { "Copying your GitHub sign-in…" } else { "Copy your GitHub sign-in" }, Some("github"), theme::ButtonKind::Secondary)
                                         .test_support()
                                         .when(!self.bringing_github, |b| b.on_click(cx.listener(|this, _, _, cx| this.bring_github(cx)))),
                                 )

@@ -1089,7 +1089,7 @@ impl Shell {
                         }
                         if ready {
                             let to = id.clone();
-                            list = list.child(theme::float_item(&p, i("bring"), Some("package"), "Bring your Claude…", None, false).test_support().on_click(act(Box::new(move |this, w, cx| this.setup_flow_bring(to.clone(), w, cx)), true)));
+                            list = list.child(theme::float_item(&p, i("bring"), Some("package"), "Copy your Claude…", None, false).test_support().on_click(act(Box::new(move |this, w, cx| this.setup_flow_bring(to.clone(), w, cx)), true)));
                         }
                         if showing {
                             list = list.child(theme::float_item(&p, i("sign-in"), Some("log-in"), "Sign in to Claude there", None, false).test_support().on_click(act(Box::new(|this, w, cx| this.host_sign_in(w, cx)), true)));

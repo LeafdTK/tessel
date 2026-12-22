@@ -142,7 +142,7 @@ pub static COMMANDS: &[Spec] = &[
     c("host.use", "Show this Mac", "laptop", None, r#"{"host":"mac"}"#, "host: a host's id or name (Settings › Hosts), or mac. the window shows that machine's chats"),
     c("host.add", "Add a host…", "server", None, "{}", "opens Settings › Hosts to add one (`tesselctl host add` does it without the window)"),
     q("host.list", "Every host", ""),
-    q("host.bring", "Bring your Claude to a host…", "host: id or name. its sign-in, CLAUDE.md, settings, skills, git identity: picked in the setup flow"),
+    q("host.bring", "Copy your Claude to a host…", "host: id or name. its sign-in, CLAUDE.md, settings, skills, git identity: picked in the setup flow"),
     c("app.factory", "Turn the factory on or off", "factory", None, "{}", "on?: true|false (without it, the other way round). proving changes against the rules"),
     c("app.view", "Show the factory", "factory", None, r#"{"view":"factory"}"#, "view: chats|factory. the window shows your chats, or the factory's queue and what needs you"),
     c("app.view", "Show chats", "message-square", None, r#"{"view":"chats"}"#, ""),

@@ -366,11 +366,11 @@ impl Shell {
         let name = f.pending.as_ref().map(|(h, _)| h.name.clone()).or_else(|| f.host.as_ref().and_then(|id| self.hosts.list.get(id)).map(|h| h.name.clone())).unwrap_or_default();
         let running = step == Step::Setup && self.flow_run().is_none_or(|r| r.done.is_none());
         let failed = self.flow_run().and_then(|r| r.done.as_ref()).is_some_and(Result::is_err);
-        let title = if f.existing.is_some() { format!("Bring your Claude to {name}") } else { "Add a host".to_owned() };
+        let title = if f.existing.is_some() { format!("Copy your Claude to {name}") } else { "Add a host".to_owned() };
 
         let mut steps = h_flex().flex_shrink_0().gap(theme::z(14.)).set(Type::Callout);
         let first = usize::from(f.existing.is_some());
-        for (i, n) in ["Where", "Bring", "Set up", "Ready"].iter().enumerate().skip(first) {
+        for (i, n) in ["Where", "Copy over", "Set up", "Ready"].iter().enumerate().skip(first) {
             let on = i == step.number();
             steps = steps.child(
                 h_flex()
@@ -390,14 +390,14 @@ impl Shell {
 
         let next_label = match step {
             Step::Where => "Next",
-            Step::Bring if f.existing.is_some() => "Bring it",
+            Step::Bring if f.existing.is_some() => "Copy over",
             Step::Bring => "Set it up",
             Step::Setup => "Close",
             Step::Ready => "Done",
         };
         let took = self.flow_run().and_then(|r| r.took).filter(|_| step == Step::Ready);
         let aside = if running { Some("Closing this doesn't stop it.".to_owned()) } else { took.map(|t| format!("{name} is ready, in {}s", t.as_secs())) };
-        let can_go = !running && (step != Step::Where || self.hosts.form.as_ref().is_some_and(|f| f.filled(cx)));
+        let can_go = !running && !(step == Step::Bring && f.wants_sign_in()) && (step != Step::Where || self.hosts.form.as_ref().is_some_and(|f| f.filled(cx)));
         let footer = super::cards::dialog_foot()
             .children(aside.map(|t| div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).child(t)))
             .when(matches!(step, Step::Where | Step::Bring), |d| {
@@ -414,11 +414,11 @@ impl Shell {
                     this.switch_host(id, cx);
                 })))
             })
-            .child(theme::button(&p, "flow-next", next_label, None, if running || (step == Step::Bring && f.wants_sign_in()) { theme::ButtonKind::Secondary } else { theme::when(can_go, theme::ButtonKind::Primary) }).test_support().on_click(cx.listener(
+            .child(theme::button(&p, "flow-next", next_label, None, if running { theme::ButtonKind::Secondary } else { theme::when(can_go, theme::ButtonKind::Primary) }).test_support().on_click(cx.listener(
                 move |this, _, window, cx| {
                     if running || failed {
                         this.flow_close(cx);
-                    } else {
+                    } else if can_go {
                         this.flow_next(window, cx);
                     }
                 },
@@ -440,12 +440,13 @@ impl Shell {
                 }
             }))
             .child(
-                div().w(px(600.)).max_w(relative(0.92)).h(relative(0.84)).flex().flex_col().child(v_flex()
+                v_flex()
                     .id("setup-flow")
                     .test_support()
                     .aria_label("Set up a host")
-                    .w_full()
-                    .max_h_full()
+                    .w(px(600.))
+                    .max_w(relative(0.92))
+                    .max_h(relative(0.92))
                     .rounded(px(theme::R_PANEL))
                     .border_1()
                     .border_color(p.separator)
@@ -455,7 +456,7 @@ impl Shell {
                     .child(super::cards::dialog_head(&p, title, Some(steps.into_any_element())))
                     .child(super::cards::dialog_body("flow-body", body))
                     .children(f.error.clone().map(|e| div().flex_shrink_0().px(theme::z(super::cards::DIALOG_PAD)).pb(theme::z(12.)).set(Type::Callout).text_color(p.failed).child(e)))
-                    .child(footer)),
+                    .child(footer),
             )
             .into_any_element()
     }
@@ -589,7 +590,7 @@ impl Shell {
                 let needed = matches!(f.sign_in, SignIn::Needed);
                 let about = match (inv.claude, needed || f.existing.is_some()) {
                     (_, false) => "Skipped. Sign in there later from Settings › Hosts.",
-                    (true, true) => "Sharing this Mac's would sign you out here.",
+                    (true, true) => "Needs its own sign-in.\nSharing this one would sign you out here.",
                     (false, true) => "Claude Code isn't on this Mac, so paste a token from one that has it.",
                 };
                 let main = if needed { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary };
@@ -641,6 +642,7 @@ impl Shell {
                         .child(div().set(Type::Body).font_weight(FontWeight(550.)).child("Didn't sign in"))
                         .child(div().set(Type::Subheadline).text_color(p.failed).child(why.clone())),
                 )
+                .child(skip(cx))
                 .child(act("flow-paste-token", "Paste a token", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
                 .when(inv.claude, |d| d.child(act("flow-sign-in", "Try again", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
                 .into_any_element(),
