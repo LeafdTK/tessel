@@ -1483,9 +1483,7 @@ impl Shell {
             .bg(p.raised)
             .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.talk_input).id("talk-input").appearance(false)))
             .child(
-                theme::button(&p, "talk-send", "Send", Some("arrow-up"), theme::when(!self.talk_input.read(cx).value().trim().is_empty(), theme::ButtonKind::Primary))
-                    .h(theme::z(32.))
-                    .rounded(theme::z(theme::R_CARD))
+                super::composer::submit(&p, "talk-send", "Send", !self.talk_input.read(cx).value().trim().is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx)))
                     .test_support(),
             );

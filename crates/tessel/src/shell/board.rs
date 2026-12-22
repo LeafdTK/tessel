@@ -255,7 +255,6 @@ impl Shell {
 
     pub(crate) fn task_composer(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let glass = crate::glass::liquid();
         let typed = self.task_title.read(cx).value().to_string();
         let (start_label, draft_label) = match (self.slack_mention(&typed), split_tasks(&typed)) {
             (Some(c), _) => (format!("Read #{}", c.name), "Read into drafts".to_owned()),
@@ -323,17 +322,9 @@ impl Shell {
             }))
             .test_support()
             .child(Icon::empty().path("icons/paperclip.svg").size(theme::z(16.)));
-        let pad = 14.;
         let empty = self.task_title.read(cx).value().trim().is_empty() && self.board_attachments.is_empty();
-        let composer = v_flex()
-            .w_full()
-            .p(theme::z(pad))
-            .gap(theme::z(10.))
-            .rounded(theme::z(theme::outer(theme::by_height(CONTROL), pad)))
-            .border_1()
-            .border_color(p.separator)
-            .when(!glass, |d| d.bg(p.raised).shadow_md())
-            .when(glass, |d| d.relative().child(super::glass_spot(theme::outer(theme::by_height(CONTROL), pad))))
+        let composer = super::composer::message_box(&p)
+            .children(super::composer::box_glass())
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.board_attach_paths(paths.paths().to_vec(), cx)))
             .child(div().w_full().min_h(theme::z(24.)).ml(theme::z(-12.)).text_size(theme::z(15.)).line_height(theme::z(22.)).child({
                 let me = cx.entity().downgrade();

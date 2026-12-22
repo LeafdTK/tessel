@@ -109,7 +109,7 @@ impl Shell {
             .bg(p.raised)
             .shadow_sm()
             .child(div().flex_1().min_w_0().text_size(theme::z(15.)).child(Input::new(&self.talk_input).id("talk-input").appearance(false)))
-            .child(theme::button(&p, "talk-send", "Send", Some("arrow-up"), theme::when(!self.talk_input.read(cx).value().trim().is_empty(), theme::ButtonKind::Primary)).h(theme::z(34.)).rounded(theme::z(theme::nested(theme::by_height(48.), 7.))).on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx))).test_support());
+            .child(super::composer::submit(&p, "talk-send", "Send", !self.talk_input.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx))).test_support());
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
         let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
         let asked = items.iter().rposition(|it| matches!(it.body, ItemBody::User { .. }));
