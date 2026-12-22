@@ -689,6 +689,40 @@ async fn a_deleted_workspace_comes_back_with_its_work_until_it_is_deleted_for_go
     assert!(list(&c).await.is_empty() && deleted(&c).await.is_empty(), "deleted for good");
 }
 
+#[tokio::test]
+async fn a_workspace_stays_while_another_chat_is_in_it_or_its_work_cannot_be_kept() {
+    let d = Daemon::start(&["plain"]).await;
+    let repo = d.cfg.paths.home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["commit", "-q", "--allow-empty", "-m", "init"]] {
+        git(&repo, args);
+    }
+    let (c, _) = d.client().await;
+    let made = Request::SessionCreate {
+        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some("two-of-us".into()), ..Default::default() }),
+        goal: Some("first".into()), prompt: None, model: None, parent: None, attachments: vec![],
+    };
+    let Response::Session { summary: first } = c.request(made).await.unwrap() else { panic!() };
+    let ws = PathBuf::from(&first.cwd);
+    let second = create(&c, &first.cwd, None).await;
+    let delete = |id| Request::SessionDelete { cmd_id: Uuid::new_v4(), session: id, remove_worktree: true };
+
+    c.request(delete(first.id)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(ws.exists(), "the other chat still works there");
+    assert!(!deleted(&c).await[0].workspace_removed);
+
+    std::fs::write(ws.join("notes.md"), "not committed yet\n").unwrap();
+    std::fs::write(ws.join(".git"), "gitdir: /nowhere\n").unwrap();
+    c.request(delete(second.id)).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while deleted(&c).await.iter().any(|x| x.workspace_removed) {
+        assert!(tokio::time::Instant::now() < deadline, "it says the workspace went");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(std::fs::read_to_string(ws.join("notes.md")).unwrap(), "not committed yet\n");
+}
+
 // ---- slow clients ---------------------------------------------------------------------
 
 #[tokio::test]

@@ -97,7 +97,7 @@ pub enum HubMsg {
     Reply { client: ClientId, id: u64, result: Result<Response, RpcError> },
     /// a worktree finished being made (or failed) for a pending create.
     WorktreeReady { client: ClientId, id: u64, create: Box<Create>, result: Result<worktree::Created, RpcError>, setup: Option<String> },
-    WorkKept { session: SessionId, kept: Option<String> },
+    WorkKept { session: SessionId, kept: Option<String>, removed: bool },
     RunAdvance { run: SessionId },
     Proof { session: SessionId, proof: Box<tessel_proto::proof::Proof> },
     ProofIdle { session: SessionId },
@@ -1032,9 +1032,10 @@ impl Hub {
                 }
                 self.respond(client, id, result.map(|choices| Response::Choices { choices }).map_err(|e| RpcError::new(ErrorCode::Conflict, e)));
             }
-            HubMsg::WorkKept { session, kept } => {
+            HubMsg::WorkKept { session, kept, removed } => {
                 if let Some(d) = self.deleted.get_mut(&session) {
                     d.row.kept = kept;
+                    d.row.workspace_removed = removed;
                     self.store.mark_deleted(session, d.row.clone());
                 }
             }
@@ -1354,8 +1355,10 @@ impl Hub {
                     self.pr_read.lock().unwrap().remove(&session);
                     let b = self.browser.clone();
                     tokio::spawn(async move { b.close(session).await });
-                    let wt = live.state.meta.worktree.clone().filter(|_| remove_worktree);
                     let path = live.state.meta.cwd.clone();
+                    let shared = self.sessions.values().any(|s| s.state.meta.cwd == path);
+                    let ours = Path::new(&path).starts_with(&self.cfg.paths.workspaces);
+                    let wt = live.state.meta.worktree.clone().filter(|_| remove_worktree && !shared && ours);
                     let archive_env = wt.as_ref().map(|w| crate::setup::env(&path, &w.repo, self.ports.of(&path)));
                     if wt.is_some() {
                         self.ports.release(&path);
@@ -1367,8 +1370,15 @@ impl Hub {
                     let tx = self.tx.clone();
                     tokio::spawn(async move {
                         if let (Some(wt), Some(env)) = (&wt, &archive_env) {
-                            let kept = worktree::keep_work(&path, &session.to_string()).await;
-                            let _ = tx.send(HubMsg::WorkKept { session, kept });
+                            let kept = match worktree::keep_work(&path, &session.to_string()).await {
+                                Ok(kept) => kept,
+                                Err(e) => {
+                                    eprintln!("tesseld: {path} stays, because its work couldn't be kept: {e}");
+                                    let _ = tx.send(HubMsg::WorkKept { session, kept: None, removed: false });
+                                    return;
+                                }
+                            };
+                            let _ = tx.send(HubMsg::WorkKept { session, kept, removed: true });
                             let (ws, repo) = (std::path::PathBuf::from(&path), std::path::PathBuf::from(&wt.repo));
                             let scripts = {
                                 let (ws, repo) = (ws.clone(), repo.clone());

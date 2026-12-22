@@ -219,9 +219,12 @@ pub fn kept_ref(session: &str) -> String {
 
 const AS_TESSEL: [(&str, &str); 4] = [("GIT_AUTHOR_NAME", "tessel"), ("GIT_AUTHOR_EMAIL", "tessel@localhost"), ("GIT_COMMITTER_NAME", "tessel"), ("GIT_COMMITTER_EMAIL", "tessel@localhost")];
 
-pub async fn keep_work(path: &str, session: &str) -> Option<String> {
+pub async fn keep_work(path: &str, session: &str) -> Result<Option<String>, String> {
     let dir = Path::new(path);
-    let head = git(dir, &["rev-parse", "HEAD"], QUICK).await.ok()?;
+    if !dir.exists() {
+        return Ok(None);
+    }
+    let head = git(dir, &["rev-parse", "HEAD"], QUICK).await?;
     let index = std::env::temp_dir().join(format!("tessel-keep-{session}"));
     let index_path = index.to_string_lossy().into_owned();
     let apart = [("GIT_INDEX_FILE", index_path.as_str())];
@@ -238,13 +241,7 @@ pub async fn keep_work(path: &str, session: &str) -> Option<String> {
     }
     .await;
     let _ = std::fs::remove_file(&index);
-    match kept {
-        Ok(k) => k,
-        Err(e) => {
-            eprintln!("tesseld: keeping the work in {path}: {e}");
-            None
-        }
-    }
+    kept
 }
 
 pub async fn bring_back(repo: &str, path: &str, branch: &str, kept: Option<&str>) -> Result<(), String> {
@@ -465,13 +462,13 @@ mod tests {
         let made = create(src.to_str().unwrap(), &WorktreeSpec::default(), &tmp.path().join("ws"), "keep").await.unwrap();
         let ws = Path::new(&made.path);
 
-        assert_eq!(keep_work(&made.path, "s1").await, None, "nothing changed, nothing to keep");
+        assert_eq!(keep_work(&made.path, "s1").await, Ok(None), "nothing changed, nothing to keep");
 
         std::fs::write(ws.join("a.txt"), "two\n").unwrap();
         std::fs::write(ws.join("new.txt"), "fresh\n").unwrap();
         git(ws, &["add", "a.txt"], QUICK).await.unwrap();
         let staged_before = git(ws, &["diff", "--cached", "--name-only"], QUICK).await.unwrap();
-        let kept = keep_work(&made.path, "s1").await.expect("the work is kept");
+        let kept = keep_work(&made.path, "s1").await.unwrap().expect("the work is kept");
         assert_eq!(git(ws, &["diff", "--cached", "--name-only"], QUICK).await.unwrap(), staged_before, "the real index is left alone");
         assert_eq!(git(&src, &["stash", "list"], QUICK).await.unwrap(), "", "and so is the stash");
 
