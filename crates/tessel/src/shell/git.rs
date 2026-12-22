@@ -316,7 +316,7 @@ impl Shell {
                     .min_w_0()
                     .set(Type::Code)
                     .child(div().min_w_0().flex_shrink(1.0).truncate().text_color(p.tertiary).child(dir))
-                    .child(div().flex_shrink_0().text_color(p.label).child(name)),
+                    .child(div().min_w_0().truncate().text_color(p.label).child(name)),
             )
             .when(f.added + f.removed > 0, |d| {
                 d.child(
