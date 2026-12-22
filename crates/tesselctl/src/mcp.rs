@@ -105,7 +105,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "name": "tessel_task",
             "description": "The board's tasks, ids by prefix. add (title, spec, repo, after, ready, plan, accept), accept (items: a goal's list; or id, accept: what a step finishes), note (text, after), tell, decide, remember, outcome (text), choose (index), settings (patch), repo (title, owner), notify (kind, text).",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "kind": {"type": "string"},
@@ -398,12 +398,12 @@ impl Server {
                         let deps = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
                         let ready = args.get("ready").and_then(Value::as_bool).unwrap_or(false);
                         let plan = args.get("plan").and_then(Value::as_bool).unwrap_or(false);
-                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args) }).await? {
+                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args), walk: false }).await? {
                             Response::Task { task } => format!("added {}", line(&task)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    op @ ("show" | "start" | "land" | "drop" | "clear" | "tell" | "choose") => {
+                    op @ ("show" | "start" | "land" | "drop" | "clear" | "tell" | "choose" | "walk") => {
                         let want = s("id").trim_start_matches('@').to_lowercase();
                         let tasks = match self.ask(Request::TaskList).await? {
                             Response::Tasks { tasks } => tasks,
@@ -415,6 +415,9 @@ impl Server {
                             [] => anyhow::bail!("no task {want}"),
                             _ => anyhow::bail!("{want} matches {} tasks: give more of its id", hits.len()),
                         };
+                        if matches!(op, "land" | "drop") && t.plan && !t.accept.is_empty() {
+                            anyhow::bail!("{GOALS_CLOSE_BY_WALKING}");
+                        }
                         if op == "show" {
                             show_task(t)
                         } else {
@@ -424,6 +427,7 @@ impl Server {
                                 "land" => TaskAct::Land,
                                 "drop" => TaskAct::Drop,
                                 "clear" => TaskAct::Clear,
+                                "walk" => TaskAct::Walk,
                                 "tell" => TaskAct::Change { text: s("text") },
                                 _ => TaskAct::Choose { index: args.get("index").and_then(Value::as_u64).unwrap_or(0) as usize },
                             };
@@ -638,6 +642,8 @@ pub async fn serve() -> anyhow::Result<()> {
 async fn within<T>(limit: Duration, what: &str, fut: impl std::future::Future<Output = T>) -> anyhow::Result<T> {
     tokio::time::timeout(limit, fut).await.map_err(|_| anyhow::anyhow!("{what} didn't answer in {}s. the page may be frozen (a script that never yields), or tessel may need restarting", limit.as_secs()))
 }
+
+pub const GOALS_CLOSE_BY_WALKING: &str = "a goal closes only once someone has used the finished app: op walk asks for that. what's wrong with a step is told to that step";
 
 fn accept_ids(args: &Value) -> Vec<tessel_proto::task::Accept> {
     args.get("accept").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|id| tessel_proto::task::Accept { id: id.trim().to_owned(), ..Default::default() }).collect()

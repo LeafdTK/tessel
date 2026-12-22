@@ -179,6 +179,8 @@ impl Hub {
         t.link = r.link;
         t.changes = r.changes;
         t.shots = r.shots;
+        t.tried = r.tried;
+        t.found = r.found;
         t.tokens = r.tokens;
         t.proof_cost_usd = r.proof_cost_usd;
         t.attempts = r.attempts;
@@ -190,7 +192,7 @@ impl Hub {
         }
         t.state = r.state;
         let to = t.state;
-        let (pr, landed, parent) = (t.pr.clone(), t.landed.clone(), t.parent.clone());
+        let (pr, landed, parent, walk) = (t.pr.clone(), t.landed.clone(), t.parent.clone(), t.walk);
         if to != from {
             self.state_since.insert(id.to_owned(), now_ms());
             self.record(id, mirrored_kind(to), format!("in its sandbox: {}", to.word()));
@@ -202,11 +204,11 @@ impl Hub {
             self.github_says(id, format!("Opened {url}"));
             self.slack_says(id, format!("Opened <{url}|a pull request> for {title}. It's tested and waiting for your review."));
         }
-        if landed.is_some() && had_landed.is_none() {
+        if landed.is_some() && had_landed.is_none() && !walk {
             let repo = self.tasks.get(id).map(|t| t.repo.clone()).unwrap_or_default();
             self.maybe_warm(&repo, true);
         }
-        if let Some(sha) = landed.clone().filter(|_| had_landed.is_none() && pr.is_none()) {
+        if let Some(sha) = landed.clone().filter(|_| had_landed.is_none() && pr.is_none() && !walk) {
             self.slack_says(id, format!("Landed it ({}).", &sha[..sha.len().min(7)]));
         }
         if let Some(why) = self.tasks.get(id).and_then(|t| broken_box(t, from)) {
@@ -221,7 +223,8 @@ impl Hub {
             }
             self.placed.remove(id);
             crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
-            self.note(id, "tessel", format!("its sandbox {} is deleted: the work is in {}", at.worker, pr.or(landed).unwrap_or_else(|| "nothing".into())));
+            let left = if walk { String::new() } else { format!(": the work is in {}", pr.or(landed).unwrap_or_else(|| "nothing".into())) };
+            self.note(id, "tessel", format!("its sandbox {} is deleted{left}", at.worker));
             self.task_saved(id);
             if let Some(p) = parent {
                 self.parent_progress(&p);

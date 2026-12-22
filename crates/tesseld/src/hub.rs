@@ -93,6 +93,7 @@ pub enum HubMsg {
     RunAdvance { run: SessionId },
     Proof { session: SessionId, proof: Box<tessel_proto::proof::Proof> },
     ProofIdle { session: SessionId },
+    Walked { task: String, walked: Box<walk::Walked> },
     Seen { key: String, workflow: String, cwd: Option<String>, files: std::collections::BTreeMap<String, u128> },
     Labeled { workflow: String, cwd: Option<String>, trigger: String, issues: Vec<serde_json::Value> },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
@@ -941,6 +942,7 @@ impl Hub {
             HubMsg::SlackRead { repo, result, ready, reply } => self.slack_read_done(repo, result, ready, reply),
             HubMsg::Seen { key, workflow, cwd, files } => self.files_seen(key, workflow, cwd, files),
             HubMsg::Labeled { workflow, cwd, trigger, issues } => self.labeled(workflow, cwd, trigger, issues),
+            HubMsg::Walked { task, walked } => self.walked(task, *walked),
             HubMsg::ProofIdle { session } => {
                 self.proving.remove(&session);
             }
@@ -1750,14 +1752,15 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.start_proof(session, anyway, false);
                 Ok(Response::Ack)
             }
-            Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept } => {
-                let made = if attachments.is_empty() && land.is_none() {
+            Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk } => {
+                let made = if attachments.is_empty() && land.is_none() && !walk {
                     self.task_create_from(repo, title, spec, deps, parent, ready, budget_usd, plan, from, accept)
                 } else {
                     match self.task_create(repo, title, spec, deps, parent, false, budget_usd, plan, accept) {
                         Ok(Response::Task { task }) => {
                             if let Some(t) = self.tasks.get_mut(&task.id) {
                                 t.land = land;
+                                t.walk = walk;
                             }
                             self.task_attach(&task.id, attachments, ready)
                         }
@@ -3744,6 +3747,9 @@ mod flow;
 
 #[path = "hub_accept.rs"]
 mod accept;
+
+#[path = "hub_walk.rs"]
+mod walk;
 
 #[path = "hub_workers.rs"]
 mod workers_state;

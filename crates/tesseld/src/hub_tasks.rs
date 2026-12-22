@@ -202,7 +202,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None, accept,
+            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(),
             created_ms: now,
             updated_ms: now,
         };
@@ -335,6 +335,12 @@ impl Hub {
                 }
                 self.stop_swatches(id);
                 match t.pr.clone() {
+                    _ if t.plan => {
+                        self.note(id, "you", "take it as it is");
+                        moved(self.advance(id, TaskState::Landing, Kind::Landing, "you took it as it is"))?;
+                        self.tasks.get_mut(id).unwrap().landed.get_or_insert_with(|| "as it is".into());
+                        moved(self.advance(id, TaskState::Landed, Kind::Landed, "you took it as it is"))?;
+                    }
                     Some(url) if t.notes.iter().rev().find(|n| n.by == "tessel").is_some_and(|n| n.text.starts_with("its checks passed")) => {
                         moved(self.advance(id, TaskState::Checking, Kind::Merging, "you said land: merging its pull request"))?;
                         self.note(id, "tessel", "merging its pull request");
@@ -496,6 +502,7 @@ impl Hub {
                 self.tasks.get_mut(id).unwrap().cleared = true;
                 self.record(id, Kind::Cleared, "cleared off the board");
             }
+            TaskAct::Walk => self.walk_asked(id)?,
             TaskAct::Snooze { until_ms } => return self.snooze_task(id, until_ms),
             TaskAct::Unknown => return Err(RpcError::new(ErrorCode::Invalid, "tessel doesn't know that")),
         }
@@ -627,6 +634,9 @@ impl Hub {
         }
         prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
         prompt.push_str(&board::taste_brief(&self.cfg.paths.home));
+        if t.walk {
+            prompt = walk::walk_prompt(t);
+        }
         if let Some(b) = &t.resume {
             prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which broke. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
         }
@@ -638,7 +648,7 @@ impl Hub {
             goal: Some(title.clone()),
             prompt: Some(prompt),
             attachments,
-            model: Some(f.model.clone().unwrap_or_else(|| self.settings.role("build"))),
+            model: Some(if t.walk { self.settings.role("review") } else { f.model.clone().unwrap_or_else(|| self.settings.role("build")) }),
             parent: None,
             fork: None,
             task: Some(id.to_owned()),
@@ -697,6 +707,10 @@ impl Hub {
     }
 
     pub(super) fn parent_progress(&mut self, parent: &str) {
+        if self.goal_walks(parent) {
+            self.goal_progress(parent);
+            return;
+        }
         if self.tasks.get(parent).is_none_or(|p| p.state != TaskState::Planned) {
             return;
         }
@@ -809,6 +823,7 @@ impl Hub {
                 };
                 self.note(&id, "tessel", said.clone());
                 let _ = self.advance(&id, TaskState::Planned, Kind::Split, said);
+                self.parent_progress(&id);
             }
             self.task_saved(&id);
             self.dispatch();
@@ -838,6 +853,10 @@ impl Hub {
             self.errored_turn(&id, session);
             self.task_saved(&id);
             self.dispatch();
+            return true;
+        }
+        if self.tasks[&id].walk {
+            self.walk_turned(&id, session);
             return true;
         }
         let said = self.sessions.get(&session).and_then(|l| {

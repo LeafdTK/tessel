@@ -661,7 +661,7 @@ async fn run() -> anyhow::Result<()> {
                 let spent = spent_word(t).map(|w| format!("  {w}")).unwrap_or_default();
                 format!("{}  {:<8} {}{after}{cost}{spent}", t.id, format!("{:?}", t.state).to_lowercase(), t.title)
             };
-            let sub = if cmd == "tasks" { "ls".to_owned() } else { args.next("ls, add, events, ready, draft, land, change, choose or drop")? };
+            let sub = if cmd == "tasks" { "ls".to_owned() } else { args.next("ls, add, events, ready, draft, land, walk, change, choose or drop")? };
             let one = |r: Response| match r {
                 Response::Task { task } => Ok(task),
                 other => Err(anyhow::anyhow!("unexpected reply: {other:?}")),
@@ -708,7 +708,7 @@ async fn run() -> anyhow::Result<()> {
                     let plan = args.flag("--plan");
                     let land = args.opt("--land")?;
                     let title = args.rest.join(" ");
-                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land, accept: Vec::new() }).await?)?;
+                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land, accept: Vec::new(), walk: false }).await?)?;
                     println!("{}", line(&t));
                 }
                 "issues" => {
@@ -841,13 +841,20 @@ async fn run() -> anyhow::Result<()> {
                     let t = one(client.request(Request::TaskAct { id, act: TaskAct::Choose { index: n - 1 } }).await?)?;
                     println!("{}", line(&t));
                 }
-                "ready" | "draft" | "land" | "drop" | "change" | "plan" | "decide" | "pr" => {
+                "ready" | "draft" | "land" | "drop" | "change" | "plan" | "decide" | "pr" | "walk" => {
                     let id = args.next("a task")?;
+                    if matches!(sub.as_str(), "land" | "drop") && std::env::var_os("TESSEL_SESSION").is_some() {
+                        let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
+                        if tasks.iter().any(|t| t.id == id && t.plan && !t.accept.is_empty()) {
+                            bail!("{}", mcp::GOALS_CLOSE_BY_WALKING);
+                        }
+                    }
                     let act = match sub.as_str() {
                         "ready" => TaskAct::Ready,
                         "draft" => TaskAct::Draft,
                         "land" => TaskAct::Land,
                         "drop" => TaskAct::Drop,
+                        "walk" => TaskAct::Walk,
                         "plan" => TaskAct::Plan,
                         "decide" => TaskAct::Decide,
                         "pr" => TaskAct::Pr { url: args.next("the pull request link")? },

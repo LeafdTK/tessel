@@ -5,7 +5,7 @@ const KICK_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 pub(super) const STOPPED: &str = "This repository's work stopped moving";
 
 fn still_open(t: &Task) -> bool {
-    !t.state.finished() && (!t.plan || t.state == TaskState::Review)
+    !t.state.finished() && (!t.plan || (t.state == TaskState::Review && t.tried.is_empty()))
 }
 
 pub(super) fn stalled(tasks: &[&Task], moved_ms: u64, now: u64, stall_ms: u64) -> bool {
@@ -48,7 +48,7 @@ pub(super) fn brief(repo: &str, tasks: &[&Task], minutes: u64) -> String {
         out.push_str(&landed.iter().take(8).map(|t| t.title.as_str()).collect::<Vec<_>>().join("; "));
         out.push('\n');
     }
-    out.push_str("\nNobody is here to unstick it, so you do: find out why it stopped (check GitHub for what's already merged) and fix it with your tools. Drop tasks whose work is already on main, start tasks left as drafts, re-file landings for finished work that's stuck, and change what tasks wait for with op note and after. If a plan was set aside but everything its goal asked for is already on main, the goal is done: drop that plan, saying so, rather than filing more. Don't ask: decide, and record each call with op decide. Then stop with one line: what was wrong and what you did.");
+    out.push_str("\nNobody is here to unstick it, so you do: find out why it stopped (check GitHub for what's already merged) and fix it with your tools. Drop tasks whose work is already on main, start tasks left as drafts, re-file landings for finished work that's stuck, and change what tasks wait for with op note and after. If a plan was set aside but everything its goal asked for is already on main, ask for its final walk (op walk, its id): someone uses the finished app, and that decides whether the goal is done. Never drop or land a goal yourself. Don't ask: decide, and record each call with op decide. Then stop with one line: what was wrong and what you did.");
     out
 }
 

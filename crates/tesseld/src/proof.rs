@@ -723,7 +723,9 @@ const LOOKS_AT_ONCE: usize = 4;
 pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule], taste: Option<&str>) -> String {
     let mut p = String::from("You are looking at screenshots of a product after a change, to judge how it looks. Open each picture below with Read: it shows you the image. You can't change anything.\n");
     p.push_str(&format!("\n## What was asked\n{}\n", ask.goal));
-    p.push_str(&format!("\n## What changed\n{}\n", change.paths.iter().take(30).cloned().collect::<Vec<_>>().join("\n")));
+    if !change.paths.is_empty() {
+        p.push_str(&format!("\n## What changed\n{}\n", change.paths.iter().take(30).cloned().collect::<Vec<_>>().join("\n")));
+    }
     p.push_str("\n## The screens\n");
     for s in shots {
         p.push_str(&format!("- {}: {}\n", s.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), s.display()));
@@ -1108,6 +1110,17 @@ async fn use_it(w: &Work<'_>, applying: &[Rule], testing: &[Scenario], mut shots
     look_at(w, &shots, &rules, &mut out).await;
     out.shots = shots;
     out
+}
+
+pub async fn look_over(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, places: &Places, goal: String, shots: &[PathBuf]) -> (Vec<Finding>, f64, tessel_proto::TurnUsage) {
+    let cfg = crate::rules::config(root);
+    let book = crate::rules::load_with(ws, root, None);
+    let rules: Vec<&Rule> = book.rules.iter().filter(|r| r.check == Check::Look).collect();
+    let (ask, change) = (Ask { goal, said: Vec::new() }, Change::default());
+    let work = Work { backend, ws, root, places, ask: &ask, change: &change, cfg: &cfg, room: Room::default() };
+    let mut out = Part::default();
+    look_at(&work, shots, &rules, &mut out).await;
+    (out.found, out.cost, out.tokens)
 }
 
 async fn look_at(w: &Work<'_>, shots: &[PathBuf], rules: &[&Rule], out: &mut Part) {

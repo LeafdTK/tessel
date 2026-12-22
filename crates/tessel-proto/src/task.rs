@@ -147,6 +147,12 @@ pub struct Task {
     pub resume: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accept: Vec<Accept>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub walk: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<crate::proof::Tried>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub found: Vec<crate::proof::Finding>,
     pub created_ms: Millis,
     pub updated_ms: Millis,
 }
@@ -349,6 +355,7 @@ pub enum TaskAct {
     Outcome { kind: String, why: String },
     Mark { kind: String, why: String },
     Snooze { until_ms: Option<Millis> },
+    Walk,
     #[serde(other)]
     Unknown,
 }

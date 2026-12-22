@@ -278,6 +278,8 @@ pub enum Request {
         land: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         accept: Vec<crate::task::Accept>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        walk: bool,
     },
     TaskAccept {
         id: String,
