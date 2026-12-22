@@ -182,7 +182,8 @@ impl Shell {
                     .border_r_1()
                     .border_color(p.separator)
                     .when(self.factory_view, |d| d.child(self.drag_region("stage-titlebar", cx).h(px(theme::TOOLBAR_H))).child(self.view_switch(cx)))
-                    .child(div().flex_1().min_h_0().child(self.stage_rail_body(cx))),
+                    .child(div().flex_1().min_h_0().child(self.stage_rail_body(cx)))
+                    .children(self.gear(cx)),
             )
             .child(div().flex_1().min_w_0().h_full().child(self.stage_cached(cx)))
             .into_any_element()

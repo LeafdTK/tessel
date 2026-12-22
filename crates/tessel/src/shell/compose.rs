@@ -418,19 +418,21 @@ impl Shell {
                             .relative()
                             .child(match self.drawer("sidebar").map(|d| d.open) {
                                 None => self.stage_el(cx),
-                                _ => self.stage_cached(cx),
-                            })
-                            .when(self.drawer("sidebar").is_some_and(|d| !d.open), |d| {
-                                d.child(
-                                    div().absolute().top(px(10.)).left(px(if self.fullscreen { 12. } else { theme::WINDOW_BUTTONS_W + 4. })).child(
-                                        Button::new("stage-sidebar")
-                                            .ghost()
-                                            .small()
-                                            .icon(Icon::empty().path("icons/panel-left.svg"))
-                                            .tooltip("Show sidebar")
-                                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-                                    ),
-                                )
+                                Some(true) => self.stage_cached(cx),
+                                Some(false) => v_flex()
+                                    .size_full()
+                                    .child(
+                                        self.drag_region("stage-bar", cx).flex().items_center().flex_shrink_0().h(px(40.)).pl(px(if self.fullscreen { 12. } else { theme::WINDOW_BUTTONS_W + 4. })).child(
+                                            Button::new("stage-sidebar")
+                                                .ghost()
+                                                .small()
+                                                .icon(Icon::empty().path("icons/panel-left.svg"))
+                                                .tooltip("Show sidebar")
+                                                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                                        ),
+                                    )
+                                    .child(div().w_full().flex_1().min_h_0().child(self.stage_cached(cx)))
+                                    .into_any_element(),
                             }),
                         cx,
                     )),

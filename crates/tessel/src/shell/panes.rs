@@ -531,7 +531,7 @@ impl Shell {
             .on_mouse_move(self.moves_window(cx))
             .when(live, |d| d.child(grip))
             // the conversation has its own; any other pane in the corner gets one, so the sidebar is never out of reach.
-            .when(under_window_buttons && module != Some(Module::Conversation) && !self.drawer("sidebar").is_some_and(|d| d.open), |d| {
+            .when(under_window_buttons && module != Some(Module::Conversation) && self.drawer("sidebar").is_some_and(|d| !d.open), |d| {
                 d.child(
                     Button::new(SharedString::from(format!("pane-{id}-sidebar")))
                         .ghost()
@@ -607,6 +607,16 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.drawer("sidebar").is_none().then(|| {
+            div()
+                .flex_shrink_0()
+                .p_2()
+                .child(Button::new("rail-settings").ghost().small().icon(Icon::empty().path("icons/settings.svg")).tooltip("Settings").on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))))
+                .into_any_element()
+        })
+    }
+
     /// what the header says: the module, or for the conversation the session itself.
     fn pane_title(&self, module: Option<Module>, pane_id: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette.get();
@@ -618,15 +628,19 @@ impl Shell {
                     Some(v) => self.model.sessions.iter().find(|s| s.id == v.session).map_or_else(|| "Chat".to_owned(), |s| s.goal.clone()),
                     None => self.model.open_summary().filter(|_| !self.show_new).map_or_else(|| "New session".to_owned(), |s| s.goal.clone()),
                 };
-                let mut out = vec![
-                    Button::new("toolbar-sidebar")
-                        .ghost()
-                        .small()
-                        .icon(Icon::empty().path("icons/panel-left.svg"))
-                        .tooltip(if self.drawer("sidebar").is_some_and(|d| d.open) { "Hide sidebar" } else { "Show sidebar" })
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-                        .into_any_element(),
-                ];
+                let mut out: Vec<AnyElement> = self
+                    .drawer("sidebar")
+                    .map(|d| {
+                        Button::new("toolbar-sidebar")
+                            .ghost()
+                            .small()
+                            .icon(Icon::empty().path("icons/panel-left.svg"))
+                            .tooltip(if d.open { "Hide sidebar" } else { "Show sidebar" })
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+                            .into_any_element()
+                    })
+                    .into_iter()
+                    .collect();
                 let tabbed = !self.views.contains_key(pane_id) && !self.show_new && self.model.open_summary().is_some();
                 if !tabbed {
                     out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Headline).font_weight(FontWeight(550.)).text_color(ink).child(title).into_any_element());
@@ -683,6 +697,7 @@ impl Shell {
                 .pt(theme::z(10.))
                 .when(self.factory_on(), |d| d.child(self.view_switch(cx)))
                 .child(div().flex_1().min_h_0().child(self.sessions_list(now, cx)))
+                .children(self.gear(cx))
                 .into_any_element(),
             Module::Workspace => v_flex().size_full().child(self.panel_body(cx)).into_any_element(),
             // a terminal needs no session: without one it's a shell in your home folder.
