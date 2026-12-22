@@ -4,8 +4,14 @@ use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskState};
 use tessel_proto::{Origin, PermissionDecision, SessionSummary};
 
-const COL_X: [f32; 4] = [0., 196., 392., 588.];
-const NODE_W: f32 = 168.;
+const FROM_W: f32 = 132.;
+const TASK_W: [f32; 2] = [200., 420.];
+const WHERE_W: f32 = 124.;
+const RESULT_W: f32 = 148.;
+const GAP: f32 = 28.;
+const SIDE_W: f32 = 300.;
+const BESIDE: f32 = 980.;
+const INDENT: f32 = 18.;
 const NODE_H: f32 = 48.;
 const ROW: f32 = 64.;
 const TOP: f32 = 44.;
@@ -105,6 +111,11 @@ impl Shell {
         let pick = self.map_pick.clone().filter(|k| runs.iter().any(|r| &r.key == k)).or_else(|| runs.iter().find(|r| r.needs).or(runs.first()).map(|r| r.key.clone()));
         let chosen = runs.iter().find(|r| Some(&r.key) == pick.as_ref());
         let chain = |r: &Run| chosen.is_some_and(|c| c.group == r.group && (c.key == r.key || r.filed_by.zip(c.session).is_some_and(|(f, s)| f == s.id) || c.filed_by.zip(r.session).is_some_and(|(f, s)| f == s.id)));
+        let room = self.map_w.get() / theme::scale();
+        let beside = room >= BESIDE;
+        let task_w = (room - 80. - if beside { SIDE_W } else { 0. } - FROM_W - WHERE_W - RESULT_W - 3. * GAP).clamp(TASK_W[0], TASK_W[1]);
+        let cols = [(0., FROM_W), (FROM_W + GAP, task_w), (FROM_W + task_w + 2. * GAP, WHERE_W), (FROM_W + task_w + WHERE_W + 3. * GAP, RESULT_W)];
+        let end = |i: usize| cols[i].0 + cols[i].1;
         let height = TOP + (runs.len().max(1) as f32) * ROW + 24.;
 
         let mut first_of: HashMap<String, usize> = HashMap::new();
@@ -118,13 +129,13 @@ impl Shell {
             let oy = row_y(first_of[&r.group]) + NODE_H / 2.;
             let ry = row_y(i) + NODE_H / 2.;
             if let Some(f) = r.filed_by.and_then(|f| runs.iter().position(|x| x.session.is_some_and(|s| s.id == f))) {
-                edges.push((COL_X[1] + 6., row_y(f) + NODE_H, COL_X[1] + 18., ry, on));
+                edges.push((cols[1].0 + 6., row_y(f) + NODE_H, cols[1].0 + INDENT, ry, on));
             } else {
-                edges.push((COL_X[0] + NODE_W, oy, COL_X[1], ry, on));
+                edges.push((end(0), oy, cols[1].0, ry, on));
             }
-            edges.push((COL_X[1] + NODE_W, ry, COL_X[2], ry, on));
+            edges.push((end(1), ry, cols[2].0, ry, on));
             if r.result.is_some() {
-                edges.push((COL_X[2] + NODE_W, ry, COL_X[3], ry, on));
+                edges.push((end(2), ry, cols[3].0, ry, on));
             }
         }
         let (ink, faint) = (p.label, p.tertiary.opacity(0.55));
@@ -164,14 +175,14 @@ impl Shell {
         .left_0()
         .size_full();
 
-        let node = |id: String, x: f32, y: f32, on: bool, needs: bool, body: Div| {
+        let node = |id: String, (x, w): (f32, f32), y: f32, on: bool, needs: bool, body: Div| {
             div()
                 .id(SharedString::from(id))
                 .test_support()
                 .absolute()
                 .left(theme::z(x))
                 .top(theme::z(y))
-                .w(theme::z(NODE_W))
+                .w(theme::z(w))
                 .h(theme::z(NODE_H))
                 .px(theme::z(10.))
                 .flex()
@@ -182,28 +193,27 @@ impl Shell {
                 .bg(p.raised)
                 .border_1()
                 .border_color(if needs { p.blocked } else if on { p.label } else { p.separator })
-                .when(!on && chosen.is_some(), |d| d.opacity(0.62))
                 .child(body)
         };
-        let line = |icon: Option<&'static str>, text: String, strong: bool| {
+        let line = |icon: Option<&'static str>, text: String, strong: bool, on: bool| {
             h_flex()
                 .min_w_0()
                 .gap(theme::z(6.))
                 .items_center()
                 .children(icon.map(|i| Icon::empty().path(format!("icons/{i}.svg")).size(theme::z(12.)).text_color(p.tertiary)))
-                .child(div().min_w_0().truncate().set(if strong { Type::Callout } else { Type::Subheadline }).when(strong, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if strong { p.label } else { p.secondary }).child(text))
+                .child(div().min_w_0().truncate().set(if strong { Type::Callout } else { Type::Subheadline }).when(strong, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if strong && on { p.label } else { p.secondary }).child(text))
         };
-        let mut field = div().relative().w(theme::z(COL_X[3] + NODE_W + 8.)).h(theme::z(height)).child(lines);
+        let mut field = div().relative().w(theme::z(end(3))).h(theme::z(height)).child(lines);
         let label = |x: f32, text: &'static str| div().absolute().left(theme::z(x)).top_0().set(Type::Subheadline).text_color(p.tertiary).child(text);
-        field = field.child(label(COL_X[0], "Asked from")).child(label(COL_X[1], "Agents")).child(label(COL_X[2], "Where")).child(label(COL_X[3], "Results"));
+        field = field.child(label(cols[0].0, "Asked from")).child(label(cols[1].0, "Agents")).child(label(cols[2].0, "Where")).child(label(cols[3].0, "Results"));
         let (here, here_icon) = (self.host_label(), if self.on_host() { "server" } else { "laptop" });
         if !runs.is_empty() {
             field = field.child(
                 div()
                     .absolute()
-                    .left(theme::z(COL_X[2] - 10.))
+                    .left(theme::z(cols[2].0 - 10.))
                     .top(theme::z(TOP - 12.))
-                    .w(theme::z(NODE_W + 20.))
+                    .w(theme::z(WHERE_W + 20.))
                     .h(theme::z(runs.len() as f32 * ROW + 8.))
                     .rounded(theme::z(theme::R_CARD))
                     .border_1()
@@ -217,18 +227,20 @@ impl Shell {
             let y = row_y(i);
             if first_of[&r.group] == i {
                 let group_on = chosen.is_some_and(|c| c.group == r.group);
-                field = field.child(node(format!("map-origin-{i}"), COL_X[0], y, group_on, false, v_flex().child(line(Some(r.origin.icon), r.origin.label.clone(), true))));
+                field = field.child(node(format!("map-origin-{i}"), cols[0], y, group_on, false, v_flex().child(line(Some(r.origin.icon), r.origin.label.clone(), true, group_on))));
             }
             let key = r.key.clone();
             let dot = if r.needs { theme::needs(&p) } else if r.live { theme::working(&p) } else { p.tertiary };
             field = field.child(
                 node(
                     format!("map-run-{}", r.key.replace(':', "-")),
-                    COL_X[1] + if r.filed_by.is_some() { 18. } else { 0. },
+                    if r.filed_by.is_some() { (cols[1].0 + INDENT, task_w - INDENT) } else { cols[1] },
                     y,
                     on,
                     r.needs,
-                    v_flex().child(h_flex().gap(theme::z(6.)).items_center().child(super::status_dot(dot, r.live, &p)).child(div().min_w_0().flex_1().child(line(None, r.title.clone(), true)))).child(line(None, r.sub.clone(), false)),
+                    v_flex()
+                        .child(h_flex().gap(theme::z(8.)).items_center().child(h_flex().w(theme::z(16.)).flex_shrink_0().justify_center().child(super::status_dot(dot, r.live, &p))).child(div().min_w_0().flex_1().child(line(None, r.title.clone(), true, on))))
+                        .when(!r.sub.is_empty(), |d| d.child(div().pl(theme::z(24.)).child(line(None, r.sub.clone(), false, on)))),
                 )
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -236,9 +248,9 @@ impl Shell {
                     cx.notify();
                 })),
             );
-            field = field.child(node(format!("map-where-{i}"), COL_X[2], y, on, false, v_flex().child(line(None, r.place.clone(), true))));
+            field = field.child(node(format!("map-where-{i}"), cols[2], y, on, false, v_flex().child(line(None, r.place.clone(), true, on))));
             if let Some(res) = &r.result {
-                field = field.child(node(format!("map-result-{i}"), COL_X[3], y, on, false, v_flex().child(line(Some(res.icon), res.label.clone(), true))));
+                field = field.child(node(format!("map-result-{i}"), cols[3], y, on, false, v_flex().child(line(Some(res.icon), res.label.clone(), true, on))));
             }
         }
         if runs.is_empty() {
@@ -250,31 +262,36 @@ impl Shell {
             .test_support()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
+            .when(beside, |d| d.h_full())
+            .when(!beside, |d| d.w_full())
             .overflow_y_scroll()
-            .px(theme::z(32.))
-            .pt(theme::z(24.))
+            .px(theme::z(40.))
+            .pt(theme::z(28.))
             .pb(theme::z(32.))
-            .gap(theme::z(18.))
-            .child(h_flex().items_center().gap(theme::z(12.)).child(div().set(Type::Title).text_color(p.label).child("Map")).child(div().set(Type::Subheadline).text_color(p.secondary).child("Today")))
+            .gap(theme::z(16.))
+            .child(self.page_head("Map").child(div().set(Type::Subheadline).text_color(p.secondary).child("Today")))
             .child(field);
-        h_flex().size_full().items_start().child(canvas_col).children(chosen.map(|r| self.map_inspector(r, cx))).into_any_element()
+        let page = if beside { h_flex().items_start() } else { v_flex() };
+        page.relative().size_full().child(super::stage::width_of(self.map_w.clone())).child(canvas_col).children(chosen.map(|r| self.map_inspector(r, beside, cx))).into_any_element()
     }
 
-    fn map_inspector(&self, r: &Run, cx: &mut Context<Self>) -> AnyElement {
+    fn map_inspector(&self, r: &Run, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let mut col = v_flex().id("map-inspector").test_support().w(theme::z(300.)).flex_shrink_0().h_full().overflow_y_scroll().border_l_1().border_color(p.separator).px(theme::z(22.)).py(theme::z(22.)).gap(theme::z(12.));
+        let mut col = v_flex().id("map-inspector").test_support().flex_shrink_0().overflow_y_scroll().border_color(p.separator).gap(theme::z(12.));
+        col = if beside { col.w(theme::z(SIDE_W)).h_full().border_l_1().px(theme::z(22.)).pt(theme::z(28.)).pb(theme::z(22.)) } else { col.w_full().max_h(relative(0.45)).border_t_1().px(theme::z(40.)).py(theme::z(16.)) };
+        let mut more = h_flex().flex_wrap().gap(theme::z(8.)).items_center();
         col = col.child(div().set(Type::Title).text_color(p.label).child(r.title.clone()));
         let mut hops = vec![Hop { icon: r.origin.icon, label: r.origin.label.clone() }];
         hops.push(Hop { icon: if self.on_host() { "server" } else { "laptop" }, label: self.host_label() });
         col = col.child(self.trail(hops));
         if let Some(t) = r.task {
             let id = t.id.clone();
-            col = col.child(div().set(Type::Body).text_color(p.label).child(r.sub.clone()));
+            col = col.when(!r.sub.is_empty(), |d| d.child(div().set(Type::Body).text_color(p.label).child(r.sub.clone())));
             if let Some(answers) = self.stage_answers(t, 0, false, true, cx) {
                 col = col.child(answers);
             }
-            col = col.child(
+            more = more.child(
                 theme::button(&p, "map-open", "Open task", None, theme::ButtonKind::Secondary)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.stage_pick_now(Some(id.clone()));
@@ -294,9 +311,9 @@ impl Shell {
                 );
             }
             if let Some(link) = s.origin.as_ref().and_then(|o| o.link.clone()) {
-                col = col.child(theme::button(&p, "map-origin-link", "Open in Slack", Some("arrow-up-right"), theme::ButtonKind::Secondary).on_click(move |_, _, cx| cx.open_url(&link)).test_support());
+                more = more.child(theme::button(&p, "map-origin-link", "Open in Slack", Some("arrow-up-right"), theme::ButtonKind::Secondary).on_click(move |_, _, cx| cx.open_url(&link)).test_support());
             }
-            col = col.child(
+            more = more.child(
                 theme::button(&p, "map-open", "Open chat", None, theme::ButtonKind::Secondary)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_key("app.view", serde_json::json!({"view": "chats"}), window, cx);
@@ -305,7 +322,7 @@ impl Shell {
                     .test_support(),
             );
         }
-        col.into_any_element()
+        col.child(more).into_any_element()
     }
 
     fn map_answer(&mut self, session: SessionId, allow: bool, cx: &mut Context<Self>) {
