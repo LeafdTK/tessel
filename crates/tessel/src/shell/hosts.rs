@@ -93,9 +93,57 @@ impl SetupRun {
     }
 }
 
+fn part_of(step: &str) -> &str {
+    match step {
+        s if s.starts_with("Copying tessel") || s == "Letting this Mac in" || s == "Starting tessel's service" => "Installing tessel",
+        "Installing Claude Code" | "Bringing your Claude" => "Setting up Claude",
+        s if s.starts_with("Connecting") => "Connecting",
+        s => s,
+    }
+}
+
+fn worth_saying(note: &str) -> bool {
+    !note.ends_with(" MB") && note != "already up to date"
+}
+
+struct Part {
+    words: String,
+    state: StepState,
+    notes: Vec<String>,
+}
+
+fn parts(run: &SetupRun) -> Vec<Part> {
+    let mut parts: Vec<(&str, Part)> = Vec::new();
+    for (i, (step, notes)) in run.steps.iter().enumerate() {
+        let (name, state) = (part_of(step), run.state(i));
+        let notes = notes.iter().filter(|n| worth_saying(n)).map(|n| note_words(n));
+        match parts.last_mut().filter(|(last, _)| *last == name) {
+            Some((_, part)) => {
+                part.notes.extend(notes);
+                part.state = if state == StepState::Done && part.state == StepState::Skipped && name != "Connecting" { StepState::Skipped } else { state };
+            }
+            None => parts.push((name, Part { words: String::new(), state, notes: notes.collect() })),
+        }
+        if let Some((_, part)) = parts.last_mut() {
+            part.words = step_words(if name == "Connecting" { step } else { name }, part.state);
+        }
+    }
+    parts.into_iter().map(|(_, part)| part).collect()
+}
+
 fn step_words(step: &str, state: StepState) -> String {
-    const PAST: [(&str, &str); 7] = [("Reaching", "Reached"), ("Copying", "Copied"), ("Letting", "Let"), ("Starting", "Started"), ("Installing", "Installed"), ("Bringing", "Brought"), ("Connecting", "Connected")];
+    const PAST: [(&str, &str); 8] = [
+        ("Reaching", "Reached"),
+        ("Starting", "Started"),
+        ("Installing", "Installed"),
+        ("Setting up", "Set up"),
+        ("Connecting", "Connected"),
+        ("Keeping", "Kept"),
+        ("Restarting", "Restarted"),
+        ("Joining", "Joined"),
+    ];
     let step = step.split(" (").next().unwrap_or(step).replace("over QUIC", "directly").replace("over ssh", "over SSH");
+    let step = step.strip_suffix(" over SSH").filter(|s| s.starts_with("Reaching")).unwrap_or(&step).to_owned();
     if state != StepState::Done {
         return step;
     }
@@ -806,7 +854,7 @@ impl Shell {
                 );
                 for h in &this.hosts.list.hosts {
                     let note = if !h.ready() {
-                        "Not set up yet".to_owned()
+                        this.unready_words(&h.id).to_owned()
                     } else {
                         let arch = h.arch.as_deref().map_or_else(|| "Linux".to_owned(), |a| format!("Linux {a}"));
                         match h.transport {
@@ -905,6 +953,13 @@ impl Shell {
         div().relative().child(super::glass_spot(theme::R_CARD)).child(picker).into_any_element()
     }
 
+    fn unready_words(&self, id: &str) -> &'static str {
+        match self.hosts.run.as_ref().is_some_and(|r| r.host == id && r.done.is_none()) {
+            true => "Setting up",
+            false => "Not set up yet",
+        }
+    }
+
     /// Settings › Hosts.
     pub(crate) fn hosts_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
@@ -917,7 +972,7 @@ impl Shell {
         for h in &self.hosts.list.hosts {
             let showing = current.as_deref() == Some(h.id.as_str());
             let mut about = if !h.ready() {
-                "Not set up yet".to_owned()
+                self.unready_words(&h.id).to_owned()
             } else {
                 match (&h.vercel, h.transport) {
                     (Some(v), _) => format!("Vercel sandbox · {} CPUs", v.vcpus),
@@ -1196,25 +1251,20 @@ impl Shell {
         if run.steps.is_empty() && run.done.is_none() {
             list = list.child(row(Mark::Working, "Starting…".into()));
         }
-        for (i, (step, notes)) in run.steps.iter().enumerate() {
-            let state = run.state(i);
-            let kind = match state {
+        for part in parts(run) {
+            let kind = match part.state {
                 StepState::Going => Mark::Working,
                 StepState::Failed => Mark::Failed,
                 StepState::Skipped => Mark::Needs,
                 StepState::Done => Mark::Done,
             };
-            let bar = run.progress.filter(|_| state == StepState::Going);
+            let bar = run.progress.filter(|_| part.state == StepState::Going);
             list = list.child(
                 v_flex()
                     .w_full()
                     .gap(z(2.))
-                    .child(row(kind, step_words(step, state)))
-                    .children(notes.iter().enumerate().map(|(n, note)| {
-                        let copying = bar.is_some() && n + 1 == notes.len();
-                        let note = if copying { note.split(", ").next().unwrap_or(note) } else { note };
-                        div().pl(z(24.)).set(Type::Subheadline).text_color(p.secondary).child(note_words(note))
-                    }))
+                    .child(row(kind, part.words))
+                    .children(part.notes.into_iter().map(|note| div().pl(z(24.)).set(Type::Subheadline).text_color(p.secondary).child(note)))
                     .children(bar.map(|(done, of)| div().w_full().pl(z(24.)).pt(z(6.)).child(progress_bar(done, of, theme::working(&p), p.fill, p.secondary)))),
             );
         }
@@ -1238,7 +1288,7 @@ pub(crate) fn progress_bar(done: u64, of: u64, ink: Hsla, track: Hsla, words: Hs
 
 #[cfg(test)]
 mod tests {
-    use super::{SetupRun, StepState, note_words, step_words};
+    use super::{SetupRun, StepState, parts};
     use core::prelude::v1::test;
 
     fn run(steps: &[(&str, &[&str])], done: Option<Result<(), String>>) -> SetupRun {
@@ -1248,14 +1298,31 @@ mod tests {
 
     #[test]
     fn a_finished_step_reads_as_done_and_one_that_gave_way_does_not() {
-        let r = run(&[("Copying tessel to devbox (linux x86_64)", &[]), ("Installing Claude Code", &["couldn't install it (no curl)"]), ("Connecting over QUIC", &["timed out"]), ("Connecting over ssh", &[])], None);
-        let said: Vec<String> = r.steps.iter().enumerate().map(|(i, (s, _))| step_words(s, r.state(i))).collect();
-        assert_eq!(said, ["Copied tessel to devbox", "Installing Claude Code", "Connecting directly", "Connecting over SSH"]);
-        assert_eq!((r.state(1), r.state(2), r.state(3)), (StepState::Skipped, StepState::Skipped, StepState::Going));
-        let r = run(&[("Connecting over QUIC", &[])], Some(Ok(())));
-        assert_eq!(step_words(&r.steps[0].0, r.state(0)), "Connected directly");
-        let r = run(&[("Reaching devbox over ssh", &[])], Some(Err("no".into())));
-        assert_eq!(step_words(&r.steps[0].0, r.state(0)), "Reaching devbox over SSH");
-        assert_eq!((note_words("already up to date"), note_words("tesseld, 12.3 MB")), ("Already up to date".to_owned(), "tesseld, 12.3 MB".to_owned()));
+        let seen = |r: &SetupRun| parts(r).into_iter().map(|p| (p.words, p.state, p.notes)).collect::<Vec<_>>();
+        let part = |words: &str, state, notes: &[&str]| (words.to_owned(), state, notes.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+        let r = run(
+            &[
+                ("Reaching sam@devbox over ssh", &[]),
+                ("Copying tessel to devbox (linux x86_64)", &["tesseld, 12.3 MB"]),
+                ("Letting this Mac in", &[]),
+                ("Starting tessel's service", &[]),
+                ("Installing Claude Code", &["couldn't install it (no curl)"]),
+                ("Bringing your Claude", &["1.4 MB"]),
+                ("Connecting over QUIC", &["timed out"]),
+                ("Connecting over ssh", &[]),
+            ],
+            None,
+        );
+        assert_eq!(
+            seen(&r),
+            [
+                part("Reached sam@devbox", StepState::Done, &[]),
+                part("Installed tessel", StepState::Done, &[]),
+                part("Setting up Claude", StepState::Skipped, &["Couldn't install it (no curl)"]),
+                part("Connecting over SSH", StepState::Going, &["Timed out"]),
+            ]
+        );
+        assert_eq!(seen(&run(&[("Connecting over QUIC", &[])], Some(Ok(())))), [part("Connected directly", StepState::Done, &[])]);
+        assert_eq!(seen(&run(&[("Copying tessel in (linux arm64)", &["already up to date"])], Some(Err("no".into())))), [part("Installing tessel", StepState::Failed, &[])]);
     }
 }

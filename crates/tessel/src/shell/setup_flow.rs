@@ -98,7 +98,7 @@ impl Shell {
     fn open_flow(&mut self, existing: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let inv = tessel_remote::carry::inventory();
         let carry = Carry::suggested(&inv);
-        let code = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the code the page shows"));
+        let code = cx.new(|cx| InputState::new(window, cx).placeholder("Code"));
         let token = cx.new(|cx| InputState::new(window, cx).placeholder("sk-ant-oat01-…").masked(true));
         self.close_settings(cx);
         self.hosts.adding = existing.is_none();
@@ -440,13 +440,12 @@ impl Shell {
                 }
             }))
             .child(
-                v_flex()
+                div().w(px(600.)).max_w(relative(0.92)).h(relative(0.84)).flex().flex_col().child(v_flex()
                     .id("setup-flow")
                     .test_support()
                     .aria_label("Set up a host")
-                    .w(px(600.))
-                    .max_w(relative(0.92))
-                    .max_h(relative(0.92))
+                    .w_full()
+                    .max_h_full()
                     .rounded(px(theme::R_PANEL))
                     .border_1()
                     .border_color(p.separator)
@@ -456,7 +455,7 @@ impl Shell {
                     .child(super::cards::dialog_head(&p, title, Some(steps.into_any_element())))
                     .child(super::cards::dialog_body("flow-body", body))
                     .children(f.error.clone().map(|e| div().flex_shrink_0().px(theme::z(super::cards::DIALOG_PAD)).pb(theme::z(12.)).set(Type::Callout).text_color(p.failed).child(e)))
-                    .child(footer),
+                    .child(footer)),
             )
             .into_any_element()
     }
@@ -604,7 +603,7 @@ impl Shell {
             }
             SignIn::Waiting { wants_code, .. } => v_flex()
                 .gap_2()
-                .child(h_flex().gap_2().child(div().flex_1().min_w_0().set(Type::Body).child(if *wants_code { "Approve it in your browser, then paste the code it shows." } else { "Opening your browser…" })).child(skip(cx)))
+                .child(h_flex().gap_2().child(words("Claude sign-in", if *wants_code { "Approve it in your browser, then paste the code it shows." } else { "Opening your browser…" }.into())).child(skip(cx)))
                 .when(*wants_code, |d| {
                     d.child(
                         h_flex()
