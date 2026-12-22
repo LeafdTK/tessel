@@ -369,7 +369,11 @@ impl Shell {
             };
             fields = fields.child(v_flex().gap_1p5().child(label).child(control));
         }
-        let can_run = !f.running && !f.loading();
+        let filled = w.inputs.iter().filter(|i| !i.optional && i.kind != InputKind::Toggle).all(|i| match f.texts.get(&i.id) {
+            Some(state) => !state.read(cx).value().trim().is_empty(),
+            None => f.picked.contains_key(&i.id),
+        });
+        let can_run = !f.running && !f.loading() && filled;
         div()
             .id("workflow-layer")
             .absolute()

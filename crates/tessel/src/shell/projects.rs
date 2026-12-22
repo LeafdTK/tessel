@@ -227,6 +227,15 @@ impl Shell {
     }
 
     /// make the project (or clone it) where the daemon is, then start a session in it.
+    fn sheet_ready(&self, sheet: Sheet, cx: &App) -> bool {
+        !self.project_parent.read(cx).value().trim().is_empty()
+            && match sheet {
+                Sheet::Folder => true,
+                Sheet::Create => !slug(self.project_name.read(cx).value().as_ref()).is_empty(),
+                Sheet::Clone => clone_source(self.github_repo.read(cx).value().as_ref()).is_some(),
+            }
+    }
+
     pub(crate) fn make(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = self.sheet else { return };
         if self.making {
@@ -578,7 +587,7 @@ impl Shell {
                                         (Sheet::Folder, false) => "Open",
                                     },
                                     None,
-                                    theme::ButtonKind::Primary,
+                                    theme::when(!self.making && self.sheet_ready(sheet, cx), theme::ButtonKind::Primary),
                                 )
                                 .test_support()
                                     .on_click(cx.listener(|this, _, _, cx| this.make(cx))),

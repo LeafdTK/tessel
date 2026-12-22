@@ -1754,6 +1754,9 @@ impl Shell {
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = self.new_prompt.read(cx).value().to_string();
         let authoring = self.authoring;
+        if (authoring || self.teaching) && prompt.trim().is_empty() {
+            return;
+        }
         let home = std::env::var("HOME").ok().filter(|_| authoring && !self.on_host());
         let Some(cwd) = self.new_folder().or(home) else {
             self.say("Choose a project for the chat to work in.");
@@ -2367,7 +2370,9 @@ impl Shell {
                             }
                         };
                         let busy = self.creating.is_some();
-                        theme::button(&p, "create", label, busy.then_some("loader-circle"), theme::ButtonKind::Primary)
+                        let needs_words = (self.teaching || self.authoring) && self.new_prompt.read(cx).value().trim().is_empty();
+                        let ready = (folder.is_some() || self.authoring) && !needs_words;
+                        theme::button(&p, "create", label, busy.then_some("loader-circle"), theme::when(ready, theme::ButtonKind::Primary))
                             .test_support()
                             .aria_label(if busy { "Starting" } else { "Start" })
                             .when(busy, |b| b.opacity(0.8).cursor_default())
