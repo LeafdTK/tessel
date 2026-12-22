@@ -648,6 +648,30 @@ pub fn task_prompt(t: &Task) -> String {
     p
 }
 
+const LISTED_NOTES: usize = 14;
+const LISTED_NOTE: usize = 400;
+const LISTED_WHOLE_MS: u64 = 60 * 60_000;
+
+pub(crate) fn for_a_list(t: &Task, now: u64) -> Task {
+    let mut t = t.clone();
+    if !matches!(t.state, TaskState::Landed | TaskState::Dropped) || now.saturating_sub(t.updated_ms) < LISTED_WHOLE_MS {
+        return t;
+    }
+    let from = t.notes.len().saturating_sub(LISTED_NOTES);
+    let mut i = 0;
+    t.notes.retain(|n| {
+        i += 1;
+        i > from || n.by == "decided"
+    });
+    for n in &mut t.notes {
+        if let Some((at, _)) = n.text.char_indices().nth(LISTED_NOTE) {
+            n.text.truncate(at);
+            n.text.push('…');
+        }
+    }
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,6 +717,22 @@ mod tests {
             created_ms: at,
             updated_ms: at,
         }
+    }
+
+    #[test]
+    fn a_list_carries_only_the_end_of_an_old_task() {
+        let note = |i: u64, by: &str| tessel_proto::task::TaskNote { at_ms: i, by: by.into(), text: format!("{i} {}", "é".repeat(600)) };
+        let mut t = task("t1", TaskState::Running, &[], 1);
+        t.updated_ms = 1;
+        t.notes = (0..100).map(|i| note(i, if i == 3 { "decided" } else { "tessel" })).collect();
+        let later = super::LISTED_WHOLE_MS + 2;
+        assert_eq!(super::for_a_list(&t, later).notes, t.notes);
+        t.state = TaskState::Landed;
+        assert_eq!(super::for_a_list(&t, 2).notes, t.notes);
+        let listed = super::for_a_list(&t, later).notes;
+        assert_eq!(listed.len(), 15);
+        assert_eq!((listed[0].at_ms, listed[14].at_ms), (3, 99));
+        assert!(listed.iter().all(|n| n.text.chars().count() == super::LISTED_NOTE + 1));
     }
 
     #[test]

@@ -1792,7 +1792,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Some(prev) => Ok(prev.clone()),
                 None => self.asked_act(client, &id, act).inspect(|r| self.remember(cmd_id, r.clone())),
             },
-            Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
+            Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().map(|t| crate::board::for_a_list(t, now_ms())).collect() }),
             Request::Foreman { repo, text } => self.foreman(repo, text),
             Request::SessionUnqueue { session, index, text } => {
                 self.unqueue(session, index, &text);
