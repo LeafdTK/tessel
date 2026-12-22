@@ -1140,6 +1140,21 @@ async fn use_it(w: &Work<'_>, applying: &[Rule], testing: &[Scenario], mut shots
     out
 }
 
+pub async fn sort_out(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, places: &Places, goal: &str, found: Vec<Finding>) -> (Vec<Finding>, f64, tessel_proto::TurnUsage) {
+    let found: Vec<Finding> = found.into_iter().filter(|f| f.severity != Severity::Note).collect();
+    if found.len() < 2 {
+        return (found, 0.0, Default::default());
+    }
+    let mut job = tessel_agent::backend::Job::review(crate::tryout::sort_prompt(goal, &found), ws.to_path_buf(), &judge(&places.look_model, &crate::rules::config(root), "opus"));
+    job.tools = String::new();
+    job.system = "You turn many people's notes about an app into one short list. Be precise and brief.".into();
+    job.lean = places.look_lean.clone();
+    match backend.job(job).await {
+        Ok(r) => (crate::tryout::sorted(&found, &r.text), r.cost_usd, r.usage),
+        Err(_) => (crate::tryout::sorted(&found, ""), 0.0, Default::default()),
+    }
+}
+
 pub async fn look_over(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, places: &Places, goal: String, shots: &[PathBuf]) -> (Vec<Finding>, f64, tessel_proto::TurnUsage) {
     let cfg = crate::rules::config(root);
     let book = crate::rules::load_with(ws, root, None);

@@ -57,6 +57,7 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -
 - Don't edit, commit or delete the project's files: put what you make in $TMPDIR. If an item doesn't work, try it once more from the start, then move on to the next.\n\n\
 ## What counts\n\
 - \"how\": \"real\": the app itself did it, to the real thing, and you confirmed it from outside.\n\
+- An item works when a person gets what it's for. If the app does it another way than the words above, or says it in other words, that's a pass: say what it does instead.\n\
 - \"how\": \"stand_in\": it only looked that way: sample or hard-coded data, a fake log or shell, a pretend success, a test double. This is never a pass.\n\
 - \"result\": \"not_run\": it can't be tried here at all. Say exactly what's missing. Something you could start or install yourself isn't missing.\n\
 - \"rough\": what a person would trip over even though it works: they can't find how to do it, two things look the same, a name is cut so it can't be told from another, a wall of text, a control that does nothing. Say which screen. Leave out matters of taste.\n\
@@ -115,6 +116,52 @@ pub fn parse(items: &[Accept], text: &str) -> (Vec<Tried>, Vec<Finding>) {
     (tried, rough(v.get("rough")))
 }
 
+pub const MOST_ROUGH: usize = 8;
+
+pub fn sort_prompt(goal: &str, found: &[Finding]) -> String {
+    let mut p = format!("Someone used a finished app and others looked at pictures of its screens, one screen each. Below is all they noted. Make it the one list a builder works from.\n\n## What the app is for\n{}\n\n## What they noted\n", goal.trim());
+    for (i, f) in found.iter().enumerate() {
+        let hard = if f.severity == Severity::Block { " (they call it broken)" } else { "" };
+        p.push_str(&format!("{}. {}{}{hard}{}\n", i + 1, f.file.as_deref().map(|s| format!("[{s}] ")).unwrap_or_default(), f.title, if f.why.is_empty() { String::new() } else { format!(". {}", f.why) }));
+    }
+    p.push_str(&format!(
+        "\n## How\n\
+- One entry per cause. The same problem seen on two screens, or said in two ways, is one entry that names every screen.\n\
+- Most important first: what a person can't do or can't find; then what's wrong or misleading; then what's broken at one size, cut, or wastes room others need; then what's uneven. What several of them noted on their own matters more.\n\
+- Leave out what's about this machine or how the pictures were made (which processes or data are in them, how they're named), taste, and what the app is meant to do.\n\
+- When two of them ask for opposite things, choose one or leave both out.\n\
+- At most {MOST_ROUGH} entries. Fewer is better: leave out what nobody would miss.\n\n\
+## Answer\nEnd with a JSON array in a ```json block and nothing after it: [{{\"from\": [the numbers it came from], \"title\": \"under 80 characters\", \"why\": \"on which screens, what happens, and what a person should see instead\"}}]\n"
+    ));
+    p
+}
+
+fn worst(s: &Severity) -> u8 {
+    match s {
+        Severity::Block => 0,
+        Severity::Warn => 1,
+        _ => 2,
+    }
+}
+
+pub fn sorted(found: &[Finding], text: &str) -> Vec<Finding> {
+    let Some(serde_json::Value::Array(told)) = crate::proof::json_tail(text) else {
+        let mut all = found.to_vec();
+        all.sort_by_key(|f| worst(&f.severity));
+        all.truncate(MOST_ROUGH);
+        return all;
+    };
+    told.iter()
+        .filter_map(|v| {
+            let from: Vec<&Finding> = v.get("from")?.as_array()?.iter().filter_map(|n| found.get(usize::try_from(n.as_u64()?).ok()?.checked_sub(1)?)).collect();
+            let first = from.iter().min_by_key(|f| worst(&f.severity))?;
+            let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+            Some(Finding { title: s("title").unwrap_or(&first.title).chars().take(120).collect(), why: s("why").unwrap_or(&first.why).to_owned(), ..(*first).clone() })
+        })
+        .take(MOST_ROUGH)
+        .collect()
+}
+
 pub fn rough(v: Option<&serde_json::Value>) -> Vec<Finding> {
     let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
     v.and_then(serde_json::Value::as_array)
@@ -170,6 +217,20 @@ mod tests {
         let shots = ["list-dark-960x640.png", "list-dark-720x480.png", "detail@1440.png", "detail@1100.png", "faux-axb.png"].map(PathBuf::from);
         let got: Vec<(String, usize)> = screens(&shots).into_iter().map(|(n, all)| (n, all.len())).collect();
         assert_eq!(got, [("list-dark".into(), 2), ("detail".into(), 2), ("faux-axb".into(), 1)]);
+    }
+
+    #[test]
+    fn many_notes_become_one_short_list() {
+        let note = |title: &str, severity: Severity| Finding { lens: "look".into(), rule: None, file: Some("list@1440.png".into()), line: None, severity, title: title.into(), why: "half the row is empty".into(), confirmed: Some(true) };
+        let mut found = vec![note("Columns stop halfway", Severity::Warn), note("Rows don't use the window", Severity::Block), note("It shows this machine's ports", Severity::Warn)];
+        assert!(sort_prompt("Ports", &found).contains("2. [list@1440.png] Rows don't use the window (they call it broken)"));
+        let got = sorted(&found, "```json\n[{\"from\": [1, 2, 9], \"title\": \"The list stops halfway across a wide window\"}, {\"from\": [40], \"title\": \"made up\"}]\n```");
+        assert_eq!(got.len(), 1, "one cause, one entry, and nothing nobody noted");
+        assert_eq!((got[0].title.as_str(), got[0].severity.clone(), got[0].why.as_str()), ("The list stops halfway across a wide window", Severity::Block, "half the row is empty"));
+        assert!(sorted(&found, "```json\n[]\n```").is_empty());
+        found.extend((0..20).map(|i| note(&format!("n{i}"), Severity::Warn)));
+        let kept = sorted(&found, "no list");
+        assert_eq!((kept.len(), kept[0].severity.clone()), (MOST_ROUGH, Severity::Block), "without an answer the worst ones stay");
     }
 
     #[test]

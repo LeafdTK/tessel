@@ -152,11 +152,15 @@ impl Hub {
             ..Default::default()
         };
         let (tx, backend, task, goal) = (self.tx.clone(), self.backend.clone(), id.to_owned(), t.spec.clone());
+        let about: String = t.accept.iter().map(|a| format!("- {}: {}\n", a.title, a.expect)).collect();
         tokio::spawn(async move {
             let shots = crate::proof::collect_shots(&dir);
-            let (looked, cost, usage) = crate::proof::look_over(&backend, &ws, &root, &places, goal, &shots).await;
+            let (looked, mut cost, mut usage) = crate::proof::look_over(&backend, &ws, &root, &places, goal.clone(), &shots).await;
             let mut found = rough;
             found.extend(looked);
+            let (found, more, tokens) = crate::proof::sort_out(&backend, &ws, &root, &places, &about, found).await;
+            cost += more;
+            usage.add(&tokens);
             let shots = shots.iter().map(|s| s.to_string_lossy().into_owned()).collect();
             let _ = tx.send(HubMsg::Walked { task, walked: Box::new(Walked { tried, found, shots, cost, usage }) });
         });
