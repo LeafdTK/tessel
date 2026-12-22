@@ -254,6 +254,49 @@ impl Shell {
 
     /// the model, as the composer shows it: its mark, its name, how hard it
     /// thinks, and whether it runs fast. opens the picker.
+    pub(crate) fn new_model_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let usual = self.favorites().first().map(|f| f.model.clone());
+        let chosen = self.new_model.clone().or(usual).unwrap_or_default();
+        let name = if chosen.is_empty() { "Model".to_owned() } else { self.model_name(&chosen) };
+        let mut names: Vec<(String, String)> = Vec::new();
+        for m in self.favorites().into_iter().map(|f| f.model).chain(CATALOGUE.iter().map(|m| m.0.to_owned())) {
+            let title = self.model_name(&m);
+            if !names.iter().any(|(_, t)| *t == title) {
+                names.push((m, title));
+            }
+        }
+        let me = cx.entity().downgrade();
+        Popover::new("new-model-popover").rounded(theme::z(theme::R_FLOAT))
+            .p_0()
+            .anchor(Anchor::TopLeft)
+            .trigger(
+                super::composer::tool_button("new-model").tooltip("Model").child(
+                    h_flex()
+                        .gap(theme::z(6.))
+                        .child(model_tile(&name, 16., &p))
+                        .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name.clone()))
+                        .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).text_color(p.tertiary)),
+                ),
+            )
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut list = theme::float_list(&p).w(theme::z(220.)).id("new-model-list").max_h(px(320.)).overflow_y_scroll();
+                for (model, title) in &names {
+                    let (me, popover, pick) = (me.clone(), popover.clone(), model.clone());
+                    list = list.child(theme::float_item(&p, SharedString::from(format!("new-model-{model}")), None, title.clone(), None, *title == name).test_support().on_click(move |_, window, cx| {
+                        popover.update(cx, |st, cx| st.dismiss(window, cx));
+                        let _ = me.update(cx, |this, cx| {
+                            this.new_model = Some(pick.clone());
+                            cx.notify();
+                        });
+                    }));
+                }
+                list.into_any_element()
+            })
+            .into_any_element()
+    }
+
     pub(crate) fn model_chip(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let current = self.current_model();

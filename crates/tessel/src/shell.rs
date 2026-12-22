@@ -160,6 +160,7 @@ pub struct Shell {
     /// the folder last asked about: the answer doesn't name it.
     folder_asked: std::cell::RefCell<Option<String>>,
     show_new: bool,
+    pub(crate) new_model: Option<String>,
 
     // the layout, from ui.json, and the state it implies.
     pub(crate) ui: Rc<crate::ui::Ui>,
@@ -751,6 +752,7 @@ impl Shell {
             folder_git: Default::default(),
             folder_asked: Default::default(),
             show_new: true,
+            new_model: None,
             ui: Rc::new(crate::ui::Ui::default_layout()),
             ui_path: launch.ui.clone(),
             ui_stamp,
@@ -1736,7 +1738,7 @@ impl Shell {
         let teaching = self.teaching;
         let worktree = !authoring && !teaching && self.new_worktree && self.folder_is_git(&cwd) != Some(false);
         let prompt = self.authoring_prompt(prompt);
-        let model = teaching.then(|| "sonnet".to_owned());
+        let model = if teaching { Some("sonnet".to_owned()) } else { self.new_model.clone() };
         // what was written and attached stays until the session exists, so a
         // failure to make it loses nothing.
         self.cmd(Cmd::Create { cwd, worktree, prompt, attachments: self.attachments.clone(), model });
@@ -1896,7 +1898,7 @@ impl Shell {
     /// every session, the ones that need you first. fills the height it is given and scrolls.
     pub(crate) fn sessions_list(&self, now: Millis, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.palette.get();
-        let open = self.model.open.as_ref().map(|o| o.id);
+        let open = self.model.open.as_ref().map(|o| o.id).filter(|_| !self.show_new);
 
         let mut list = v_flex().id("sidebar-list").flex_1().overflow_y_scroll().pb_2().on_hover(cx.listener(|this, hovered: &bool, _, cx| {
             this.sidebar_hovered = *hovered;
@@ -1955,8 +1957,8 @@ impl Shell {
 
         // the list scrolls; above it, the two places you always go.
         let needing = self.model.waiting_on_you();
-        let nav_row = |id: &'static str, icon: &'static str, label: &'static str, trailing: AnyElement| {
-            theme::side_row(&p, id, false, NAV_ROW_H)
+        let nav_row = |id: &'static str, icon: &'static str, label: &'static str, on: bool, trailing: AnyElement| {
+            theme::side_row(&p, id, on, NAV_ROW_H)
                 .items_center()
                 .child(gpui_kit::component::Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary))
                 .child(div().flex_1().set(Type::Body).text_color(p.label).child(label))
@@ -1966,12 +1968,13 @@ impl Shell {
             .flex_shrink_0()
             .pb(px(NAV_PAD))
             .child(div().mx_2().mb(px(PICKER_GAP)).child(self.host_picker(cx)))
-            .child(nav_row("nav-new", "square-pen", "New session", theme::keycaps(&p, "⌘ N").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
+            .child(nav_row("nav-new", "square-pen", "New session", self.show_new, theme::keycaps(&p, "⌘ N").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
             .child(
                 nav_row(
                     "nav-all",
                     "layout-grid",
                     "All sessions",
+                    false,
                     theme::count_pill(&p, if needing > 0 { format!("{needing} need you") } else { self.model.sessions.len().to_string() }, needing > 0).into_any_element(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx)))
@@ -2261,6 +2264,7 @@ impl Shell {
                     .gap_2()
                     .child(picker)
                     .child(theme::tray(&p).child(segment("in-place", "In place", !worktree, false)).child(segment("worktree-toggle", "New worktree", worktree, true)))
+                    .when(!self.teaching, |d| d.child(self.new_model_chip(cx)))
                     .child(div().flex_1().min_w(px(0.)))
                     .child(
                         Button::new("new-attach")
