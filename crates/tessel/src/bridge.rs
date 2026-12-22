@@ -26,7 +26,7 @@ pub enum Cmd {
     Browser { session: SessionId, act: tessel_proto::BrowserAct },
     /// this window shows pages itself (see `hosts_pages`).
     BrowserHost,
-    Create { cwd: String, worktree: bool, prompt: String, attachments: Vec<tessel_proto::Attachment>, model: Option<String> },
+    Create { cwd: String, worktree: bool, from: Option<Box<WorktreeSpec>>, prompt: String, attachments: Vec<tessel_proto::Attachment>, model: Option<String> },
     /// carry a session's conversation on in a new tab, or a new workspace, and open it.
     /// a new session carrying on this one's conversation; `before` a message of
     /// yours: only what came before it, with `draft` in its message box.
@@ -320,6 +320,7 @@ async fn run(home: PathBuf, cmds: mpsc::UnboundedReceiver<Cmd>, ui: mpsc::Unboun
                     });
                 }
                 CARRIES_TURNS.store(welcome.capabilities.iter().any(|c| c == "carry-turns"), std::sync::atomic::Ordering::Relaxed);
+                STARTS_FROM.store(welcome.capabilities.iter().any(|c| c == "start-from"), std::sync::atomic::Ordering::Relaxed);
                 open.many = welcome.proto_minor >= 13;
                 backoff = Duration::from_millis(100);
                 if ui.send(UiEvent::On { host: host.clone(), via }).is_err() || ui.send(UiEvent::Connected).is_err() {
@@ -608,11 +609,11 @@ async fn session(
                         open.extra = extra;
                         follow(client, ui, open).await
                     }
-                    Cmd::Create { cwd, worktree, prompt, attachments, model } => {
+                    Cmd::Create { cwd, worktree, from, prompt, attachments, model } => {
                         let req = Request::SessionCreate {
                             cmd_id: Uuid::new_v4(),
                             cwd,
-                            worktree: worktree.then(WorktreeSpec::default),
+                            worktree: worktree.then(|| from.map(|f| *f).unwrap_or_default()),
                             goal: None,
                             prompt: (!prompt.trim().is_empty()).then_some(prompt),
                             model,
@@ -834,6 +835,7 @@ async fn session(
 
 /// asked the daemon to hand over to the one on disk, once per run.
 pub(crate) static CARRIES_TURNS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static STARTS_FROM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static ASKED_RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

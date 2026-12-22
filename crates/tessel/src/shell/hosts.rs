@@ -260,6 +260,7 @@ impl Shell {
         self.ws_session = None;
         self.have_sessions = false;
         self.new_project = None;
+        self.starts.forget();
         self.reflow_sidebar();
     }
 

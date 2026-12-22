@@ -1530,7 +1530,7 @@ impl Shell {
             return;
         };
         self.show_new = false;
-        self.cmd(Cmd::Create { cwd, worktree: false, prompt: String::new(), attachments: Vec::new(), model: None });
+        self.cmd(Cmd::Create { cwd, worktree: false, from: None, prompt: String::new(), attachments: Vec::new(), model: None });
         self.composer.update(cx, |c, cx| c.focus(window, cx));
         cx.notify();
     }

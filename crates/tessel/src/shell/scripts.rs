@@ -140,7 +140,7 @@ impl Shell {
             return;
         };
         self.show_new = false;
-        self.cmd(Cmd::Create { cwd, worktree: false, prompt: SETUP_PROMPT.to_owned(), attachments: Vec::new(), model: None });
+        self.cmd(Cmd::Create { cwd, worktree: false, from: None, prompt: SETUP_PROMPT.to_owned(), attachments: Vec::new(), model: None });
         // what it writes shows up the next time the menu is opened.
         self.scripts.remove(&self.model.open_summary().map(|s| s.cwd.clone()).unwrap_or_default());
         cx.notify();

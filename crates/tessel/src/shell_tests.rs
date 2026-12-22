@@ -3565,3 +3565,40 @@ fn a_command_is_shown_as_typed_and_prose_starts_with_a_capital() {
     assert_eq!(sentence("running cargo test -q"), "Running cargo test -q");
     assert_eq!(sentence("find the slow query"), "Find the slow query");
 }
+
+#[gpui_kit::test]
+fn a_new_chat_starts_from_the_pull_request_picked_for_it(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    let mut api = session(1, "Fix login", RunState::Idle, None);
+    api.cwd = "/work/api".into();
+    api.worktree = None;
+    rig.feed(cx, vec![UiEvent::Sessions(vec![api])]);
+    crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
+    rig.shell.update(cx, |s, _| {
+        s.folder_git.borrow_mut().insert("/work/api".into(), Some(true));
+    });
+    rig.press(cx, "cmd-n");
+    rig.asked();
+    rig.click(cx, "start-from");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Ask { tag: "starts", req: Request::StartList { repo } }] if repo == "/work/api"));
+    let pull = |number, title: &str, at: Option<&str>| tessel_proto::PullInfo { number, title: title.into(), branch: "coupons".into(), checked_out: at.map(Into::into), ..Default::default() };
+    let starts = tessel_proto::Starts { prs: vec![pull(42, "Coupons", None), pull(43, "Stock", Some("/work/stock"))], ..Default::default() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "starts", result: Ok(Response::StartList { starts }) }]);
+    rig.click(cx, "start-pulls");
+    rig.click(cx, "start-pr-43");
+    assert!(rig.shell.update(cx, |s, _| s.starting_from().is_none()), "one open elsewhere can't be picked");
+    rig.click(cx, "start-pr-42");
+    rig.click(cx, "new-prompt");
+    rig.typed(cx, "finish it");
+    rig.click(cx, "create");
+    match rig.asked().as_slice() {
+        [Cmd::Create { worktree: true, from: Some(from), .. }] => assert_eq!((from.pr.as_deref(), from.branch.as_deref(), from.issue.as_deref()), (Some("42"), None, None)),
+        other => panic!("{other:?}"),
+    }
+    rig.feed(cx, vec![UiEvent::Error("the branch is gone".into())]);
+    assert!(rig.shell.update(cx, |s, _| s.starting_from().is_some()), "a failure keeps the choice");
+    rig.click(cx, "create");
+    rig.asked();
+    rig.feed(cx, vec![UiEvent::Created]);
+    assert!(rig.shell.update(cx, |s, _| s.starting_from().is_none()), "the next chat starts fresh");
+}

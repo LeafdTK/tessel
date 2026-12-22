@@ -398,6 +398,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "goal-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "new", launch: Launch::default, calls: &[] },
+    Screen { name: "new-from-branch", launch: Launch::default, calls: &[] },
+    Screen { name: "new-from-pr", launch: Launch::default, calls: &[] },
+    Screen { name: "new-from-issue", launch: Launch::default, calls: &[] },
+    Screen { name: "new-from-chosen", launch: Launch::default, calls: &[] },
     Screen {
         name: "chat-checks",
         launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("checks".into()), ..Default::default() },
@@ -696,6 +700,26 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             on(14, 16, "Expired codes should say when they expired, not just that they did. Support gets asked this every week.");
             on(19, 19, "Round down here");
         });
+    }
+    if let Some(what) = screen.name.strip_prefix("new-from-") {
+        use crate::shell::starts::{Listed, Shelf};
+        crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = window.update(cx, |s, _, _| {
+            if let Some(repo) = s.new_folder() {
+                s.starts.lists.insert(repo, Listed::Here(demo::starts()));
+            }
+            s.starts.shelf = match what {
+                "pr" | "chosen" => Shelf::Pulls,
+                "issue" => Shelf::Issues,
+                _ => Shelf::Branches,
+            };
+        });
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("start-from", cx));
+        settle(cx, &window);
+        if what == "chosen" {
+            let _ = cx.update_window(window.into(), |_, window, cx| window.click("start-pr-214", cx));
+        }
     }
     if screen.name == "palette-said" {
         let said = |n: u128, by_you: bool, part: &str| tessel_proto::Said { session: sid(n), item: tessel_proto::ItemId::from("said"), at_ms: now(), by_you, part: part.into() };

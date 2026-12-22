@@ -30,6 +30,7 @@ mod panel;
 mod proof;
 pub(crate) mod remarks;
 mod standing;
+pub(crate) mod starts;
 mod board;
 mod goal;
 pub(crate) mod stage;
@@ -152,6 +153,7 @@ pub struct Shell {
     pub(crate) new_project: Option<String>,
     pub(crate) new_prompt: Entity<InputState>,
     pub(crate) new_worktree: bool,
+    pub(crate) starts: starts::Picking,
     /// Start was pressed: the session is being made (a worktree can take a while).
     pub(crate) creating: Option<Instant>,
     /// whether a folder is in a git repository, as the daemon said; `None`
@@ -526,6 +528,7 @@ impl Shell {
         // three lines to start, growing with what's written; return sends, shift-return is a new line.
         let composer = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(3, 12).submit_on_enter(true).placeholder("Ask, or tell the agent what to do…"));
         let new_prompt = cx.new(|cx| InputState::new(window, cx).placeholder("Describe a task"));
+        let starts = starts::Picking::new(window, cx);
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         let project_name = cx.new(|cx| InputState::new(window, cx).placeholder("my-project"));
         let rename_input = cx.new(|cx| InputState::new(window, cx));
@@ -664,6 +667,11 @@ impl Shell {
                 }
             }),
             // the model list filters as you type.
+            cx.subscribe_in(&starts.search, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&model_search, window, |_, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
                     cx.notify();
@@ -757,6 +765,7 @@ impl Shell {
             new_prompt,
             // each session in a workspace of its own, where the folder allows.
             new_worktree: true,
+            starts,
             creating: None,
             folder_git: Default::default(),
             folder_asked: Default::default(),
@@ -1325,6 +1334,7 @@ impl Shell {
             UiEvent::Answer { tag, result } if tag.starts_with("file.") => self.file_answer(tag, result, cx),
             UiEvent::Answer { tag: "palette.files", result } => self.palette_answer(result, cx),
             UiEvent::Answer { tag: "standing", result } => self.standing_answer(result),
+            UiEvent::Answer { tag: "starts", result } => self.starts_answer(result),
             UiEvent::Answer { tag: "palette.said", result } => self.palette_said(result, cx),
             UiEvent::Answer { tag: tag @ ("drop.new" | "drop.open"), result } => match result {
                 // a file sent to the box: named by where it's kept there.
@@ -1429,6 +1439,7 @@ impl Shell {
                 self.show_new = false;
                 self.error = None;
                 if self.creating.take().is_some() {
+                    self.starts.forget();
                     self.attachments.clear();
                     self.clear_new_prompt = true;
                 }
@@ -1750,7 +1761,8 @@ impl Shell {
         let model = if teaching { Some("sonnet".to_owned()) } else { self.new_model.clone() };
         // what was written and attached stays until the session exists, so a
         // failure to make it loses nothing.
-        self.cmd(Cmd::Create { cwd, worktree, prompt, attachments: self.attachments.clone(), model });
+        let from = if worktree { self.starting_from().map(|f| Box::new(f.spec())) } else { None };
+        self.cmd(Cmd::Create { cwd, worktree, from, prompt, attachments: self.attachments.clone(), model });
         self.creating = Some(Instant::now());
         self.error = None;
         let _ = window;
@@ -2234,6 +2246,8 @@ impl Shell {
         let folder = self.new_folder();
         let plain = folder.as_deref().and_then(|f| self.folder_is_git(f)) == Some(false);
         let worktree = self.new_worktree && !plain;
+        let offers_starts = worktree && folder.is_some() && !self.authoring && !self.teaching && crate::bridge::STARTS_FROM.load(std::sync::atomic::Ordering::Relaxed);
+        let from = self.starting_from().filter(|_| offers_starts).map(starts::Origin::says);
         let picker = self.project_picker(cx);
         let chips = self.attachment_chips(cx);
         let workflow_chip = self.workflow_chip(cx);
@@ -2269,12 +2283,18 @@ impl Shell {
             .children(workflow_chip.filter(|_| !self.authoring))
             .child(
                 h_flex()
+                    .items_end()
+                    .gap_2()
+                    .child(
+                    h_flex()
+                    .flex_1()
+                    .min_w_0()
                     .flex_wrap()
                     .gap_2()
                     .child(picker)
                     .child(theme::tray(&p).child(segment("in-place", "In place", !worktree, false)).child(segment("worktree-toggle", "New workspace", worktree, true)))
-                    .when(!self.teaching, |d| d.child(self.new_model_chip(cx)))
-                    .child(div().flex_1().min_w(px(0.)))
+                    .when(offers_starts, |d| d.child(self.start_chip(cx)))
+                    .when(!self.teaching, |d| d.child(self.new_model_chip(cx))))
                     .child(
                         Button::new("new-attach")
                             .ghost()
@@ -2304,13 +2324,13 @@ impl Shell {
         v_flex().size_full().items_center().justify_center().px_4().pb(px(48.)).child(
             v_flex()
                 .w_full()
-                .max_w(px(640.))
+                .max_w(px(680.))
                 // what the choice means, inside the card: it stays readable over the backdrop.
                 .gap_5()
                 .child(card.child(div().px_1().set(Type::Subheadline).text_color(p.secondary).child(match (&folder, worktree) {
                     (None, _) => "Pick a project, or open a new one, for it to work in.".to_owned(),
                     (Some(f), false) if plain => format!("Works directly in {}. It isn't a git repository, so it can't have a workspace of its own.", projects::tilde(f)),
-                    (Some(_), true) => "A new branch and folder. Your checkout is untouched.".to_owned(),
+                    (Some(_), true) => from.unwrap_or_else(|| "A new branch and folder. Your checkout is untouched.".to_owned()),
                     (Some(f), false) => format!("Works directly in {}.", projects::tilde(f)),
                 })))
                 .children(workflow_cards),

@@ -69,7 +69,7 @@ impl Shell {
     pub(crate) fn set_up_rules(&mut self, cx: &mut Context<Self>) {
         let Some(cwd) = self.repo_root() else { return };
         let prompt = format!("{SET_UP}\n\n{}", tessel_proto::proof::RULE_FORMAT);
-        self.cmd(Cmd::Create { cwd, worktree: false, prompt, attachments: Vec::new(), model: Some("sonnet".into()) });
+        self.cmd(Cmd::Create { cwd, worktree: false, from: None, prompt, attachments: Vec::new(), model: Some("sonnet".into()) });
         cx.notify();
     }
 
@@ -81,13 +81,13 @@ impl Shell {
             _ => String::new(),
         };
         let prompt = format!("{FROM_FINDING}\n\nThe finding{at}: {}\n{}\n\n{}", finding.title, finding.why, tessel_proto::proof::RULE_FORMAT);
-        self.cmd(Cmd::Create { cwd, worktree: false, prompt, attachments: Vec::new(), model: Some("sonnet".into()) });
+        self.cmd(Cmd::Create { cwd, worktree: false, from: None, prompt, attachments: Vec::new(), model: Some("sonnet".into()) });
         cx.notify();
     }
 
     pub(crate) fn teach_from_review(&mut self, repo: String, said: String, cx: &mut Context<Self>) {
         let prompt = format!("{FROM_REVIEW}\n\nWhat I asked for in review: {said}\n\n{}", tessel_proto::proof::RULE_FORMAT);
-        self.cmd(Cmd::Create { cwd: repo, worktree: false, prompt, attachments: Vec::new(), model: Some("sonnet".into()) });
+        self.cmd(Cmd::Create { cwd: repo, worktree: false, from: None, prompt, attachments: Vec::new(), model: Some("sonnet".into()) });
         cx.notify();
     }
 

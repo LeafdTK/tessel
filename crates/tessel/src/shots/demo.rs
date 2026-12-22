@@ -237,3 +237,29 @@ mod tests {
         assert!(missing.is_empty(), "{missing:?}");
     }
 }
+
+pub(super) fn starts() -> tessel_proto::Starts {
+    let ago = |minutes: u64| now() - minutes * 60_000;
+    let branch = |name: &str, minutes: u64, author: &str, subject: &str| tessel_proto::BranchInfo { name: name.into(), local: true, updated_ms: ago(minutes), author: author.into(), subject: subject.into(), ..Default::default() };
+    let pull = |number: u64, title: &str, branch: &str, author: &str, minutes: u64| tessel_proto::PullInfo { number, title: title.into(), branch: branch.into(), base: "main".into(), author: author.into(), updated_ms: ago(minutes), ..Default::default() };
+    let issue = |number: u64, title: &str, labels: &[&str]| tessel_proto::task::IssueInfo { number, title: title.into(), url: format!("https://github.com/acme/shop/issues/{number}"), labels: labels.iter().map(|l| (*l).to_owned()).collect() };
+    tessel_proto::Starts {
+        repo: "/work/shop".into(),
+        branches: vec![
+            tessel_proto::BranchInfo { default: true, checked_out: Some("/work/shop".into()), ..branch("main", 12, "Ada Park", "Round totals down to the cent") },
+            branch("checkout/express-pay-with-saved-cards-and-gift-balance", 95, "Sam Ortiz", "Keep the gift balance when a saved card is declined at checkout"),
+            tessel_proto::BranchInfo { checked_out: Some("/work/spaces/coupons-at-checkout".into()), ..branch("tessel/coupons-at-checkout", 180, "Ada Park", "Refuse expired codes") },
+            branch("sitemap", 1700, "Kim Lee", "Add a sitemap"),
+            branch("deps/december", 4300, "renovate", "Update the payment client to 14.2"),
+            branch("stock-left", 9000, "Sam Ortiz", "Show how many are left on the product page"),
+        ],
+        prs: vec![
+            pull(214, "Express pay with saved cards and gift balance, for returning customers", "checkout/express-pay-with-saved-cards-and-gift-balance", "samortiz", 95),
+            tessel_proto::PullInfo { draft: true, ..pull(211, "Add a sitemap", "sitemap", "kimlee", 1700) },
+            tessel_proto::PullInfo { fork: Some("helpful-stranger".into()), edits_off: true, ..pull(208, "Fix a typo in the refund email", "patch-1", "helpful-stranger", 2900) },
+        ],
+        issues: vec![issue(219, "Refunding half an order sends the customer two emails", &["bug", "payments"]), issue(216, "Let people save more than one delivery address", &["feature"]), issue(190, "Dark mode for order emails", &[])],
+        github: Some("acme/shop".into()),
+        ..Default::default()
+    }
+}
