@@ -312,18 +312,30 @@ impl Shell {
     }
 
     /// Settings → Scripts.
-    pub(crate) fn scripts_agent_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.scripts_form.as_ref()?;
+    pub(crate) fn scripts_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.scripts_form.is_none() {
+            return Vec::new();
+        }
         let p = self.palette.get();
-        Some(
-            theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Ghost)
+        vec![
+            theme::button(&p, "scripts-ai", "Set up with an agent", None, theme::ButtonKind::Secondary)
                 .test_support()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings_open = false;
                     this.setup_scripts_with_ai(cx);
                 }))
                 .into_any_element(),
-        )
+            super::cards::add_button(&p, "script-add", "Add")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let first = this.scripts_form.as_ref().is_some_and(|f| f.rows.is_empty());
+                    let row = Self::script_row("", "", None, first, window, cx);
+                    if let Some(f) = this.scripts_form.as_mut() {
+                        f.rows.push(row);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ]
     }
 
     pub(crate) fn scripts_settings(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
@@ -380,14 +392,6 @@ impl Shell {
                     }))),
             );
         }
-        rows = rows.child(h_flex().child(theme::button(&p, "script-add", "Add a script", Some("plus"), theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| {
-            let first = this.scripts_form.as_ref().is_some_and(|f| f.rows.is_empty());
-            let row = Self::script_row("", "", None, first, window, cx);
-            if let Some(f) = this.scripts_form.as_mut() {
-                f.rows.push(row);
-            }
-            cx.notify();
-        }))));
         let mode = if f.concurrent { "together" } else { "alone" };
         v_flex()
             .child(self.setting_row("Setup", "", div().w(theme::z(300.)).child(code_input(&p, &f.setup, "scripts-setup"))))

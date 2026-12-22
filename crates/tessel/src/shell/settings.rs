@@ -35,7 +35,7 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 13] = [
     ("scripts", "Scripts", "icons/play.svg"),
     ("terminal", "Terminal", "icons/square-terminal.svg"),
     ("hosts", "Hosts", "icons/server.svg"),
-    ("keys", "Credentials", "icons/key-round.svg"),
+    ("keys", "Keys", "icons/key-round.svg"),
     ("customize", "Customize", "icons/layout-dashboard.svg"),
 ];
 
@@ -432,13 +432,18 @@ impl Shell {
             "terminal" => ("Terminal", self.terminal_settings(cx)),
             "scripts" => (scripts_title.as_str(), self.scripts_settings(cx)),
             "hosts" => ("Hosts", self.hosts_settings(cx)),
-            "keys" => ("Credentials", self.keys_settings(cx)),
+            "keys" => ("Keys", self.keys_settings(cx)),
             "you" => ("You", self.profile_settings(cx)),
             "factory" => ("Factory", self.factory_settings(cx)),
             "customize" => ("Customize", customize_rows),
             _ => ("Appearance", appearance_rows),
         };
-        let title_end = if current == "scripts" { self.scripts_agent_button(cx) } else { None };
+        let title_end = match current {
+            "scripts" => self.scripts_actions(cx),
+            "hosts" => vec![super::cards::add_button(&p, "host-add-open", "Add").on_click(cx.listener(|this, _, window, cx| this.setup_flow_new(window, cx))).into_any_element()],
+            "keys" => self.keys_actions(cx),
+            _ => Vec::new(),
+        };
         let mut rail = v_flex().w(px(180.)).flex_shrink_0().p_2().gap(px(2.)).border_r_1().border_color(p.separator);
         for (id, name, icon) in SECTIONS {
             if id == "factory" && !self.factory_on() {
@@ -528,7 +533,7 @@ impl Shell {
                                         .flex_shrink_0()
                                         .px(theme::z(17.))
                                         .child(div().flex_1().min_w_0().set(Type::Headline).child(title.to_owned()))
-                                        .children(title_end.map(|b| div().my(theme::z(-6.)).mr(theme::z(-12.)).child(b))),
+                                        .when(!title_end.is_empty(), |d| d.child(h_flex().flex_shrink_0().gap(theme::z(8.)).mt(theme::z(-6.)).mr(theme::z(-17.)).children(title_end))),
                                 )
                                 // a page that lays out cards of its own (hosts) gets no card around it.
                                 .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "agents" | "notifications" | "shortcuts") {

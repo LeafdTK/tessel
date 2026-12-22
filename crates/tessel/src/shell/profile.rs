@@ -54,7 +54,7 @@ pub(crate) fn server_from(name: &str, target: &str, auth: &str) -> Result<McpSer
             return Err("That command has an unclosed quote.".into());
         };
         if !auth.is_empty() {
-            return Err("An Authorization header is for servers at a URL; a command takes its secrets from Credentials.".into());
+            return Err("An Authorization header is for servers at a URL; a command takes its secrets from Keys.".into());
         }
         server.command = words[0].clone();
         server.args = words[1..].to_vec();

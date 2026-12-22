@@ -91,6 +91,11 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn keys_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let github = super::cards::button(&self.palette.get(), "key-github", "Use GitHub CLI login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element();
+        std::iter::once(github).chain(self.adding_open("key-new", "Add", "key", cx)).collect()
+    }
+
     pub(crate) fn keys_settings(&self, cx: &mut Context<Self>) -> Div {
         use super::cards::*;
         let p = self.palette.get();
@@ -137,7 +142,7 @@ impl Shell {
                     .when(!k.stored && !filling, |d| {
                         d.child(button(&p, format!("key-fill-{name}"), "Add key", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.fill_key_open(fill.clone(), window, cx))))
                     })
-                    .when(k.uses > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("used {}×", k.uses))))
+                    .when(k.uses > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("Used {}×", k.uses))))
                     .child(icon_button(&p, format!("key-rm-{name}"), "trash").on_click(cx.listener(move |this, _, _, cx| {
                         this.cmd(Cmd::Ask { tag: "keys", req: Request::KeyRemove { name: name.clone() } });
                         cx.notify();
@@ -155,9 +160,7 @@ impl Shell {
                 );
             }
         }
-        let github = button(&p, "key-github", "Use GitHub CLI login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element();
-        let actions = std::iter::once(github).chain(self.adding_open("key-new", "Add", "key", cx)).collect();
-        let mut page = page.child(card(&p, "keys-list", "Keys", actions).child(body));
+        let mut page = page.child(frame(&p).id("keys-list").test_support().child(body));
         if !uses.is_empty() {
             let mut recent = card_body();
             for (i, u) in uses.iter().take(12).enumerate() {

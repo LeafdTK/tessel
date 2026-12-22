@@ -2912,7 +2912,7 @@ async fn reading_slack_without_its_key_says_how_to_connect_it() {
     let repo = task_repo(&d, "shop", "");
     let (c, _) = d.client().await;
     let err = c.request(Request::SlackRead { repo: repo.to_string_lossy().into_owned(), channel: "#shop-bugs".into(), since: None, note: String::new(), ready: false }).await.unwrap_err();
-    assert!(err.to_string().contains("Slack isn't connected: add a key named slack in Settings, Credentials"), "{err}");
+    assert!(err.to_string().contains("Slack isn't connected: add a key named slack in Settings, Keys"), "{err}");
     let err = c.request(Request::SlackChannels).await.unwrap_err();
     assert!(err.to_string().contains("Slack isn't connected"), "{err}");
 }

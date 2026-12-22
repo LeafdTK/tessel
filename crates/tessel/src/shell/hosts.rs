@@ -989,18 +989,6 @@ impl Shell {
                 machines = machines.child(self.setup_steps(run));
             }
         }
-        machines = machines.child(
-            h_flex()
-                .id("host-add-open")
-                .test_support()
-                .h(theme::z(48.))
-                .px(theme::z(16.))
-                .hover(|d| d.bg(p.hover))
-                .on_click(cx.listener(|this, _, window, cx| this.setup_flow_new(window, cx)))
-                .child(h_flex().flex_1().min_w_0().h_full().gap(theme::z(12.)).border_t_1().border_color(p.separator)
-                .child(div().size(theme::z(28.)).flex_shrink_0().flex().items_center().justify_center().rounded(theme::z(8.)).bg(p.fill).child(Icon::empty().path("icons/plus.svg").size(z(15.)).text_color(p.label)))
-                .child(div().set(Type::Body).child("Add a host"))),
-        );
         v_flex()
             .gap(theme::z(12.))
             .child(machines)
