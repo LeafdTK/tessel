@@ -307,7 +307,7 @@ impl Shell {
             }
         };
         list.child(theme::float_item(&p, SharedString::from(format!("{ids}-open")), Some("folder"), "Open project…", None, false).test_support().on_click(act(|this, w, cx| this.pick_folder(w, cx))))
-            .child(theme::float_item(&p, SharedString::from(format!("{ids}-github")), Some("github"), "Open GitHub project…", None, false).test_support().on_click(act(|this, _, cx| this.open_sheet(Sheet::Clone, cx))))
+            .child(theme::float_item(&p, SharedString::from(format!("{ids}-github")), Some("github"), "Clone from GitHub…", None, false).test_support().on_click(act(|this, _, cx| this.open_sheet(Sheet::Clone, cx))))
             .child(theme::float_item(&p, SharedString::from(format!("{ids}-create")), Some("folder-plus"), "Quick start…", None, false).test_support().on_click(act(|this, _, cx| this.open_sheet(Sheet::Create, cx))))
     }
 
@@ -429,7 +429,7 @@ impl Shell {
         let remote = self.on_host();
         let title = match sheet {
             Sheet::Create => "Create project",
-            Sheet::Clone => "Open GitHub project",
+            Sheet::Clone => "Clone from GitHub",
             Sheet::Folder => "Open project",
         };
         // the mac's folder picker can't see a dev box's disk: the path is typed (`~` is its home).

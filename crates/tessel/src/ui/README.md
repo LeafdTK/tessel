@@ -143,7 +143,7 @@ as long as its `id` stays the same. ⌥⌘S toggles the drawer called `sidebar` 
 | `status`     | what the open session is doing ("Working · running cargo test · 2m"); nothing when idle and new |                                          |
 | `connection` | a line saying the daemon can't be reached; nothing while all is well                |                                                       |
 | `error`      | the last thing that went wrong (a file too big to attach, say); nothing otherwise   |                                                       |
-| `add`        | the + menu: open a project folder, open a GitHub project, quick start a new project from a template, or a recent folder |              |
+| `add`        | the + menu: open a project folder, clone from GitHub, quick start a new project from a template, or a recent folder |              |
 
 Buttons: `icon` is any [lucide](https://lucide.dev/icons) icon name in kebab case
 (`panel-left`, `arrow-up`, `paperclip`, `sparkles`, `square`, `layout-grid`, `git-branch`,
