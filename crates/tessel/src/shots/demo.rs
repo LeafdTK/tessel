@@ -106,8 +106,10 @@ pub fn reply(cmd: &Cmd) -> Vec<UiEvent> {
         Cmd::List { session, path } => {
             let entries = if path.is_empty() || path == "." {
                 json!([{"name": "assets", "is_dir": true}, {"name": "src", "is_dir": true}, {"name": "tests", "is_dir": true}, {"name": "Cargo.toml", "is_dir": false, "size": 812}, {"name": "README.md", "is_dir": false, "size": 2048}])
+            } else if path == "src" {
+                json!([{"name": "cart", "is_dir": true}, {"name": "main.rs", "is_dir": false, "size": 420}])
             } else {
-                json!([{"name": "coupon.rs", "is_dir": false, "size": 900}, {"name": "a_file_with_a_very_long_name_that_has_to_be_cut_somewhere.rs", "is_dir": false, "size": 900}])
+                json!([{"name": "coupon.rs", "is_dir": false, "size": 900}, {"name": "view.rs", "is_dir": false, "size": 700}, {"name": "a_file_with_a_very_long_name_that_has_to_be_cut_somewhere.rs", "is_dir": false, "size": 900}])
             };
             one(made("folder", entries).map(|entries| UiEvent::Dir { session: *session, path: path.clone(), entries }))
         }

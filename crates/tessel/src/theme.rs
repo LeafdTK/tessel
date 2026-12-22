@@ -411,6 +411,9 @@ pub fn apply(force_dark: Option<bool>, spec: &ThemeSpec, window: &mut Window, cx
         t.colors.button_primary_active = palette.accent.opacity(0.8);
         t.colors.button_primary_foreground = palette.on_accent;
         t.mono_font_family = mono();
+        let mut look = (*t.highlight_theme).clone();
+        look.style.editor_gutter_background = Some(Hsla { a: 1., ..palette.window });
+        t.highlight_theme = std::sync::Arc::new(look);
         // a mac scrollbar is there when you reach for it, not all the time.
         t.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
         t.font_family = ui_font(spec.font.as_deref()).unwrap_or(SYSTEM_FONT).into();

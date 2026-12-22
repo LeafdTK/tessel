@@ -165,7 +165,7 @@ impl Shell {
                     .iter()
                     .map(|m| match *m {
                         Mark::Added(a, b) => GutterDecoration::new(at(a)..at(b).saturating_sub(1).max(at(a))).with_color(p.finished),
-                        Mark::Modified(a, b) => GutterDecoration::new(at(a)..at(b).saturating_sub(1).max(at(a))).with_color(p.accent),
+                        Mark::Modified(a, b) => GutterDecoration::new(at(a)..at(b).saturating_sub(1).max(at(a))).with_color(p.finished),
                         Mark::Deleted(a) => GutterDecoration::new(at(a)..at(a)).with_color(p.failed),
                     })
                     .collect();
