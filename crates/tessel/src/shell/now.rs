@@ -257,9 +257,9 @@ impl Shell {
             if !more.is_empty() {
                 c = c.child(div().pl(theme::z(15.)).set(Type::Subheadline).text_color(p.secondary).line_clamp(2).text_ellipsis().child(inline(&more, &p)));
             }
-            let mut foot = h_flex().pl(theme::z(15.)).pt(theme::z(4.)).gap(theme::z(16.)).items_center().child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t)))).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx));
+            let mut foot = h_flex().w_full().flex_wrap().justify_end().pl(theme::z(15.)).pt(theme::z(4.)).gap_x(theme::z(16.)).gap_y(theme::z(8.)).items_center().child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t)))).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx));
             if let Some(answers) = self.stage_answers(t, 0, false, true, cx) {
-                foot = foot.child(div().flex_shrink_0().child(answers));
+                foot = foot.child(div().min_w_0().max_w_full().child(answers));
             }
             needs.push(c.child(foot).into_any_element());
         }
@@ -299,7 +299,7 @@ impl Shell {
                             .items_center()
                             .child(div().flex_1().min_w_0().child(self.trail(self.task_hops(t))))
                             .child(self.later_el(Later::Task(t.id.clone()), &t.id, cx))
-                            .child(small(format!("now-plan-drop-{id}"), "Drop", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.act_task(&drop, TaskAct::Drop, cx))))
+                            .child(small(format!("now-plan-drop-{id}"), "Drop", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&drop, true, window, cx))))
                             .child(small(format!("now-plan-start-{id}"), "Start them", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| {
                                 for k in &drafts {
                                     this.act_task(k, TaskAct::Ready, cx);
@@ -382,9 +382,7 @@ impl Shell {
                     .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).truncate().child(n.text.replace('`', "")))
                     .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(super::stage::age_of(n.at_ms, now)))
                     .child(quiet(format!("now-change-{key}"), "Change").on_click(cx.listener(move |this, _, window, cx| {
-                        this.changing_task = Some(change.clone());
-                        this.task_change.update(cx, |s, cx| s.focus(window, cx));
-                        this.open_task(change.clone(), cx);
+                        this.answer_task(&change, false, window, cx);
                     })))
                     .child(quiet(format!("now-keep-{key}"), "Keep").on_click(cx.listener(move |this, _, _, cx| {
                         this.keep_decisions([keep.clone()]);

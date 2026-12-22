@@ -413,7 +413,7 @@ impl Shell {
                 let act = match word {
                     "land" => TaskAct::Land,
                     "decide" => TaskAct::Decide,
-                    "drop" => TaskAct::Drop,
+                    "drop" => TaskAct::Drop { why: arg(args, "text").unwrap_or_default().trim().to_owned() },
                     "start" => TaskAct::Ready,
                     "plan" => TaskAct::Plan,
                     "clear" => TaskAct::Clear,
@@ -441,9 +441,7 @@ impl Shell {
                     Some(text) => self.act_task(&id, tessel_proto::task::TaskAct::Change { text: text.to_owned() }, cx),
                     None => {
                         self.factory_view = true;
-                        self.stage_pick_now(Some(id.clone()));
-                        self.changing_task = Some(id);
-                        self.task_change.update(cx, |s, cx| s.focus(window, cx));
+                        self.answer_task(&id, false, window, cx);
                     }
                 }
                 cx.notify();

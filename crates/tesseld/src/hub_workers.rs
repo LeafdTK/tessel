@@ -82,6 +82,9 @@ impl Hub {
         if let Some(goal) = t.parent.as_ref().and_then(|p| self.tasks.get(p)).map(|p| p.spec.trim().to_owned()).filter(|g| !g.is_empty()) {
             sent.spec = with_goal(&t.spec, &goal);
         }
+        if !t.walk {
+            sent.spec.push_str(&crate::lessons::brief(&self.cfg.paths.home, &t.repo));
+        }
         if let Some(fleet) = &self.fleet {
             let _ = fleet.send(Cmd::Place { task: Box::new(sent), image, vcpus, notes_before: t.notes.len() });
         }
@@ -134,7 +137,7 @@ impl Hub {
                 let Some(t) = self.tasks.get(&task).cloned() else { return };
                 let Some(at) = self.placed.get(&task).cloned() else { return };
                 if let Some(fleet) = &self.fleet {
-                    let _ = fleet.send(Cmd::Act { worker: at.worker.clone(), remote: remote.id.clone(), act: TaskAct::Drop });
+                    let _ = fleet.send(Cmd::Act { worker: at.worker.clone(), remote: remote.id.clone(), act: TaskAct::Drop { why: String::new() } });
                 }
                 let spec = format!("{}\n\nFiled by the agent working on “{}” ({}).", remote.spec.trim(), t.title, t.id);
                 if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), remote.title.clone(), spec, Vec::new(), t.parent.clone(), true, remote.budget_usd, false, Vec::new()) {
@@ -283,7 +286,7 @@ fn mirrored_kind(to: TaskState) -> Kind {
 fn act_word(act: &TaskAct) -> &'static str {
     match act {
         TaskAct::Land => "land it",
-        TaskAct::Drop => "drop it",
+        TaskAct::Drop { .. } => "drop it",
         TaskAct::Change { .. } => "a change",
         TaskAct::Choose { .. } => "an answer",
         TaskAct::Decide => "let it decide",

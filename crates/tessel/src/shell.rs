@@ -366,6 +366,7 @@ pub struct Shell {
     pub(crate) select_w: std::cell::RefCell<std::collections::HashMap<&'static str, std::rc::Rc<std::cell::Cell<f32>>>>,
     pub(crate) tasks: Vec<tessel_proto::task::Task>,
     pub(crate) changing_task: Option<String>,
+    pub(crate) dropping_task: bool,
     pub(crate) metrics: Option<tessel_proto::views::Metrics>,
     pub(crate) shots: std::collections::HashMap<String, Option<std::sync::Arc<gpui_kit::Image>>>,
     /// a folder on a dev box, being browsed: where, its folders, whether it's a repository.
@@ -531,7 +532,7 @@ impl Shell {
         let task_title = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe a change, paste a list or a spec, or an issue like #42…"));
         let key_inputs = keys::KeyForm::new(window, cx);
         let profile_inputs = profile::ProfileForm::new(window, cx);
-        let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What should change?"));
+        let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
         let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask tessel to build, fix or find something"));
@@ -883,6 +884,7 @@ impl Shell {
             select_w: Default::default(),
             tasks: Vec::new(),
             changing_task: None,
+            dropping_task: false,
             metrics: None,
             board_project: None,
             stage_pick: None,

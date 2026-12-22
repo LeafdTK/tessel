@@ -2336,7 +2336,7 @@ async fn dropping_a_task_turns_what_waited_for_it_into_a_draft_instead_of_waitin
     let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: first } = c.request(make("First", vec![], false)).await.unwrap() else { panic!() };
     let Response::Task { task: second } = c.request(make("Second", vec![first.id.clone()], true)).await.unwrap() else { panic!() };
-    c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop }).await.unwrap();
+    c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
     let after = task_until(&c, &second.id, "a draft", |t| t.state == TaskState::Draft).await;
     assert!(after.deps.is_empty() && after.session.is_none(), "it doesn't start by itself, and nothing holds it");
     assert!(after.notes.iter().any(|n| n.text.contains("“First”, which it waited for, was dropped")));
@@ -2664,7 +2664,7 @@ async fn every_move_a_task_makes_is_logged_in_order_and_heard_as_it_happens() {
     let (c, mut ev) = d.client().await;
     c.request(Request::SetSettings { patch: serde_json::json!({"paused": true}) }).await.unwrap();
     let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
-    for act in [TaskAct::Draft, TaskAct::Ready, TaskAct::Drop, TaskAct::Clear] {
+    for act in [TaskAct::Draft, TaskAct::Ready, TaskAct::Drop { why: String::new() }, TaskAct::Clear] {
         c.request(Request::TaskAct { id: task.id.clone(), act }).await.unwrap();
     }
     let log = task_log(&c, Some(&task.id), None).await;
@@ -2681,7 +2681,7 @@ async fn every_move_a_task_makes_is_logged_in_order_and_heard_as_it_happens() {
     let heard = events_until(&mut ev, "the clear, live", |e| matches!(e, Event::TaskEvent { entry } if entry.kind == TaskEventKind::Cleared)).await;
     let live: Vec<i64> = heard.iter().filter_map(|e| match e { Event::TaskEvent { entry } => Some(entry.id), _ => None }).collect();
     assert_eq!(live, log.iter().map(|e| e.id).collect::<Vec<_>>(), "everyone hears each one as it's logged");
-    match c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop }).await {
+    match c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop { why: String::new() } }).await {
         Err(tessel_client::ClientError::Rpc(e)) => assert_eq!(e.code, ErrorCode::Conflict),
         other => panic!("a dropped task was dropped again: {other:?}"),
     }
@@ -3169,7 +3169,7 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     assert_eq!(task.filed_by, Some(answerer.id), "a task knows which agent filed it");
     assert!(task.notes.iter().any(|n| n.text == "asked for in #ops"));
     let before = method_calls("chat.postMessage").len();
-    c.request(Request::TaskAct { id: task.id.clone(), act: tessel_proto::task::TaskAct::Drop }).await.unwrap();
+    c.request(Request::TaskAct { id: task.id.clone(), act: tessel_proto::task::TaskAct::Drop { why: String::new() } }).await.unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while method_calls("chat.postMessage").len() == before {
         assert!(tokio::time::Instant::now() < deadline, "the thread never heard back");
@@ -3289,7 +3289,7 @@ async fn a_snoozed_ask_waits_until_its_time_and_comes_back_early_when_the_agent_
     let Response::Task { task } = c.request(Request::TaskCreate { repo: d.cwd(), title: "Tidy".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let Response::Task { task: held } = c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Snooze { until_ms: Some(later) } }).await.unwrap() else { panic!() };
     assert_eq!(held.snoozed.map(|z| z.until_ms), Some(later));
-    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop }).await.unwrap();
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
     let moved = task_until(&c, &task.id, "dropped", |t| t.state == TaskState::Dropped).await;
     assert_eq!(moved.snoozed, None, "a task that moved on isn't snoozed any more");
 }
@@ -3306,7 +3306,7 @@ async fn an_act_passed_on_to_a_worker_is_retried_until_it_lands_and_happens_once
     let draft = |title: &str| Request::TaskCreate { repo: d.cwd(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: a } = c.request(draft("Tidy")).await.unwrap() else { panic!() };
 
-    let once = Request::TaskActOnce { cmd_id: Uuid::new_v4(), id: a.id.clone(), act: TaskAct::Drop };
+    let once = Request::TaskActOnce { cmd_id: Uuid::new_v4(), id: a.id.clone(), act: TaskAct::Drop { why: String::new() } };
     let first = c.request(once.clone()).await.unwrap();
     assert_eq!(c.request(once).await.unwrap(), first, "the same command again gets the same answer");
     let Response::TaskEvents { events } = c.request(Request::TaskEvents { since: None, task: Some(a.id.clone()), limit: 100 }).await.unwrap() else { panic!() };
@@ -3317,7 +3317,7 @@ async fn an_act_passed_on_to_a_worker_is_retried_until_it_lands_and_happens_once
     let worker = Arc::new(worker);
     let asked = std::sync::atomic::AtomicUsize::new(0);
     let link = || (asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2).then(|| worker.clone());
-    tesseld::workers::relay(link, "w-test", &b.id, &TaskAct::Drop, 5, Duration::from_millis(10)).await.expect("it got through once the link was back");
+    tesseld::workers::relay(link, "w-test", &b.id, &TaskAct::Drop { why: String::new() }, 5, Duration::from_millis(10)).await.expect("it got through once the link was back");
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3, "it waited out the gap instead of giving up");
     task_until(&c, &b.id, "dropped", |t| t.state == TaskState::Dropped).await;
 
@@ -3325,7 +3325,7 @@ async fn an_act_passed_on_to_a_worker_is_retried_until_it_lands_and_happens_once
     let refused = tesseld::workers::relay(|| { tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst); Some(worker.clone()) }, "w-test", &b.id, &TaskAct::Land, 5, Duration::from_millis(10)).await;
     assert!(refused.is_err(), "landing a dropped task is refused");
     assert_eq!(tried.load(std::sync::atomic::Ordering::SeqCst), 1, "a no is an answer: it isn't asked again");
-    let gone = tesseld::workers::relay(|| None, "w-test", &b.id, &TaskAct::Drop, 3, Duration::from_millis(1)).await;
+    let gone = tesseld::workers::relay(|| None, "w-test", &b.id, &TaskAct::Drop { why: String::new() }, 3, Duration::from_millis(1)).await;
     assert_eq!(gone, Err("w-test isn't reachable right now".into()), "a worker that never comes back is reported, not waited on forever");
 }
 
@@ -3656,7 +3656,7 @@ async fn in_a_repo_that_makes_its_own_calls_a_dropped_dependency_doesnt_park_wha
     let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: first } = c.request(make("Land scale", vec![], false)).await.unwrap() else { panic!() };
     let Response::Task { task: next } = c.request(make("Land metrics", vec![first.id.clone()], true)).await.unwrap() else { panic!() };
-    c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop }).await.unwrap();
+    c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
     let moved = task_until(&c, &next.id, "carries on", |t| t.state != TaskState::Ready || t.notes.iter().any(|n| n.text.contains("was dropped"))).await;
     assert_ne!(moved.state, TaskState::Draft, "nobody is there to start it again: {:?}", moved.notes);
 }
@@ -3738,4 +3738,24 @@ async fn the_branch_a_task_records_is_the_one_its_workspace_really_got_however_l
     let started = task_until(&c, &task.id, "a workspace", |t| t.session.is_some()).await;
     let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == started.session).unwrap().cwd);
     assert_eq!(started.branch.as_deref(), Some(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]).as_str()), "a replacement can only carry on from a branch that exists");
+}
+
+#[tokio::test]
+async fn what_you_turn_down_reaches_the_next_agent_and_what_an_agent_says_doesnt() {
+    use tessel_proto::task::TaskAct;
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    let (you, _) = d.client().await;
+    let (agent, _, _) = Client::connect(&d.cfg.paths.socket(), "tesselctl-mcp").await.unwrap();
+    let make = |title: &str, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    for (c, title, why) in [(&you, "List the pods", "too many columns"), (&agent, "Tidy the list", "it repeats another task")] {
+        let Response::Task { task } = c.request(make(title, false)).await.unwrap() else { panic!() };
+        c.request(Request::TaskAct { id: task.id, act: TaskAct::Drop { why: why.into() } }).await.unwrap();
+    }
+    let Response::Task { task: next } = you.request(make("Show a pod", true)).await.unwrap() else { panic!() };
+    let started = task_until(&you, &next.id, "an agent", |t| t.session.is_some()).await.session.unwrap();
+    until(&you, started, "its prompt", |s| s.last_seq > 0).await;
+    let told = snapshot(&you, started).await.items.iter().find_map(|i| match &i.body { ItemBody::User { text, .. } => Some(text.clone()), _ => None }).unwrap();
+    assert!(told.contains("Dropped “List the pods”: too many columns"), "{told}");
+    assert!(!told.contains("it repeats another task"), "{told}");
 }

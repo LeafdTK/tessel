@@ -425,7 +425,7 @@ impl Server {
                             let act = match op {
                                 "start" => TaskAct::Ready,
                                 "land" => TaskAct::Land,
-                                "drop" => TaskAct::Drop,
+                                "drop" => TaskAct::Drop { why: s("text") },
                                 "clear" => TaskAct::Clear,
                                 "walk" => TaskAct::Walk,
                                 "tell" => TaskAct::Change { text: s("text") },

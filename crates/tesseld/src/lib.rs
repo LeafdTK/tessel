@@ -9,6 +9,7 @@ pub mod tryout;
 pub mod walk;
 pub mod browser;
 pub mod land;
+pub mod lessons;
 pub mod checkpoint;
 pub mod checkup;
 pub mod ci;

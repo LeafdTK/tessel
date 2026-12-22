@@ -462,9 +462,12 @@ impl Hub {
                     self.tell_agent(s, text);
                 }
             }
-            TaskAct::Drop => {
+            TaskAct::Drop { why } => {
                 if t.state.finished() {
                     return refuse("it's finished already");
+                }
+                if !why.trim().is_empty() {
+                    self.note(id, "you", why.trim().to_owned());
                 }
                 self.drop_task(id, Fact::new(Kind::Dropped, "dropped by you").failed(FailureClass::Cancelled));
             }
@@ -515,6 +518,18 @@ impl Hub {
         self.dispatch();
         self.pump_land();
         Ok(Response::Task { task: self.tasks[id].clone() })
+    }
+
+    pub(super) fn asked_act(&mut self, client: ClientId, id: &str, act: TaskAct) -> Result<Response, RpcError> {
+        let person = !self.clients.get(&client).is_some_and(|c| c.agent) && !crate::workers::is_worker(&self.cfg.paths.home);
+        let lesson = self.tasks.get(id).filter(|_| person).and_then(|t| Some((t.repo.clone(), crate::lessons::from_act(&act, id, &t.title, now_ms())?)));
+        let done = self.task_act(id, act)?;
+        if let Some((repo, l)) = lesson
+            && let Err(e) = crate::lessons::keep(&self.cfg.paths.home, &repo, &l)
+        {
+            eprintln!("tesseld: couldn't keep what was said about {id}: {e}");
+        }
+        Ok(done)
     }
 
     fn choose_note(&mut self, id: &str, o: &TaskOption) {
@@ -634,6 +649,7 @@ impl Hub {
         }
         prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
         prompt.push_str(&board::taste_brief(&self.cfg.paths.home));
+        prompt.push_str(&crate::lessons::brief(&self.cfg.paths.home, &repo));
         if t.walk {
             prompt = walk::walk_prompt(t);
         }
@@ -688,7 +704,7 @@ impl Hub {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::taste_brief(&self.cfg.paths.home)));
+        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::taste_brief(&self.cfg.paths.home), crate::lessons::brief(&self.cfg.paths.home, &t.repo)));
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),

@@ -473,8 +473,9 @@ impl Shell {
                             .flex_wrap()
                             .gap(theme::z(10.))
                             .justify_end()
-                            .child(stage_button(&p, "task-change-rule", "Send and Remember", theme::ButtonKind::Secondary, false, cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx))))
-                            .child(stage_button(&p, "task-change-send", "Send", theme::ButtonKind::Primary, false, cx.listener(|this, _, window, cx| this.change_task(window, cx)))),
+                            .child(stage_button(&p, "task-change-cancel", "Cancel", theme::ButtonKind::Ghost, false, cx.listener(|this, _, window, cx| this.cancel_answer(window, cx))))
+                            .when(!self.dropping_task, |d| d.child(stage_button(&p, "task-change-rule", "Send and Remember", theme::ButtonKind::Secondary, false, cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx)))))
+                            .child(stage_button(&p, "task-change-send", if self.dropping_task { "Drop" } else { "Send" }, theme::ButtonKind::Primary, false, cx.listener(|this, _, window, cx| this.change_task(window, cx)))),
                     ),
             );
         }
@@ -723,20 +724,14 @@ impl Shell {
         let mut row = h_flex().flex_wrap().gap(theme::z(if small { 8. } else { 12. })).items_center();
         let ask = |j: String, label: &'static str, kind: theme::ButtonKind, cx: &mut Context<Self>| {
             answer_button(&p, SharedString::from(format!("task-change-{j}")), label, kind, small, cx.listener(move |this, _, window, cx| {
-                this.changing_task = Some(j.clone());
-                this.task_change.update(cx, |s, cx| s.focus(window, cx));
-                cx.notify();
+                this.answer_task(&j, false, window, cx);
             }))
             .into_any_element()
         };
         let act = |name: &str, label: &str, kind: theme::ButtonKind, a: TaskAct, cx: &mut Context<Self>| {
             let i = id.clone();
             answer_button(&p, SharedString::from(format!("task-{name}-{id}")), label, kind, small, cx.listener(move |this, _, _, cx| {
-                let drop = matches!(a, TaskAct::Drop);
                 this.act_task(&i, a.clone(), cx);
-                if drop {
-                    this.stage_pick_now(None);
-                }
             }))
             .into_any_element()
         };
@@ -804,7 +799,7 @@ impl Shell {
             }
             TaskState::Landed => {
                 if let Some(why) = draft_reason(t).filter(|_| pr_open(t)) {
-                    row = row.child(act("continue", "Finish the Pull Request", theme::ButtonKind::Primary, TaskAct::Change { text: format!("Finish what's still open in this pull request: {why}") }, cx));
+                    row = row.child(act("continue", "Finish the Pull Request", theme::ButtonKind::Primary, TaskAct::Change { text: format!("{}: {why}", tessel_proto::task::FINISH_PR) }, cx));
                 }
                 row = row.child(act("clear", "Clear", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
             }
@@ -813,7 +808,8 @@ impl Shell {
             }
         }
         if !t.state.finished() {
-            row = row.child(act("drop", "Drop", theme::ButtonKind::Ghost, TaskAct::Drop, cx));
+            let i = id.clone();
+            row = row.child(answer_button(&p, SharedString::from(format!("task-drop-{id}")), "Drop", theme::ButtonKind::Ghost, small, cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))));
         }
         Some(row.into_any_element())
     }

@@ -173,6 +173,7 @@ struct Client {
     dead: bool,
     /// set when this connection is a window: its name, and when it registered.
     window: Option<(String, u64)>,
+    agent: bool,
     /// set when it listens to what windows publish: the kinds it wants (empty: all).
     ui_kinds: Option<Vec<String>>,
     /// a window that shows pages itself: agents' browser acts go to it.
@@ -844,7 +845,7 @@ impl Hub {
     fn handle(&mut self, msg: HubMsg) -> bool {
         match msg {
             HubMsg::Connected { client, tx } => {
-                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, ui_kinds: None, hosts_pages: false });
+                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, ui_kinds: None, hosts_pages: false });
             }
             HubMsg::Disconnected { client } => {
                 let mine: Vec<SessionId> = self.asks.iter().filter(|(_, (c, _))| *c == client).map(|((s, _), _)| *s).collect();
@@ -1127,7 +1128,7 @@ impl Hub {
             self.acted_ms = now_ms();
         }
         Some(match req {
-            Request::Hello { proto_major, proto_minor, .. } => {
+            Request::Hello { proto_major, proto_minor, client: name, .. } => {
                 if !compatible(proto_major) {
                     Err(RpcError::new(
                         ErrorCode::VersionMismatch,
@@ -1139,6 +1140,7 @@ impl Hub {
                 } else {
                     if let Some(c) = self.clients.get_mut(&client) {
                         c.ready = true;
+                        c.agent = name.ends_with("-mcp") || name.ends_with("-agent");
                     }
                     Ok(Response::Welcome {
                         proto_major: PROTO_MAJOR,
@@ -1776,11 +1778,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 }
                 self.task_edit(&id, title, spec, deps, note)
             }
-            Request::TaskAct { id, act } => self.task_act(&id, act),
+            Request::TaskAct { id, act } => self.asked_act(client, &id, act),
             Request::Remember { text } => crate::board::remember(&self.cfg.paths.home, &text).map(|_| Response::Ack).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::TaskActOnce { cmd_id, id, act } => match self.done.get(&cmd_id) {
                 Some(prev) => Ok(prev.clone()),
-                None => self.task_act(&id, act).inspect(|r| self.remember(cmd_id, r.clone())),
+                None => self.asked_act(client, &id, act).inspect(|r| self.remember(cmd_id, r.clone())),
             },
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().cloned().collect() }),
             Request::Foreman { repo, text } => self.foreman(repo, text),

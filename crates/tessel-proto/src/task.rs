@@ -347,7 +347,10 @@ pub enum TaskAct {
     Land,
     Change { text: String },
     Plan,
-    Drop,
+    Drop {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        why: String,
+    },
     Clear,
     Choose { index: usize },
     Decide,
@@ -358,6 +361,18 @@ pub enum TaskAct {
     Walk,
     #[serde(other)]
     Unknown,
+}
+
+pub const FINISH_PR: &str = "Finish what's still open in this pull request";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lesson {
+    pub at_ms: Millis,
+    pub task: String,
+    pub title: String,
+    #[serde(default)]
+    pub dropped: bool,
+    pub why: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

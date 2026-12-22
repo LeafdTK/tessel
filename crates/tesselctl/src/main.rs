@@ -413,16 +413,17 @@ async fn run() -> anyhow::Result<()> {
     let _link;
     let remote = on_host.is_some();
     ON_HOST.store(remote, std::sync::atomic::Ordering::Relaxed);
+    let name = if std::env::var_os("TESSEL_SESSION").is_some() { "tesselctl-agent" } else { "tesselctl" };
     let (client, mut events, welcome) = if let Some(which) = on_host {
         let hosts = tessel_remote::hosts::Hosts::load(&home);
         let host = hosts.find(&which).with_context(|| format!("no host {which} (tesselctl host ls)"))?;
-        let c = tessel_remote::connect(&home, host, "tesselctl").await.with_context(|| format!("reaching {}", host.name))?;
+        let c = tessel_remote::connect(&home, host, name).await.with_context(|| format!("reaching {}", host.name))?;
         _link = c.link;
         (c.client, c.events, c.welcome)
     } else if no_start {
-        Client::connect(&tessel_proto::local::socket(&home), "tesselctl").await?
+        Client::connect(&tessel_proto::local::socket(&home), name).await?
     } else {
-        tessel_client::connect_or_start(&home, "tesselctl").await?
+        tessel_client::connect_or_start(&home, name).await?
     };
     let client = std::sync::Arc::new(client);
 
@@ -853,7 +854,7 @@ async fn run() -> anyhow::Result<()> {
                         "ready" => TaskAct::Ready,
                         "draft" => TaskAct::Draft,
                         "land" => TaskAct::Land,
-                        "drop" => TaskAct::Drop,
+                        "drop" => TaskAct::Drop { why: args.rest.join(" ") },
                         "walk" => TaskAct::Walk,
                         "plan" => TaskAct::Plan,
                         "decide" => TaskAct::Decide,

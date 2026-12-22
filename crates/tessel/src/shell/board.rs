@@ -184,11 +184,37 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn answer_task(&mut self, id: &str, dropping: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if self.stage_pick.as_deref() != Some(id) {
+            self.stage_pick_now(Some(id.to_owned()));
+        }
+        if self.changing_task.as_deref() != Some(id) {
+            self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.changing_task = Some(id.to_owned());
+        self.dropping_task = dropping;
+        self.task_change.update(cx, |s, cx| {
+            s.set_placeholder(if dropping { "Reason (optional)" } else { "What to change" }, window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.changing_task = None;
+        self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
+        cx.notify();
+    }
+
     pub(crate) fn change_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.changing_task.take() else { return };
         let text = self.task_change.read(cx).value().trim().to_owned();
         self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
-        if !text.is_empty() {
+        if self.dropping_task {
+            self.act_task(&id, TaskAct::Drop { why: text }, cx);
+            self.stage_pick_now(None);
+        } else if !text.is_empty() {
             self.act_task(&id, TaskAct::Change { text }, cx);
         }
         cx.notify();

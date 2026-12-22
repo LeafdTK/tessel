@@ -2952,6 +2952,18 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("keep the old shortcut", window, cx)))).unwrap();
     rig.click(cx, "task-change-send");
     assert_eq!(acted(&mut rig), Some(("t1".into(), TaskAct::Change { text: "keep the old shortcut".into() })));
+    rig.click(cx, "stage-now");
+    rig.click(cx, "task-change-t1");
+    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-rule"), "asking for a change from Now opens where you write it");
+    rig.click(cx, "task-change-cancel");
+    assert!(!rig.exists(cx, "task-change"));
+    rig.click(cx, "stage-now");
+    rig.click(cx, "task-drop-t1");
+    assert!(rig.exists(cx, "task-change") && !rig.exists(cx, "task-change-rule"), "dropping asks why");
+    assert_eq!(acted(&mut rig), None, "and drops nothing yet");
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("we don't need it", window, cx)))).unwrap();
+    rig.click(cx, "task-change-send");
+    assert_eq!(acted(&mut rig), Some(("t1".into(), TaskAct::Drop { why: "we don't need it".into() })));
     rig.click(cx, "stage-all");
     rig.click(cx, "board-row-t2");
     rig.click(cx, "task-ready-t2");

@@ -68,9 +68,17 @@ impl Hub {
                 }
                 self.note(id, "tessel", said.clone());
                 let _ = self.advance(id, TaskState::Landed, Kind::Landed, said);
+                self.ask_rules(&goal);
             }
         }
         self.task_saved(id);
+    }
+
+    fn ask_rules(&mut self, goal: &Task) {
+        let since: Vec<_> = crate::lessons::load(&self.cfg.paths.home, &goal.repo).into_iter().filter(|l| l.at_ms >= goal.created_ms).collect();
+        if !since.is_empty() {
+            let _ = self.foreman(goal.repo.clone(), crate::lessons::ask_rules(&goal.title, &since));
+        }
     }
 
     fn file_walk(&mut self, goal: &str) {
