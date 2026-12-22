@@ -486,6 +486,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-you-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
+    Screen { name: "settings-keys-filling", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-keys-calendar", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-keys-calendar-error", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-keys-calendar-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
@@ -732,6 +733,10 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
+    }
+    if screen.name == "settings-keys-filling" {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("key-fill-stripe", cx));
     }
     if screen.name == "settings-you-adding" {
         let _ = window.update(cx, |s, _, _| s.settings_adding = Some("mcp"));

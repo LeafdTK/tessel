@@ -8,6 +8,7 @@ pub(crate) struct KeyForm {
     pub host: Entity<InputState>,
     pub env: Entity<InputState>,
     pub secret: Entity<InputState>,
+    pub filling: Option<String>,
 }
 
 impl KeyForm {
@@ -17,6 +18,7 @@ impl KeyForm {
             host: cx.new(|cx| InputState::new(window, cx).placeholder("api.stripe.com")),
             env: cx.new(|cx| InputState::new(window, cx).placeholder("Optional: STRIPE_KEY")),
             secret: cx.new(|cx| InputState::new(window, cx).placeholder("sk_live_…").masked(true)),
+            filling: None,
         }
     }
 }
@@ -44,6 +46,31 @@ impl Shell {
         for e in [f.name.clone(), f.host.clone(), f.env.clone(), f.secret.clone()] {
             e.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        self.settings_adding = None;
+        cx.notify();
+    }
+
+    fn fill_key_open(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_inputs.filling = Some(name);
+        self.key_inputs.secret.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
+        self.settings_adding = Some("key-secret");
+        cx.notify();
+    }
+
+    fn fill_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let secret = self.key_inputs.secret.read(cx).value().trim().to_owned();
+        let key = self.keys.as_ref().and_then(|(keys, _)| keys.iter().find(|k| Some(&k.name) == self.key_inputs.filling.as_ref())).cloned();
+        let Some(key) = key.filter(|_| !secret.is_empty()) else { return };
+        self.cmd(Cmd::Ask { tag: "keys", req: Request::KeySet { key, value: Some(secret) } });
+        self.close_key_form(window, cx);
+    }
+
+    fn close_key_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_inputs.filling = None;
+        self.key_inputs.secret.update(cx, |s, cx| s.set_value("", window, cx));
         self.settings_adding = None;
         cx.notify();
     }
@@ -97,18 +124,34 @@ impl Shell {
         }
         for (i, k) in keys.iter().enumerate() {
             let name = k.name.clone();
+            let filling = self.settings_adding == Some("key-secret") && f.filling.as_ref() == Some(&name);
             let detail = format!("{}{}", k.hosts.join(", "), k.env.as_deref().map(|e| format!(" · ${e}")).unwrap_or_default());
+            let fill = name.clone();
             body = body.child(
                 line(&p, format!("keyrow-{name}"), i == 0)
                     .child(row_icon(&p, "icons/key-round.svg"))
                     .child(line_text(&p, name.clone(), detail))
-                    .when(!k.stored, |d| d.child(badge(&p, "Key missing")))
+                    .when(!k.stored, |d| d.child(theme::badge("Key missing", p.blocked)))
+                    .when(!k.stored && !filling, |d| {
+                        d.child(button(&p, format!("key-fill-{name}"), "Add key", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.fill_key_open(fill.clone(), window, cx))))
+                    })
                     .when(k.uses > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("used {}×", k.uses))))
                     .child(icon_button(&p, format!("key-rm-{name}"), "trash").on_click(cx.listener(move |this, _, _, cx| {
                         this.cmd(Cmd::Ask { tag: "keys", req: Request::KeyRemove { name: name.clone() } });
                         cx.notify();
                     }))),
             );
+            if filling {
+                body = body.child(
+                    inset(&p, "key-secret-form").child(field(&p, "Secret", Input::new(&f.secret).id("key-fill-secret").small())).child(
+                        h_flex()
+                            .justify_end()
+                            .gap(theme::z(8.))
+                            .child(button(&p, "key-fill-cancel", "Cancel", None, theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, window, cx| this.close_key_form(window, cx))))
+                            .child(button(&p, "key-fill-save", "Add key", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.fill_key(window, cx)))),
+                    ),
+                );
+            }
         }
         let actions = vec![
             button(&p, "key-github", "Use GitHub CLI login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element(),

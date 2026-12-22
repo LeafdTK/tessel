@@ -3247,6 +3247,19 @@ fn keys_are_listed_added_with_a_hidden_secret_and_removed(cx: &mut TestAppContex
     assert_eq!((key.name.as_str(), key.hosts.as_slice(), key.env.as_deref(), value.as_deref()), ("stripe", &["api.stripe.com".to_owned()][..], Some("STRIPE_KEY"), Some("sk_live_x")));
     assert!(rig.shell.read_with(cx, |s, cx| s.key_inputs.secret.read(cx).value().is_empty()), "the secret doesn't linger in the form");
     assert!(!rig.exists(cx, "key-form"), "and the form closes");
+    let missing = KeyInfo { name: "stripe".into(), hosts: vec!["api.stripe.com".into()], header: "x-api-key".into(), format: "{key}".into(), ..Default::default() };
+    let gh = KeyInfo { name: "github".into(), hosts: vec!["api.github.com".into()], stored: true, ..Default::default() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "keys", result: Ok(Response::Keys { keys: vec![gh, missing], uses: vec![], certificate: String::new() }) }]);
+    assert!(!rig.exists(cx, "key-fill-github"), "only a key without its secret asks for it");
+    rig.click(cx, "key-fill-stripe");
+    rig.typed(cx, "sk_live_y");
+    rig.click(cx, "key-fill-save");
+    let filled = rig.asked().into_iter().find_map(|c| match c {
+        Cmd::Ask { tag: "keys", req: tessel_proto::Request::KeySet { key, value } } => Some((key.name, key.header, value)),
+        _ => None,
+    });
+    assert_eq!(filled, Some(("stripe".to_owned(), "x-api-key".to_owned(), Some("sk_live_y".to_owned()))), "how it's sent is kept");
+    assert!(!rig.exists(cx, "key-secret-form"));
     rig.click(cx, "key-rm-github");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "keys", req: tessel_proto::Request::KeyRemove { name } } if name == "github")));
 }
