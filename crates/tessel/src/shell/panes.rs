@@ -12,7 +12,7 @@
 //! open or folded away is the window's own state, like a drawer's.
 
 use super::*;
-use crate::ui::{Axis, Corner, Module, Node, Pane, PaneTree, MODULES};
+use crate::ui::{Axis, Corner, Module, Node, PANE_GROUPS, Pane, PaneTree};
 use gpui_kit::component::Icon;
 use gpui_kit::component::popover::Popover;
 use serde_json::{Value, json};
@@ -853,21 +853,25 @@ impl Shell {
         in_pane || outside
     }
 
+    fn pane_choices(&self, pane: Option<&str>, current: Option<Module>) -> Vec<Vec<Module>> {
+        let fits = |m: &Module| current == Some(*m) || !self.shown_elsewhere(*m, pane);
+        PANE_GROUPS.iter().map(|g| g.iter().copied().filter(fits).collect::<Vec<_>>()).filter(|g| !g.is_empty()).collect()
+    }
+
     fn module_menu_grid(&self, trail: Vec<usize>, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
         let mut list = v_flex().gap(px(1.));
-        for (_, m, title, icon, _) in MODULES {
-            // one conversation, one session list, one workspace.
-            if self.shown_elsewhere(m, None) {
-                continue;
+        for (i, group) in self.pane_choices(None, None).into_iter().enumerate() {
+            list = list.when(i > 0, |d| d.child(theme::float_sep(&p)));
+            for m in group {
+                let t = trail.clone();
+                list = list.child(
+                    theme::float_item(&p, SharedString::from(format!("add-{}", m.name())), Some(m.icon()), m.title(), None, false)
+                        .test_support()
+                        .aria_label(SharedString::from(format!("Show {} here", m.title())))
+                        .on_click(cx.listener(move |this, _, window, cx| this.set_pane_module(t.clone(), m, window, cx))),
+                );
             }
-            let t = trail.clone();
-            list = list.child(
-                theme::float_item(&p, SharedString::from(format!("add-{}", m.name())), Some(icon), title, None, false)
-                    .test_support()
-                    .aria_label(SharedString::from(format!("Show {title} here")))
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_pane_module(t.clone(), m, window, cx))),
-            );
         }
         // if this is the only pane left, the way back is right here.
         let alone = self.ui.panes().len() == 1;
@@ -907,16 +911,15 @@ impl Shell {
                 let this = shell.read(cx);
                 let p = this.palette.get();
                 let mut list = theme::float_list(&p).w(px(232.)).child(theme::float_label(&p, "Open beside"));
-                for (_, m, title, icon, _) in MODULES {
-                    // the ones there's only one of are already somewhere.
-                    if this.shown_elsewhere(m, None) {
-                        continue;
+                for (i, group) in this.pane_choices(None, None).into_iter().enumerate() {
+                    list = list.when(i > 0, |d| d.child(theme::float_sep(&p)));
+                    for m in group {
+                        let (me, popover, t) = (me.clone(), popover.clone(), trail.clone());
+                        list = list.child(theme::float_item(&p, SharedString::from(format!("pane-{pid}-new-{}", m.name())), Some(m.icon()), m.title(), None, false).on_click(move |_, window, cx| {
+                            popover.update(cx, |st, cx| st.dismiss(window, cx));
+                            let _ = me.update(cx, |this, cx| this.open_beside(t.clone(), m, window, cx));
+                        }).test_support());
                     }
-                    let (me, popover, t) = (me.clone(), popover.clone(), trail.clone());
-                    list = list.child(theme::float_item(&p, SharedString::from(format!("pane-{pid}-new-{}", m.name())), Some(icon), title, None, false).on_click(move |_, window, cx| {
-                        popover.update(cx, |st, cx| st.dismiss(window, cx));
-                        let _ = me.update(cx, |this, cx| this.open_beside(t.clone(), m, window, cx));
-                    }).test_support());
                 }
                 list.into_any_element()
             })
@@ -974,12 +977,12 @@ impl Shell {
                 };
                 let back = |name: &'static str| theme::float_item(&p, SharedString::from(format!("pane-{pid}-back")), Some("chevron-left"), name, None, false).on_click(turn("")).test_support();
                 let show = |mut list: Div| {
-                    for (_, m, title, icon, _) in MODULES {
-                        if current != Some(m) && this.shown_elsewhere(m, Some(pid.as_str())) {
-                            continue;
+                    for (i, group) in this.pane_choices(Some(pid.as_str()), current).into_iter().enumerate() {
+                        list = list.when(i > 0, |d| d.child(theme::float_sep(&p)));
+                        for m in group {
+                            let t = trail.clone();
+                            list = list.child(theme::float_item(&p, SharedString::from(format!("pane-{pid}-show-{}", m.name())), Some(m.icon()), m.title(), None, current == Some(m)).on_click(act(Box::new(move |this, w, cx| this.set_pane_module(t.clone(), m, w, cx)))).test_support());
                         }
-                        let t = trail.clone();
-                        list = list.child(theme::float_item(&p, SharedString::from(format!("pane-{pid}-show-{}", m.name())), Some(icon), title, None, current == Some(m)).on_click(act(Box::new(move |this, w, cx| this.set_pane_module(t.clone(), m, w, cx)))).test_support());
                     }
                     list
                 };

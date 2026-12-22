@@ -91,7 +91,7 @@ pub static COMMANDS: &[Spec] = &[
     c("pane.show", "Show checks here", "circle-check", None, r#"{"module":"checks"}"#, ""),
     c("pane.show", "Show artifacts here", "sparkles", None, r#"{"module":"artifacts"}"#, ""),
     c("pane.show", "Show info here", "info", None, r#"{"module":"info"}"#, ""),
-    c("pane.show", "Show surfaces here", "layout-dashboard", None, r#"{"module":"surfaces"}"#, ""),
+    c("pane.show", "Show live cards here", "layout-dashboard", None, r#"{"module":"surfaces"}"#, ""),
     c("pane.show", "Show terminal here", "square-terminal", None, r#"{"module":"terminal"}"#, ""),
     c("pane.show", "Show Git here", "git-graph", None, r#"{"module":"git"}"#, ""),
     q("files.open", "Open a file", "path: relative to the session's folder, line?, col?, session?"),

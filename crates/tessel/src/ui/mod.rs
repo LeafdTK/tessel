@@ -1372,7 +1372,7 @@ pub const MODULES: [(&str, Module, &str, &str, &str); 16] = [
     ("checks", Module::Checks, "Checks", "circle-check", "Pull request and CI"),
     ("artifacts", Module::Artifacts, "Artifacts", "sparkles", "Plans and files the agent made"),
     ("info", Module::Info, "Info", "info", "Model, cost, tools and folders"),
-    ("surfaces", Module::Surfaces, "Surfaces", "layout-dashboard", "Live views the agent drew"),
+    ("surfaces", Module::Surfaces, "Live cards", "layout-dashboard", "Live cards the agent drew"),
     ("terminal", Module::Terminal, "Terminal", "square-terminal", "A shell in this folder"),
     ("git", Module::Git, "Git", "git-graph", "History, staging and commits"),
     ("browser", Module::Browser, "Browser", "globe", "A page you share with the agent"),
@@ -1380,6 +1380,13 @@ pub const MODULES: [(&str, Module, &str, &str, &str); 16] = [
     ("board", Module::Board, "Board", "square-kanban", "Tasks agents are working on"),
     ("editor", Module::Editor, "Editor", "file-pen-line", "The file that's open"),
     ("processes", Module::Processes, "Processes", "activity", "Servers and browsers still running"),
+];
+
+pub const PANE_GROUPS: [&[Module]; 4] = [
+    &[Module::Conversation, Module::Sessions, Module::Workspace, Module::Info, Module::Board],
+    &[Module::Changes, Module::Files, Module::Editor, Module::Checks, Module::Git],
+    &[Module::Artifacts, Module::Surfaces],
+    &[Module::Terminal, Module::Browser, Module::Processes],
 ];
 
 impl Module {
@@ -1605,6 +1612,9 @@ mod tests {
         for (name, text) in PRESETS {
             let ui = parse(text).unwrap_or_else(|e| panic!("preset {name}: {e}"));
             assert!(ui.has_module(Module::Conversation) || ui.find(Kind::Transcript).is_some(), "{name} has a conversation");
+        }
+        for (_, m, ..) in MODULES {
+            assert_eq!(PANE_GROUPS.iter().flat_map(|g| g.iter()).filter(|g| **g == m).count(), usize::from(m != Module::Doc), "{m:?}");
         }
         for (name, ..) in MODULES {
             assert!(REFERENCE.contains(&format!("`{name}`")), "the reference documents the module {name}");

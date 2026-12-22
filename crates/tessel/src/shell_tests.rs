@@ -3025,6 +3025,9 @@ fn a_runs_steps_show_above_its_chat_and_its_doc_opens_when_it_lands(cx: &mut Tes
     assert!(rig.exists(cx, "file-document"), "rendered");
     assert!(rig.exists(cx, "doc-save"));
     assert!(rig.exists(cx, "run-open-doc"));
+    rig.press(cx, "alt-cmd-i");
+    rig.click(cx, "tab-artifacts");
+    assert!(rig.exists(cx, "artifact-study-guide.md"), "and it's among what the agent made");
 }
 
 #[gpui_kit::test]

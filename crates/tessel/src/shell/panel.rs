@@ -1278,8 +1278,9 @@ impl Shell {
     pub(crate) fn artifacts_tab(&self, s: &SessionSummary, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
         let found = self.model.open.as_ref().map(|o| artifacts(o, &s.cwd)).unwrap_or_default();
+        let doc = self.open_run().and_then(|(_, r)| r.doc.as_deref()).map(|d| relative_to(d, &s.cwd));
         let mut col = v_flex().id("artifacts").size_full().overflow_y_scroll().pb_4();
-        if found.is_empty() {
+        if found.is_empty() && doc.is_none() {
             let plan = theme::button(&p, "artifacts-plan", "Ask for a plan", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
                 this.draft_append = Some("Write a plan for ".into());
                 this.focus_composer_next = true;
@@ -1288,7 +1289,8 @@ impl Shell {
             return col.child(self.nothing_here("sparkles", "No plans or new files yet", vec![plan.into_any_element()]));
         }
         let plans: Vec<_> = found.iter().filter_map(|a| if let Artifact::Plan { id, text } = a { Some((id, text)) } else { None }).collect();
-        let files: Vec<_> = found.iter().filter_map(|a| if let Artifact::File { path } = a { Some(path) } else { None }).collect();
+        let made = found.iter().filter_map(|a| if let Artifact::File { path } = a { Some(path) } else { None });
+        let files: Vec<_> = doc.iter().chain(made.filter(|f| Some(*f) != doc.as_ref())).collect();
         if !plans.is_empty() {
             col = col.child(self.section("Plans"));
         }
@@ -1305,6 +1307,7 @@ impl Shell {
         for path in files {
             let (name, dir) = split_path(path);
             let open = path.clone();
+            let is_doc = doc.as_ref() == Some(path);
             col = col.child(
                 h_flex()
                     .id(ElementId::from(SharedString::from(format!("artifact-{path}"))))
@@ -1316,7 +1319,10 @@ impl Shell {
                     .gap_2()
                     .rounded(px(theme::R_TILE))
                     .hover(|d| d.bg(p.hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_doc {
+                            return this.show_doc(window, cx);
+                        }
                         this.open_file(open.clone(), cx);
                         this.refresh_workspace();
                     }))
