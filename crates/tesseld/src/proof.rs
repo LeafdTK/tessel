@@ -222,6 +222,12 @@ pub fn removed_tests(c: &Change) -> Vec<Finding> {
         .collect()
 }
 
+fn without_tidying(line: &str) -> std::borrow::Cow<'_, str> {
+    static TIDY: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r#"(^|[;{&('"]|\bdo\b|\bthen\b)\s*(kill|wait|umount|rmdir|docker (rm|stop))\b[^;|]*\|\|\s*(true|:)"#).expect("a fixed pattern"));
+    TIDY.replace_all(line, "$1")
+}
+
 pub fn matched(rules: &[Rule], c: &Change) -> Vec<Finding> {
     let mut out = Vec::new();
     for r in rules {
@@ -244,7 +250,8 @@ pub fn matched(rules: &[Rule], c: &Change) -> Vec<Finding> {
                     if r.id == "no-comments" && crate::rules::generated(file) {
                         continue;
                     }
-                    if !*must && crate::rules::applies(&r.paths, std::slice::from_ref(file)) && re.is_match(text) {
+                    let read = if r.id == "no-hidden-failures" { without_tidying(text) } else { text.into() };
+                    if !*must && crate::rules::applies(&r.paths, std::slice::from_ref(file)) && re.is_match(&read) {
                         found.push(finding(Some(file.clone()), Some(*line), text.trim().chars().take(160).collect()));
                     }
                 }
@@ -1373,6 +1380,17 @@ mod tests {
         assert!(ids.contains(&("dependencies-changed", None)));
         assert!(f.iter().any(|f| f.rule.as_deref() == Some("commit-style") && f.why.contains("Fixed stuff")));
         assert!(!f.iter().any(|f| f.why.contains("feat: fine")));
+    }
+
+    #[test]
+    fn stopping_what_may_be_gone_already_hides_nothing() {
+        let c = |line: &str| Change { added: vec![("run.sh".into(), 1, line.into())], ..Default::default() };
+        let caught = |line: &str| matched(&crate::rules::starter(), &c(line)).iter().any(|f| f.rule.as_deref() == Some("no-hidden-failures"));
+        assert!(!caught(r#"for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done"#));
+        assert!(!caught(r#"wait "$app" 2>/dev/null || true"#));
+        assert!(!caught(r#"[ -n "$w" ] || { echo "no window" >&2; kill "$app" 2>/dev/null || true; exit 1; }"#));
+        assert!(caught("apt-get install -y mesa || true"));
+        assert!(caught("kill $p || true; cargo build 2>/dev/null || true"));
     }
 
     #[test]
