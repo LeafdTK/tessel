@@ -2785,12 +2785,12 @@ async fn the_watchdog_nudges_an_agent_that_went_quiet_and_says_so() {
     let d = Daemon::start(&["interrupt_text"]).await;
     let repo = task_repo(&d, "repo", "");
     let (c, _) = d.client().await;
-    c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"quiet_secs": 1, "nudge_secs": 600}}) }).await.unwrap();
     let Response::Task { task } = c.request(new_task(&repo, "Write an essay", vec![], None)).await.unwrap() else { panic!() };
     task_until(&c, &task.id, "at work", |t| t.session.is_some()).await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"quiet_secs": 1, "nudge_secs": 600}}) }).await.unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let barked = loop {
-        if let Some(e) = watchdog_events(&c, &task.id).await.into_iter().next() {
+        if let Some(e) = watchdog_events(&c, &task.id).await.into_iter().find(|e| e.detail.contains("nothing happened")) {
             break e;
         }
         assert!(tokio::time::Instant::now() < deadline, "the watchdog never noticed");
