@@ -523,7 +523,7 @@ impl Shell {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         // three lines to start, growing with what's written; return sends, shift-return is a new line.
         let composer = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(3, 12).submit_on_enter(true).placeholder("Ask, or tell the agent what to do…"));
-        let new_prompt = cx.new(|cx| InputState::new(window, cx).placeholder("What should it do?"));
+        let new_prompt = cx.new(|cx| InputState::new(window, cx).placeholder("Describe a task"));
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         let project_name = cx.new(|cx| InputState::new(window, cx).placeholder("my-project"));
         let rename_input = cx.new(|cx| InputState::new(window, cx));

@@ -1370,7 +1370,7 @@ pub const MODULES: [(&str, Module, &str, &str, &str); 16] = [
     ("browser", Module::Browser, "Browser", "globe", "A page you share with the agent"),
     ("doc", Module::Doc, "Doc", "file-text", "The doc a workflow wrote"),
     ("board", Module::Board, "Board", "square-kanban", "Tasks agents are working on"),
-    ("editor", Module::Editor, "Editor", "file-pen-line", "The file you picked in Files"),
+    ("editor", Module::Editor, "Editor", "file-pen-line", "The file that's open"),
     ("processes", Module::Processes, "Processes", "activity", "Servers and browsers still running"),
 ];
 

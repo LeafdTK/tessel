@@ -830,7 +830,7 @@ impl Shell {
                     .small()
                     .ghost()
                     .icon(gpui_kit::component::Icon::empty().path(if self.ws.split { "icons/columns-2.svg" } else { "icons/rows-2.svg" }))
-                    .tooltip(if self.ws.split { "Side by Side. Click for Unified." } else { "Unified. Click for Side by Side." })
+                    .tooltip(if self.ws.split { "Show as one column" } else { "Show side by side" })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_split(cx))),
             );
         if git.files.is_empty() {
