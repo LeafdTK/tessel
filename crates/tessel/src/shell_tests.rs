@@ -3526,3 +3526,13 @@ fn a_new_goal_leaves_out_what_it_has_none_of(cx: &mut TestAppContext) {
     assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-machine-goal-new"));
     assert!(!rig.exists(cx, "goal-board") && !rig.exists(cx, "goal-item-sign-in"));
 }
+
+#[test]
+fn a_command_is_shown_as_typed_and_prose_starts_with_a_capital() {
+    use crate::shell::sentence;
+    assert_eq!(sentence("kubectl rollout restart deploy/api -n shop"), "kubectl rollout restart deploy/api -n shop");
+    assert_eq!(sentence("./scripts/dev.sh"), "./scripts/dev.sh");
+    assert_eq!(sentence("make -j4 test"), "make -j4 test");
+    assert_eq!(sentence("running cargo test -q"), "Running cargo test -q");
+    assert_eq!(sentence("find the slow query"), "Find the slow query");
+}

@@ -3616,11 +3616,24 @@ pub(crate) fn one_line(s: &str) -> String {
 /// first letter capitalised. activity lines from the daemon are lowercase fragments.
 pub(crate) fn sentence(s: &str) -> String {
     let s = without_cd(s);
+    if is_command(&s) {
+        return s;
+    }
     let mut chars = s.chars();
     match chars.next() {
         Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
     }
+}
+
+fn is_command(s: &str) -> bool {
+    const TOOLS: [&str; 34] = [
+        "bun", "bunx", "cargo", "cat", "cd", "chmod", "cp", "curl", "deno", "docker", "gh", "git", "go", "grep", "helm", "kubectl", "ls", "mkdir", "mv", "node", "npm", "npx", "pip", "pnpm", "psql", "python", "python3", "rg", "rm", "sed", "ssh", "sudo", "tesselctl", "yarn",
+    ];
+    let mut words = s.split_whitespace();
+    let first = words.next().unwrap_or_default();
+    let flag = |w: &str| w.strip_prefix('-').is_some_and(|rest| rest.starts_with(|c: char| c == '-' || c.is_ascii_alphabetic()));
+    TOOLS.contains(&first) || first.contains('/') || (!first.ends_with("ing") && !first.ends_with(':') && (s.contains(" && ") || s.contains(" | ") || words.any(flag)))
 }
 
 /// files the open session wrote or edited, most recently touched first, with how many times.
