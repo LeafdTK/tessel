@@ -3,6 +3,7 @@ use gpui_kit::component::Icon;
 
 const DETAIL_AT: f32 = 620.;
 const PROJECT_AT: f32 = 760.;
+const TEXT_GAP: f32 = 16.;
 
 fn lane(s: &SessionSummary, p: &Palette) -> frame::Mark {
     match state_mark(s, p) {
@@ -86,7 +87,7 @@ impl Shell {
             .h(px(panes::HEADER_H))
             .gap(theme::z(8.))
             .pl(px(if shut && !self.fullscreen { theme::WINDOW_BUTTONS_W + 4. } else { 12. }))
-            .pr(theme::z(12.))
+            .pr(theme::z(frame::GUTTER))
             .border_b_1()
             .border_color(p.separator)
             .when(self.drawer("sidebar").is_some(), |d| {
@@ -112,7 +113,7 @@ impl Shell {
         let mut ix = 0;
         for part in lanes.chunk_by(|a, b| a.0 == b.0) {
             let kind = part[0].0;
-            list = list.child(frame::band(&p, Some(frame::mark(kind, false, &p)), kind.name(), Some(part.len())));
+            list = list.child(frame::band(&p, Some(frame::mark(kind, false, &p)), kind.name(), Some(part.len())).gap(theme::z(TEXT_GAP)));
             for (_, s) in part {
                 list = list.child(self.overview_row(s, self.overview && ix == self.overview_cursor, wide, many, now, cx));
                 ix += 1;
@@ -157,6 +158,7 @@ impl Shell {
         frame::row(&p, format!("card-{sid}"))
             .aria_label(SharedString::from(format!("{}, {detail}", s.goal)))
             .h(theme::z(frame::ROW_H))
+            .gap(theme::z(TEXT_GAP))
             .cursor_pointer()
             .when(focused, |d| d.relative().child(div().absolute().left(theme::z(6.)).right(theme::z(6.)).top(theme::z(3.)).bottom(theme::z(3.)).rounded(theme::z(theme::R_CONTROL)).bg(p.selection)))
             .on_click(cx.listener(move |this, _, _, cx| this.close_overview(Some(sid), cx)))
