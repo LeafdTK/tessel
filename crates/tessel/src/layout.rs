@@ -63,8 +63,8 @@ pub struct Said {
 }
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const NAMES: [&str; 42] = [
-    "Allo", "Appearance", "Apple", "Authorization", "CLI", "Chrome", "Claude", "Code", "Codex", "Datadog", "Docker", "Drive", "Fable", "Factory", "Finder", "Friday", "Git", "GitHub", "Google", "Haiku", "Linear", "Mac", "Markdown", "Max", "Mermaid", "Monday", "Next.js", "Now", "Opus", "Orchard", "PR", "Pro", "Rounded", "Rust", "Settings", "Slack", "Sonnet", "Stripe", "Tailwind", "Tessel", "TypeScript", "Vercel",
+const NAMES: [&str; 47] = [
+    "Allo", "Appearance", "Apple", "Authorization", "CLI", "Chrome", "Claude", "Code", "Codex", "Datadog", "Docker", "Drive", "Fable", "Factory", "Finder", "Friday", "Git", "GitHub", "Google", "Haiku", "Linear", "Mac", "Markdown", "Max", "Mermaid", "Monday", "Sunday", "Saturday", "Thursday", "Wednesday", "Tuesday", "Next.js", "Now", "Opus", "Orchard", "PR", "Pro", "Rounded", "Rust", "Settings", "Slack", "Sonnet", "Stripe", "Tailwind", "Tessel", "TypeScript", "Vercel",
 ];
 const TITLE: f32 = 14.0;
 const SENTENCE: usize = 5;
