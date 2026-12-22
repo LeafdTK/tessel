@@ -6,6 +6,8 @@ use tessel_proto::task::Accept;
 pub const MOST_SCREENS: usize = 8;
 const EYES: &str = "look-at-it";
 
+pub const NOT_YOURS: &str = "Tessel, this machine's own services and you yourself run here too. Never stop, kill or restart a process you didn't start, with a command or through the app you're trying: that ends your own work. To try something that stops, kills or deletes, start one of your own first and use only that.";
+
 pub fn how_to_run(screen: bool) -> &'static str {
     if screen {
         "A native app runs on a screen of its own here: `tesselctl screen start --size 1440x900`, then `tesselctl screen run -- COMMAND`. `tesselctl screen shot PATH` saves a picture of it: open the picture with Read, and a point in it is the point to click. Then `tesselctl screen click X Y`, `type TEXT`, `key ctrl+f`, `scroll X Y LINES`, `drag X Y X2 Y2`, and `log` for what the app printed. \
@@ -49,6 +51,7 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -
         "\n## How\n\
 - Build it and start it as its README says. Read the code only to learn how to start it, or to find out whether something you saw is real.\n\
 - {}\n\
+- {NOT_YOURS}\n\
 - Check each item against the world outside the app. Change something outside with another tool and see that the app follows; do something in the app and see outside that it happened. Use values nobody could have prepared: an odd name, an unusual port, a line you just wrote to a log.\n\
 - Save a PNG of every screen you use into {shots}, at two sizes. {}\n\
 - Don't edit, commit or delete the project's files: put what you make in $TMPDIR. If an item doesn't work, try it once more from the start, then move on to the next.\n\n\

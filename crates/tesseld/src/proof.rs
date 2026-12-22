@@ -792,13 +792,14 @@ pub fn tester_prompt(sc: &Scenario, ask: &Ask, change: &Change) -> String {
 ## The change being checked\n{}\nA part another task builds may be missing yet: that isn't this change failing.\nFiles: {}\n\n\
 ## How\n\
 Build and run what you need with Bash, and do what the scenario says. Don't edit, commit or delete the project's files: put anything you make in $TMPDIR. \
-Stop servers you start. If something can't be run here (a missing tool, no network to a service), say so: that isn't the change failing.\n\n\
+Stop servers you start. {} If something can't be run here (a missing tool, no network to a service), say so: that isn't the change failing.\n\n\
 ## Answer\nEnd with one ```json block and nothing after it: {{\"passed\": true | false | null, \"said\": \"what you did and saw, with the evidence: commands, output, what was on the page\"}}. \
 null means you couldn't tell.\n",
         sc.title,
         sc.body.chars().take(6000).collect::<String>(),
         ask.whole(),
-        change.paths.iter().take(30).cloned().collect::<Vec<_>>().join(", ")
+        change.paths.iter().take(30).cloned().collect::<Vec<_>>().join(", "),
+        crate::tryout::NOT_YOURS
     )
 }
 
@@ -1651,6 +1652,7 @@ mod tests {
         let p = Proof { tried: vec![unsure], reviewers: vec![Reviewer { lens: "correctness".into(), error: None, cost_usd: 0.0, ms: 1 }], ..Default::default() };
         assert_eq!(verdict(&p), Verdict::Concerns, "couldn't tell isn't a failure, but it isn't proven either");
         assert!(tester_prompt(&sc, &Ask { goal: "add coupons".into(), ..Default::default() }, &Change::default()).contains("Don't edit, commit or delete"));
+        assert!(tester_prompt(&sc, &Ask { goal: "add coupons".into(), ..Default::default() }, &Change::default()).contains(crate::tryout::NOT_YOURS));
     }
 
     #[test]
