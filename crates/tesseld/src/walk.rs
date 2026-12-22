@@ -4,6 +4,7 @@ use tessel_proto::task::{Accept, Task, TaskState};
 pub const FIX_ROUNDS: usize = 3;
 const POLISH_ROUNDS: usize = 2;
 const LOST_WALKS: usize = 2;
+const MOST_WALKS: usize = 6;
 pub const UNMERGED: &str = "Its steps are done, but these still have an open pull request, so the app can't be tried whole: ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,11 +40,9 @@ fn what_happened(t: &Tried) -> String {
     format!("{how}{}", t.said)
 }
 
-fn fixes(goal: &Task, walk: &Task, rough: &[&Finding]) -> Vec<Fix> {
-    let mut out: Vec<Fix> = walk
-        .tried
+fn fixes(goal: &Task, bad: &[&Tried], rough: &[&Finding]) -> Vec<Fix> {
+    let mut out: Vec<Fix> = bad
         .iter()
-        .filter(|t| failed(t))
         .map(|t| {
             let item = goal.accept.iter().find(|a| a.id == t.id).cloned().unwrap_or_else(|| Accept { id: t.id.clone(), title: t.title.clone(), expect: "it works for real".into(), ..Default::default() });
             Fix {
@@ -63,7 +62,18 @@ fn fixes(goal: &Task, walk: &Task, rough: &[&Finding]) -> Vec<Fix> {
         out.push(Fix {
             title: "Fix what people would trip over".into(),
             spec: format!("Someone who hadn't seen the code used the finished app and looked at each of its screens. These are what a person would trip over:\n\n{list}\nFix each one where it comes from, not only on the screen it was seen on: if a name is cut badly on one list, it's cut badly on all of them."),
-            accept: Vec::new(),
+            accept: rough
+                .iter()
+                .enumerate()
+                .map(|(i, f)| Accept {
+                    id: format!("trip-{}", i + 1),
+                    title: f.title.clone(),
+                    steps: f.file.as_deref().map(|s| format!("go to the screen in {s}, at both sizes")).unwrap_or_else(|| "go where it happened, at both sizes".into()),
+                    expect: format!("this no longer happens, there or on any screen like it: {}", if f.why.is_empty() { &f.title } else { &f.why }),
+                    needs: vec!["screen".into()],
+                    hidden: false,
+                })
+                .collect(),
         });
     }
     out
@@ -93,15 +103,19 @@ pub fn next(goal: &Task, kids: &[&Task]) -> Next {
     }
     let rounds = walks.iter().filter(|t| t.state == TaskState::Landed).count();
     let rough: Vec<&Finding> = last.found.iter().filter(|f| f.severity == Severity::Block || (f.severity == Severity::Warn && rounds <= POLISH_ROUNDS)).collect();
-    let bad = last.tried.iter().any(failed);
-    if (bad || !rough.is_empty()) && rounds <= FIX_ROUNDS {
-        return Next::Fix(fixes(goal, last, &rough));
+    let times = |id: &str| walks.iter().flat_map(|w| &w.tried).filter(|t| t.id == id && failed(t)).count();
+    let (stuck, bad): (Vec<&Tried>, Vec<&Tried>) = last.tried.iter().filter(|t| failed(t)).partition(|t| times(&t.id) > FIX_ROUNDS);
+    let again = !bad.is_empty() || rough.iter().any(|f| f.severity == Severity::Warn) || (!rough.is_empty() && rounds <= FIX_ROUNDS);
+    if again && rounds < MOST_WALKS {
+        return Next::Fix(fixes(goal, &bad, &rough));
     }
     let works = last.tried.iter().filter(|t| t.ok).count();
     let all = last.tried.len();
     let mut left = Vec::new();
-    if bad {
-        left.push(format!("Still not working after {FIX_ROUNDS} rounds of fixes: {}.", last.tried.iter().filter(|t| failed(t)).map(|t| format!("“{}” ({}{})", t.title, if t.how == Some(How::StandIn) { "made up: " } else { "" }, cut(&t.said, 200))).collect::<Vec<_>>().join("; ")));
+    for (what, them) in [(format!("Still not working after {FIX_ROUNDS} rounds of fixes"), &stuck), ("Not working yet".to_owned(), &bad)] {
+        if !them.is_empty() {
+            left.push(format!("{what}: {}.", them.iter().map(|t| format!("“{}” ({}{})", t.title, if t.how == Some(How::StandIn) { "made up: " } else { "" }, cut(&t.said, 200))).collect::<Vec<_>>().join("; ")));
+        }
     }
     if !rough.is_empty() {
         left.push(format!("Still hard to use: {}.", rough.iter().map(|f| f.title.as_str()).collect::<Vec<_>>().join("; ")));
@@ -172,12 +186,30 @@ mod tests {
     }
 
     #[test]
+    fn something_that_only_just_broke_gets_its_own_rounds() {
+        let g = goal();
+        let flip = |at: u64, odd: &str| {
+            let mut w = walk(at, "pass", "real", serde_json::json!([]));
+            w.tried[1] = crate::tryout::result(&g.accept[1], odd, "real", "cut");
+            w
+        };
+        let fake = |at| walk(at, "pass", "stand_in", serde_json::json!([]));
+        let all = [step(2), fake(3), step(4), fake(5), step(6), fake(7), step(8), flip(9, "fail")];
+        let Next::Fix(f) = next(&g, &all.iter().collect::<Vec<_>>()) else { panic!("its first failure isn't its fourth") };
+        assert_eq!(f.iter().map(|f| f.title.as_str()).collect::<Vec<_>>(), ["Make it work: Odd names"]);
+        let more = [step(2), flip(3, "pass"), step(4), flip(5, "pass"), step(6), flip(7, "pass"), step(8), flip(9, "pass"), step(10), flip(11, "fail"), step(12), flip(13, "fail")];
+        let Next::Ask(why) = next(&g, &more.iter().collect::<Vec<_>>()) else { panic!("six walks are enough") };
+        assert!(why.contains("Not working yet: “Odd names”") && !why.contains("3 rounds"), "{why}");
+    }
+
+    #[test]
     fn whats_hard_to_use_is_fixed_too_but_not_forever() {
         let rough = || serde_json::json!([{"lens": "use", "file": "pods", "severity": "warn", "title": "Names look the same", "why": "cut in the middle"}]);
         let g = goal();
         let ok = |at| walk(at, "pass", "real", rough());
         let Next::Fix(f) = next(&g, &[&step(2), &ok(3)]) else { panic!() };
         assert!(f[0].spec.contains("- pods: Names look the same. cut in the middle"), "{}", f[0].spec);
+        assert_eq!((f[0].accept.len(), f[0].accept[0].title.as_str()), (1, "Names look the same"), "each one is tried again before it lands");
         assert!(matches!(next(&g, &[&step(2), &ok(3), &step(4), &ok(5), &step(6), &ok(7)]), Next::Done(_)), "small things don't keep a working app open");
     }
 
