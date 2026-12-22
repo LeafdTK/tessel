@@ -744,14 +744,14 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.stop_agent(cx)))
                 .into_any_element()
         } else {
-            theme::button(&p, "send", "", Some("arrow-up"), theme::ButtonKind::Primary)
+            let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty();
+            theme::button(&p, "send", "", Some("arrow-up"), theme::when(!empty, theme::ButtonKind::Primary))
                 .w(theme::z(theme::CONTROL_H + 4.))
                 .h(theme::z(theme::CONTROL_H + 4.))
                 .px_0()
                 .rounded_full()
                 .test_support()
                 .aria_label("Send")
-                .when(self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty(), |d| d.opacity(0.45).cursor_default())
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
                 .into_any_element()
         };

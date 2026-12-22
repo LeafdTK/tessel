@@ -103,7 +103,8 @@ impl Lane {
         match self {
             Lane::Working | Lane::Checking => Some(theme::working(p)),
             Lane::Needs => Some(theme::needs(p)),
-            _ => None,
+            Lane::Done => Some(p.finished),
+            Lane::Todo => None,
         }
     }
 }
@@ -160,7 +161,7 @@ fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<
             Kind::Dispatched if own => first("start").then(|| ("Planning started".to_owned(), None)),
             Kind::Split if d.starts_with("its planner filed") => None,
             Kind::Split => Some((sentence(d.split([':', ',']).next().unwrap_or(d)), None)),
-            Kind::Dispatched => first("start").then(|| (if t.walk { "Final walk started".to_owned() } else { format!("Started: {}", t.title) }, None)),
+            Kind::Dispatched => first("start").then(|| (if t.walk { "Final check started".to_owned() } else { format!("Started: {}", t.title) }, None)),
             Kind::Recovered => d.strip_prefix("started again in a fresh sandbox").map(|why| (format!("Started again: {}", t.title), Some(plain(&sentence(why.rsplit(": ").next().unwrap_or(why)))))),
             Kind::Proof if !own => {
                 proofs.insert(&t.id, d);
@@ -173,7 +174,7 @@ fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<
             Kind::OpenedPr => first("pr").then(|| (format!("Pull request opened: {}", t.title), None)),
             Kind::Landed | Kind::Merged if !first("landed") => None,
             Kind::Landed if own => Some(("Goal done".to_owned(), None)),
-            Kind::Landed if t.walk => Some((format!("Final walk: {}", walked(&t.tried).unwrap_or_else(|| plain(d))), None)),
+            Kind::Landed if t.walk => Some((format!("Final check: {}", walked(&t.tried).unwrap_or_else(|| plain(d))), None)),
             Kind::Landed | Kind::Merged => Some((format!("Landed: {}", t.title), None)),
             Kind::Dropped => Some((if own { "Dropped".to_owned() } else { format!("Dropped: {}", t.title) }, None)),
             _ => None,
@@ -188,7 +189,7 @@ fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<
 
 fn walked(tried: &[Tried]) -> Option<String> {
     let real = tried.iter().filter(|t| t.ok && !matches!(t.how, Some(How::StandIn | How::NotRun))).count();
-    (!tried.is_empty()).then(|| format!("{real} of {} work for real", tried.len()))
+    (!tried.is_empty()).then(|| format!("{real} of {} work", tried.len()))
 }
 
 fn proven<'a>(id: &str, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Tried> {
@@ -198,10 +199,10 @@ fn proven<'a>(id: &str, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Tried> 
 
 fn proven_word(t: Option<&Tried>, p: &Palette) -> (&'static str, Hsla) {
     match t {
-        Some(t) if t.how == Some(How::StandIn) => ("Only a stand-in", p.label),
+        Some(t) if t.how == Some(How::StandIn) => ("Partly checked", p.label),
         Some(t) if t.how == Some(How::NotRun) || (t.broken && !t.ok) => ("Not run", p.tertiary),
         Some(t) if !t.ok => ("Doesn't work", p.failed),
-        Some(t) if t.how == Some(How::Real) => ("Works for real", p.finished),
+        Some(t) if t.how == Some(How::Real) => ("Works", p.finished),
         Some(_) => ("Works", p.finished),
         None => ("Not run", p.tertiary),
     }
@@ -712,8 +713,8 @@ impl Shell {
                             .gap(theme::z(8.))
                             .set(Type::Subheadline)
                             .text_color(p.secondary)
-                            .child(div().flex_1().min_w_0().truncate().font_features(theme::tabular()).child(foot))
-                            .children(t.worker.clone().map(|w| div().flex_shrink_0().text_color(p.tertiary).child(w))),
+                            .child(div().flex_1().min_w_0().truncate().font_features(theme::tabular()).child(foot)),
+
                     ),
             )
             .into_any_element()
@@ -970,7 +971,7 @@ mod tests {
         assert!(has("Split into 10 tasks") && has("Planning started") && has("Landed: Read kubeconfig and list its clusters") && has("Dropped: A settings window for fonts"), "{busy:?}");
         assert!(busy.iter().any(|l| l.0.starts_with("Sent back: the export breaks on empty rows") && l.1.as_deref() == Some("Export the rows on screen to CSV")), "{busy:?}");
         let done = lines("done");
-        assert_eq!((done[0].0.as_str(), done[1].0.as_str()), ("Goal done", "Final walk: 7 of 8 work for real"));
+        assert_eq!((done[0].0.as_str(), done[1].0.as_str()), ("Goal done", "Final check: 7 of 8 work"));
     }
 
     #[test]
@@ -997,13 +998,13 @@ mod tests {
             (t.how, t.ok, t.broken) = (how, ok, false);
             proven_word(Some(&t), &p).0
         };
-        assert_eq!(word(Some(How::Real), true), "Works for real");
-        assert_eq!(word(Some(How::StandIn), true), "Only a stand-in");
+        assert_eq!(word(Some(How::Real), true), "Works");
+        assert_eq!(word(Some(How::StandIn), true), "Partly checked");
         assert_eq!(word(Some(How::NotRun), true), "Not run");
         assert_eq!(word(None, true), "Works");
         assert_eq!(word(Some(How::Real), false), "Doesn't work");
         assert_eq!(proven_word(None, &p).0, "Not run");
-        assert_eq!(walked(&family("done")[0].tried).as_deref(), Some("7 of 8 work for real"));
+        assert_eq!(walked(&family("done")[0].tried).as_deref(), Some("7 of 8 work"));
         assert_eq!(walked(&[]), None);
     }
 

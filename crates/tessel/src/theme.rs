@@ -135,8 +135,8 @@ impl Palette {
             sidebar: ink(0x07080a, 1.0),
             separator: ink(0xece6db, 0.09),
             label: ink(0xece6db, 1.0),
-            secondary: ink(0x8d8981, 1.0),
-            tertiary: ink(0x6a6761, 1.0),
+            secondary: ink(0xa19d94, 1.0),
+            tertiary: ink(0x86827a, 1.0),
             quaternary: ink(0xece6db, 0.10),
             selection: ink(0xece6db, 0.10),
             hover: ink(0xece6db, 0.05),
@@ -159,7 +159,7 @@ impl Palette {
             separator: ink(0x17150f, 0.09),
             label: ink(0x17150f, 1.0),
             secondary: ink(0x5c574f, 1.0),
-            tertiary: ink(0x8d8981, 1.0),
+            tertiary: ink(0x7a766d, 1.0),
             quaternary: ink(0x17150f, 0.10),
             selection: ink(0x17150f, 0.08),
             hover: ink(0x17150f, 0.045),
@@ -784,9 +784,14 @@ pub enum ButtonKind {
     /// in a toolbar or a row of many: no fill until hovered.
     Ghost,
     Danger,
+    Off,
 }
 
 /// a button: `CONTROL_H` tall, a 12 point label, an optional 14 point icon.
+pub fn when(on: bool, kind: ButtonKind) -> ButtonKind {
+    if on { kind } else { ButtonKind::Off }
+}
+
 pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedString>, icon: Option<&str>, kind: ButtonKind) -> gpui_kit::Stateful<gpui_kit::Div> {
     use gpui_kit::component::{Icon, h_flex};
     use gpui_kit::prelude::FluentBuilder as _;
@@ -797,6 +802,7 @@ pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedS
         ButtonKind::Primary => (p.accent, best_ink(p.accent), over(best_ink(p.accent).opacity(0.12), p.accent)),
         ButtonKind::Secondary => (p.fill, p.label, p.hover),
         ButtonKind::Ghost => (gpui_kit::transparent_black(), p.label, p.hover),
+        ButtonKind::Off => (p.fill, p.tertiary, p.fill),
         ButtonKind::Danger => (p.failed.opacity(0.12), p.failed, p.failed.opacity(0.18)),
     };
     h_flex()
@@ -811,7 +817,7 @@ pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedS
         .text_color(ink)
         .set(Type::Callout)
         .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
+        .map(|d| if matches!(kind, ButtonKind::Off) { d.cursor_default() } else { d.cursor_pointer() })
         .hover(move |d| d.bg(wash))
         .when_some(icon, |d, i| d.child(Icon::empty().path(format!("icons/{i}.svg")).size(z(14.))))
         .when(!label.is_empty(), |d| d.child(label))

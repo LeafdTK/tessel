@@ -425,8 +425,7 @@ impl Shell {
                             }))
                             .child(div().flex_1())
                             .child(
-                                theme::button(&p, "git-suggest", if self.git.suggesting { "Writing…" } else { "Suggest" }, Some("sparkles"), ButtonKind::Secondary)
-                                    .when(t.staged.is_empty() || self.git.suggesting, |d| d.opacity(0.5))
+                                theme::button(&p, "git-suggest", if self.git.suggesting { "Writing…" } else { "Suggest" }, Some("sparkles"), theme::when(!t.staged.is_empty() && !self.git.suggesting, ButtonKind::Secondary))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.git.suggesting || this.git.tree.staged.is_empty() {
                                             return;
@@ -439,8 +438,7 @@ impl Shell {
                                     })),
                             )
                             .child(
-                                theme::button(&p, "git-commit", "Commit", Some("git-commit-horizontal"), ButtonKind::Primary)
-                                    .when(t.staged.is_empty(), |d| d.opacity(0.5))
+                                theme::button(&p, "git-commit", "Commit", Some("git-commit-horizontal"), theme::when(!t.staged.is_empty(), ButtonKind::Primary))
                                     .test_support()
                                     .aria_label("Commit")
                                     .on_click(cx.listener(|this, _, _, cx| this.git_commit(cx))),

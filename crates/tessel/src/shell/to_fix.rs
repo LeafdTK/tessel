@@ -113,11 +113,10 @@ impl Shell {
             format!("Send {picked}")
         };
         let off = picked == 0 || self.to_fix.sending.is_some();
-        let send = theme::button(&p, "fix-send", label, None, ButtonKind::Secondary)
+        let send = theme::button(&p, "fix-send", label, None, theme::when(!off, ButtonKind::Secondary))
             .test_support()
             .aria_label("Send to the chat")
             .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Send to this chat's agent").build(window, cx))
-            .when(off, |b| b.opacity(0.5).cursor_default())
             .when(!off, |b| b.on_click(cx.listener(|this, _, _, cx| this.send_to_fix(cx))));
         let mut col = v_flex().flex_shrink_0().child(self.head_row("To fix", Some(send.into_any_element())));
         for f in all {

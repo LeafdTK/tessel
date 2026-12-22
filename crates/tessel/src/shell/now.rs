@@ -1,5 +1,5 @@
 use super::later::{asleep_session, asleep_task, until_label, Later};
-use super::stage::{needs_split, short_id, stuck};
+use super::stage::{needs_split, short_id};
 use super::*;
 use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskAct, TaskState};
@@ -240,7 +240,7 @@ impl Shell {
             if compact {
                 let id = t.id.clone();
                 let lead = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0;
-                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), lead, false, t.updated_ms, if stuck(t) { p.failed } else { p.blocked }, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).child(self.row_answer(t, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                needs.push(need_row(format!("stage-task-{}", t.id), t.title.clone(), lead, false, t.updated_ms, p.blocked, needs.is_empty()).child(self.later_el(Later::Task(t.id.clone()), &t.id, cx)).child(self.row_answer(t, cx)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
                 continue;
             }
             let (lead, more) = lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0);
@@ -249,7 +249,7 @@ impl Shell {
                 h_flex()
                     .gap(theme::z(8.))
                     .items_center()
-                    .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(if stuck(t) { p.failed } else { p.blocked }))
+                    .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(p.blocked))
                     .child(
                         div()
                             .id(SharedString::from(format!("stage-task-{}", t.id)))

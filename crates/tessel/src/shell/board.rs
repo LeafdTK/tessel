@@ -350,8 +350,8 @@ impl Shell {
                     .child(self.when_done(cx))
                     .child(attach)
                     .child(div().flex_1())
-                    .child(div().when(empty, |d| d.opacity(0.45)).child(big_button(&p, "task-draft", &draft_label, theme::ButtonKind::Ghost, cx.listener(|this, _, window, cx| this.add_task(false, window, cx)))))
-                    .child(div().when(empty, |d| d.opacity(0.45)).child(big_button(&p, "task-start", &start_label, theme::ButtonKind::Primary, cx.listener(|this, _, window, cx| this.add_task(true, window, cx))))),
+                    .child(big_button(&p, "task-draft", &draft_label, theme::ButtonKind::Ghost, cx.listener(|this, _, window, cx| this.add_task(false, window, cx))))
+                    .child(big_button(&p, "task-start", &start_label, theme::when(!empty, theme::ButtonKind::Primary), cx.listener(|this, _, window, cx| this.add_task(true, window, cx)))),
             )
             .children(self.slack_status());
         composer.into_any_element()

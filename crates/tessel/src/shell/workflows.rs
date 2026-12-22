@@ -442,9 +442,8 @@ impl Shell {
                             )
                             .child(theme::button(&p, "workflow-cancel", "Cancel", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.close_workflow(cx))))
                             .child(
-                                theme::button(&p, "workflow-run", if f.running { "Starting…" } else { "Run" }, Some(if f.running { "loader-circle" } else { "play" }), theme::ButtonKind::Primary)
+                                theme::button(&p, "workflow-run", if f.running { "Starting…" } else { "Run" }, Some(if f.running { "loader-circle" } else { "play" }), theme::when(can_run, theme::ButtonKind::Primary))
                                     .test_support()
-                                    .when(!can_run, |b| b.opacity(0.45))
                                     .on_click(cx.listener(|this, _, _, cx| this.run_workflow_form(cx))),
                             ),
                     ),

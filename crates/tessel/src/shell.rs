@@ -2935,9 +2935,8 @@ impl Shell {
                             move |this, _, _, _| this.answer(rid.clone(), PermissionDecision::Deny { message: "the user chose not to answer".into() }),
                         )))
                         .child(
-                            theme::button(&p, format!("send-answers-{ix}"), if questions.len() == 1 { "Send answer" } else { "Send answers" }, None, theme::ButtonKind::Primary)
+                            theme::button(&p, format!("send-answers-{ix}"), if questions.len() == 1 { "Send answer" } else { "Send answers" }, None, theme::when(ready, theme::ButtonKind::Primary))
                                 .test_support()
-                                .when(!ready, |d| d.opacity(0.45).cursor_default())
                                 .on_click(cx.listener(move |this, _, _, cx| this.send_answers(&whole, cx))),
                         ),
                 );

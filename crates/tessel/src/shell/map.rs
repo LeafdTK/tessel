@@ -21,7 +21,7 @@ struct Run<'a> {
     title: String,
     sub: String,
     needs: bool,
-    stuck: bool,
+    done: bool,
     live: bool,
     origin: Hop,
     group: String,
@@ -60,11 +60,11 @@ impl Shell {
                 title: t.title.clone(),
                 sub: if t.state == TaskState::Review { super::stage::needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0.replace('`', "") } else { self.stage_doing(t) },
                 needs: t.state == TaskState::Review,
-                stuck: super::stage::stuck(t),
+                done: t.state == TaskState::Landed,
                 live: self.task_live(t),
                 origin: origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop),
                 group: group_of(origin.as_ref()),
-                place: t.session.and_then(|s| self.model.summary(s)).and_then(|s| s.worktree.as_ref().map(|w| w.branch.clone())).unwrap_or_else(|| super::projects::folder_name(&t.repo)),
+                place: super::projects::folder_name(&t.repo),
                 result,
                 task: Some(t),
                 session,
@@ -78,13 +78,15 @@ impl Shell {
             if !live && !filed && s.updated_ms < day {
                 continue;
             }
+            let told = s.asking.is_none() && super::now::told_you(s);
+            let note = s.attention.as_ref().and_then(|a| a.note.clone()).unwrap_or_default();
             let slack = s.origin.as_ref().is_some_and(|o| o.kind == "slack");
             runs.push(Run {
                 key: format!("session:{}", s.id),
                 title: s.goal.clone(),
-                sub: s.activity.clone().unwrap_or_else(|| if live { "Working".into() } else { "Done".into() }),
-                needs: s.asking.is_some(),
-                stuck: false,
+                sub: if told { note } else { s.activity.clone().unwrap_or_else(|| if live { "Working".into() } else { "Done".into() }) },
+                needs: s.asking.is_some() || told,
+                done: !live && !told,
                 live: s.run_state == tessel_proto::RunState::Working,
                 origin: s.origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop),
                 group: group_of(s.origin.as_ref()),
@@ -233,8 +235,8 @@ impl Shell {
                 field = field.child(node(format!("map-origin-{i}"), cols[0], y, group_on, None, v_flex().child(line(Some(r.origin.icon), r.origin.label.clone(), true, group_on))));
             }
             let key = r.key.clone();
-            let edge = r.needs.then(|| if r.stuck { p.failed } else { theme::needs(&p) });
-            let dot = if let Some(c) = edge { c } else if r.live { theme::working(&p) } else { p.tertiary };
+            let edge = r.needs.then(|| theme::needs(&p));
+            let dot = if let Some(c) = edge { c } else if r.live { theme::working(&p) } else if r.done { p.finished } else { p.tertiary };
             field = field.child(
                 node(
                     format!("map-run-{}", r.key.replace(':', "-")),

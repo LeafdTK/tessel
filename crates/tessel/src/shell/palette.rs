@@ -174,23 +174,22 @@ impl Shell {
             && let Some(t) = self.picked_task()
         {
             use tessel_proto::task::TaskState;
-            let note = Some(t.title.clone());
             let on = |act: &str| json!({"task": t.id, "act": act});
-            if t.state == TaskState::Review && t.options.is_empty() && !(t.changes.is_empty() && t.shots.is_empty()) {
-                items.push(item("Land this task".into(), note.clone(), "check", "task.act", on("land")));
-            }
             if t.state == TaskState::Review {
-                items.push(item("Let it decide".into(), note.clone(), "sparkles", "task.act", on("decide")));
+                items.push(item("Let it decide".into(), None, "sparkles", "task.act", on("decide")));
             }
             if t.state == TaskState::Draft {
-                items.push(item("Start this task".into(), note.clone(), "play", "task.act", on("start")));
+                items.push(item("Start this task".into(), None, "play", "task.act", on("start")));
             }
             if !t.state.finished() {
-                items.push(item("Ask this task for changes".into(), note.clone(), "pencil", "task.change", json!({"task": t.id})));
-                items.push(item("Drop this task".into(), note.clone(), "trash", "task.act", on("drop")));
+                items.push(item(if t.state == TaskState::Review { "Answer this task" } else { "Ask this task for changes" }.into(), None, "pencil", "task.change", json!({"task": t.id})));
+                if t.state == TaskState::Review && t.options.is_empty() && !(t.changes.is_empty() && t.shots.is_empty()) {
+                    items.push(item("Land this task".into(), None, "check", "task.act", on("land")));
+                }
+                items.push(item("Drop this task".into(), None, "trash", "task.act", on("drop")));
             }
             if t.state == TaskState::Landed {
-                items.push(item("Clear this task".into(), note.clone(), "x", "task.act", on("clear")));
+                items.push(item("Clear this task".into(), None, "x", "task.act", on("clear")));
             }
         }
         let p = self.palette.get();

@@ -968,7 +968,7 @@ fn task_link(t: &Task) -> Option<(String, String)> {
 }
 
 fn state_mark(tone: Hsla, live: bool, p: &Palette) -> Option<Div> {
-    if tone == p.blocked || tone == p.failed || tone == p.accent {
+    if tone == p.blocked || tone == p.failed || tone == p.accent || tone == p.finished {
         Some(super::status_dot(tone, false, p))
     } else if live {
         Some(super::status_dot(theme::working(p), true, p))
@@ -980,15 +980,15 @@ fn state_mark(tone: Hsla, live: bool, p: &Palette) -> Option<Div> {
 pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
     if let Some(o) = t.outcome.as_ref().filter(|o| o.confirmed) {
         return match o.kind.as_str() {
-            "blocked" => ("Blocked", p.failed),
+            "blocked" => ("Blocked", p.blocked),
             "cant_reproduce" => ("No repro", p.blocked),
             "already_done" => ("Already done", p.finished),
-            "no_root_cause" => ("No root cause", p.failed),
+            "no_root_cause" => ("No root cause", p.blocked),
             _ => ("Partial", p.blocked),
         };
     }
     match t.state {
-        TaskState::Review if stuck(t) => ("Stuck", p.failed),
+        TaskState::Review if stuck(t) => ("Stuck", p.blocked),
         TaskState::Landed if draft_pr(t) => ("Draft PR", p.blocked),
         TaskState::Landed if pr_open(t) => ("Ready to merge", p.accent),
         TaskState::Running if super::board::limit_wait(t).is_some() => ("Waiting", p.secondary),
@@ -1245,11 +1245,10 @@ impl Shell {
     }
 
     fn runs_keeps(&self, t: &Task, f: RunsFilter) -> bool {
-        let now = super::now_ms();
         match f {
-            RunsFilter::Active => !t.state.finished() || now.saturating_sub(t.updated_ms) < 86_400_000 || t.parent.as_ref().is_some_and(|p| self.tasks.iter().any(|x| &x.id == p && !x.state.finished())),
+            RunsFilter::Active => !t.state.finished() || t.parent.as_ref().is_some_and(|p| self.tasks.iter().any(|x| &x.id == p && !x.state.finished())),
             RunsFilter::Needs => t.state == TaskState::Review || self.plan_stalled(t),
-            RunsFilter::Running => matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking | TaskState::Planned | TaskState::Ready),
+            RunsFilter::Running => matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking | TaskState::Planned),
             RunsFilter::Done => t.state == TaskState::Landed,
             RunsFilter::All => true,
         }
@@ -1457,10 +1456,9 @@ impl Shell {
             .bg(p.raised)
             .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.talk_input).id("talk-input").appearance(false)))
             .child(
-                theme::button(&p, "talk-send", "Send", Some("arrow-up"), theme::ButtonKind::Primary)
+                theme::button(&p, "talk-send", "Send", Some("arrow-up"), theme::when(!self.talk_input.read(cx).value().trim().is_empty(), theme::ButtonKind::Primary))
                     .h(theme::z(32.))
                     .rounded(theme::z(16.))
-                    .when(self.talk_input.read(cx).value().trim().is_empty(), |d| d.opacity(0.45).cursor_default())
                     .on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx)))
                     .test_support(),
             );
