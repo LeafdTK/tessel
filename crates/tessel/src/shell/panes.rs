@@ -656,6 +656,7 @@ impl Shell {
                 if !self.views.contains_key(pane_id) {
                     out.extend(self.run_button(tight, cx));
                     out.extend(self.proof_chip(tight, cx));
+                    out.extend(self.pr_chip(tight, cx));
                     out.extend(self.ship_button(cx));
                 }
                 if !self.drawer("sidebar").is_some_and(|d| d.open) {
@@ -818,7 +819,7 @@ impl Shell {
                 })
         });
         let session = self.model.open.as_ref().map(|o| o.id).or(self.awaiting).unwrap_or(SessionId(uuid::Uuid::nil()));
-        let composer = v_flex().children(working).child(composer).pb(theme::z(8.));
+        let composer = v_flex().children(working).children(self.pr_strip(cx)).child(composer).pb(theme::z(8.));
         v_flex()
             .size_full()
             .children(self.workspace_tabs_el(cx))

@@ -238,7 +238,11 @@ impl Shell {
                     .child(self.act_button(format!("now-allow-{id}"), "Allow", move |this, _, cx| this.now_answer(id, true, cx), cx)),
             )
         } else if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
-            row.child(self.act_button(format!("now-answer-{id}"), "Answer", open, cx))
+            if s.pr.as_ref().and_then(super::following::trouble).is_some() {
+                row.child(self.act_button(format!("now-fix-{id}"), "Fix", move |this, _, cx| this.fix_pr(id, cx), cx))
+            } else {
+                row.child(self.act_button(format!("now-answer-{id}"), "Answer", open, cx))
+            }
         } else {
             let last = s.last_seq;
             row.child(self.act_button(
@@ -349,6 +353,7 @@ impl Shell {
                             .child(
                                 h_flex()
                                     .min_w_0()
+                                    .items_end()
                                     .gap(theme::z(8.))
                                     .set(Type::Subheadline)
                                     .text_color(p.secondary)

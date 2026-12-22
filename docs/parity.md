@@ -28,7 +28,7 @@ tessel has ordinary **chats**, and a **software factory** (tasks, goals, issues,
 | Review a diff | Equal | Equal | Not checked |
 | Comment on lines | Equal | Equal | Not checked |
 | Open, update and merge a PR | Worse | Worse | Not checked |
-| CI checks | Equal | Worse | Not checked |
+| CI checks | Equal | Equal | Not checked |
 | Checking finished work | Better | Better | Better |
 | Terminal | Equal | Equal | Not checked |
 | Setup and run scripts | Equal | Equal | Not checked |
@@ -51,16 +51,15 @@ tessel has ordinary **chats**, and a **software factory** (tasks, goals, issues,
 
 Each of these is behind at least one "worse". Ordered by how much an everyday user would miss it.
 
-1. **Pull requests**: no written description, no page for the PR, and no "merge when the checks pass" in a chat.
-2. **CI checks**: a chat doesn't notice a failed check by itself. You open Checks and press Send.
-3. **Permissions**: "Always allow" covers shell commands only, not MCP or web tools.
-4. **Search**: nothing searches inside files.
-5. **Queue**: messages can't be reordered.
-6. **Other integrations**: no Linear, Jira or GitLab, except through MCP.
-7. **MCP**: some servers need `/mcp` in Claude Code to sign in.
-8. **Usage limits**: no usage by model or workspace, and no choice to go on with credits or an API key.
-9. **Notifications**: no pause, and no choice for a single chat.
-10. **Attachments**: images stop at 5 MB.
+1. **Pull requests**: no written description and no page for the PR.
+2. **Permissions**: "Always allow" covers shell commands only, not MCP or web tools.
+3. **Search**: nothing searches inside files.
+4. **Queue**: messages can't be reordered.
+5. **Other integrations**: no Linear, Jira or GitLab, except through MCP.
+6. **MCP**: some servers need `/mcp` in Claude Code to sign in.
+7. **Usage limits**: no usage by model or workspace, and no choice to go on with credits or an API key.
+8. **Notifications**: no pause, and no choice for a single chat.
+9. **Attachments**: images stop at 5 MB.
 
 Not planned for now, by the owner's decision:
 
@@ -91,9 +90,9 @@ Not planned for now, by the owner's decision:
 | Flow | tessel | Conductor | T3 Code | Agently |
 | --- | --- | --- | --- | --- |
 | **Review a diff** | The whole branch, this chat or the last turn, with a file filter, in one column or two (`tessel/src/shell/panel.rs:855,879`). Stage single lines, commit and undo in the Git pane (`tessel/src/shell/git.rs:236,424,446`). | Diff viewer with editing ([diff viewer](https://www.conductor.build/docs/reference/diff-viewer)). | Diff panel ([diffs](https://github.com/pingdotgg/t3code/blob/main/docs/user/diffs.md)). | Agents can read a PR's changed files ([GitHub](https://agently.dev/integrations/github.md)). Couldn't confirm a diff view. |
-| **Comment on lines and send** | Comments stay on the lines, can be edited, and are sent together, from several files (`tessel/src/shell/remarks.rs:121,138`). Unsent ones are lost when you quit tessel (`tessel/src/shell/remarks.rs:26`). GitHub's comments show in Checks, not on the diff (`tessel/src/shell/to_fix.rs:33`). | Comments sit on lines and go to the agent. GitHub comments show too ([review and merge](https://www.conductor.build/docs/guides/review-and-merge)). | Comments from several files go in one message ([diffs](https://github.com/pingdotgg/t3code/blob/main/docs/user/diffs.md)). | Couldn't confirm. |
-| **PR: open, update, merge** | A menu to create, draft, push, update from main, and squash or rebase, plus merging straight into main (`tessel/src/shell/ship.rs:144-160`). The title is written from the work (`tesseld/src/ship.rs:125`). The description is empty, apart from "Closes #…" for an issue (`tessel/src/shell/ship.rs:149`, `tesseld/src/ship.rs:152`). A conflict can be handed to the agent (`tessel/src/shell/ship.rs:102`). No PR page, and no "merge when the checks pass" outside the factory. | A PR page with comments, checks, title editing and merge ([0.73](https://www.conductor.build/changelog/0.73.0-pr-page)). "Ship it" opens the PR, fixes CI and conflicts, and merges ([0.106](https://www.conductor.build/changelog/0.106.0-remote-control)). | A PR page with reviews, checks, auto-merge and stacks ([source control](https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md)). | Agents commit, push and open PRs ([command-line tools](https://agently.dev/help/app/agent-command-line-tools.md)). Merging asks first ([approvals](https://agently.dev/docs/approvals.md)). Couldn't confirm PR controls in the app. |
-| **CI checks** | The Checks tab shows failed checks with their logs, unresolved comments and conflicts. Tick the ones to send to the agent (`tessel/src/shell/panel.rs:1168`, `tessel/src/shell/to_fix.rs:102`, `tesseld/src/ci.rs:111`, `tesseld/src/prwatch.rs:92`). A chat doesn't watch its PR. The factory does, and sends problems back up to 10 times (`tesseld/src/hub_tasks.rs:1857`, `tesseld/src/prwatch.rs:6`). | A Checks tab with CI, deployments and review threads ([checks](https://www.conductor.build/docs/reference/checks)). The changelog mentions check logs ([0.107](https://www.conductor.build/changelog/0.107.0-introducing-conductors)). | Checks on the PR page. Watched PRs are read every two minutes and a failed check wakes the agent ([source control](https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md)). | Agents can read CI results ([GitHub](https://agently.dev/integrations/github.md)). Couldn't confirm a checks view. |
+| **Comment on lines and send** | Comments stay on the lines, can be edited, and are sent together, from several files (`tessel/src/shell/remarks.rs:121,138`). Unsent ones survive a quit (`tessel/src/shell/unsent.rs`). GitHub's comments show in Checks, not on the diff (`tessel/src/shell/to_fix.rs:33`). | Comments sit on lines and go to the agent. GitHub comments show too ([review and merge](https://www.conductor.build/docs/guides/review-and-merge)). | Comments from several files go in one message ([diffs](https://github.com/pingdotgg/t3code/blob/main/docs/user/diffs.md)). | Couldn't confirm. |
+| **PR: open, update, merge** | A menu to create, draft, push, update from main, and squash or rebase, plus merging straight into main (`tessel/src/shell/ship.rs:144-160`). The title is written from the work (`tesseld/src/ship.rs:125`). The description is empty, apart from "Closes #…" for an issue (`tessel/src/shell/ship.rs:149`, `tesseld/src/ship.rs:152`). A conflict can be handed to the agent (`tessel/src/shell/ship.rs:102`). "Merge when checks pass" waits for them and merges (`tesseld/src/hub_follow.rs`). No PR page. | A PR page with comments, checks, title editing and merge ([0.73](https://www.conductor.build/changelog/0.73.0-pr-page)). "Ship it" opens the PR, fixes CI and conflicts, and merges ([0.106](https://www.conductor.build/changelog/0.106.0-remote-control)). | A PR page with reviews, checks, auto-merge and stacks ([source control](https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md)). | Agents commit, push and open PRs ([command-line tools](https://agently.dev/help/app/agent-command-line-tools.md)). Merging asks first ([approvals](https://agently.dev/docs/approvals.md)). Couldn't confirm PR controls in the app. |
+| **CI checks** | The Checks tab shows failed checks with their logs, unresolved comments and conflicts. Tick the ones to send to the agent (`tessel/src/shell/panel.rs:1168`, `tessel/src/shell/to_fix.rs:102`, `tesseld/src/ci.rs:111`, `tesseld/src/prwatch.rs:92`). A chat follows its PR every minute: a failed check or conflict puts it under Needs you with a Fix button (`tesseld/src/hub_follow.rs`, `tessel/src/shell/following.rs`). The factory sends problems back by itself up to 10 times (`tesseld/src/hub_tasks.rs:1857`, `tesseld/src/prwatch.rs:6`). | A Checks tab with CI, deployments and review threads ([checks](https://www.conductor.build/docs/reference/checks)). The changelog mentions check logs ([0.107](https://www.conductor.build/changelog/0.107.0-introducing-conductors)). | Checks on the PR page. Watched PRs are read every two minutes and a failed check wakes the agent ([source control](https://github.com/pingdotgg/t3code/blob/main/docs/user/source-control.md)). | Agents can read CI results ([GitHub](https://agently.dev/integrations/github.md)). Couldn't confirm a checks view. |
 | **Checking finished work** | Prove runs the checks, house rules and reviewers on any chat (`tessel/src/commands.rs:153`). Problems can be sent to the agent or made into a rule (`tessel/src/shell/proof.rs:307,383`). Shipping a change that fails takes "Ship anyway" (`tessel/src/shell/ship.rs:99`). Factory tasks add screenshots and a review, then Land or "Ask for changes" (`tessel/src/shell/stage.rs:721`). | Spotlight testing ([testing](https://www.conductor.build/docs/concepts/testing)) and artifacts ([0.97](https://www.conductor.build/changelog/0.97.0-first-class-artifacts)). | Agents use a built-in browser and can take screenshots and recordings ([browser](https://github.com/pingdotgg/t3code/blob/main/docs/user/browser.md)). | Cards to check before anything is sent ([approvals](https://agently.dev/docs/approvals.md)). |
 
 "Better" for checking finished work means better than what the others describe in public. None of the pages read describes one step that runs checks, rules and reviewers before a merge, but we couldn't confirm that none of them has it.

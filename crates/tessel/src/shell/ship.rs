@@ -116,6 +116,7 @@ impl Shell {
             return None;
         }
         let session = summary.id;
+        let summary_pr = summary.pr.clone();
         let me = cx.entity().downgrade();
         let menu = Popover::new("ship-menu").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
@@ -143,6 +144,16 @@ impl Shell {
                             .child(div().px(px(10.)).pb(px(4.)).set(Type::Subheadline).text_color(p.secondary).child(format!("#{} {}", pr.number, pr.title)))
                             .child(theme::float_item(&p, "ship-squash", Some("git-merge"), "Squash and merge", None, false).test_support().on_click(step(ShipStep::MergePullRequest { squash: true })))
                             .child(theme::float_item(&p, "ship-rebase", Some("git-branch"), "Rebase and merge", None, false).test_support().on_click(step(ShipStep::MergePullRequest { squash: false })));
+                        if let Some(w) = summary_pr.clone().filter(|w| w.number == pr.number && w.standing != tessel_proto::PrStanding::Passed) {
+                            let (me, popover) = (me.clone(), popover.clone());
+                            list = list.child(theme::float_item(&p, "ship-when-ready", Some("clock"), "Merge when checks pass", None, w.merge).test_support().on_click(move |_, window, cx| {
+                                popover.update(cx, |st, cx| st.dismiss(window, cx));
+                                let _ = me.update(cx, |this, cx| {
+                                    this.cmd(Cmd::Ask { tag: "pr.when", req: Request::PrMergeWhenReady { session, on: !w.merge } });
+                                    cx.notify();
+                                });
+                            }));
+                        }
                     }
                     None => {
                         list = list

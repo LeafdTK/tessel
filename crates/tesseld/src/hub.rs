@@ -59,6 +59,7 @@ pub struct Config {
     pub calendar: Option<String>,
     pub calendar_every: Duration,
     pub stall: Duration,
+    pub pr_every: Duration,
 }
 
 impl Config {
@@ -82,6 +83,7 @@ impl Config {
             calendar: None,
             calendar_every: crate::calendar::EVERY,
             stall: Duration::from_secs(20 * 60),
+            pr_every: Duration::from_secs(60),
         }
     }
 }
@@ -106,6 +108,8 @@ pub enum HubMsg {
     Labeled { workflow: String, cwd: Option<String>, trigger: String, issues: Vec<serde_json::Value> },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     AlsoLanded { task: String, repo: String, pr: String },
+    Followed { session: SessionId, url: String, result: Result<crate::ci::Ci, String> },
+    PrFound { session: SessionId, url: String },
     Ci { task: String, result: Result<crate::ci::Ci, String>, why: String },
     Fleet(crate::workers::Heard),
     Guarded { text: String },
@@ -314,6 +318,11 @@ pub struct Hub {
     limits: HashMap<SessionId, limit_state::Limit>,
     allowed: Vec<tessel_proto::Allowed>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
+    follows: HashMap<SessionId, follow::Follow>,
+    follow_polled: HashMap<SessionId, std::time::Instant>,
+    follow_looked: HashMap<SessionId, Millis>,
+    follow_busy: HashSet<SessionId>,
+    follow_from: Millis,
     archived: HashMap<SessionId, Millis>,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
@@ -487,6 +496,11 @@ impl Hub {
             limits: Default::default(),
             allowed: Default::default(),
             snoozed: Default::default(),
+            follows: Default::default(),
+            follow_polled: Default::default(),
+            follow_looked: Default::default(),
+            follow_busy: Default::default(),
+            follow_from: now_ms(),
             archived: Default::default(),
             pr_polled: Default::default(),
             auto_decided: Default::default(),
@@ -631,6 +645,7 @@ impl Hub {
         hub.limits = limit_state::load(&hub.cfg.paths.home);
         hub.allowed = allowed_state::load(&hub.cfg.paths.home);
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
+        hub.follows = follow::load(&hub.cfg.paths.home);
         hub.archived = archive_state::load(&hub.cfg.paths.home);
         hub.calendar = calendar_state::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
@@ -954,6 +969,8 @@ impl Hub {
                 self.task_saved(&task);
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
+            HubMsg::Followed { session, url, result } => self.followed(session, url, result),
+            HubMsg::PrFound { session, url } => self.follow_pr(session, url),
             HubMsg::Fleet(heard) => self.fleet_heard(heard),
             HubMsg::Guarded { text } => self.guarded(&text),
             HubMsg::PrPicked { client, id, cmd_id, session, queue, result } => {
@@ -1353,6 +1370,7 @@ impl Hub {
                     self.unarchive(session);
                     self.browser_watch.remove(&session);
                     self.pr_read.lock().unwrap().remove(&session);
+                    self.unfollow(session);
                     let b = self.browser.clone();
                     tokio::spawn(async move { b.close(session).await });
                     let path = live.state.meta.cwd.clone();
@@ -1764,8 +1782,16 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             Request::PrFeedback { session } => return self.read_pr_feedback(client, id, session),
             Request::PrFeedbackSend { cmd_id, session, ids, text, queue } => return self.send_pr_feedback(client, id, cmd_id, session, ids, text, queue),
+            Request::PrMergeWhenReady { session, on } => self.merge_when_ready(session, on),
             Request::PrStatus { session } => {
-                return self.in_workdir(client, id, session, |dir| async move { Ok(Response::Pr { status: workspace::pr_status(&dir).await }) });
+                let tx = self.tx.clone();
+                return self.in_workdir(client, id, session, move |dir| async move {
+                    let status = workspace::pr_status(&dir).await;
+                    if let Some(pr) = status.pr.as_ref().filter(|p| p.state == "open") {
+                        let _ = tx.send(HubMsg::PrFound { session, url: pr.url.clone() });
+                    }
+                    Ok(Response::Pr { status })
+                });
             }
             Request::UiRegister { name } => {
                 let seq = self.next_ui;
@@ -2020,6 +2046,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let failed = live.state.proof.as_ref().filter(|p| !force && p.verdict == tessel_proto::proof::Verdict::Failed).map(|p| (p.fingerprint.clone(), p.blocking()));
                 let gate = crate::rules::config(std::path::Path::new(&root)).gate;
                 let backend = self.backend.clone();
+                let tx = self.tx.clone();
                 if force
                     && let Some(live) = self.sessions.get_mut(&session)
                     && let Some(p) = live.state.proof.as_mut().filter(|p| p.verdict == tessel_proto::proof::Verdict::Failed && !p.overridden)
@@ -2037,9 +2064,15 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         return Err(RpcError::new(ErrorCode::Conflict, format!("proof failed: {blocking} blocking. fix them, prove it again, or ship anyway")));
                     }
                     let step = crate::ship::titled(&backend, &dir, std::path::Path::new(&root), &goal, step).await;
+                    let opens = matches!(step, tessel_proto::ShipStep::PullRequest { .. });
                     crate::ship::ship(&dir, std::path::Path::new(&root), &goal, step)
                         .await
-                        .map(|(said, url)| Response::Shipped { said, url })
+                        .map(|(said, url)| {
+                            if let Some(url) = url.clone().filter(|_| opens) {
+                                let _ = tx.send(HubMsg::PrFound { session, url });
+                            }
+                            Response::Shipped { said, url }
+                        })
                         .map_err(|e| RpcError::new(ErrorCode::Invalid, e))
                 });
             }
@@ -3668,6 +3701,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         self.calendar_tick();
         self.triggers_tick();
         self.limits_tick();
+        self.follows_tick();
         let now = now_ms();
         // every half a minute, while agents run, a look at what's under them:
         // so what they start is known even if it outlives them between looks.
@@ -3887,7 +3921,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::PrFeedbackSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionArchive { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::PermissionAlways { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::PrMergeWhenReady { .. } | Request::PrFeedbackSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionArchive { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::PermissionAlways { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 
@@ -3927,6 +3961,9 @@ mod allowed_state;
 mod pr_state;
 #[path = "hub_notify.rs"]
 mod notify_state;
+#[path = "hub_follow.rs"]
+mod follow;
+
 #[path = "hub_snooze.rs"]
 mod snooze;
 #[path = "hub_watch.rs"]

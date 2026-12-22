@@ -56,7 +56,7 @@ fn session(n: u128, goal: &str, state: RunState, attention: Option<AttentionReas
         asking: None,
         run: None,
         origin: None,
-        queued: Vec::new(), snoozed_until: None, archived_ms: None, waiting: None, carry_on_off: false,
+        queued: Vec::new(), snoozed_until: None, archived_ms: None, pr: None, waiting: None, carry_on_off: false,
         proof: None,
         last_seq: 5,
         created_ms: n as u64,
@@ -3869,6 +3869,24 @@ fn what_a_pull_request_needs_goes_to_its_chat_without_what_was_unticked(cx: &mut
         }
         other => panic!("one press, one message: {other:?}"),
     }
+}
+
+#[gpui_kit::test]
+fn a_failed_pull_request_is_one_press_from_being_fixed(cx: &mut TestAppContext) {
+    let watch = |standing| tessel_proto::PrWatch { url: "https://example.com/pr/42".into(), number: 42, standing, failed: vec!["unit".into()], merge: false };
+    let mut chat = session(1, "Coupons", RunState::Idle, Some(AttentionReason::Blocked));
+    chat.pr = Some(watch(tessel_proto::PrStanding::Failed));
+    let mut rig = Rig::with_sessions(cx, chat.clone(), vec![]);
+    rig.asked();
+    rig.click(cx, "pr-fix");
+    let asked = rig.asked();
+    assert!(asked.iter().any(|c| matches!(c, Cmd::Ask { tag: "pr.fix", req: Request::PrFeedbackSend { session, ids, queue: true, .. } } if *session == sid(1) && ids.is_empty())), "{asked:?}");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "pr.fix", result: Err("gh is not signed in".into()) }]);
+    assert_eq!(rig.shell.update(cx, |s, _| s.error.clone()).as_deref(), Some("gh is not signed in"));
+    chat.pr = Some(watch(tessel_proto::PrStanding::Passed));
+    chat.attention = None;
+    rig.feed(cx, vec![UiEvent::Sessions(vec![chat])]);
+    assert!(!rig.exists(cx, "pr-fix"), "nothing to fix once the checks pass");
 }
 
 fn notify_rig(cx: &mut TestAppContext, notify: Option<tessel_proto::Notify>) -> Rig {

@@ -655,6 +655,10 @@ pub enum Request {
     PrFeedback {
         session: SessionId,
     },
+    PrMergeWhenReady {
+        session: SessionId,
+        on: bool,
+    },
     PrFeedbackSend {
         cmd_id: Uuid,
         session: SessionId,

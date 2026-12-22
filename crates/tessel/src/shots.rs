@@ -52,7 +52,7 @@ fn chat(n: u128, goal: &str, state: RunState, cost: f64, proof: Option<Proof>) -
         asking: None,
         run: None,
         origin: None,
-        queued: Vec::new(), snoozed_until: None, archived_ms: None, waiting: None, carry_on_off: false,
+        queued: Vec::new(), snoozed_until: None, archived_ms: None, pr: None, waiting: None, carry_on_off: false,
         proof,
         last_seq: 6,
         created_ms: now() - n as u64 * 600_000,
@@ -467,6 +467,8 @@ const SCREENS: &[Screen] = &[
     },
     Screen { name: "chat-queued", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-limit", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-pr-failed", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-pr-ready", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "board", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -877,6 +879,24 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let rule = |id: &str, repo: &str, rule: &str| tessel_proto::Allowed { id: id.into(), repo: repo.into(), rule: tessel_proto::AllowRule { tool: "Bash".into(), rule: rule.into() }, since_ms: now() };
         let allowed = vec![rule("a1", "/work/shop", "cargo test *"), rule("a2", "/work/shop", "kubectl get pods *"), rule("a3", "/work/billing", "pnpm run lint")];
         let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
+    }
+    if screen.name.starts_with("chat-pr-") {
+        let failed = screen.name == "chat-pr-failed";
+        let mut all = sessions(shot);
+        for s in all.iter_mut().filter(|s| s.goal == "Coupons at checkout") {
+            s.run_state = tessel_proto::RunState::Idle;
+            s.activity = None;
+            s.pr = Some(tessel_proto::PrWatch {
+                url: "https://github.com/acme/shop/pull/42".into(),
+                number: 42,
+                standing: if failed { tessel_proto::PrStanding::Failed } else { tessel_proto::PrStanding::Running },
+                failed: if failed { vec!["test".into(), "lint".into()] } else { Vec::new() },
+                merge: !failed,
+            });
+            s.attention = failed.then(|| tessel_proto::Attention { reason: tessel_proto::AttentionReason::Blocked, since_ms: now() - 60_000, seq: 9, note: Some("2 checks failed on #42: test, lint".into()) });
+        }
+        let _ = events.send(UiEvent::Sessions(all));
+        settle(cx, &window);
     }
     if screen.name == "chat-limit" {
         let mut all = sessions(shot);

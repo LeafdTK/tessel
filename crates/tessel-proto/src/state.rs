@@ -173,6 +173,8 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_ms: Option<Millis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<crate::PrWatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<LimitWait>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub carry_on_off: bool,

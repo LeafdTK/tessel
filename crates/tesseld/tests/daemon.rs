@@ -5031,6 +5031,48 @@ const FEEDBACK: &str = r#"case "$*" in
 *) echo "unexpected: $*" >&2; exit 1;;
 esac"#;
 
+const FOLLOWED: &str = r#"at="$(git rev-parse --path-format=absolute --git-common-dir)"
+case "$*" in
+"pr view --json number,title,url,state"*) echo '{"number":12,"title":"Retry","url":"https://github.com/acme/shop/pull/12","state":"OPEN","baseRefName":"main","headRefName":"retries","statusCheckRollup":[]}';;
+"pr view 12 --repo"*) echo '{"number":12,"title":"Retry","state":"OPEN","headRefName":"retries","baseRefName":"main","isCrossRepository":false}';;
+"pr view https"*) cat "$at/pr.json";;
+"pr merge https"*) echo '{"state":"MERGED","mergeCommit":{"oid":"abcdef0123"}}' > "$at/pr.json";;
+*) echo "unexpected: $*" >&2; exit 1;;
+esac"#;
+
+#[tokio::test]
+async fn a_chats_pull_request_is_followed_and_merges_once_its_checks_pass() {
+    use tessel_proto::PrStanding;
+    let mut d = Daemon::start_with(&["plain+"], |c| c.pr_every = Duration::from_millis(40)).await;
+    let (repo, _) = on_github(&d);
+    fake_gh(&repo, FOLLOWED);
+    let checks = |of: &str| std::fs::write(repo.join(".git/pr.json"), format!(r#"{{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{of}]}}"#)).unwrap();
+    checks(r#"{"name":"test","status":"IN_PROGRESS","conclusion":""}"#);
+    let (c, _) = d.client().await;
+    let Response::Session { summary: s } = c.request(start_from(&repo, WorktreeSpec { pr: Some("12".into()), ..Default::default() }, None)).await.unwrap() else { panic!() };
+    assert_eq!(refused(c.request(Request::PrMergeWhenReady { session: s.id, on: true }).await).code, ErrorCode::Invalid, "there's nothing to merge yet");
+    c.request(Request::PrStatus { session: s.id }).await.unwrap();
+    let standing = |s: &SessionSummary| s.pr.as_ref().map(|p| p.standing);
+    until(&c, s.id, "running", |s| standing(s) == Some(PrStanding::Running)).await;
+
+    checks(r#"{"name":"test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/acme/shop/actions/runs/5/job/77"}"#);
+    let failed = until(&c, s.id, "failed", |s| standing(s) == Some(PrStanding::Failed) && s.attention.is_some()).await;
+    let a = failed.attention.clone().unwrap();
+    assert_eq!((a.reason, a.note.as_deref()), (AttentionReason::Blocked, Some("test failed on #12")));
+    c.request(Request::MarkSeen { session: s.id, seq: a.seq }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let quiet = snapshot(&c, s.id).await.summary;
+    assert!(quiet.attention.is_none() && standing(&quiet) == Some(PrStanding::Failed), "the same failure is said once");
+
+    c.request(Request::PrMergeWhenReady { session: s.id, on: true }).await.unwrap();
+    checks(r#"{"name":"test","status":"COMPLETED","conclusion":"SUCCESS"}"#);
+    let merged = until(&c, s.id, "merged", |s| standing(s) == Some(PrStanding::Merged) && s.attention.is_some()).await;
+    assert_eq!(merged.attention.unwrap().note.as_deref(), Some("Merged #12"));
+    assert!(!merged.pr.unwrap().merge);
+    assert_eq!(gh_asked(&repo).lines().filter(|l| l.starts_with("pr merge")).count(), 1);
+    d.stop().await;
+}
+
 #[tokio::test]
 async fn failed_checks_and_comments_on_a_chats_pull_request_go_to_its_agent_as_picked() {
     let d = Daemon::start(&["plain+"]).await;

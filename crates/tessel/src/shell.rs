@@ -30,6 +30,7 @@ mod panel;
 mod proof;
 pub(crate) mod remarks;
 mod unsent;
+mod following;
 mod standing;
 pub(crate) mod starts;
 pub(crate) mod to_fix;
@@ -1390,6 +1391,7 @@ impl Shell {
             UiEvent::Answer { tag: "starts", result } => self.starts_answer(result),
             UiEvent::Answer { tag: "pr.feedback", result } => self.fixes_found(result),
             UiEvent::Answer { tag: "pr.send", result } => self.fixes_sent(result),
+            UiEvent::Answer { tag: "pr.fix" | "pr.when", result: Err(e) } => self.error = Some(e),
             UiEvent::Answer { tag: "palette.said", result } => self.palette_said(result, cx),
             UiEvent::Answer { tag: tag @ ("drop.new" | "drop.open"), result } => match result {
                 // a file sent to the box: named by where it's kept there.
@@ -3152,7 +3154,11 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option
         let what = match want {
             Want::Plan => "Plan ready",
             Want::Question => "Asked you a question",
-            Want::Blocked => "Needs you",
+            Want::Blocked => match s.pr.as_ref().map(|w| w.standing) {
+                Some(tessel_proto::PrStanding::Failed) => "Checks failed",
+                Some(tessel_proto::PrStanding::Conflicts) => "Pull request conflicts",
+                _ => "Needs you",
+            },
             _ => "Needs permission",
         };
         (what.to_owned(), wants_since(s).map(|since| ago(since, now)))

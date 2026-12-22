@@ -290,6 +290,33 @@ pub struct PrComment {
     pub url: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrStanding {
+    #[default]
+    Open,
+    Running,
+    Passed,
+    Failed,
+    Conflicts,
+    Merged,
+    Closed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrWatch {
+    pub url: String,
+    pub number: u64,
+    #[serde(default)]
+    pub standing: PrStanding,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrFeedback {
     pub number: u64,
