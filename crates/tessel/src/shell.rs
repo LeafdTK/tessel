@@ -2145,7 +2145,7 @@ impl Shell {
             theme::segment(&p, id, label, on)
                 .test_support()
                 .aria_label(SharedString::from(format!("{label}{}", if on { ", selected" } else if disabled { ", not available here" } else { "" })))
-                .when(disabled, |d| d.opacity(0.4))
+                .when(disabled, |d| d.text_color(p.tertiary).cursor_default())
                 .when(!disabled, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         this.new_worktree = set;

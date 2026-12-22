@@ -389,7 +389,7 @@ impl Shell {
         let undo = t.undo.clone();
         v_flex()
             .flex_shrink_0()
-            .max_h(relative(0.6))
+            .max_h(relative(0.75))
             .p(z(8.))
             .gap(z(6.))
             .child(

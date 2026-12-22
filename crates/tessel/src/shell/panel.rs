@@ -1135,7 +1135,7 @@ impl Shell {
                 )
             })
             .when(editable && !file.rendered, |d| {
-                d.child(theme::button(&p, "file-save", "Save", None, if file.dirty { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }).test_support().when(!file.dirty, |b| b.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
+                d.child(theme::button(&p, "file-save", "Save", None, theme::when(file.dirty, theme::ButtonKind::Primary)).test_support().on_click(cx.listener(|this, _, _, cx| {
                     if this.ws.file.as_ref().is_some_and(|f| f.dirty) {
                         this.save_file(cx)
                     }
