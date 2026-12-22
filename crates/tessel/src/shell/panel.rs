@@ -954,8 +954,8 @@ impl Shell {
         let about = self.ws_session.map(super::remarks::About::Chat);
         let diff: AnyElement = match (&self.ws.diff, &self.ws.diff_note) {
             (Some(state), _) => match about.clone() {
-                Some(about) => self.remarked_diff(state, about, cx).header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
-                None => Diff::new(state).size_full().border_0().header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
+                Some(about) => super::remarks::fitted(self.remarked_diff(state, about, cx).header_visible(false).bg(gpui_kit::transparent_black()), &self.remarks.width),
+                None => super::remarks::fitted(Diff::new(state).size_full().border_0().header_visible(false).bg(gpui_kit::transparent_black()), &self.remarks.width),
             },
             (None, Some(note)) => self.quiet(note.clone()).into_any_element(),
             (None, None) => self.quiet("Loading the diff…").into_any_element(),

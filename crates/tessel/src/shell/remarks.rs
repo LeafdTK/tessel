@@ -55,11 +55,12 @@ pub(crate) struct Remarks {
     pub(crate) input: Entity<TextareaState>,
     next: u64,
     seen: Rc<Cell<(Pixels, Pixels)>>,
+    pub(crate) width: Rc<Cell<f32>>,
 }
 
 impl Remarks {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        Self { kept: HashMap::new(), writing: None, input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Comment")), next: 1, seen: Default::default() }
+        Self { kept: HashMap::new(), writing: None, input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Comment")), next: 1, seen: Default::default(), width: Default::default() }
     }
 
     pub(crate) fn of(&self, about: &About) -> &[Remark] {
@@ -246,6 +247,16 @@ impl Shell {
 }
 
 const NOTE_PAD: f32 = 12.;
+const NUMBERS_FROM: f32 = 500.;
+
+pub(crate) fn fitted(diff: Diff, width: &Rc<Cell<f32>>) -> AnyElement {
+    div()
+        .relative()
+        .size_full()
+        .child(super::stage::width_of(width.clone()))
+        .child(diff.soft_wrap(true).line_number(width.get() >= NUMBERS_FROM))
+        .into_any_element()
+}
 
 fn in_view(seen: &Rc<Cell<(Pixels, Pixels)>>, note: AnyElement) -> AnyElement {
     let (from, wide) = seen.get();
