@@ -72,7 +72,7 @@ pub(super) fn limit_wait(now_ms: u64, reset_at: Option<i64>) -> std::time::Durat
         Some(at) if at > 0 => (at as u64 * 1000).saturating_sub(now_ms) + 60_000,
         _ => 30 * 60_000,
     };
-    std::time::Duration::from_millis(ms.clamp(60_000, 6 * 3600_000))
+    std::time::Duration::from_millis(ms.clamp(60_000, 6 * 3_600_000))
 }
 
 pub(super) fn in_words(wait: std::time::Duration) -> String {

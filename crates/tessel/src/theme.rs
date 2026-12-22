@@ -508,7 +508,7 @@ pub const MONO: &str = "Menlo";
 // window is drawn on one thread, so they are kept per thread: tests, each on
 // its own, can't change each other's.
 thread_local! {
-    static MONO_FACE: std::cell::RefCell<SharedString> = std::cell::RefCell::new(SharedString::new_static(MONO));
+    static MONO_FACE: std::cell::RefCell<SharedString> = const { std::cell::RefCell::new(SharedString::new_static(MONO)) };
     /// how big the interface is drawn: 1 is the default. text and the parts
     /// built from it (menus, rows, controls) are multiplied by it.
     static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };

@@ -135,7 +135,7 @@ pub fn choices(result: &Value, label: Option<&str>, value: Option<&str>) -> Vec<
                 Some(t) => crate::workflow::render_with(t, |n| field(row, n)),
                 None => first(row, &["id", "value", "name", "title"])?,
             };
-            (!label.is_empty() && !value.is_empty()).then(|| Choice { value, label, note: None })
+            (!label.is_empty() && !value.is_empty()).then_some(Choice { value, label, note: None })
         })
         .collect()
 }

@@ -882,7 +882,7 @@ fn decode_frame(jpeg: &str) -> Option<(Vec<u8>, u32, u32)> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(jpeg).ok()?;
     let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?;
     let mut rgba = img.to_rgba8();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     let (w, h) = rgba.dimensions();

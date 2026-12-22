@@ -75,12 +75,9 @@ async fn kill_ends_the_stream_with_exited_and_nothing_after() {
     }
     s.agent.kill();
     loop {
-        match next(&mut s).await {
-            AgentOutput::Exited { code } => {
-                assert_eq!(code, None);
-                break;
-            }
-            _ => {}
+        if let AgentOutput::Exited { code } = next(&mut s).await {
+            assert_eq!(code, None);
+            break;
         }
     }
     assert!(s.output.recv().await.is_none(), "Exited must be the last thing sent");

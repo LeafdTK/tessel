@@ -527,7 +527,7 @@ mod clip {
             }
             let picture = [c"public.png", c"public.tiff", c"public.jpeg"].into_iter().filter(|t| has(t)).min_by_key(|t| place(t))?;
             // NSNotFound is usize::MAX, so a clipboard without text never beats the picture.
-            let text = [c"public.utf8-plain-text", c"NSStringPboardType", c"public.rtf"].into_iter().map(|t| place(t)).min().unwrap_or(usize::MAX);
+            let text = [c"public.utf8-plain-text", c"NSStringPboardType", c"public.rtf"].into_iter().map(&place).min().unwrap_or(usize::MAX);
             if text < place(picture) {
                 return None;
             }

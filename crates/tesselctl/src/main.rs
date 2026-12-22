@@ -681,7 +681,7 @@ async fn run() -> anyhow::Result<()> {
                 None if remote => String::new(),
                 None => std::env::current_dir()?.to_string_lossy().into_owned(),
             };
-            let text = args.rest.drain(..).collect::<Vec<_>>().join(" ");
+            let text = std::mem::take(&mut args.rest).join(" ");
             anyhow::ensure!(!text.trim().is_empty(), "say what to ask");
             let Response::Foreman { session: Some(session) } = client.request(Request::Foreman { repo, text }).await? else { bail!("the factory agent didn't start") };
             client.request(Request::Subscribe { summary: true, detail: Some(session), tail: 0 }).await?;
@@ -924,7 +924,7 @@ async fn run() -> anyhow::Result<()> {
                 }
                 "clear" => {
                     let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
-                    let only: Vec<String> = args.rest.drain(..).collect();
+                    let only: Vec<String> = std::mem::take(&mut args.rest);
                     let mut n = 0;
                     for t in tasks.into_iter().filter(|t| t.state.finished() && !t.cleared && (only.is_empty() || only.iter().any(|o| t.id.starts_with(o.as_str())))) {
                         client.request(Request::TaskAct { id: t.id, act: TaskAct::Clear }).await?;
@@ -2309,6 +2309,111 @@ fn option_lines(t: &tessel_proto::task::Task) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn secret(name: &str) -> Option<String> {
+    let out = std::process::Command::new("security").args(["find-generic-password", "-s", "tessel", "-a", &format!("secret:{name}"), "-w"]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned()).filter(|s| !s.is_empty())
+}
+
+pub(crate) fn keep_secret(name: &str, value: &str) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut child = std::process::Command::new("security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
+    let line = format!("add-generic-password -U -s tessel -a {} -l {} -w {}\n", quote(&format!("secret:{name}")), quote(&format!("tessel: {name}")), quote(value));
+    child.stdin.take().context("no stdin")?.write_all(line.as_bytes())?;
+    let out = child.wait_with_output()?;
+    anyhow::ensure!(out.status.success() && out.stderr.is_empty(), "the keychain refused it: {}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(())
+}
+
+pub(crate) fn key_secret(name: &str) -> Option<String> {
+    let out = std::process::Command::new("security").args(["find-generic-password", "-s", "tessel", "-a", &format!("key:{name}"), "-w"]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned()).filter(|s| !s.is_empty())
+}
+
+pub(crate) fn service_file(home: &std::path::Path, bin: &std::path::Path) -> (std::path::PathBuf, String) {
+    let user = std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let (bin, home) = (bin.to_string_lossy(), home.to_string_lossy());
+    if cfg!(target_os = "macos") {
+        let path = user.join("Library/LaunchAgents/dev.tessel.tesseld.plist");
+        let text = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>dev.tessel.tesseld</string>\n  <key>ProgramArguments</key><array><string>{bin}</string></array>\n  <key>EnvironmentVariables</key><dict><key>TESSEL_HOME</key><string>{home}</string></dict>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n  <key>ProcessType</key><string>Background</string>\n</dict>\n</plist>\n"
+        );
+        (path, text)
+    } else {
+        let path = user.join(".config/systemd/user/tesseld.service");
+        let text = format!("[Unit]\nDescription=tessel daemon\n\n[Service]\nExecStart={bin}\nEnvironment=TESSEL_HOME={home}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n");
+        (path, text)
+    }
+}
+
+pub(crate) fn checkup_workflow(name: &str, repo: &str, every: &str) -> String {
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    format!(
+        "name: {}\nicon: stethoscope\ndescription: {}\nfolder: {}\non:\n  cron: {}\nsteps:\n  - checkup: {}\n",
+        q(&format!("Check {name}")),
+        q(&format!("Runs {name}'s checks, scenarios and screenshots on main, and files a task for each thing that broke")),
+        q(repo),
+        q(every),
+        q(repo)
+    )
+}
+
+fn chrome() -> Option<std::path::PathBuf> {
+    let mut found: Vec<std::path::PathBuf> = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .collect();
+    found.push(tessel_proto::local::home().join("browser/chrome-linux64/chrome"));
+    for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] {
+        if let Some(dir) = std::env::var_os("PATH") {
+            found.extend(std::env::split_paths(&dir).map(|d| d.join(name)));
+        }
+    }
+    found.into_iter().find(|p| p.is_file())
+}
+
+fn shot(url: &str, out: &std::path::Path, size: &str, wait_ms: u64) -> anyhow::Result<()> {
+    let browser = chrome().context("no Chrome, Chromium, Brave or Edge here to take it with")?;
+    let (w, h) = size.split_once('x').context("--size is WIDTHxHEIGHT")?;
+    let out = if out.is_absolute() { out.to_path_buf() } else { std::env::current_dir()?.join(out) };
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let profile = std::env::temp_dir().join(format!("tessel-shot-{}", std::process::id()));
+    std::fs::create_dir_all(&profile)?;
+    let status = std::process::Command::new(browser)
+        .args(["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--force-device-scale-factor=2"])
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(format!("--window-size={w},{h}"))
+        .arg(format!("--virtual-time-budget={wait_ms}"))
+        .arg(format!("--screenshot={}", out.display()))
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    let _ = std::fs::remove_dir_all(&profile);
+    anyhow::ensure!(status?.success() && out.is_file(), "the browser couldn't take it");
+    println!("{}", out.display());
+    Ok(())
+}
+
+pub(crate) fn tidy_workflow(name: &str, repo: &str, every: &str) -> String {
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    format!(
+        "name: {}\nicon: sparkles\ndescription: {}\nfolder: {}\nmodel: sonnet\non:\n  cron: {}\nsteps:\n  - {}\n",
+        q(&format!("Tidy {name}")),
+        q(&format!("A few small cleanups for {name}, filed as drafts for you to approve")),
+        q(repo),
+        q(every),
+        q("Look over this repository for what's piling up: dead code, duplicated helpers, stale TODOs, skipped or flaky tests, docs that no longer match the code. File at most 3 small tasks with tessel_task (op add, ready: false), the most worthwhile first, each with a spec that says what done looks like. Change nothing yourself. Then stop with one line listing what you filed.")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2413,109 +2518,4 @@ mod tests {
         assert_eq!(super::file_spec("/nowhere/notes"), ("/nowhere/notes".into(), None, None));
         assert_eq!(super::file_spec("/nowhere/a:b.rs:3"), ("/nowhere/a:b.rs".into(), Some(3), None), "a colon in the name stays in the name");
     }
-}
-
-pub(crate) fn secret(name: &str) -> Option<String> {
-    let out = std::process::Command::new("security").args(["find-generic-password", "-s", "tessel", "-a", &format!("secret:{name}"), "-w"]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned()).filter(|s| !s.is_empty())
-}
-
-pub(crate) fn keep_secret(name: &str, value: &str) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
-    let mut child = std::process::Command::new("security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
-    let line = format!("add-generic-password -U -s tessel -a {} -l {} -w {}\n", quote(&format!("secret:{name}")), quote(&format!("tessel: {name}")), quote(value));
-    child.stdin.take().context("no stdin")?.write_all(line.as_bytes())?;
-    let out = child.wait_with_output()?;
-    anyhow::ensure!(out.status.success() && out.stderr.is_empty(), "the keychain refused it: {}", String::from_utf8_lossy(&out.stderr).trim());
-    Ok(())
-}
-
-pub(crate) fn key_secret(name: &str) -> Option<String> {
-    let out = std::process::Command::new("security").args(["find-generic-password", "-s", "tessel", "-a", &format!("key:{name}"), "-w"]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned()).filter(|s| !s.is_empty())
-}
-
-pub(crate) fn service_file(home: &std::path::Path, bin: &std::path::Path) -> (std::path::PathBuf, String) {
-    let user = std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_default();
-    let (bin, home) = (bin.to_string_lossy(), home.to_string_lossy());
-    if cfg!(target_os = "macos") {
-        let path = user.join("Library/LaunchAgents/dev.tessel.tesseld.plist");
-        let text = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>dev.tessel.tesseld</string>\n  <key>ProgramArguments</key><array><string>{bin}</string></array>\n  <key>EnvironmentVariables</key><dict><key>TESSEL_HOME</key><string>{home}</string></dict>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n  <key>ProcessType</key><string>Background</string>\n</dict>\n</plist>\n"
-        );
-        (path, text)
-    } else {
-        let path = user.join(".config/systemd/user/tesseld.service");
-        let text = format!("[Unit]\nDescription=tessel daemon\n\n[Service]\nExecStart={bin}\nEnvironment=TESSEL_HOME={home}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n");
-        (path, text)
-    }
-}
-
-pub(crate) fn checkup_workflow(name: &str, repo: &str, every: &str) -> String {
-    let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
-    format!(
-        "name: {}\nicon: stethoscope\ndescription: {}\nfolder: {}\non:\n  cron: {}\nsteps:\n  - checkup: {}\n",
-        q(&format!("Check {name}")),
-        q(&format!("Runs {name}'s checks, scenarios and screenshots on main, and files a task for each thing that broke")),
-        q(repo),
-        q(every),
-        q(repo)
-    )
-}
-
-fn chrome() -> Option<std::path::PathBuf> {
-    let mut found: Vec<std::path::PathBuf> = [
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    ]
-    .iter()
-    .map(std::path::PathBuf::from)
-    .collect();
-    found.push(tessel_proto::local::home().join("browser/chrome-linux64/chrome"));
-    for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] {
-        if let Some(dir) = std::env::var_os("PATH") {
-            found.extend(std::env::split_paths(&dir).map(|d| d.join(name)));
-        }
-    }
-    found.into_iter().find(|p| p.is_file())
-}
-
-fn shot(url: &str, out: &std::path::Path, size: &str, wait_ms: u64) -> anyhow::Result<()> {
-    let browser = chrome().context("no Chrome, Chromium, Brave or Edge here to take it with")?;
-    let (w, h) = size.split_once('x').context("--size is WIDTHxHEIGHT")?;
-    let out = if out.is_absolute() { out.to_path_buf() } else { std::env::current_dir()?.join(out) };
-    if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let profile = std::env::temp_dir().join(format!("tessel-shot-{}", std::process::id()));
-    std::fs::create_dir_all(&profile)?;
-    let status = std::process::Command::new(browser)
-        .args(["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--force-device-scale-factor=2"])
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--window-size={w},{h}"))
-        .arg(format!("--virtual-time-budget={wait_ms}"))
-        .arg(format!("--screenshot={}", out.display()))
-        .arg(url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = std::fs::remove_dir_all(&profile);
-    anyhow::ensure!(status?.success() && out.is_file(), "the browser couldn't take it");
-    println!("{}", out.display());
-    Ok(())
-}
-
-pub(crate) fn tidy_workflow(name: &str, repo: &str, every: &str) -> String {
-    let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
-    format!(
-        "name: {}\nicon: sparkles\ndescription: {}\nfolder: {}\nmodel: sonnet\non:\n  cron: {}\nsteps:\n  - {}\n",
-        q(&format!("Tidy {name}")),
-        q(&format!("A few small cleanups for {name}, filed as drafts for you to approve")),
-        q(repo),
-        q(every),
-        q("Look over this repository for what's piling up: dead code, duplicated helpers, stale TODOs, skipped or flaky tests, docs that no longer match the code. File at most 3 small tasks with tessel_task (op add, ready: false), the most worthwhile first, each with a spec that says what done looks like. Change nothing yourself. Then stop with one line listing what you filed.")
-    )
 }

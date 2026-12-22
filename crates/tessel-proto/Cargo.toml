@@ -11,3 +11,6 @@ thiserror.workspace = true
 uuid.workspace = true
 libc = "0.2"
 flate2 = "1"
+
+[lints]
+workspace = true

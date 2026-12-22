@@ -619,6 +619,11 @@ impl Shell {
     }
 }
 
+/// a project's name: its folder's.
+pub(crate) fn folder_name(folder: &str) -> String {
+    folder.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/").to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{clone_source, slug};
@@ -640,9 +645,4 @@ mod tests {
         assert_eq!(clone_source("orchard"), None);
         assert_eq!(clone_source(""), None);
     }
-}
-
-/// a project's name: its folder's.
-pub(crate) fn folder_name(folder: &str) -> String {
-    folder.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/").to_owned()
 }

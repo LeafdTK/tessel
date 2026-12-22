@@ -58,7 +58,7 @@ pub async fn remote(home: &Path, args: &mut Args) -> anyhow::Result<()> {
         }
         "allow" => {
             let fp = args.next("a fingerprint (SHA256:…)")?;
-            let name = args.rest.drain(..).collect::<Vec<_>>().join(" ");
+            let name = std::mem::take(&mut args.rest).join(" ");
             identity::allow(&dir, &fp, &name)?;
             println!("{fp} can connect");
             Ok(())
@@ -158,7 +158,7 @@ pub async fn host(home: &Path, args: &mut Args, json: bool) -> anyhow::Result<()
             // how sandboxes are reached: what Settings › Hosts › Sandbox connections sets.
             use tessel_remote::net::{Net, Relay, Via};
             let mut net = Net::load(home);
-            let changes: Vec<String> = args.rest.drain(..).collect();
+            let changes: Vec<String> = std::mem::take(&mut args.rest);
             for c in &changes {
                 let (k, v) = c.split_once('=').with_context(|| format!("{c}: write it as key=value"))?;
                 match k {

@@ -824,6 +824,37 @@ pub(crate) fn tool_button(id: impl Into<ElementId>) -> Button {
     Button::new(id).ghost().h(theme::z(theme::CONTROL_H)).px(theme::z(8.)).rounded(theme::z(theme::R_CONTROL))
 }
 
+/// what kind of file, in a word: "PDF", "TXT".
+fn kind_of(media: &str, name: &str) -> String {
+    if media == "application/pdf" {
+        return "PDF".into();
+    }
+    name.rsplit_once('.').map_or_else(|| "File".into(), |(_, ext)| ext.to_uppercase())
+}
+
+/// a limit's name, for people.
+pub(crate) fn usage_name(name: &str) -> String {
+    match name {
+        "five_hour" => "5-hour limit".into(),
+        "seven_day" => "Weekly limit".into(),
+        "seven_day_opus" => "Weekly Opus limit".into(),
+        "seven_day_sonnet" => "Weekly Sonnet limit".into(),
+        other => {
+            let words = other.replace('_', " ");
+            let mut c = words.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+        }
+    }
+}
+
+/// when a limit starts over: a time today, else a day and time.
+pub(crate) fn resets(unix: i64) -> String {
+    use chrono::TimeZone as _;
+    let Some(at) = chrono::Local.timestamp_opt(unix, 0).single() else { return String::new() };
+    let now = chrono::Local::now();
+    if at.date_naive() == now.date_naive() { at.format("at %H:%M").to_string() } else { at.format("%a at %H:%M").to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     // named imports: a wildcard would also bring in the ui library's own `test` attribute.
@@ -887,35 +918,4 @@ mod tests {
         assert_eq!(mode_name(Some("bypassPermissions")), "Custom mode");
         assert_eq!(mode_name(None), "Default");
     }
-}
-
-/// what kind of file, in a word: "PDF", "TXT".
-fn kind_of(media: &str, name: &str) -> String {
-    if media == "application/pdf" {
-        return "PDF".into();
-    }
-    name.rsplit_once('.').map_or_else(|| "File".into(), |(_, ext)| ext.to_uppercase())
-}
-
-/// a limit's name, for people.
-pub(crate) fn usage_name(name: &str) -> String {
-    match name {
-        "five_hour" => "5-hour limit".into(),
-        "seven_day" => "Weekly limit".into(),
-        "seven_day_opus" => "Weekly Opus limit".into(),
-        "seven_day_sonnet" => "Weekly Sonnet limit".into(),
-        other => {
-            let words = other.replace('_', " ");
-            let mut c = words.chars();
-            c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
-        }
-    }
-}
-
-/// when a limit starts over: a time today, else a day and time.
-pub(crate) fn resets(unix: i64) -> String {
-    use chrono::TimeZone as _;
-    let Some(at) = chrono::Local.timestamp_opt(unix, 0).single() else { return String::new() };
-    let now = chrono::Local::now();
-    if at.date_naive() == now.date_naive() { at.format("at %H:%M").to_string() } else { at.format("%a at %H:%M").to_string() }
 }

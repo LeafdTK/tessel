@@ -792,7 +792,7 @@ impl Shell {
                     this.procs_tick();
                     this.notice_tick();
                     this.goal_tick(window);
-                    if now_ms() / 1000 % 60 == 0 {
+                    if (now_ms() / 1000).is_multiple_of(60) {
                         this.metrics_tick();
                     }
                     this.poll_ui(window, cx);
@@ -2268,7 +2268,7 @@ impl Shell {
             ),
             // a pane surface is drawn in the Surfaces pane when one is open, here when not: never dropped.
             ItemBody::Surface { region, .. } if region == "pane" && self.surfaces_docked => None,
-            ItemBody::Surface { surface, node, .. } => self.surface_el(surface, node, cx),
+            ItemBody::Surface { surface, node, .. } => self.surface_el(surface, node),
             // tessel's own tools: what they did (a surface, the window changing) is the record.
             // ("mcp__photon__" is how they were called before the rename.)
             ItemBody::Tool { tool, status, .. } if (tool.starts_with("mcp__tessel__") || tool.starts_with("mcp__photon__")) && *status != ToolStatus::Failed => None,
@@ -3862,7 +3862,7 @@ pub(crate) fn glow_of(s: &SessionSummary, p: &Palette, now: Millis, done_at: Opt
         AttentionReason::Errored => Some((p.failed, 0.7, false)),
         AttentionReason::Finished => {
             let age = now.saturating_sub(a.since_ms) as f32 / GLOW_FADE_MS as f32;
-            (age < 1.0).then(|| (p.finished, 0.9 * (1.0 - age), false))
+            (age < 1.0).then_some((p.finished, 0.9 * (1.0 - age), false))
         }
         _ => None,
     }

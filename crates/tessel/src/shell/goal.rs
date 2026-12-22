@@ -152,7 +152,7 @@ fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<
         let Some(t) = (if own { Some(goal) } else { kids.iter().find(|k| k.id == e.task_id).copied() }) else { continue };
         let mut first = |what: &'static str| said.insert((e.task_id.clone(), what));
         let d = e.detail.as_str();
-        let titled = Some(t.title.clone()).filter(|_| !own);
+        let titled = (!own).then(|| t.title.clone());
         let got = match e.kind {
             Kind::Created if own => Some(("Goal set".to_owned(), None)),
             Kind::Dispatched if own => first("start").then(|| ("Planning started".to_owned(), None)),
@@ -261,7 +261,7 @@ fn picture(b64: &str) -> Option<Arc<RenderImage>> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
     let mut img = image::load_from_memory(&bytes).ok()?.into_rgba8();
-    for px in img.chunks_exact_mut(4) {
+    for px in img.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
@@ -435,7 +435,7 @@ impl Shell {
                 continue;
             }
             m.asked = Some(Instant::now());
-            m.framed = m.frame.is_some() || m.bare % FRAME_AGAIN == 0;
+            m.framed = m.frame.is_some() || m.bare.is_multiple_of(FRAME_AGAIN);
             let frame = m.framed;
             self.cmd(Cmd::Ask { tag: "goal.look", req: Request::TaskLook { id, frame } });
         }

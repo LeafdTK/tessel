@@ -150,7 +150,7 @@ pub fn start() -> anyhow::Result<Login> {
         let _ = child.kill();
         let _ = child.wait();
         let text = strip(&seen);
-        let last = text.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("it stopped").to_owned();
+        let last = text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("it stopped").to_owned();
         let _ = tx.send(Heard::Failed(last));
     })?;
     Ok(Login { heard: rx, code: master, pid })

@@ -1432,7 +1432,7 @@ impl Hub {
                         kept_work: d.row.kept.is_some(),
                     })
                     .collect();
-                sessions.sort_by(|a, b| b.deleted_ms.cmp(&a.deleted_ms));
+                sessions.sort_by_key(|s| std::cmp::Reverse(s.deleted_ms));
                 Ok(Response::Deleted { sessions })
             }
             Request::SessionRestore { session } => {
@@ -1659,7 +1659,7 @@ impl Hub {
                     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|e| format!("the file came garbled: {e}"))?;
                     // only its name, never a path that climbs out.
                     let name = std::path::Path::new(&name).file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty() && n != "..").unwrap_or_else(|| "file".into());
-                    let dir = home.join("drops").join(uuid::Uuid::new_v4().simple().to_string()[..8].to_owned());
+                    let dir = home.join("drops").join(&uuid::Uuid::new_v4().simple().to_string()[..8]);
                     tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("couldn't make a place for it: {e}"))?;
                     let path = dir.join(&name);
                     tokio::fs::write(&path, bytes).await.map_err(|e| format!("couldn't keep {name}: {e}"))?;
@@ -1862,7 +1862,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(Response::Ack)
             }
             Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk } => {
-                let made = if attachments.is_empty() && land.is_none() && !walk {
+                
+                if attachments.is_empty() && land.is_none() && !walk {
                     self.task_create_from(repo, title, spec, deps, parent, ready, budget_usd, plan, from, accept)
                 } else {
                     match self.task_create(repo, title, spec, deps, parent, false, budget_usd, plan, accept) {
@@ -1875,8 +1876,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         }
                         other => other,
                     }
-                };
-                made
+                }
             }
             Request::TaskAccept { id, accept } => self.task_accept(&id, accept),
             Request::TaskEdit { id, title, spec, deps, note, resume } => {
@@ -3585,7 +3585,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if waiting_on_you {
             s.state = StepState::Asking;
             rl.busy_seen = false;
-            rl.cost_from = cost + rl.cost_from;
+            rl.cost_from += cost;
             self.sync_run(run_id);
             return;
         }

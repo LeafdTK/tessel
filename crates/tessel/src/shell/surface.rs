@@ -327,12 +327,12 @@ impl Shell {
     }
 
     /// a surface, or nothing for a removed one.
-    pub(crate) fn surface_el(&self, surface: &str, node: &Value, cx: &App) -> Option<AnyElement> {
+    pub(crate) fn surface_el(&self, surface: &str, node: &Value) -> Option<AnyElement> {
         if node.is_null() {
             return None;
         }
         let session = self.model.open.as_ref().map(|o| o.id)?;
-        Some(self.element(surface, session, node, cx))
+        Some(self.element(surface, session, node))
     }
 
     /// keep `surfaces_docked` in step with the layout. when it flips, pane
@@ -347,7 +347,7 @@ impl Shell {
     }
 
     /// the Surfaces pane: what the agent drew for it, newest at the bottom.
-    pub(crate) fn surfaces_pane(&self, cx: &App) -> AnyElement {
+    pub(crate) fn surfaces_pane(&self) -> AnyElement {
         let pal = self.palette.get();
         let drawn: Vec<AnyElement> = self
             .model
@@ -356,7 +356,7 @@ impl Shell {
             .into_iter()
             .flat_map(|o| (0..o.len()).filter_map(|i| o.row(i)))
             .filter_map(|(item, _)| match &item.body {
-                ItemBody::Surface { surface, node, region } if region == "pane" => self.surface_el(surface, node, cx),
+                ItemBody::Surface { surface, node, region } if region == "pane" => self.surface_el(surface, node),
                 _ => None,
             })
             .collect();
@@ -420,12 +420,12 @@ impl Shell {
         }
     }
 
-    pub(crate) fn element(&self, surface: &str, session: SessionId, node: &Value, cx: &App) -> AnyElement {
+    pub(crate) fn element(&self, surface: &str, session: SessionId, node: &Value) -> AnyElement {
         let pal = self.palette.get();
         let k = s(node, "k").unwrap_or("");
         let id = s(node, "id").unwrap_or("").to_owned();
         let p = self.bound_props(k, node.get("p").cloned().unwrap_or(Value::Null));
-        let kids = || -> Vec<AnyElement> { node.get("c").and_then(Value::as_array).into_iter().flatten().map(|c| self.element(surface, session, c, cx)).collect() };
+        let kids = || -> Vec<AnyElement> { node.get("c").and_then(Value::as_array).into_iter().flatten().map(|c| self.element(surface, session, c)).collect() };
         let gap = |default: f32| z(p.get("gap").and_then(Value::as_f64).map_or(default, |g| g.clamp(0.0, 32.0) as f32));
         let ev = |element: String, act: &'static str, value: Value| {
             let bridge = self.bridge.cmds.clone();

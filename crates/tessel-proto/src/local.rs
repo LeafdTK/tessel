@@ -61,6 +61,38 @@ pub fn move_home(old: &Path, new: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// which build of a binary is on disk: when it was written. a daemon says
+/// its own in its welcome (`build`, after the version), so a client can tell
+/// the daemon on disk is newer than the one running.
+pub fn binary_stamp(path: &Path) -> Option<String> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}.{:09}", d.as_secs(), d.subsec_nanos()))
+}
+
+/// the stamp in a daemon's `build`, if it gave one.
+pub fn build_stamp(build: &str) -> Option<&str> {
+    build.split_whitespace().nth(1)
+}
+
+/// the person's shell: `$SHELL`, else their login shell (a service has no
+/// `$SHELL`), else whatever there is.
+pub fn user_shell() -> String {
+    if let Ok(s) = std::env::var("SHELL")
+        && !s.is_empty()
+    {
+        return s;
+    }
+    let pw = unsafe { libc::getpwuid(libc::getuid()) };
+    if !pw.is_null() {
+        let shell = unsafe { std::ffi::CStr::from_ptr((*pw).pw_shell) }.to_string_lossy().into_owned();
+        if !shell.is_empty() {
+            return shell;
+        }
+    }
+    ["/bin/zsh", "/bin/bash"].into_iter().find(|s| std::path::Path::new(s).exists()).unwrap_or("/bin/sh").to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -103,36 +135,4 @@ mod tests {
         assert!(new.join("sessions/s1/raw.jsonl").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
-}
-
-/// which build of a binary is on disk: when it was written. a daemon says
-/// its own in its welcome (`build`, after the version), so a client can tell
-/// the daemon on disk is newer than the one running.
-pub fn binary_stamp(path: &Path) -> Option<String> {
-    let t = std::fs::metadata(path).ok()?.modified().ok()?;
-    let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some(format!("{}.{:09}", d.as_secs(), d.subsec_nanos()))
-}
-
-/// the stamp in a daemon's `build`, if it gave one.
-pub fn build_stamp(build: &str) -> Option<&str> {
-    build.split_whitespace().nth(1)
-}
-
-/// the person's shell: `$SHELL`, else their login shell (a service has no
-/// `$SHELL`), else whatever there is.
-pub fn user_shell() -> String {
-    if let Ok(s) = std::env::var("SHELL")
-        && !s.is_empty()
-    {
-        return s;
-    }
-    let pw = unsafe { libc::getpwuid(libc::getuid()) };
-    if !pw.is_null() {
-        let shell = unsafe { std::ffi::CStr::from_ptr((*pw).pw_shell) }.to_string_lossy().into_owned();
-        if !shell.is_empty() {
-            return shell;
-        }
-    }
-    ["/bin/zsh", "/bin/bash"].into_iter().find(|s| std::path::Path::new(s).exists()).unwrap_or("/bin/sh").to_owned()
 }

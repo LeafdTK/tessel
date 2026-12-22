@@ -143,7 +143,7 @@ impl Shell {
             let _ = std::fs::write(&path, "{ \"theme\": \"tessel\" }\n");
         }
         #[cfg(target_os = "macos")]
-        super::detached(&mut std::process::Command::new("open").arg("-t").arg(&path));
+        super::detached(std::process::Command::new("open").arg("-t").arg(&path));
         cx.notify();
     }
 

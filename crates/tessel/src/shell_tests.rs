@@ -1758,7 +1758,7 @@ fn the_changes_list_shows_all_uncommitted_this_session_s_or_the_last_turn_s(cx: 
     rig.press(cx, "alt-cmd-i");
     let files = vec![change("a.rs", ChangeStatus::Modified, 1, 0), change("b.rs", ChangeStatus::Modified, 1, 0), change("c.rs", ChangeStatus::Modified, 1, 0)];
     rig.feed(cx, vec![UiEvent::Git { session: idle.id, summary: git(files) }]);
-    let shown = |rig: &mut Rig, cx: &mut TestAppContext| ["a.rs", "b.rs", "c.rs"].map(|f| rig.exists(cx, eid(&format!("change-{f}"))));
+    let shown = |rig: &mut Rig, cx: &mut TestAppContext| ["a.rs", "b.rs", "c.rs"].map(|f| rig.exists(cx, eid(format!("change-{f}"))));
     assert_eq!(shown(&mut rig, cx), [true, true, true], "everything uncommitted");
     rig.click(cx, "changes-scope-session");
     assert_eq!(shown(&mut rig, cx), [true, true, false], "what this session's turns changed");

@@ -1263,7 +1263,7 @@ Then stop."
         self.slack_says(id, text.to_owned());
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let all: HashMap<String, SessionId> = std::fs::read(self.cfg.paths.home.join("foreman.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.iter().any(|r| *r == t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
+        let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.contains(&t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
         let Some(s) = group.iter().find_map(|r| all.get(r).copied()).filter(|s| self.sessions.contains_key(s)) else { return };
         let _ = self.send_user(s, Uuid::new_v4(), format!("Report from task {} ({}): {text}\n\nIf there's follow-up work worth doing, file it; otherwise just note it in one line.", t.id, t.title), Vec::new());
     }

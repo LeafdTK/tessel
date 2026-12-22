@@ -53,18 +53,6 @@ fn hsl(h: f32, s: f32, l: f32) -> [f32; 3] {
     [r + m, g + m, b + m]
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn hsl_matches_the_usual_conversion() {
-        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
-        assert!(near(super::hsl(0.0, 1.0, 0.5), [1.0, 0.0, 0.0]));
-        assert!(near(super::hsl(1.0 / 3.0, 1.0, 0.5), [0.0, 1.0, 0.0]));
-        assert!(near(super::hsl(2.0 / 3.0, 1.0, 0.25), [0.0, 0.0, 0.5]));
-        assert!(near(super::hsl(0.5, 0.0, 0.7), [0.7, 0.7, 0.7]));
-    }
-}
-
 fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
@@ -258,7 +246,7 @@ pub fn draw(key: &Key) -> Vec<u8> {
     let levels = 4.0;
     let mut dot_row = vec![0u8; w * 4];
     let mut gap_row = vec![0u8; w * 4];
-    for px in gap_row.chunks_exact_mut(4) {
+    for px in gap_row.as_chunks_mut::<4>().0 {
         px.copy_from_slice(&gap_px);
     }
     for row in 0..rows {
@@ -295,4 +283,16 @@ pub fn draw(key: &Key) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hsl_matches_the_usual_conversion() {
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        assert!(near(super::hsl(0.0, 1.0, 0.5), [1.0, 0.0, 0.0]));
+        assert!(near(super::hsl(1.0 / 3.0, 1.0, 0.5), [0.0, 1.0, 0.0]));
+        assert!(near(super::hsl(2.0 / 3.0, 1.0, 0.25), [0.0, 0.0, 0.5]));
+        assert!(near(super::hsl(0.5, 0.0, 0.7), [0.7, 0.7, 0.7]));
+    }
 }

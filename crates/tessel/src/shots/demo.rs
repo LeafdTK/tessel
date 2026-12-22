@@ -221,41 +221,6 @@ pub(super) fn found(text: &str) -> serde_json::Value {
         ]})
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Request, answer};
-
-    #[test]
-    fn every_demo_answer_fits_its_type() {
-        let s = tessel_proto::SessionId(uuid::Uuid::nil());
-        let missing: Vec<Request> = [
-            Request::GitLog { session: s, skip: 0, limit: 10 },
-            Request::GitWorkTree { session: s },
-            Request::Processes,
-            Request::FolderInfo { path: "/x".into() },
-            Request::Folders { path: String::new() },
-            Request::FsIndex { session: s },
-            Request::FsSearch { session: s, text: "coupon".into() },
-            Request::FsRead { session: s, path: "a.rs".into() },
-            Request::GitDiff { session: s, path: "a.rs".into(), at: None, index: None },
-            Request::Scripts { session: s },
-            Request::DeletedSessions,
-            Request::Workflows { cwd: None },
-            Request::IssueList { repo: "/x".into() },
-            Request::RulesFor { repo: "/x".into() },
-            Request::TaskEvents { since: None, task: None, limit: 1 },
-            Request::TaskLook { id: "gb05".into(), frame: true },
-            Request::Lessons { task: "goal-busy".into() },
-            Request::BrowserEngine,
-            Request::SlackChannels,
-        ]
-        .into_iter()
-        .filter(|req| answer(req).is_none())
-        .collect();
-        assert!(missing.is_empty(), "{missing:?}");
-    }
-}
-
 pub(super) fn starts() -> tessel_proto::Starts {
     let ago = |minutes: u64| now() - minutes * 60_000;
     let branch = |name: &str, minutes: u64, author: &str, subject: &str| tessel_proto::BranchInfo { name: name.into(), local: true, updated_ms: ago(minutes), author: author.into(), subject: subject.into(), ..Default::default() };
@@ -302,5 +267,40 @@ pub(super) fn to_fix() -> tessel_proto::PrFeedback {
             comment("c2", "kimlee", "Can the field keep focus after a refused code?", None, Some(("src/cart/view.rs", 12))),
         ],
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Request, answer};
+
+    #[test]
+    fn every_demo_answer_fits_its_type() {
+        let s = tessel_proto::SessionId(uuid::Uuid::nil());
+        let missing: Vec<Request> = [
+            Request::GitLog { session: s, skip: 0, limit: 10 },
+            Request::GitWorkTree { session: s },
+            Request::Processes,
+            Request::FolderInfo { path: "/x".into() },
+            Request::Folders { path: String::new() },
+            Request::FsIndex { session: s },
+            Request::FsSearch { session: s, text: "coupon".into() },
+            Request::FsRead { session: s, path: "a.rs".into() },
+            Request::GitDiff { session: s, path: "a.rs".into(), at: None, index: None },
+            Request::Scripts { session: s },
+            Request::DeletedSessions,
+            Request::Workflows { cwd: None },
+            Request::IssueList { repo: "/x".into() },
+            Request::RulesFor { repo: "/x".into() },
+            Request::TaskEvents { since: None, task: None, limit: 1 },
+            Request::TaskLook { id: "gb05".into(), frame: true },
+            Request::Lessons { task: "goal-busy".into() },
+            Request::BrowserEngine,
+            Request::SlackChannels,
+        ]
+        .into_iter()
+        .filter(|req| answer(req).is_none())
+        .collect();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }

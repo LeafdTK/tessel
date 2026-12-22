@@ -227,7 +227,7 @@ mod imp {
             });
             unsafe {
                 let Some(cls) = class(c"WKSnapshotConfiguration") else {
-                    let _ = done.call((std::ptr::null_mut(), std::ptr::null_mut()));
+                    done.call((std::ptr::null_mut(), std::ptr::null_mut()));
                     return rx;
                 };
                 let config: Retained<AnyObject> = msg_send![cls, new];

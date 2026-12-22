@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(at(3, 0), at(7, 5));
         assert_eq!(at(0, 3), at(3, 3));
         // somewhere the band is lit: not every dot is the room's colour.
-        assert!(px.chunks_exact(4).any(|p| p[0] > 120 || p[1] > 120 || p[2] > 120), "the band shows");
+        assert!(px.as_chunks::<4>().0.iter().any(|p| p[0] > 120 || p[1] > 120 || p[2] > 120), "the band shows");
         // a retina window, off the ui thread: well under a frame's worth of a second.
         assert!(!timed() || took.as_millis() < 250, "drawing it took {took:?}");
     }
@@ -152,7 +152,7 @@ mod tests {
         let (px, took) = fastest(&key);
         assert_eq!(px.len(), 1440 * 900 * 4);
         // grain, not pattern: every pixel within a few steps of the cloth's colour.
-        let red = px.chunks_exact(4).map(|p| i32::from(p[2]));
+        let red = px.as_chunks::<4>().0.iter().map(|p| i32::from(p[2]));
         let (lo, hi) = red.fold((255, 0), |(lo, hi), r| (lo.min(r), hi.max(r)));
         assert!(lo >= 58 - 16 && hi <= 58 + 16, "the red channel stays near 58: {lo}..{hi}");
         assert!(hi > lo, "and it isn't flat");

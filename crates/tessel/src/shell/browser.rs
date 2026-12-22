@@ -138,7 +138,7 @@ impl Shell {
     pub(crate) fn show_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
         if let Some(p) = self.ui.panes().into_iter().find(|p| p.module == Some(crate::ui::Module::Browser)) {
             let id = p.id.clone();
-            if !self.pane_open(&p) {
+            if !self.pane_open(p) {
                 self.toggle_pane(&id, cx);
             }
             return Some(id);

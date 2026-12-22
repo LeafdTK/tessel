@@ -199,7 +199,7 @@ impl Shell {
             } else if !remote {
                 let full = full.clone();
                 menu.item(PopupMenuItem::new("Show in Finder").on_click(move |_, _, _| {
-                    super::detached(&mut std::process::Command::new("open").arg("-R").arg(&full));
+                    super::detached(std::process::Command::new("open").arg("-R").arg(&full));
                 }))
             } else {
                 menu
@@ -274,7 +274,7 @@ impl Shell {
                     let path = free_name(&dir, &name);
                     match std::fs::write(&path, bytes) {
                         Ok(()) => {
-                            super::detached(&mut std::process::Command::new("open").arg("-R").arg(&path));
+                            super::detached(std::process::Command::new("open").arg("-R").arg(&path));
                             format!("Downloaded {} to Downloads.", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name))
                         }
                         Err(e) => format!("Couldn't save {name}: {e}."),
@@ -1444,7 +1444,7 @@ pub(crate) fn thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

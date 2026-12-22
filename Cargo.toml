@@ -7,6 +7,12 @@ version = "0.3.0"
 edition = "2024"
 publish = false
 
+[workspace.lints.clippy]
+large_enum_variant = "allow"
+result_large_err = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
 [workspace.dependencies]
 tessel-proto = { path = "crates/tessel-proto" }
 tessel-paint = { path = "crates/tessel-paint" }

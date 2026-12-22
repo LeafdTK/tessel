@@ -210,12 +210,6 @@ fn highlight() -> Value {
     })
 }
 
-
-
-
-
-/// a bare host is a web address.
-
 impl Browser {
     pub fn new(home: PathBuf, emit: Emit) -> Self {
         Self { home, emit, chrome: tokio::sync::Mutex::new(None), installing: Mutex::new(None) }

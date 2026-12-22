@@ -51,3 +51,6 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 [dev-dependencies]
 base64 = "0.22"
 tempfile = "3"
+
+[lints]
+workspace = true

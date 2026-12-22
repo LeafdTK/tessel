@@ -733,7 +733,7 @@ impl Shell {
             Module::Checks => div().size_full().child(self.checks_tab(cx)).into_any_element(),
             Module::Artifacts => div().size_full().child(self.artifacts_tab(session.expect("checked above"), cx)).into_any_element(),
             Module::Info => div().size_full().child(self.info_tab(session.expect("checked above"), cx)).into_any_element(),
-            Module::Surfaces => self.surfaces_pane(cx),
+            Module::Surfaces => self.surfaces_pane(),
             Module::Git => self.git_el(cx),
             Module::Browser => self.browser_el(cx),
         }
@@ -1481,50 +1481,6 @@ fn move_pane(layout: &mut Value, from: &str, to: &str, zone: Zone) {
     *target = split;
 }
 
-#[cfg(test)]
-mod tests {
-    // named imports: a wildcard would also bring in the ui library's own `test` attribute.
-    use super::{Axis, Zone, fit, move_pane, remove_at, split_at};
-    use serde_json::json;
-
-    #[test]
-    fn a_pane_keeps_its_least_room_while_there_is_room_for_it() {
-        let near = |a: Vec<f32>, b: [f32; 2]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
-        assert!(near(fit(vec![0.6, 0.4], 600.0, 280.0), [320.0, 280.0]), "the small one is held at its least, the other gives");
-        assert!(near(fit(vec![0.6, 0.4], 1000.0, 280.0), [600.0, 400.0]), "with room, shares as asked");
-        assert!(near(fit(vec![0.6, 0.4], 400.0, 280.0), [400.0, 0.0]), "without room for both, the second folds away");
-        assert!(near(fit(vec![1.0, 0.0], 500.0, 280.0), [500.0, 0.0]), "a folded pane stays folded");
-    }
-
-    #[test]
-    fn closing_a_pane_folds_its_split_and_splitting_adds_a_sibling() {
-        let mut l = json!({"split": "row", "children": [{"module": "conversation", "size": 3}, {"split": "column", "size": 2, "children": [{"module": "changes"}, {"module": "files"}]}]});
-        remove_at(&mut l, &[1, 1]);
-        assert_eq!(l, json!({"split": "row", "children": [{"module": "conversation", "size": 3}, {"module": "changes", "size": 2}]}), "a split of one is just that one, in its place");
-        split_at(&mut l, &[0], Axis::Row, "pane-1");
-        assert_eq!(l["children"].as_array().unwrap().len(), 3, "a row split again to the right gets a sibling, not a nested split");
-        assert_eq!(l["children"][1], json!({"id": "pane-1", "size": 3.0}), "named, and the size of what it split");
-        split_at(&mut l, &[2], Axis::Column, "pane-2");
-        assert_eq!(l["children"][2], json!({"split": "column", "size": 2, "children": [{"module": "changes"}, {"id": "pane-2"}]}));
-        // carry changes to the right of files, then swap it with the conversation.
-        let mut l = json!({"split": "row", "children": [{"id": "c", "module": "conversation", "size": 3}, {"id": "w", "split": "column", "size": 2, "children": [{"id": "ch", "module": "changes"}, {"id": "f", "module": "files"}]}]});
-        move_pane(&mut l, "ch", "f", Zone::Right);
-        // files is left alone in its column, so the column folds into it; changes lands beside it in the row.
-        assert_eq!(l["children"].as_array().unwrap().len(), 3, "{l}");
-        assert_eq!((l["children"][1]["id"].as_str(), l["children"][2]["id"].as_str()), (Some("f"), Some("ch")));
-        assert_eq!(l["children"][2]["size"], 2, "it takes the size of what it docks beside");
-        move_pane(&mut l, "ch", "c", Zone::Swap);
-        assert_eq!(l["children"][0]["id"], "ch");
-        assert_eq!(l["children"][0]["size"], 3, "it takes the size of the place it moves into");
-        move_pane(&mut l, "f", "ch", Zone::Top);
-        assert_eq!(l["children"][0]["split"], "column", "{l}");
-        assert_eq!(l["children"][0]["children"][0]["id"], "f");
-        let mut one = json!({"module": "conversation"});
-        remove_at(&mut one, &[]);
-        assert_eq!(one, json!({}), "the last pane closes to an empty one");
-    }
-}
-
 impl Shell {
     /// the chats in the same workspace as `session`, oldest first.
     pub(crate) fn tabs_beside(&self, session: SessionId) -> Vec<&SessionSummary> {
@@ -1670,5 +1626,49 @@ impl Shell {
         }
         strip = strip.child(self.tab_new(cx));
         Some(strip.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // named imports: a wildcard would also bring in the ui library's own `test` attribute.
+    use super::{Axis, Zone, fit, move_pane, remove_at, split_at};
+    use serde_json::json;
+
+    #[test]
+    fn a_pane_keeps_its_least_room_while_there_is_room_for_it() {
+        let near = |a: Vec<f32>, b: [f32; 2]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
+        assert!(near(fit(vec![0.6, 0.4], 600.0, 280.0), [320.0, 280.0]), "the small one is held at its least, the other gives");
+        assert!(near(fit(vec![0.6, 0.4], 1000.0, 280.0), [600.0, 400.0]), "with room, shares as asked");
+        assert!(near(fit(vec![0.6, 0.4], 400.0, 280.0), [400.0, 0.0]), "without room for both, the second folds away");
+        assert!(near(fit(vec![1.0, 0.0], 500.0, 280.0), [500.0, 0.0]), "a folded pane stays folded");
+    }
+
+    #[test]
+    fn closing_a_pane_folds_its_split_and_splitting_adds_a_sibling() {
+        let mut l = json!({"split": "row", "children": [{"module": "conversation", "size": 3}, {"split": "column", "size": 2, "children": [{"module": "changes"}, {"module": "files"}]}]});
+        remove_at(&mut l, &[1, 1]);
+        assert_eq!(l, json!({"split": "row", "children": [{"module": "conversation", "size": 3}, {"module": "changes", "size": 2}]}), "a split of one is just that one, in its place");
+        split_at(&mut l, &[0], Axis::Row, "pane-1");
+        assert_eq!(l["children"].as_array().unwrap().len(), 3, "a row split again to the right gets a sibling, not a nested split");
+        assert_eq!(l["children"][1], json!({"id": "pane-1", "size": 3.0}), "named, and the size of what it split");
+        split_at(&mut l, &[2], Axis::Column, "pane-2");
+        assert_eq!(l["children"][2], json!({"split": "column", "size": 2, "children": [{"module": "changes"}, {"id": "pane-2"}]}));
+        // carry changes to the right of files, then swap it with the conversation.
+        let mut l = json!({"split": "row", "children": [{"id": "c", "module": "conversation", "size": 3}, {"id": "w", "split": "column", "size": 2, "children": [{"id": "ch", "module": "changes"}, {"id": "f", "module": "files"}]}]});
+        move_pane(&mut l, "ch", "f", Zone::Right);
+        // files is left alone in its column, so the column folds into it; changes lands beside it in the row.
+        assert_eq!(l["children"].as_array().unwrap().len(), 3, "{l}");
+        assert_eq!((l["children"][1]["id"].as_str(), l["children"][2]["id"].as_str()), (Some("f"), Some("ch")));
+        assert_eq!(l["children"][2]["size"], 2, "it takes the size of what it docks beside");
+        move_pane(&mut l, "ch", "c", Zone::Swap);
+        assert_eq!(l["children"][0]["id"], "ch");
+        assert_eq!(l["children"][0]["size"], 3, "it takes the size of the place it moves into");
+        move_pane(&mut l, "f", "ch", Zone::Top);
+        assert_eq!(l["children"][0]["split"], "column", "{l}");
+        assert_eq!(l["children"][0]["children"][0]["id"], "f");
+        let mut one = json!({"module": "conversation"});
+        remove_at(&mut one, &[]);
+        assert_eq!(one, json!({}), "the last pane closes to an empty one");
     }
 }

@@ -2260,7 +2260,7 @@ async fn a_schedule_runs_a_workflow_once_a_minute_and_a_file_change_runs_one_onc
     std::fs::create_dir_all(&notes).unwrap();
     std::fs::write(notes.join("a.md"), "a").unwrap();
     workflow_file(&d, "minutely", "name: Minutely\non: {cron: \"* * * * *\"}\nsteps:\n  - \"Say hi, it's {{event.title}}\"\n");
-    workflow_file(&d, &"watch", &format!("name: Watch\non:\n  files: {{in: \"{}\", paths: [\"*.md\"]}}\nsteps:\n  - \"These changed: {{{{event.files}}}}\"\n", notes.display()));
+    workflow_file(&d, "watch", &format!("name: Watch\non:\n  files: {{in: \"{}\", paths: [\"*.md\"]}}\nsteps:\n  - \"These changed: {{{{event.files}}}}\"\n", notes.display()));
     let (c, _) = d.client().await;
     let wrote = |needle: &str| d.backend.written.lock().unwrap().iter().filter(|l| l.contains(needle)).count();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -4653,7 +4653,7 @@ async fn a_command_can_be_allowed_for_good_in_one_repository_and_asked_about_aga
     let s = create(&c, &path(&repo), Some("sleep")).await;
     let request = asked(&c, s.id).await;
     let rule = AllowRule { tool: "Bash".into(), rule: SLEEPS.into() };
-    assert_eq!(request.always, [rule.clone()]);
+    assert_eq!(request.always, std::slice::from_ref(&rule));
     let always = |rules: Vec<AllowRule>| Request::PermissionAlways { cmd_id: Uuid::new_v4(), session: s.id, request_id: request.request_id.clone(), rules };
 
     for wrong in [vec![], vec![AllowRule { tool: "Bash".into(), rule: "python3 *".into() }], vec![rule.clone(), AllowRule { tool: "Bash".into(), rule: "*".into() }]] {

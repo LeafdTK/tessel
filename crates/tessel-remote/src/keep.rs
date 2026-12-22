@@ -199,7 +199,7 @@ mod tests {
         let start = 1_000_000;
         assert!(!handing_off(start + 23 * 3600 * 1000, start));
         assert!(handing_off(start + HANDOFF_MS, start));
-        assert!(HANDOFF_MS + 2 * 60_000 < MAX_MS, "the relay has time to start before the session ends");
+        const { assert!(HANDOFF_MS + 2 * 60_000 < MAX_MS, "the relay has time to start before the session ends") };
         assert!(!handing_off(start, 0), "a session it can't read never hands over");
     }
 

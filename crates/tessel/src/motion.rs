@@ -182,7 +182,7 @@ impl<K: Hash + Eq + Clone> Springs<K> {
     }
 
     #[cfg(test)]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.live.len()
     }
 }

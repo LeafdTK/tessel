@@ -533,11 +533,10 @@ impl Shell {
                     self.file_caret = Some((session, path.clone(), line, num("col").unwrap_or(1)));
                 }
                 // the files show where it's opened.
-                if !self.ui.panes().iter().any(|p| p.module == Some(crate::ui::Module::Workspace) && self.pane_open(p)) {
-                    if let Some(p) = self.ui.panes().into_iter().find(|p| p.module == Some(crate::ui::Module::Workspace)).cloned() {
+                if !self.ui.panes().iter().any(|p| p.module == Some(crate::ui::Module::Workspace) && self.pane_open(p))
+                    && let Some(p) = self.ui.panes().into_iter().find(|p| p.module == Some(crate::ui::Module::Workspace)).cloned() {
                         self.toggle_pane(&p.id, cx);
                     }
-                }
                 self.open_file(path.clone(), cx);
                 self.place_caret(window, cx);
                 Ok(json!({"opening": path, "session": session}))

@@ -96,7 +96,7 @@ impl Open {
     }
 
     /// number of rows on screen.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }
 

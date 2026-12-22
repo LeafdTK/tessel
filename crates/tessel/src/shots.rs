@@ -1188,17 +1188,6 @@ fn demo_diff(path: &str) -> String {
     format!("diff --git a/{path} b/{path}\n--- {old}\n+++ b/{path}\n{body}")
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_demo_diffs_parse() {
-        for path in ["src/cart/coupon.rs", "src/cart/view.rs", "tests/coupon.rs"] {
-            let files = gpui_kit::component::diff::DiffFile::parse(&super::demo_diff(path));
-            assert!(files.as_ref().is_ok_and(|f| f.len() == 1), "{path}: {:?}", files.err());
-        }
-    }
-}
-
 fn long_snapshot(open: SessionSummary, n: u64) -> UiEvent {
     let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("b{k}").as_str()), parent: None, seq: k, order: k, created_ms: now() - 900_000 + k * 1000, body };
     let mut items = Vec::new();
@@ -1317,4 +1306,15 @@ pub fn bench_render() -> Result<String, String> {
         pct(streaming.clone(), 0.5),
         pct(streaming, 0.95)
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_demo_diffs_parse() {
+        for path in ["src/cart/coupon.rs", "src/cart/view.rs", "tests/coupon.rs"] {
+            let files = gpui_kit::component::diff::DiffFile::parse(&super::demo_diff(path));
+            assert!(files.as_ref().is_ok_and(|f| f.len() == 1), "{path}: {:?}", files.err());
+        }
+    }
 }

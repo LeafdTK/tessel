@@ -198,7 +198,7 @@ fn read_word(tool: &str) -> bool {
 }
 
 pub fn parts(command: &str) -> Vec<String> {
-    command.replace("&&", "\n").replace("||", "\n").replace(';', "\n").replace('|', "\n").lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect()
+    command.replace("&&", "\n").replace("||", "\n").replace([';', '|'], "\n").lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect()
 }
 
 pub fn judge(tool: &str, input: &Value) -> Judged {
@@ -494,11 +494,10 @@ pub fn tailnet(home: &std::path::Path) {
         let out = std::fs::File::create(&log).ok();
         let mut cmd = tokio::process::Command::new("sh");
         cmd.arg(&up).stdin(std::process::Stdio::null());
-        if let Some(f) = out {
-            if let Ok(g) = f.try_clone() {
+        if let Some(f) = out
+            && let Ok(g) = f.try_clone() {
                 cmd.stdout(f).stderr(g);
             }
-        }
         if let Ok(mut child) = cmd.spawn() {
             let _ = child.wait().await;
         }

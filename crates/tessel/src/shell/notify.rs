@@ -123,7 +123,7 @@ fn show(id: SessionId, title: &str, what: &str, sound: bool, cx: &mut Context<Sh
         let (title, what) = (title.to_owned(), what.to_owned());
         cx.spawn(async move |_, cx| match leave.await.unwrap_or(Leave::Unavailable) {
             Leave::Given => {
-                let _ = cx.update(|cx| cx.show_system_notification(banner(id, &title, &what)));
+                cx.update(|cx| cx.show_system_notification(banner(id, &title, &what)));
                 if sound {
                     mac::play();
                 }

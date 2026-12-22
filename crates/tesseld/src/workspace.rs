@@ -1089,7 +1089,7 @@ mod git_tests {
 
     #[test]
     fn a_log_record_reads_whole() {
-        let text = "aaa\0bbb ccc\0HEAD -> main, origin/main, tag: v1\0Seb\01700000000\0fix: a thing\x1e\nddd\0\0\0Seb\01600000000\0first\x1e\n";
+        let text = "aaa\0bbb ccc\0HEAD -> main, origin/main, tag: v1\0Seb\x001700000000\0fix: a thing\x1e\nddd\0\0\0Seb\x001600000000\0first\x1e\n";
         let c = parse_log(text);
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].parents, ["bbb", "ccc"]);

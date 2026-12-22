@@ -93,7 +93,7 @@ pub async fn run_with(to: &To, command_line: &str, input: &[u8], timeout: Durati
 
 /// ssh's complaint, said so it's clear what to do.
 fn reach_error(err: &str) -> String {
-    let last = err.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("Warning:")).last().unwrap_or("it couldn't connect").to_owned();
+    let last = err.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with("Warning:")).unwrap_or("it couldn't connect").to_owned();
     if last.contains("Permission denied") {
         format!("{last}. tessel uses your ssh keys (and agent) with no password prompt: `ssh-copy-id` your key there first")
     } else if last.contains("Host key verification failed") {
