@@ -305,7 +305,7 @@ impl Shell {
             );
         } else if let Some(s) = r.session {
             let (sid, yes, no) = (s.id, s.id, s.id);
-            col = col.child(div().set(Type::Body).text_color(p.label).child(r.sub.clone()));
+            col = col.child(div().set(if s.asking.is_some() { Type::Code } else { Type::Body }).text_color(p.label).child(r.sub.clone()));
             if s.asking.is_some() {
                 col = col.child(
                     h_flex()

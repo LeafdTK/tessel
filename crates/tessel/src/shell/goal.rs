@@ -673,7 +673,7 @@ impl Shell {
         };
         let age = super::stage::age_of(self.goal_since(t), now_ms());
         let foot = if planner { age } else { format!("{} · {age}", Lane::of(t).name()) };
-        let id = t.id.clone();
+        let (id, chat) = (t.id.clone(), t.session.filter(|_| planner));
         v_flex()
             .id(SharedString::from(format!("goal-machine-{}", t.id)))
             .test_support()
@@ -684,12 +684,18 @@ impl Shell {
             .bg(p.raised)
             .border_1()
             .border_color(p.separator)
-            .cursor_pointer()
-            .hover(|d| d.border_color(p.tertiary))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.stage_pick_now(Some(id.clone()));
-                cx.notify();
-            }))
+            .when(!planner || t.session.is_some(), |d| {
+                d.cursor_pointer().hover(|d| d.border_color(p.tertiary)).on_click(cx.listener(move |this, _, _, cx| {
+                    match chat {
+                        Some(s) => {
+                            this.factory_view = false;
+                            this.switch_open(s, false, cx);
+                        }
+                        None => this.stage_pick_now(Some(id.clone())),
+                    }
+                    cx.notify();
+                }))
+            })
             .child(screen)
             .child(
                 v_flex()
@@ -904,7 +910,7 @@ impl Shell {
                     .child(div().flex_shrink_0().set(Type::Body).text_color(tone).child(word)),
             );
         }
-        let walk = walked(&goal.tried).map(|w| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("Final walk: {w}")).into_any_element());
+        let walk = walked(&goal.tried).map(|w| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(w).into_any_element());
         Some(section(&p, "Acceptance", walk, list).into_any_element())
     }
 
@@ -915,7 +921,7 @@ impl Shell {
         let p = self.palette.get();
         let mut list = page_card(&p);
         for (i, l) in self.goal.lessons.iter().rev().enumerate() {
-            let what = format!("{}: {}", if l.dropped { "Dropped" } else { "Sent back" }, l.title);
+            let what = format!("{} · {}", l.title, if l.dropped { "dropped" } else { "sent back" });
             list = list.child(page_row(&p, i).items_start().py(theme::z(14.)).child(v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().w_full().set(Type::Body).text_color(p.label).child(sentence(&l.why))).child(div().w_full().set(Type::Subheadline).text_color(p.secondary).child(what))));
         }
         Some(section(&p, "Lessons", None, list).into_any_element())

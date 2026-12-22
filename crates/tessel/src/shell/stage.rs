@@ -291,7 +291,7 @@ impl Shell {
         let used = if w.resets_at.is_some_and(|r| r <= now) { 0.0 } else { w.used.clamp(0.0, 1.0) };
         let cap = self.week_cap();
         let rests = cap.is_some_and(|c| used >= c);
-        let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.blocked } else { p.secondary };
+        let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.label } else { p.secondary };
         let title = if rests { w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))) } else { "This week".to_owned() };
         let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage. Tasks rest at {:.0}%", c * 100.0));
         Some(
@@ -1549,12 +1549,15 @@ impl Shell {
             }
             None => {
                 let dest = t.land.clone().unwrap_or_else(|| self.daemon_settings.as_ref().map_or_else(|| "main".into(), |d| d.land.clone()));
-                let value = match &t.landed {
-                    Some(sha) => format!("committed {} to {dest}", sha.chars().take(7).collect::<String>()),
-                    None if dest == "pr" => "opens one when it lands".to_owned(),
-                    None => format!("commits to {dest}"),
+                let (name, value) = match &t.landed {
+                    Some(sha) => {
+                        let sha: String = sha.chars().take(7).collect();
+                        ("Commit", if dest == "pr" { sha } else { format!("{sha} on {dest}") })
+                    }
+                    None if dest == "pr" => ("Pull request", "When it lands".to_owned()),
+                    None => ("Lands on", dest),
                 };
-                facts = facts.child(row("Pull request", text(value, p.tertiary)));
+                facts = facts.child(row(name, text(value, p.secondary)));
             }
         }
         if let Some(o) = &t.outcome {

@@ -492,7 +492,7 @@ impl Shell {
         let s = self.model.open_summary()?;
         let used = s.context_used?;
         let pct = s.context_window.map(|w| context_percent(used, w));
-        let color = if pct.is_some_and(|pct| pct >= CONTEXT_WARN) { p.blocked } else { p.secondary };
+        let color = if pct.is_some_and(|pct| pct >= CONTEXT_WARN) { p.label } else { p.secondary };
         let label: SharedString = match (pct, s.context_window) {
             (Some(pct), Some(window)) => format!("Context {pct}% full, {} of {} tokens", panel::thousands(used), panel::thousands(window)).into(),
             _ => format!("Context: {} tokens so far", panel::thousands(used)).into(),
@@ -526,7 +526,7 @@ impl Shell {
                     match s.context_window {
                         Some(window) => {
                             let pct = context_percent(used, window);
-                            let color = if pct >= CONTEXT_WARN { p.blocked } else { p.accent };
+                            let color = if pct >= CONTEXT_WARN { p.label } else { p.accent };
                             col = col
                                 .child(h_flex().items_end().gap_2().child(div().set(Type::Title).child(format!("{pct}%"))).child(div().pb(px(2.)).set(Type::Callout).text_color(p.secondary).child("of the context used")))
                                 .child(div().my_2().h(px(6.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(color).w(relative((pct as f32 / 100.0).clamp(0.0, 1.0)))))
@@ -552,7 +552,7 @@ impl Shell {
         let top = self.usage.iter().max_by(|a, b| a.used.total_cmp(&b.used))?.clone();
         let blocked = self.usage.iter().any(|w| w.status == "rejected");
         let pct = (top.used * 100.0).round().clamp(0.0, 100.0) as u32;
-        let color = if blocked || pct >= 95 { p.failed } else if pct >= 70 { p.blocked } else { p.secondary };
+        let color = if blocked || pct >= 95 { p.failed } else if pct >= 70 { p.label } else { p.secondary };
         let label: SharedString = format!("{} {pct}% used{}", usage_name(&top.name), top.resets_at.map(|t| format!(", resets {}", resets(t))).unwrap_or_default()).into();
         let trigger = tool_button("usage")
             .child(
@@ -575,7 +575,7 @@ impl Shell {
                     let mut col = v_flex().w(px(300.)).p_4().gap(px(12.)).child(div().set(Type::Headline).child("Usage limits"));
                     for w in &this.usage {
                         let pct = (w.used * 100.0).round().clamp(0.0, 100.0) as u32;
-                        let color = if w.status == "rejected" || pct >= 95 { p.failed } else if pct >= 70 { p.blocked } else { p.accent };
+                        let color = if w.status == "rejected" || pct >= 95 { p.failed } else if pct >= 70 { p.label } else { p.accent };
                         col = col.child(
                             v_flex()
                                 .gap(px(4.))
