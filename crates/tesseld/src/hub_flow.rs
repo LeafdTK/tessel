@@ -204,6 +204,10 @@ impl Hub {
         self.record(id, Kind::Paused, said);
     }
 
+    pub(super) fn task_works_in(&self, session: SessionId) -> bool {
+        self.tasks.values().any(|t| t.session == Some(session) && t.state == TaskState::Running)
+    }
+
     pub(super) fn task_will_tell(&self, session: SessionId) -> bool {
         self.tasks.values().filter(|t| t.session == Some(session) && !t.state.finished()).any(|t| self.retries.get(&t.id).is_some_and(|r| r.due.is_some()))
     }

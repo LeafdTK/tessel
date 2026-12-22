@@ -51,7 +51,7 @@ fn chat(n: u128, goal: &str, state: RunState, cost: f64, proof: Option<Proof>) -
         asking: None,
         run: None,
         origin: None,
-        queued: Vec::new(), snoozed_until: None,
+        queued: Vec::new(), snoozed_until: None, waiting: None, carry_on_off: false,
         proof,
         last_seq: 6,
         created_ms: now() - n as u64 * 600_000,

@@ -171,6 +171,10 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<Millis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<LimitWait>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub carry_on_off: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<crate::proof::Proof>,
     pub last_seq: Seq,
     pub created_ms: Millis,
@@ -187,6 +191,13 @@ pub struct TaskSummary {
     /// the tool call in the transcript that started it, to jump to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<crate::ItemId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitWait {
+    pub until_ms: Millis,
+    #[serde(default)]
+    pub carries_on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

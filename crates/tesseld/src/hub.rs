@@ -307,7 +307,7 @@ pub struct Hub {
     resting: bool,
     warmed_at: HashMap<String, std::time::Instant>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
-    limits: HashMap<SessionId, limit_state::Held>,
+    limits: HashMap<SessionId, limit_state::Limit>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
@@ -1279,6 +1279,7 @@ impl Hub {
                         agent.interrupt();
                         live.interrupt_deadline = Some(now_ms() + self.cfg.interrupt_grace.as_millis() as Millis);
                     }
+                    self.dont_carry_on(session);
                     Ok(Response::Ack)
                 }
             },
@@ -1819,6 +1820,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(Response::Ack)
             }
             Request::SessionSnooze { session, until_ms } => self.snooze_session(session, until_ms),
+            Request::SessionCarryOn { session, on, .. } => self.set_carry_on(session, on),
             Request::SessionNotify { session, kind, text } => self.apply(session, Input::Notify { blocked: kind.trim() == "blocked", text }).map(|_| Response::Ack),
             Request::Presence => Ok(Response::Presence { here: self.here(), idle_ms: now_ms().saturating_sub(self.acted_ms) }),
             Request::Decided { id, text } => self.decided(&id, text),
@@ -2683,6 +2685,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         let names = attachments.into_iter().map(|a| a.name).collect();
         self.apply(session, Input::UserSent { item_id: ItemId(format!("user/{cmd_id}")), text, attachments: names })?;
+        self.dont_carry_on(session);
         Ok(())
     }
 
@@ -3415,7 +3418,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             return;
         };
         let state = &live.state;
-        if state.turn_open() || !state.pending().is_empty() || state.tasks_running() > 0 {
+        if state.turn_open() || !state.pending().is_empty() || state.tasks_running() > 0 || self.carries_on(session) {
             return;
         }
         let since = state.items().get(rl.from..).unwrap_or_default();
@@ -3777,7 +3780,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionUnqueue { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 

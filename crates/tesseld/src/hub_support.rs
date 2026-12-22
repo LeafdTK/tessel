@@ -238,6 +238,7 @@ impl Hub {
     pub(super) fn stamp(&self, mut s: SessionSummary) -> SessionSummary {
         s.origin = self.origin_of(s.id);
         s.queued = self.queued.get(&s.id).map(|q| q.iter().map(|m| m.text.clone()).collect()).unwrap_or_default();
+        self.stamp_limit(&mut s);
         s.snoozed_until = self.snoozed.get(&s.id).filter(|z| z.on == snooze::session_mark(&s)).map(|z| z.until_ms);
         s
     }

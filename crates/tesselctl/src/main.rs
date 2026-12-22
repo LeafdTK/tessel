@@ -36,6 +36,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl approve SESSION [REQUEST]       allow a pending request (default: the oldest)
   tesselctl deny SESSION [REQUEST] [--message TEXT]
   tesselctl interrupt SESSION
+  tesselctl carry-on SESSION on|off         after a usage limit resets, carry on by itself (on unless you turn it off)
   tesselctl seen SESSION                    mark as looked at
   tesselctl goal SESSION text...
   tesselctl model SESSION MODEL             switch model (an alias like sonnet, or a full id)
@@ -1181,6 +1182,15 @@ async fn run() -> anyhow::Result<()> {
             let session = resolve(&client, &args.next("a session")?).await?;
             client.request(Request::SessionInterrupt { cmd_id: Uuid::new_v4(), session }).await?;
         }
+        "carry-on" => {
+            let session = resolve(&client, &args.next("a session")?).await?;
+            let on = match args.next("on or off")?.as_str() {
+                "on" => true,
+                "off" => false,
+                other => bail!("on or off, not {other}"),
+            };
+            client.request(Request::SessionCarryOn { cmd_id: Uuid::new_v4(), session, on }).await?;
+        }
         "seen" => {
             let session = resolve(&client, &args.next("a session")?).await?;
             client.request(Request::MarkSeen { session, seq: u64::MAX }).await?;
@@ -1748,7 +1758,21 @@ fn summary_line(s: &SessionSummary) -> String {
         Some(w) => format!("{} ({})", s.cwd, w.branch),
         None => s.cwd.clone(),
     };
-    format!("{id}  {:<16} {}{activity}{attention}\n          {place}  ${:.4}", run_state_word(&s.run_state), s.goal, s.cost_usd)
+    let waiting = wait_words(s, calendar::now());
+    format!("{id}  {:<16} {}{activity}{attention}\n          {place}  ${:.4}{waiting}", run_state_word(&s.run_state), s.goal, s.cost_usd)
+}
+
+fn wait_words(s: &SessionSummary, now_ms: u64) -> String {
+    let queued = if s.queued.is_empty() { String::new() } else { format!("  {} queued", s.queued.len()) };
+    let Some(w) = &s.waiting else { return queued };
+    let mins = w.until_ms.saturating_sub(now_ms).div_ceil(60_000);
+    let left = if mins < 60 { format!("{mins} min") } else { format!("{} h {} min", mins / 60, mins % 60) };
+    let then = match (w.carries_on, s.queued.is_empty()) {
+        (true, _) => "carries on",
+        (false, false) => "sends what's queued",
+        (false, true) => "waits for you",
+    };
+    format!("{queued}  {then} in {left}")
 }
 
 fn item_line(item: &Item) -> String {

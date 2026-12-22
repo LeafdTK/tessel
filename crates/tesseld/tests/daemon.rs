@@ -3446,6 +3446,91 @@ async fn queued_messages_go_in_order_once_the_limit_resets() {
     assert_eq!(all[all.len() - 2..], ["then the tests", "then the docs"], "in order, one turn each");
 }
 
+async fn at_the_limit(d: &Daemon, c: &Client) -> SessionSummary {
+    let s = create(c, &d.cwd(), Some("please write the file")).await;
+    until(c, s.id, "over the limit", |s| s.waiting.is_some()).await
+}
+
+async fn carry_on(c: &Client, session: SessionId, on: bool) {
+    assert_eq!(c.request(Request::SessionCarryOn { cmd_id: Uuid::new_v4(), session, on }).await.unwrap(), Response::Ack);
+}
+
+const CARRIED_ON: &str = "The usage limit has reset. Carry on where you left off.";
+
+#[tokio::test]
+async fn a_chat_carries_on_once_by_itself_when_its_limit_resets() {
+    let d = Daemon::start_with(&["limit:3:perm_allow>plain>plain>plain"], |c| c.limit_margin = Duration::ZERO).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("please write the file")).await;
+    until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
+    say(&c, s.id, "then the tests", true).await;
+    allow_first(&c, s.id).await;
+    let waiting = until(&c, s.id, "waiting", |s| s.waiting.is_some()).await;
+    let RunState::Limited { reset_at: Some(reset_at) } = waiting.run_state else { panic!("{waiting:?}") };
+    let wait = waiting.waiting.unwrap();
+    assert!(wait.carries_on && wait.until_ms >= reset_at as u64 * 1000, "it says until when, and that it carries on: {wait:?}");
+    until(&c, s.id, "all done", |s| s.waiting.is_none() && s.queued.is_empty() && s.run_state == RunState::Idle).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(said(&snapshot(&c, s.id).await), ["please write the file", CARRIED_ON, "then the tests"], "the cut off turn first, once, then the queue");
+}
+
+#[tokio::test]
+async fn a_chat_that_meets_the_same_limit_again_waits_for_the_person() {
+    let d = Daemon::start_with(&["limit:1:plain+"], |c| c.limit_margin = Duration::ZERO).await;
+    let (c, _) = d.client().await;
+    let s = at_the_limit(&d, &c).await;
+    let stopped = until(&c, s.id, "it carried on into the same limit", |s| s.waiting.as_ref().is_none_or(|w| !w.carries_on) && s.run_state != RunState::Working).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(said(&snapshot(&c, stopped.id).await), ["please write the file", CARRIED_ON], "once, not over and over");
+}
+
+#[tokio::test]
+async fn a_chat_you_stop_or_talk_to_while_it_waits_isn_t_resumed() {
+    let d = Daemon::start_with(&["limit:2:plain>plain>plain"], |c| c.limit_margin = Duration::ZERO).await;
+    let (c, _) = d.client().await;
+    let (stopped, talked, queued, off) = (at_the_limit(&d, &c).await, at_the_limit(&d, &c).await, at_the_limit(&d, &c).await, at_the_limit(&d, &c).await);
+
+    c.request(Request::SessionInterrupt { cmd_id: Uuid::new_v4(), session: stopped.id }).await.unwrap();
+    until(&c, stopped.id, "stopped", |s| s.waiting.as_ref().is_some_and(|w| !w.carries_on)).await;
+
+    say(&c, talked.id, "never mind, do this", false).await;
+    until(&c, talked.id, "it took that", |s| s.waiting.is_none()).await;
+
+    say(&c, queued.id, "do this once you can", true).await;
+    until(&c, queued.id, "that goes next", |s| s.waiting.as_ref().is_some_and(|w| !w.carries_on) && s.queued.len() == 1).await;
+
+    carry_on(&c, off.id, false).await;
+    until(&c, off.id, "off", |s| s.carry_on_off && s.waiting.as_ref().is_some_and(|w| !w.carries_on)).await;
+
+    for id in [stopped.id, queued.id, off.id] {
+        until(&c, id, "the wait is over", |s| s.waiting.is_none() && s.queued.is_empty() && s.run_state != RunState::Working).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(said(&snapshot(&c, stopped.id).await), ["please write the file"]);
+    assert_eq!(said(&snapshot(&c, talked.id).await), ["please write the file", "never mind, do this"]);
+    assert_eq!(said(&snapshot(&c, queued.id).await), ["please write the file", "do this once you can"], "at the reset, and not before");
+    assert_eq!(said(&snapshot(&c, off.id).await), ["please write the file"]);
+    let kept = until(&c, off.id, "still off for this chat", |s| s.carry_on_off).await;
+    assert!(kept.waiting.is_none());
+}
+
+#[tokio::test]
+async fn a_wait_for_the_limit_outlives_a_restart_and_can_be_turned_back_on() {
+    let mut d = Daemon::start_with(&["limit:3:plain"], |c| c.limit_margin = Duration::ZERO).await;
+    let (c, _) = d.client().await;
+    let s = at_the_limit(&d, &c).await;
+    carry_on(&c, s.id, false).await;
+    d.stop().await;
+    d.boot(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let back = until(&c, s.id, "still waiting", |s| s.waiting.is_some()).await;
+    assert!(back.carry_on_off && !back.waiting.unwrap().carries_on);
+    assert!(matches!(back.run_state, RunState::Limited { .. }), "{:?}", back.run_state);
+    carry_on(&c, s.id, true).await;
+    until(&c, s.id, "it carries on after all", |s| !s.carry_on_off && s.waiting.is_none() && s.run_state == RunState::Idle).await;
+    assert_eq!(said(&snapshot(&c, s.id).await), ["please write the file", CARRIED_ON]);
+}
+
 #[tokio::test]
 async fn a_snoozed_ask_waits_until_its_time_and_comes_back_early_when_the_agent_asks_again() {
     use tessel_proto::task::{TaskAct, TaskState};

@@ -56,7 +56,7 @@ fn session(n: u128, goal: &str, state: RunState, attention: Option<AttentionReas
         asking: None,
         run: None,
         origin: None,
-        queued: Vec::new(), snoozed_until: None,
+        queued: Vec::new(), snoozed_until: None, waiting: None, carry_on_off: false,
         proof: None,
         last_seq: 5,
         created_ms: n as u64,

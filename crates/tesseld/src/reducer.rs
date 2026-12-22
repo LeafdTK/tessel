@@ -198,6 +198,10 @@ impl SessionState {
         self.limited
     }
 
+    pub fn errored(&self) -> bool {
+        self.errored
+    }
+
     pub fn new(meta: Meta) -> Self {
         let created = meta.created_ms;
         Self {
@@ -520,6 +524,8 @@ impl SessionState {
             run: self.run.clone(),
             origin: None,
             queued: Vec::new(), snoozed_until: None,
+            waiting: None,
+            carry_on_off: false,
             proof: self.proof.clone(),
             last_seq: self.seq,
             created_ms: self.meta.created_ms,

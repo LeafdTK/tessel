@@ -648,7 +648,7 @@ mod tests {
             asking: None,
             run: None,
             origin: None,
-            queued: Vec::new(), snoozed_until: None,
+            queued: Vec::new(), snoozed_until: None, waiting: None, carry_on_off: false,
             proof: None,
             last_seq: 1,
             created_ms: n as u64,

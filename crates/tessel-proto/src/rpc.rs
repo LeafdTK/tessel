@@ -91,6 +91,11 @@ pub enum Request {
         session: SessionId,
         until_ms: Option<Millis>,
     },
+    SessionCarryOn {
+        cmd_id: Uuid,
+        session: SessionId,
+        on: bool,
+    },
     /// switch the model for the rest of the session (an alias like `sonnet`, or a full id).
     SessionSetModel {
         cmd_id: Uuid,

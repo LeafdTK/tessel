@@ -5,6 +5,8 @@ pub(super) struct Queued {
     pub text: String,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub late: bool,
 }
 
 fn path(home: &Path) -> std::path::PathBuf {
@@ -24,7 +26,8 @@ impl Hub {
     }
 
     pub(super) fn enqueue(&mut self, session: SessionId, text: String, attachments: Vec<Attachment>) {
-        self.queued.entry(session).or_default().push_back(Queued { text, attachments });
+        let late = self.held_at_limit(session);
+        self.queued.entry(session).or_default().push_back(Queued { text, attachments, late });
         self.save_queue();
         self.publish_summary(session, now_ms());
     }
