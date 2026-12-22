@@ -30,6 +30,7 @@ pub(crate) fn trouble(w: &PrWatch) -> Option<String> {
         PrStanding::Failed => Some(match w.failed.as_slice() {
             [] => format!("A check failed on #{n}"),
             [one] => format!("{one} failed on #{n}"),
+            all if all.iter().take(2).map(|f| f.chars().count()).sum::<usize>() > 28 => format!("{} checks failed on #{n}", all.len()),
             [a, b] => format!("{a} and {b} failed on #{n}"),
             [a, b, rest @ ..] => format!("{a}, {b} and {} more failed on #{n}", rest.len()),
         }),
