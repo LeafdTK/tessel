@@ -1511,7 +1511,7 @@ impl Shell {
 
     /// open or close the prompt bar to match what is pending.
     fn sync_prompt(&mut self, animate: bool) {
-        let pending = self.model.open.as_ref().map(|o| o.pending.clone()).unwrap_or_default();
+        let pending = self.model.open.as_ref().map(|o| o.pending.iter().filter(|r| o.plan_of(r).is_none()).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let target = if pending.is_empty() { 0.0 } else { 1.0 };
         if !pending.is_empty() {
             self.prompt_ghost = pending;
@@ -2541,8 +2541,9 @@ impl Shell {
             // it is what the rest of the session is measured against.
             ItemBody::Tool { tool, input, status, .. } if tool == "ExitPlanMode" && input.get("plan").and_then(|v| v.as_str()).is_some_and(|t| !t.trim().is_empty()) => {
                 let plan = input.get("plan").and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+                let asked = self.model.open.as_ref().filter(|o| o.id == session).and_then(|o| o.pending.iter().enumerate().find(|(_, r)| o.plan_of(r) == Some(&item.id))).map(|(at, r)| (at, r.request_id.clone()));
                 let title = match status {
-                    ToolStatus::AwaitingPermission => "Plan",
+                    _ if asked.is_some() => "Plan ready",
                     ToolStatus::Ok => "Plan · Approved",
                     ToolStatus::Denied | ToolStatus::Failed => "Plan · Sent back",
                     _ => "Plan",
@@ -2554,8 +2555,28 @@ impl Shell {
                         .rounded(px(theme::R_CARD))
                         .border_1()
                         .border_color(p.separator)
-                        .child(div().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(title))
+                        .when(asked.is_some(), |d| d.bg(p.raised))
+                        .child(
+                            h_flex()
+                                .gap(px(8.))
+                                .when(asked.is_some(), |d| d.child(status_dot(theme::needs(&p), false, &p)))
+                                .child(div().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(if asked.is_some() { p.label } else { p.secondary }).child(title)),
+                        )
                         .child(div().set(Type::Prose).text_color(p.label).child(TextView::markdown(ElementId::from(SharedString::from(format!("plan-{}", item.id))), plan).selectable(true).style(theme::prose(&p))))
+                        .children(asked.map(|(at, request)| {
+                            let (back, approve) = (me.downgrade(), me.downgrade());
+                            let (to_back, to_approve) = (request.clone(), request);
+                            h_flex()
+                                .justify_end()
+                                .gap(px(8.))
+                                .pt_1()
+                                .child(plan_button(&p, at, false).on_click(move |_, window, cx| {
+                                    let _ = back.update(cx, |this, cx| this.keep_planning(to_back.clone(), window, cx));
+                                }))
+                                .child(plan_button(&p, at, true).on_click(move |_, _, cx| {
+                                    let _ = approve.update(cx, |this, _| this.answer(to_approve.clone(), PermissionDecision::Allow { updated_input: None }));
+                                }))
+                        }))
                         .into_any_element(),
                 )
             }
@@ -2915,7 +2936,6 @@ impl Shell {
             // liquid: glass with the colour of waiting on you in it, over the chat it floats on.
             card = if crate::glass::liquid() { card.child(glass_tinted(theme::R_CARD, p.blocked.opacity(0.22))) } else { card.bg(p.raised).shadow_sm() };
             if req.plan.is_some() {
-                // the plan itself is in the transcript, right above.
                 let (approve, back) = (req.request_id.clone(), req.request_id.clone());
                 card = card
                     .child(
@@ -2923,8 +2943,8 @@ impl Shell {
                             .gap(px(8.))
                             .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)))
                             .child(div().flex_1().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child("Plan ready"))
-                            .child(theme::button(&p, format!("plan-back-{ix}"), "Keep planning", None, theme::ButtonKind::Secondary).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Type what should change first").build(w, cx)).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
-                            .child(theme::button(&p, format!("plan-approve-{ix}"), "Approve plan", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, _, _| {
+                            .child(plan_button(&p, ix, false).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
+                            .child(plan_button(&p, ix, true).on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(approve.clone(), PermissionDecision::Allow { updated_input: None })
                             }))),
                     );
@@ -3366,6 +3386,14 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option
             (RunState::Idle, None, _) => ("Idle".to_owned(), (s.updated_ms.max(s.created_ms) > 0).then(|| ago(s.updated_ms.max(s.created_ms), now))),
             (state, activity, _) => (activity.as_deref().map(sentence).unwrap_or_else(|| state_word(state).to_owned()), None),
         }
+    }
+}
+
+fn plan_button(p: &Palette, ix: usize, approve: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    if approve {
+        theme::button(p, format!("plan-approve-{ix}"), "Approve plan", None, theme::ButtonKind::Primary).test_support()
+    } else {
+        theme::button(p, format!("plan-back-{ix}"), "Keep planning", None, theme::ButtonKind::Secondary).tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Type what should change first").build(w, cx)).test_support()
     }
 }
 

@@ -999,7 +999,13 @@ fn a_plan_is_approved_or_sent_back_with_what_you_typed(cx: &mut TestAppContext) 
         other => panic!("{other:?}"),
     }
 
-    let mut rig = Rig::with_sessions(cx, blocked, vec![plan]);
+    let mut rig = Rig::with_sessions(cx, blocked.clone(), vec![plan.clone()]);
+    rig.click(cx, "plan-approve-0");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Answer { decision: PermissionDecision::Allow { .. }, .. }]));
+
+    plan.tool_item = Some(ItemId::from("p1"));
+    let shown = Item { id: ItemId::from("p1"), parent: None, seq: 1, order: 1, created_ms: 0, body: ItemBody::Tool { tool: "ExitPlanMode".into(), input: serde_json::json!({"plan": "1. Read the test"}), status: ToolStatus::AwaitingPermission, output: None, started_ms: None, finished_ms: None } };
+    rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: blocked, items: vec![shown], has_more: false, pending: vec![plan] }))]);
     rig.click(cx, "plan-approve-0");
     assert!(matches!(rig.asked().as_slice(), [Cmd::Answer { decision: PermissionDecision::Allow { .. }, .. }]));
 }

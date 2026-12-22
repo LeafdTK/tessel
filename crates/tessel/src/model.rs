@@ -105,6 +105,12 @@ impl Open {
         &self.items
     }
 
+    pub fn plan_of(&self, req: &tessel_proto::PermissionRequest) -> Option<&ItemId> {
+        use tessel_proto::item::{ItemBody, ToolStatus};
+        req.plan.as_ref()?;
+        self.items().iter().rev().find(|i| matches!(&i.body, ItemBody::Tool { tool, input, status, .. } if tool == "ExitPlanMode" && input.get("plan").and_then(|v| v.as_str()).is_some_and(|t| !t.trim().is_empty()) && req.tool_item.as_ref().map_or(*status == ToolStatus::AwaitingPermission, |id| *id == i.id))).map(|i| &i.id)
+    }
+
     pub fn row(&self, row: usize) -> Option<(&Item, u8)> {
         self.rows.get(row).map(|&(i, depth)| (&self.items[i], depth))
     }

@@ -689,8 +689,9 @@ impl Shell {
 
     pub(crate) fn prompts_el(&self, cx: &mut Context<Self>) -> Option<Div> {
         // the prompt bar keeps drawing what it last showed while it closes.
-        let pending: Vec<PermissionRequest> = match self.model.open.as_ref().map(|o| &o.pending).filter(|pending| !pending.is_empty()) {
-            Some(live) => live.clone(),
+        let live = self.model.open.as_ref().map(|o| o.pending.iter().filter(|r| o.plan_of(r).is_none()).cloned().collect::<Vec<_>>());
+        let pending: Vec<PermissionRequest> = match live.filter(|pending| !pending.is_empty()) {
+            Some(live) => live,
             None => self.prompt_ghost.clone(),
         };
         let reveal = self.prompt_open.value().clamp(0.0, 1.0);
