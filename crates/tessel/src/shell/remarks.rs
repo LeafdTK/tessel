@@ -10,11 +10,37 @@ pub(crate) enum About {
     Task(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Remark {
     id: u64,
+    #[serde(with = "lines")]
     range: DiffLineRange,
     text: String,
+}
+
+mod lines {
+    use super::{DiffLineRange, DiffSide};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Lines {
+        path: String,
+        start: usize,
+        start_was: bool,
+        end: usize,
+        end_was: bool,
+    }
+
+    pub fn serialize<S: Serializer>(r: &DiffLineRange, s: S) -> Result<S::Ok, S::Error> {
+        let was = |side| side == DiffSide::Original;
+        Lines { path: r.path().to_string(), start: r.start(), start_was: was(r.side()), end: r.end(), end_was: was(r.end_side()) }.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DiffLineRange, D::Error> {
+        let side = |was| if was { DiffSide::Original } else { DiffSide::Modified };
+        let l = Lines::deserialize(d)?;
+        Ok(DiffLineRange::new(l.path, side(l.start_was), l.start, l.end).with_end_side(side(l.end_was)))
+    }
 }
 
 struct Writing {
@@ -38,6 +64,19 @@ impl Remarks {
 
     pub(crate) fn of(&self, about: &About) -> &[Remark] {
         self.kept.get(about).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn all(&self) -> impl Iterator<Item = (&About, &[Remark])> {
+        self.kept.iter().filter(|(_, r)| !r.is_empty()).map(|(a, r)| (a, r.as_slice()))
+    }
+
+    pub(crate) fn put_back(&mut self, kept: impl Iterator<Item = (About, Vec<Remark>)>) {
+        self.kept.extend(kept);
+        self.next = self.kept.values().flatten().map(|r| r.id + 1).max().unwrap_or(1).max(self.next);
+    }
+
+    pub(crate) fn forget(&mut self, about: &About) {
+        self.kept.remove(about);
     }
 
     pub(crate) fn height(&self, about: &About) -> f32 {
@@ -102,6 +141,7 @@ impl Shell {
                 self.remarks.next += 1;
             }
         }
+        self.save_unsent_soon(cx);
         cx.notify();
     }
 
@@ -115,6 +155,7 @@ impl Shell {
         if let Some(kept) = self.remarks.kept.get_mut(about) {
             kept.retain(|r| r.id != id);
         }
+        self.save_unsent_soon(cx);
         cx.notify();
     }
 
@@ -123,6 +164,7 @@ impl Shell {
             self.keep_remark(window, cx);
         }
         let Some(kept) = self.remarks.kept.remove(about).filter(|k| !k.is_empty()) else { return };
+        self.save_unsent_soon(cx);
         let text = as_message(&kept);
         match about {
             About::Chat(session) => {

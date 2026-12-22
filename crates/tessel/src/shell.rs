@@ -29,6 +29,7 @@ mod palette;
 mod panel;
 mod proof;
 pub(crate) mod remarks;
+mod unsent;
 mod standing;
 pub(crate) mod starts;
 pub(crate) mod to_fix;
@@ -220,6 +221,8 @@ pub struct Shell {
     /// half-written messages, one per chat, so every pane showing a chat
     /// shares its draft and moving between chats keeps each one.
     pub(crate) drafts: HashMap<SessionId, String>,
+    pub(crate) unsent: unsent::Unsent,
+    pub(crate) unsent_waits: Option<gpui_kit::Task<()>>,
     /// pictures and promised files dropped on the window, handed over as paths
     /// (see `drops`); installed once the window has its view.
     drops: Option<tokio::sync::mpsc::UnboundedSender<Vec<PathBuf>>>,
@@ -641,6 +644,7 @@ impl Shell {
                     this.send(window, cx);
                 }
                 if let InputEvent::Change = ev {
+                    this.save_unsent_soon(cx);
                     cx.notify();
                 }
             }),
@@ -838,6 +842,8 @@ impl Shell {
             chat_pane: None,
             views: HashMap::new(),
             drafts: HashMap::new(),
+            unsent: Default::default(),
+            unsent_waits: None,
             done_at: HashMap::new(),
             drops: None,
             draft_to_set: None,
@@ -1053,6 +1059,12 @@ impl Shell {
             _tasks: vec![pump, clock, beat],
         };
         this.adopt_ui(ui);
+        this.load_unsent();
+        let quitting = cx.on_app_quit(|this, cx| {
+            this.save_unsent(cx);
+            async {}
+        });
+        this._subscriptions.push(quitting);
         crate::bind_shortcuts(&this.ui.shortcuts, cx);
         // pages in the window itself: the daemon is told, and their state is
         // looked at a few times a second.
@@ -1250,6 +1262,8 @@ impl Shell {
                 // panes that showed it go back to showing the focused chat.
                 self.views.retain(|_, v| v.session != id);
                 self.drafts.remove(&id);
+                self.remarks.forget(&remarks::About::Chat(id));
+                self.save_unsent_soon(cx);
                 self.reflow_sidebar();
                 if self.confirm_delete == Some(id) {
                     self.confirm_delete = None;
@@ -1786,6 +1800,7 @@ impl Shell {
             self.queued_files.push((session, text.clone(), attachments.clone()));
         }
         self.cmd(Cmd::Send { session, text, attachments, queue });
+        self.save_unsent_soon(cx);
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
         self.scroller.update(cx, |s, cx| s.scroll_to_end(cx));
     }

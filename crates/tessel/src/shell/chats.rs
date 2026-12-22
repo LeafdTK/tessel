@@ -101,6 +101,7 @@ impl Shell {
             }
         }
         self.draft_to_set = Some(self.drafts.remove(&session).unwrap_or_default());
+        self.save_unsent_soon(cx);
         // the chat you leave stays loaded, and live, for a while.
         if let Some(old) = self.model.open.take() {
             self.keep_warm(old.id);

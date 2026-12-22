@@ -816,6 +816,42 @@ fn comments_stay_on_their_lines_and_go_to_the_agent_together(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn what_you_were_writing_survives_a_restart(cx: &mut TestAppContext) {
+    use crate::shell::remarks::About;
+    use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+    let dir = layout_dir("unsent");
+    let launch = || Launch { ui: Some(dir.join("ui.json")), ..Launch::default() };
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], launch());
+    rig.click(cx, "composer");
+    rig.typed(cx, "half a thought");
+    let range = DiffLineRange::new("src/login.rs", DiffSide::Modified, 4, 6);
+    let shell = rig.shell.clone();
+    cx.update_window(rig.window, |_, window, cx| {
+        shell.update(cx, |s, cx| {
+            s.remark_on(About::Chat(a.id), &range, window, cx);
+            s.remarks.input.update(cx, |i, cx| i.set_value("name this better", window, cx));
+            s.keep_remark(window, cx);
+        })
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    rig.settle(cx);
+
+    let mut next = Rig::with_sessions_launched(cx, a.clone(), vec![], launch());
+    assert_eq!(next.shell.read_with(cx, |s, cx| s.composer_text(cx)), "half a thought");
+    next.shell.read_with(cx, |s, _| assert!(crate::shell::remarks::as_message(s.remarks.of(&About::Chat(a.id))).contains("src/login.rs:4-6")));
+
+    next.click(cx, "composer");
+    next.press(cx, "enter");
+    assert!(next.asked().iter().any(|c| matches!(c, Cmd::Send { text, .. } if text == "half a thought")));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    next.settle(cx);
+    let last = Rig::with_sessions_launched(cx, a, vec![], launch());
+    assert_eq!(last.shell.read_with(cx, |s, cx| s.composer_text(cx)), "", "sent means gone");
+}
+
+#[gpui_kit::test]
 fn the_changes_refresh_when_the_agent_finishes_a_tool_but_only_while_the_panel_is_open(cx: &mut TestAppContext) {
     let working = session(1, "Fix login", RunState::Working, None);
     let mut rig = Rig::with_sessions(cx, working.clone(), vec![]);
