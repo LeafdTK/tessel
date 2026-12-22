@@ -64,6 +64,50 @@ pub(crate) struct SetupRun {
     /// show it once it's ready (it was just added).
     pub(crate) switch_after: bool,
     pub(crate) started: Instant,
+    pub(crate) took: Option<std::time::Duration>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StepState {
+    Going,
+    Failed,
+    Skipped,
+    Done,
+}
+
+impl SetupRun {
+    pub(crate) fn finish(&mut self, result: Result<(), String>) {
+        self.took = Some(self.started.elapsed());
+        self.done = Some(result);
+    }
+
+    fn state(&self, i: usize) -> StepState {
+        let (step, notes) = &self.steps[i];
+        match (&self.done, i + 1 == self.steps.len()) {
+            (None, true) => StepState::Going,
+            (Some(Err(_)), true) => StepState::Failed,
+            _ if step == "Connecting over QUIC" && self.steps.get(i + 1).is_some_and(|(next, _)| next == "Connecting over ssh") => StepState::Skipped,
+            _ if notes.iter().any(|n| n.starts_with("couldn't")) => StepState::Skipped,
+            _ => StepState::Done,
+        }
+    }
+}
+
+fn step_words(step: &str, state: StepState) -> String {
+    const PAST: [(&str, &str); 7] = [("Reaching", "Reached"), ("Copying", "Copied"), ("Letting", "Let"), ("Starting", "Started"), ("Installing", "Installed"), ("Bringing", "Brought"), ("Connecting", "Connected")];
+    let step = step.split(" (").next().unwrap_or(step).replace("over QUIC", "directly").replace("over ssh", "over SSH");
+    if state != StepState::Done {
+        return step;
+    }
+    PAST.iter().find_map(|(now, then)| step.strip_prefix(now).map(|rest| format!("{then}{rest}"))).unwrap_or(step)
+}
+
+fn note_words(note: &str) -> String {
+    let mut chars = note.chars();
+    match chars.next() {
+        Some(c) if !note.starts_with("tessel") => c.to_uppercase().chain(chars).collect(),
+        _ => note.to_owned(),
+    }
 }
 
 pub(crate) struct HostForm {
@@ -296,7 +340,7 @@ impl Shell {
         }
         let Some(mut host) = Hosts::load(&self.hosts.home).get(&id).cloned() else { return };
         let home = self.hosts.home.clone();
-        self.hosts.run = Some(SetupRun { host: id, steps: Vec::new(), progress: None, done: None, switch_after, started: Instant::now() });
+        self.hosts.run = Some(SetupRun { host: id, steps: Vec::new(), progress: None, done: None, switch_after, started: Instant::now(), took: None });
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Progress>();
         let spawned = std::thread::Builder::new().name("tessel-host-setup".into()).spawn(move || {
             let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -360,7 +404,7 @@ impl Shell {
                 }
                 let ok = result.is_ok();
                 let (switch, id) = (run.switch_after, run.host.clone());
-                run.done = Some(result);
+                run.finish(result);
                 self.hosts_reload();
                 if ok && switch {
                     self.switch_host(Some(id), cx);
@@ -1122,43 +1166,48 @@ impl Shell {
 
     fn setup_steps(&self, run: &SetupRun) -> Div {
         let p = self.palette.get();
-        let mut list = v_flex().px_4().pb_3().pl(px(44.)).gap(px(4.));
-        let n = run.steps.len();
-        for (i, (step, notes)) in run.steps.iter().enumerate() {
-            let last = i + 1 == n;
-            let (icon, ink) = match (&run.done, last) {
-                (None, true) => ("loader-circle", p.accent),
-                (Some(Err(_)), true) => ("circle-x", p.failed),
-                _ => ("circle-check", p.finished),
-            };
-            // the step under way spins; the rest are marked done or failed.
-            let mark = if last && run.done.is_none() {
-                gpui_kit::component::spinner::Spinner::new().xsmall().color(ink).into_any_element()
-            } else {
-                Icon::empty().path(format!("icons/{icon}.svg")).size(z(13.)).text_color(ink).into_any_element()
-            };
-            list = list.child(
-                h_flex()
-                    .gap_2()
-                    .child(mark)
-                    .child(div().set(Type::Callout).text_color(if last && run.done.is_none() { p.label } else { p.secondary }).child(step.clone())),
-            );
-            for note in notes {
-                list = list.child(div().pl(px(21.)).set(Type::Subheadline).text_color(p.tertiary).child(note.clone()));
-            }
-            if let (true, None, Some((done, of))) = (last, &run.done, run.progress) {
-                list = list.child(div().pl(px(21.)).pt(px(2.)).child(progress_bar(done, of, p.accent, p.fill, p.tertiary)));
-            }
-        }
-        match &run.done {
-            Some(Ok(())) => list.child(div().pt_1().set(Type::Callout).text_color(p.finished).child(format!("Ready, in {}s.", run.started.elapsed().as_secs()))),
-            Some(Err(e)) => list.child(div().pt_1().set(Type::Callout).text_color(p.failed).child(e.clone())),
-            None if run.steps.is_empty() => list.child(div().set(Type::Callout).text_color(p.secondary).child("Starting…")),
-            None => list,
-        }
+        let ready = matches!(run.done, Some(Ok(()))).then(|| format!("Ready, in {}s", run.took.unwrap_or_default().as_secs()));
+        v_flex()
+            .px_4()
+            .pb_4()
+            .pl(px(58.))
+            .gap(z(12.))
+            .child(self.steps_el(run))
+            .children(ready.map(|t| div().set(Type::Subheadline).text_color(p.secondary).child(t)))
     }
 
-
+    pub(crate) fn steps_el(&self, run: &SetupRun) -> Div {
+        let p = self.palette.get();
+        let glyph = |name: &str, ink: Hsla| Icon::empty().path(format!("icons/{name}.svg")).size(z(14.)).text_color(ink).into_any_element();
+        let row = |mark: AnyElement, words: String| h_flex().gap(z(10.)).items_start().child(h_flex().size(z(18.)).flex_shrink_0().justify_center().child(mark)).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(words));
+        let going = || super::live_dot(theme::working(&p), &p).into_any_element();
+        let mut list = v_flex().w_full().gap(z(12.));
+        if run.steps.is_empty() && run.done.is_none() {
+            list = list.child(row(going(), "Starting…".into()));
+        }
+        for (i, (step, notes)) in run.steps.iter().enumerate() {
+            let state = run.state(i);
+            let mark = match state {
+                StepState::Going => going(),
+                StepState::Failed => glyph("x", p.failed),
+                StepState::Skipped => glyph("circle-alert", p.blocked),
+                StepState::Done => glyph("check", p.finished),
+            };
+            let bar = run.progress.filter(|_| state == StepState::Going);
+            list = list.child(
+                v_flex()
+                    .w_full()
+                    .gap(z(2.))
+                    .child(row(mark, step_words(step, state)))
+                    .children(notes.iter().map(|n| div().pl(z(28.)).set(Type::Subheadline).text_color(p.secondary).child(note_words(n))))
+                    .children(bar.map(|(done, of)| div().w_full().pl(z(28.)).pt(z(6.)).child(progress_bar(done, of, theme::working(&p), p.fill, p.secondary)))),
+            );
+        }
+        if let Some(Err(e)) = &run.done {
+            list = list.child(div().pl(z(28.)).set(Type::Callout).text_color(p.failed).child(e.clone()));
+        }
+        list
+    }
 }
 
 /// how far something is: a thin bar, and "4.1 of 12.3 MB".
@@ -1168,7 +1217,30 @@ pub(crate) fn progress_bar(done: u64, of: u64, ink: Hsla, track: Hsla, words: Hs
     v_flex()
         .gap(px(5.))
         .w_full()
-        .max_w(px(360.))
         .child(div().h(px(4.)).w_full().rounded_full().bg(track).child(div().h_full().w(relative(share)).rounded_full().bg(ink)))
         .child(div().text_size(px(12.)).text_color(words).child(format!("{:.1} of {:.1} MB", mb(done), mb(of))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SetupRun, StepState, note_words, step_words};
+    use core::prelude::v1::test;
+
+    fn run(steps: &[(&str, &[&str])], done: Option<Result<(), String>>) -> SetupRun {
+        let steps = steps.iter().map(|(s, n)| ((*s).to_owned(), n.iter().map(|n| (*n).to_owned()).collect())).collect();
+        SetupRun { host: "a".into(), steps, progress: None, done, switch_after: false, started: std::time::Instant::now(), took: None }
+    }
+
+    #[test]
+    fn a_finished_step_reads_as_done_and_one_that_gave_way_does_not() {
+        let r = run(&[("Copying tessel to devbox (linux x86_64)", &[]), ("Installing Claude Code", &["couldn't install it (no curl)"]), ("Connecting over QUIC", &["timed out"]), ("Connecting over ssh", &[])], None);
+        let said: Vec<String> = r.steps.iter().enumerate().map(|(i, (s, _))| step_words(s, r.state(i))).collect();
+        assert_eq!(said, ["Copied tessel to devbox", "Installing Claude Code", "Connecting directly", "Connecting over SSH"]);
+        assert_eq!((r.state(1), r.state(2), r.state(3)), (StepState::Skipped, StepState::Skipped, StepState::Going));
+        let r = run(&[("Connecting over QUIC", &[])], Some(Ok(())));
+        assert_eq!(step_words(&r.steps[0].0, r.state(0)), "Connected directly");
+        let r = run(&[("Reaching devbox over ssh", &[])], Some(Err("no".into())));
+        assert_eq!(step_words(&r.steps[0].0, r.state(0)), "Reaching devbox over SSH");
+        assert_eq!((note_words("already up to date"), note_words("tesseld, 12.3 MB")), ("Already up to date".to_owned(), "tesseld, 12.3 MB".to_owned()));
+    }
 }

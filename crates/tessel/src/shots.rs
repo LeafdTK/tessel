@@ -1074,6 +1074,7 @@ fn setup_run(host: String, ready: bool) -> crate::shell::hosts::SetupRun {
         done: ready.then_some(Ok(())),
         switch_after: false,
         started: std::time::Instant::now() - Duration::from_secs(38),
+        took: ready.then_some(Duration::from_secs(38)),
     }
 }
 

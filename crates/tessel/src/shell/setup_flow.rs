@@ -200,7 +200,7 @@ impl Shell {
         let Some(host) = Hosts::load(&self.hosts.home).get(&id).cloned() else { return };
         let home = self.hosts.home.clone();
         if let Some(f) = self.hosts.flow.as_mut() {
-            f.bring_run = Some(super::hosts::SetupRun { host: id.clone(), steps: Vec::new(), progress: None, done: None, switch_after: false, started: Instant::now() });
+            f.bring_run = Some(super::hosts::SetupRun { host: id.clone(), steps: Vec::new(), progress: None, done: None, switch_after: false, started: Instant::now(), took: None });
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<Said, Result<(), String>>>();
         std::thread::spawn(move || {
@@ -227,7 +227,7 @@ impl Shell {
                                 Some((_, notes)) => notes.push(n),
                                 None => run.steps.push((n, Vec::new())),
                             },
-                            Err(r) => run.done = Some(r),
+                            Err(r) => run.finish(r),
                         }
                     }
                     cx.notify();
@@ -396,10 +396,12 @@ impl Shell {
             Step::Setup => "Close",
             Step::Ready => "Done",
         };
+        let took = self.flow_run().and_then(|r| r.took).filter(|_| step == Step::Ready);
+        let aside = if running { Some("Closing this doesn't stop it.".to_owned()) } else { took.map(|t| format!("Took {}s", t.as_secs())) };
         let footer = h_flex()
             .gap_2()
             .justify_end()
-            .children(running.then(|| div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).child("Closing this doesn't stop it.")))
+            .children(aside.map(|t| div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).child(t)))
             .when(matches!(step, Step::Where | Step::Bring), |d| {
                 d.child(theme::button(&p, "flow-close", "Cancel", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.flow_close(cx))))
             })
@@ -685,33 +687,9 @@ impl Shell {
     }
 
     fn flow_progress(&self) -> AnyElement {
-        let p = self.palette.get();
-        let line = |mark: AnyElement, ink: Hsla, text: String| h_flex().gap(px(10.)).items_start().child(h_flex().size(px(18.)).flex_shrink_0().justify_center().child(mark)).child(div().flex_1().min_w_0().text_color(ink).child(text));
-        let glyph = |name: &str, ink: Hsla| Icon::empty().path(format!("icons/{name}.svg")).size(px(14.)).text_color(ink).into_any_element();
-        let going = || super::live_dot(theme::working(&p), &p).into_any_element();
-        let mut log = v_flex().gap(px(8.)).set(Type::Body);
-        let Some(run) = self.flow_run() else { return log.child(line(going(), p.label, "Starting…".into())).into_any_element() };
-        let n = run.steps.len();
-        for (i, (s, notes)) in run.steps.iter().enumerate() {
-            let last = i + 1 == n;
-            let (mark, ink) = match (&run.done, last) {
-                (None, true) => (going(), p.label),
-                (Some(Err(_)), true) => (glyph("x", p.failed), p.label),
-                _ => (glyph("check", p.finished), p.secondary),
-            };
-            log = log.child(line(mark, ink, s.clone()));
-            for note in notes {
-                log = log.child(div().pl(px(28.)).set(Type::Subheadline).text_color(p.secondary).child(note.clone()));
-            }
-            if let (true, None, Some((done, of))) = (last, &run.done, run.progress) {
-                log = log.child(div().pl(px(28.)).child(super::hosts::progress_bar(done, of, theme::working(&p), p.fill, p.secondary)));
-            }
+        match self.flow_run() {
+            Some(run) => self.steps_el(run).into_any_element(),
+            None => div().set(Type::Body).child("Starting…").into_any_element(),
         }
-        match &run.done {
-            Some(Ok(())) => log = log.child(div().pl(px(28.)).set(Type::Subheadline).text_color(p.secondary).child(format!("Took {}s", run.started.elapsed().as_secs()))),
-            Some(Err(e)) => log = log.child(div().pl(px(28.)).text_color(p.failed).child(e.clone())),
-            None => {}
-        }
-        log.into_any_element()
     }
 }
