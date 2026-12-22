@@ -579,19 +579,25 @@ impl ThemeSpec {
 
     /// layer another theme over this one: what it sets wins.
     pub fn merge(&mut self, over: ThemeSpec) {
-        self.base = over.base.or(self.base);
-        self.dark = over.dark.or(self.dark);
-        self.font = over.font.or(self.font.take());
-        self.scale = over.scale.or(self.scale);
-        self.mono = over.mono.or(self.mono.take());
-        self.compact = over.compact.or(self.compact);
-        self.message_size = over.message_size.or(self.message_size);
-        self.glass = over.glass.or(self.glass);
-        self.felt = over.felt.or(self.felt);
-        self.term_size = over.term_size.or(self.term_size);
-        self.term_colors = over.term_colors.or(self.term_colors.take());
-        self.light.extend(over.light);
-        self.dark_tokens.extend(over.dark_tokens);
+        let ThemeSpec { base, dark, font, features, mono, light, dark_tokens, freestyle, scale, compact, glass, felt, glow, term_size, message_size, term_colors } = over;
+        self.base = base.or(self.base);
+        self.dark = dark.or(self.dark);
+        self.font = font.or(self.font.take());
+        if !features.is_empty() {
+            self.features = features;
+        }
+        self.mono = mono.or(self.mono.take());
+        self.light.extend(light);
+        self.dark_tokens.extend(dark_tokens);
+        self.freestyle |= freestyle;
+        self.scale = scale.or(self.scale);
+        self.compact = compact.or(self.compact);
+        self.glass = glass.or(self.glass);
+        self.felt = felt.or(self.felt);
+        self.glow = glow.or(self.glow);
+        self.term_size = term_size.or(self.term_size);
+        self.message_size = message_size.or(self.message_size);
+        self.term_colors = term_colors.or(self.term_colors.take());
     }
 
     /// the palette for one appearance.
@@ -1621,6 +1627,12 @@ mod tests {
         assert_eq!(ui.theme.base, Some(Base::Orchard));
         assert_eq!(ui.theme.palette(false).accent, hex("#123456").unwrap());
         assert_ne!(ui.theme.palette(true).accent, hex("#123456").unwrap(), "only the light accent was set");
+    }
+
+    #[test]
+    fn a_themes_characters_and_glow_reach_the_window() {
+        let ui = parse(r#"{"theme": {"features": ["ss01", "zero"], "glow": true}}"#).unwrap();
+        assert_eq!((ui.theme.features, ui.theme.glow), (vec!["ss01".to_owned(), "zero".to_owned()], Some(true)));
     }
 
     #[test]
