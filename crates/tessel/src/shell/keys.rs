@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::Icon;
 use tessel_proto::keys::KeyInfo;
 use tessel_proto::{Request, Response};
 
@@ -166,7 +165,7 @@ impl Shell {
                     line(&p, format!("key-use-{i}"), i == 0)
                         .min_h(theme::z(32.))
                         .py(theme::z(4.))
-                        .child(Icon::empty().path(if u.allowed { "icons/check.svg" } else { "icons/x.svg" }).size(theme::z(14.)).text_color(if u.allowed { p.secondary } else { p.failed }))
+                        .child(super::frame::mark(if u.allowed { super::frame::Mark::Done } else { super::frame::Mark::Failed }, false, &p))
                         .child(div().flex_1().min_w_0().set(Type::Code).text_color(p.secondary).truncate().child(format!("{} {}{}", u.method, u.host, u.path))),
                 );
             }

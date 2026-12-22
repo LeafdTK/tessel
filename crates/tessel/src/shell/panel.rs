@@ -1391,7 +1391,7 @@ impl Shell {
         let sid = s.id;
         let armed = self.confirm_delete == Some(sid);
         col.child(
-            h_flex().px_3().pt(px(20.)).child(
+            h_flex().pt(px(20.)).child(
                 theme::delete_button(&p, "delete-session", "Delete chat", armed)
                     .test_support()
                     .on_click(cx.listener(move |this, _, _, cx| this.delete(sid, cx))),
