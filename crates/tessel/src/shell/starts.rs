@@ -283,13 +283,12 @@ impl Shell {
             .px(theme::z(8.))
             .gap(theme::z(8.))
             .rounded(theme::z(theme::R_FLOAT_ITEM))
-            .when(held, |d| d.opacity(0.5))
             .when(!held, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().set(Type::Body).text_color(p.label).child(title))
+                    .child(div().truncate().set(Type::Body).text_color(if held { p.tertiary } else { p.label }).child(title))
                     .when(!detail.is_empty(), |d| d.child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(detail))),
             )
             .when(on, |d| d.child(Icon::empty().path("icons/check.svg").size(theme::z(13.)).text_color(p.accent)))

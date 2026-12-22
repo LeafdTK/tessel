@@ -131,8 +131,8 @@ impl Palette {
     pub fn ink() -> Self {
         Self {
             dark: true,
-            window: ink(0x0f1113, 1.0),
-            sidebar: ink(0x07080a, 1.0),
+            window: ink(0x141210, 1.0),
+            sidebar: ink(0x0c0b09, 1.0),
             separator: ink(0xece6db, 0.09),
             label: ink(0xece6db, 1.0),
             secondary: ink(0xa19d94, 1.0),
@@ -141,9 +141,9 @@ impl Palette {
             selection: ink(0xece6db, 0.10),
             hover: ink(0xece6db, 0.05),
             fill: ink(0xece6db, 0.06),
-            raised: ink(0x16191b, 1.0),
+            raised: ink(0x1d1a17, 1.0),
             accent: ink(0xece6db, 1.0),
-            on_accent: ink(0x07080a, 1.0),
+            on_accent: ink(0x0c0b09, 1.0),
             blocked: ink(0xef9f6c, 1.0),
             failed: ink(0xef7f70, 1.0),
             finished: ink(0x9fd49a, 1.0),
@@ -397,9 +397,21 @@ pub fn apply(force_dark: Option<bool>, spec: &ThemeSpec, window: &mut Window, cx
         t.colors.foreground = palette.label;
         t.colors.muted_foreground = palette.secondary;
         t.colors.border = palette.separator;
-        // menus and popovers float above the window: lighter in the dark, as
-        // a raised sheet is, never the library's near-black.
-        t.colors.popover = palette.raised;
+        t.colors.popover = floating(&palette);
+        t.colors.secondary = palette.fill;
+        t.colors.secondary_hover = palette.hover;
+        t.colors.secondary_active = palette.hover;
+        t.colors.secondary_foreground = palette.label;
+        t.colors.button = palette.raised;
+        t.colors.button_hover = palette.hover;
+        t.colors.button_active = palette.hover;
+        t.colors.button_secondary = palette.fill;
+        t.colors.button_secondary_hover = palette.hover;
+        t.colors.button_secondary_active = palette.hover;
+        t.colors.accent = palette.hover;
+        t.colors.accent_foreground = palette.label;
+        t.colors.muted = palette.fill;
+        t.colors.switch = palette.tertiary.opacity(0.45);
         t.colors.popover_foreground = palette.label;
         t.colors.primary = palette.accent;
         t.colors.primary_hover = palette.accent;
@@ -704,24 +716,28 @@ pub fn float_item_with(p: &Palette, id: impl Into<SharedString>, icon: Option<&s
     float_row(p, id, icon, name.into(), note, keys, current, None)
 }
 
+pub fn float_off(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: impl Into<SharedString>, why: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    float_row(p, id, icon, name.into(), Some(why), None, false, Some((p.tertiary, gpui_kit::transparent_black()))).cursor_default()
+}
+
 /// a menu item that destroys something: red, with a red wash under the pointer.
 pub fn float_danger(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: impl Into<SharedString>, note: Option<&str>) -> gpui_kit::Stateful<gpui_kit::Div> {
-    float_row(p, id, icon, name.into(), note, None, false, Some(p.failed))
+    float_row(p, id, icon, name.into(), note, None, false, Some((p.failed, p.failed.opacity(0.12))))
 }
 
 /// a menu item, dense: 28 tall (40 with a description), 8 in from the sides
 /// and between icon and label, 13 text, a 14 point icon in the muted ink, and
 /// a corner concentric with the menu's.
 #[allow(clippy::too_many_arguments)]
-fn float_row(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: SharedString, note: Option<&str>, keys: Option<&str>, current: bool, danger: Option<Hsla>) -> gpui_kit::Stateful<gpui_kit::Div> {
+fn float_row(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name: SharedString, note: Option<&str>, keys: Option<&str>, current: bool, tone: Option<(Hsla, Hsla)>) -> gpui_kit::Stateful<gpui_kit::Div> {
     use gpui_kit::component::{Icon, h_flex};
     use gpui_kit::prelude::FluentBuilder as _;
     use gpui_kit::{InteractiveElement as _, ParentElement as _, div};
     let note = note.map(str::to_owned);
     let p = *p;
-    let ink = danger.unwrap_or(p.label);
-    let icon_ink = danger.unwrap_or(if current { p.accent } else { p.secondary });
-    let wash = danger.map_or(p.hover, |d| d.opacity(0.12));
+    let ink = tone.map_or(p.label, |t| t.0);
+    let icon_ink = tone.map_or(if current { p.accent } else { p.secondary }, |t| t.0);
+    let wash = tone.map_or(p.hover, |t| t.1);
     let rich = note.is_some();
     h_flex()
         .id(id.into())
@@ -741,7 +757,7 @@ fn float_row(p: &Palette, id: impl Into<SharedString>, icon: Option<&str>, name:
                 .min_w_0()
                 .gap(px(1.))
                 .child(div().text_size(z(13.)).line_height(z(17.)).truncate().child(name))
-                .children(note.map(|n| div().text_size(z(11.5)).line_height(z(15.)).text_color(p.tertiary).truncate().child(n))),
+                .children(note.map(|n| div().text_size(z(11.5)).line_height(z(15.)).text_color(p.secondary).truncate().child(n))),
         )
         .children(keys.map(|k| div().pl(z(14.)).child(keycaps(&p, k))))
         .when(current, |d| d.child(div().flex_shrink_0().text_color(p.accent).child(Icon::empty().path("icons/check.svg").size(z(13.)))))
@@ -835,6 +851,14 @@ pub fn side_row(p: &Palette, id: impl Into<SharedString>, on: bool, h: f32) -> g
         .when(!on, move |d| d.hover(move |d| d.bg(p.hover)))
 }
 
+pub fn floating(p: &Palette) -> Hsla {
+    if p.dark { over(p.label.opacity(0.05), p.raised) } else { p.raised }
+}
+
+pub fn lifted(p: &Palette) -> Hsla {
+    if p.dark { over(p.label.opacity(0.17), over(p.fill, p.window)) } else { p.raised }
+}
+
 /// the tray a set of segments sits in.
 pub fn tray(p: &Palette) -> gpui_kit::Div {
     use gpui_kit::component::h_flex;
@@ -855,7 +879,7 @@ pub fn segment(p: &Palette, id: impl Into<SharedString>, label: impl Into<Shared
         .rounded(z(nested(R_CONTROL, TRAY_PAD)))
         .set(Type::Callout)
         .cursor_pointer()
-        .when(on, |d| d.bg(p.raised).shadow_sm().text_color(p.label).font_weight(FontWeight::MEDIUM))
+        .when(on, |d| d.bg(lifted(&p)).when(!p.dark, |d| d.shadow_sm()).text_color(p.label).font_weight(FontWeight::MEDIUM))
         .when(!on, |d| d.text_color(p.secondary).hover(|d| d.text_color(p.label)))
         .child(label.into())
 }
