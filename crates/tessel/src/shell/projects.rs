@@ -446,7 +446,7 @@ impl Shell {
             .gap_2()
             .child(label("Parent folder"))
             .child(h_flex().gap_2().child(field(&self.project_parent, "project-parent")).when(!remote, |d| {
-                d.child(theme::button(&p, "project-browse", "Browse", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.browse_parent(window, cx))))
+                d.child(theme::button(&p, "project-browse", "Browse", None, theme::ButtonKind::Secondary).h(theme::z(32.)).test_support().on_click(cx.listener(|this, _, window, cx| this.browse_parent(window, cx))))
             }));
 
         let mut body = v_flex().gap_5();
@@ -602,7 +602,7 @@ impl Shell {
         let path = h_flex()
             .gap_2()
             .child(div().flex_1().child(Input::new(&self.project_parent).id("host-folder-path")))
-            .child(theme::button(&p, "host-folder-go", "Go", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
+            .child(theme::button(&p, "host-folder-go", "Go", None, theme::ButtonKind::Secondary).h(theme::z(32.)).test_support().on_click(cx.listener(|this, _, _, cx| {
                 let path = this.project_parent.read(cx).value().trim().to_owned();
                 this.browse_host(if path.is_empty() { "~".into() } else { path });
                 cx.notify();
@@ -635,7 +635,7 @@ impl Shell {
                 }
                 if let Some((up, _)) = here.rsplit_once('/') {
                     let up = if up.is_empty() { "/".to_owned() } else { up.to_owned() };
-                    list = list.child(row("host-folder-up".into(), "corner-left-up", "..".into(), up, cx));
+                    list = list.child(row("host-folder-up".into(), "corner-left-up", "Parent folder".into(), up, cx));
                 }
                 for (i, f) in folders.iter().enumerate() {
                     let to = format!("{}/{f}", here.trim_end_matches('/'));

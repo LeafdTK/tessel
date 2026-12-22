@@ -367,7 +367,7 @@ impl Shell {
                 }
                 InputKind::Select | InputKind::Multiselect | InputKind::Unknown => self.choice_field(f, i, cx),
             };
-            fields = fields.child(v_flex().gap_1p5().child(label).child(control));
+            fields = fields.child(if i.kind == InputKind::Toggle { h_flex().w_full().justify_between().gap_3().child(label).child(control) } else { v_flex().gap_1p5().child(label).child(control) });
         }
         let filled = w.inputs.iter().filter(|i| !i.optional && i.kind != InputKind::Toggle).all(|i| match f.texts.get(&i.id) {
             Some(state) => !state.read(cx).value().trim().is_empty(),
