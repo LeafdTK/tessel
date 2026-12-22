@@ -313,6 +313,7 @@ impl Shell {
             .text_color(p.secondary)
             .hover(|d| d.bg(p.hover).text_color(p.label))
             .on_click(cx.listener(|_, _, window, cx| {
+                super::outside();
                 let pick = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
                 cx.spawn_in(window, async move |this, cx| {
                     let Ok(Ok(Some(paths))) = pick.await else { return };
@@ -564,7 +565,7 @@ impl Shell {
                             .truncate()
                             .cursor_pointer()
                             .hover(|d| d.underline())
-                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open)))
+                            .on_click(cx.listener(move |_, _, _, cx| super::open_url(cx, &open)))
                             .set(Type::Body)
                             .text_color(p.label)
                             .child(issue.title.clone()),

@@ -315,7 +315,7 @@ impl Shell {
                 );
             }
             if let Some(link) = s.origin.as_ref().and_then(|o| o.link.clone()) {
-                more = more.child(theme::button(&p, "map-origin-link", "Open in Slack", Some("arrow-up-right"), theme::ButtonKind::Secondary).on_click(move |_, _, cx| cx.open_url(&link)).test_support());
+                more = more.child(theme::button(&p, "map-origin-link", "Open in Slack", Some("arrow-up-right"), theme::ButtonKind::Secondary).on_click(move |_, _, cx| super::open_url(cx, &link)).test_support());
             }
             more = more.child(
                 theme::button(&p, "map-open", "Open chat", None, theme::ButtonKind::Secondary)

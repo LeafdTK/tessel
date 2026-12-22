@@ -820,10 +820,11 @@ pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedS
 pub fn side_row(p: &Palette, id: impl Into<SharedString>, on: bool, h: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
     use gpui_kit::component::h_flex;
     use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::InteractiveElement as _;
+    use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
     let p = *p;
     h_flex()
         .id(id.into())
+        .aria_selected(on)
         .mx(z(SIDE_INSET))
         .px(z(SIDE_PAD))
         .gap(z(10.))
@@ -844,10 +845,11 @@ pub fn tray(p: &Palette) -> gpui_kit::Div {
 pub fn segment(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     use gpui_kit::component::h_flex;
     use gpui_kit::prelude::FluentBuilder as _;
-    use gpui_kit::{InteractiveElement as _, ParentElement as _};
+    use gpui_kit::{InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _};
     let p = *p;
     h_flex()
         .id(id.into())
+        .aria_selected(on)
         .h_full()
         .px(z(10.))
         .rounded(z(nested(R_CONTROL, TRAY_PAD)))

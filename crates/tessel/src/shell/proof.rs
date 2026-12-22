@@ -419,7 +419,7 @@ impl Shell {
                         .aria_label(SharedString::from(name.clone()))
                         .w(px(150.))
                         .gap(px(4.))
-                        .when(local, |d| d.cursor_pointer().on_click(move |_, _, cx| cx.open_with_system(std::path::Path::new(&open))))
+                        .when(local, |d| d.cursor_pointer().on_click(move |_, _, cx| if super::outside() { cx.open_with_system(std::path::Path::new(&open)) }))
                         .child(
                             div()
                                 .h(px(94.))

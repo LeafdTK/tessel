@@ -222,6 +222,7 @@ impl Shell {
     }
 
     pub(crate) fn choose_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        super::outside();
         let pick = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = pick.await else { return };

@@ -1582,6 +1582,7 @@ impl Shell {
                     .test_support()
                     .group(group)
                     .aria_label(SharedString::from(format!("{}{}", s.goal, if on { ", open" } else { "" })))
+                    .aria_selected(on)
                     .flex_shrink_0()
                     .h(theme::z(28.))
                     .pl(theme::z(10.))

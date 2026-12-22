@@ -459,7 +459,7 @@ impl Shell {
             )
             .child(tool("browser-external", "arrow-up-right", "Open in your browser").on_click(move |_, _, cx| {
                 if !url.is_empty() {
-                    cx.open_url(&url);
+                    super::open_url(cx, &url);
                 }
             }));
         let me = cx.entity().downgrade();

@@ -12,6 +12,7 @@ use tessel_proto::views::{Graded, Metrics};
 use tessel_proto::*;
 use tokio::sync::mpsc;
 
+pub mod clicks;
 pub(crate) mod demo;
 pub(crate) mod goal;
 
@@ -184,8 +185,10 @@ fn many() -> Vec<Task> {
             let mut t = t.clone();
             t.id = format!("{}{n:02}", t.id);
             t.updated_ms = t.updated_ms.saturating_sub(n as u64 * 600_000);
+            t.ask = t.ask.map(|a| a.replace("an Orchard", ["an Orchard", "a Vercel", "a Fly", "a Render"][n % 4]));
             for note in &mut t.notes {
                 note.at_ms = note.at_ms.saturating_sub(n as u64 * 600_000);
+                note.text = note.text.replace("from 30s", &format!("from {}s", 30 + n * 5)).replace("an Orchard", ["an Orchard", "a Vercel", "a Fly", "a Render"][n % 4]);
             }
             out.push(t);
         }
@@ -564,9 +567,22 @@ fn save(frame: image::RgbaImage, path: &Path) -> Result<(), String> {
     frame.save(path).map_err(|e| format!("saving {}: {e}", path.display()))
 }
 
-pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
-    gpui_apple::seen::read();
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+pub(crate) struct Scene {
+    window: WindowHandle<Shell>,
+    cmds: mpsc::UnboundedReceiver<crate::bridge::Cmd>,
+    _events: mpsc::UnboundedSender<UiEvent>,
+    scratch: PathBuf,
+}
+
+impl Scene {
+    fn close(self, cx: &mut VisualTestAppContext) {
+        let _ = self.window.update(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
+        let _ = std::fs::remove_dir_all(&self.scratch);
+    }
+}
+
+fn test_app() -> VisualTestAppContext {
     let platform = gpui_kit::platform::current_platform(false);
     let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(gpui_kit::assets::AllAssets));
     cx.update(|cx| {
@@ -574,254 +590,263 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         crate::theme::add_fonts(cx);
         crate::bind_keys(cx);
     });
-    let mut saved = Vec::new();
+    cx
+}
+
+fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path>, dark: bool) -> Result<Scene, String> {
+    let (cmd_tx, mut cmds) = mpsc::unbounded_channel();
+    let (events, event_rx) = mpsc::unbounded_channel();
+    let scratch = std::env::temp_dir().join(format!("tessel-shots-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&scratch);
+    let launch = Launch { dark: Some(dark), ui: Some(scratch.join("ui.json")), ..(screen.launch)() };
+    let window = cx
+        .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
+        .map_err(|e| format!("opening a window: {e:#}"))?;
+    let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
+    let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), ..DaemonSettings::default() };
+    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(sessions(shot)), snapshot(shot)] {
+        let _ = events.send(ev);
+    }
+    fill(cx, &window, &mut cmds, &events);
+    for (cmd, args) in screen.calls {
+        let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+        window.update(cx, |s, window, cx| s.exec(cmd, &args, window, cx)).map_err(|e| format!("{e:#}"))?.map_err(|e| format!("{} on {}: {e}", cmd, screen.name))?;
+        fill(cx, &window, &mut cmds, &events);
+    }
+    for ev in [
+        UiEvent::Answer {
+            tag: "tasks",
+            result: Ok(Response::Tasks {
+                tasks: if screen.name.ends_with("-empty") {
+                    Vec::new()
+                } else if let Some(scene) = goal_scene(screen.name) {
+                    tasks(false).into_iter().chain(goal::family(scene)).collect()
+                } else if screen.name.starts_with("board-many") {
+                    many()
+                } else if screen.name == "board-decided" {
+                    tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
+                } else {
+                    tasks(screen.name == "board-swatches")
+                },
+            }),
+        },
+        UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
+        UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
+        UiEvent::Answer { tag: "keys", result: Ok(keys()) },
+        UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
+    ] {
+        let _ = events.send(ev);
+    }
+    if screen.name == "settings-keys-calendar-adding" {
+        let _ = window.update(cx, |s, _, _| s.settings_adding = Some("calendar"));
+    } else if screen.name.contains("-calendar") {
+        let _ = events.send(UiEvent::Answer { tag: "keys", result: Ok(keys_with_calendar()) });
+        let _ = events.send(UiEvent::Calendar(calendar(screen.name.ends_with("-error"))));
+    }
+    if screen.name == "settings-you-empty" {
+        let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });
+    }
+    if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
+    }
+    if screen.name == "settings-you-adding" {
+        let _ = window.update(cx, |s, _, _| s.settings_adding = Some("mcp"));
+    }
+    if let Some(scene) = goal_scene(screen.name) {
+        let open = screen.name.ends_with("-open");
+        let _ = window.update(cx, |s, _, _| {
+            s.stage_pick = Some(goal::id(scene));
+            if open {
+                s.stage_open.extend(["goal-timeline", "goal-item-search", "goal-item-wrap", "goal-asked-goal-busy"].map(str::to_owned));
+            }
+        });
+        settle(cx, &window);
+        fill(cx, &window, &mut cmds, &events);
+        if open {
+            let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("stage", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))), cx));
+        }
+    }
+    if screen.name == "board-open" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tab12".into()));
+    }
+    if let Some(id) = screen.name.strip_prefix("menu-") {
+        if id == "land" {
+            let _ = window.update(cx, |s, _, _| s.stage_pick = Some("new".into()));
+        }
+        settle(cx, &window);
+        let id: &'static str = if id == "bother" { "bother" } else { "board-land" };
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click(id, cx));
+    }
+    if screen.name == "board-task" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
+    }
+    if screen.name == "board-blocked" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));
+    }
+    if screen.name == "panel-remarks" {
+        use crate::shell::remarks::About;
+        use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+        let _ = window.update(cx, |s, window, cx| {
+            let path = s.ws.selected.clone().unwrap_or_default();
+            let mut on = |from: usize, to: usize, text: &str| {
+                s.remark_on(About::Chat(sid(1)), &DiffLineRange::new(path.clone(), DiffSide::Modified, from, to), window, cx);
+                s.remarks.input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx));
+            };
+            on(14, 16, "Expired codes should say when they expired, not just that they did. Support gets asked this every week.");
+            on(19, 19, "Round down here");
+        });
+    }
+    if screen.name == "palette-said" {
+        let said = |n: u128, by_you: bool, part: &str| tessel_proto::Said { session: sid(n), item: tessel_proto::ItemId::from("said"), at_ms: now(), by_you, part: part.into() };
+        let _ = window.update(cx, |s, window, cx| {
+            s.palette_ui.input.update(cx, |i, cx| i.set_value("coupon", window, cx));
+            s.palette_ui.said_for = "coupon".into();
+        });
+        let messages = vec![
+            said(1, true, "…a coupon that expired yesterday still takes 20% off at checkout, and nobody noticed until support got three emails about it on the same morning"),
+            said(3, false, "The coupon check runs before the cart total is final, so an empty cart passes it."),
+        ];
+        let _ = events.send(UiEvent::Answer { tag: "palette.said", result: Ok(Response::Found { messages }) });
+    }
+    if screen.name == "board-palette" {
+        let _ = window.update(cx, |s, window, cx| {
+            s.stage_pick = Some("t1a2b".into());
+            s.open_palette(cx);
+            s.palette_ui.input.update(cx, |i, cx| i.set_value("this task", window, cx));
+        });
+    }
+    if screen.name == "board-snoozed" {
+        let mut all = sessions(shot);
+        for s in all.iter_mut().filter(|s| s.id == sid(7)) {
+            s.snoozed_until = Some(now() + 3 * 3_600_000);
+        }
+        let _ = events.send(UiEvent::Sessions(all));
+        let _ = window.update(cx, |s, _, _| {
+            s.show_snoozed = true;
+            s.snoozing = Some(crate::shell::later::Later::Session(sid(6)));
+        });
+    }
+    if screen.name == "settings-agents" {
+        let rule = |id: &str, repo: &str, rule: &str| tessel_proto::Allowed { id: id.into(), repo: repo.into(), rule: tessel_proto::AllowRule { tool: "Bash".into(), rule: rule.into() }, since_ms: now() };
+        let allowed = vec![rule("a1", "/work/shop", "cargo test *"), rule("a2", "/work/shop", "kubectl get pods *"), rule("a3", "/work/billing", "pnpm run lint")];
+        let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
+    }
+    if screen.name == "chat-limit" {
+        let mut all = sessions(shot);
+        if let Some(s) = all.first_mut() {
+            s.run_state = RunState::Idle;
+            s.attention = None;
+            s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 2 * 3_600_000, carries_on: true });
+        }
+        if let Some(s) = all.get_mut(1) {
+            s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 70 * 3_600_000, carries_on: true });
+        }
+        let _ = events.send(UiEvent::Sessions(all));
+    }
+    if screen.name == "chat-queued" {
+        let mut all = sessions(shot);
+        if let Some(s) = all.first_mut() {
+            s.run_state = RunState::Working;
+            s.attention = None;
+            s.queued = vec!["Also keep coupons off gift cards".into(), "Then run the checkout tests again and show me the diff".into()];
+        }
+        let _ = events.send(UiEvent::Sessions(all));
+    }
+    if screen.name == "board-talk" || screen.name == "board-asked" {
+        let talk = screen.name == "board-talk";
+        let _ = window.update(cx, |s, _, _| {
+            s.foreman = Some(sid(4));
+            if talk {
+                s.stage_pick = Some("talk".into());
+            }
+        });
+        settle(cx, &window);
+        let _ = events.send(talk_snapshot());
+    }
+    if screen.name == "board-map" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("map".into()));
+    }
+    if screen.name == "board-many-all" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("all".into()));
+    }
+    if screen.name == "board-all" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("all".into()));
+        settle(cx, &window);
+        for (n, steps) in [(2u128, vec![("Read", "src/product/stock.rs"), ("Edit", "src/product/stock.rs"), ("Grep", "low_stock"), ("Edit", "src/product/view.rs"), ("Bash", "cargo test -q stock")]), (3u128, vec![("Read", "src/hooks/retry.rs"), ("Edit", "src/hooks/retry.rs"), ("Write", "tests/retry_test.rs"), ("Bash", "cargo test -q -p hooks")])] {
+            let _ = events.send(work_snapshot(n, &steps));
+        }
+    }
+    if screen.name == "board-new" {
+        let _ = window.update(cx, |s, _, _| {
+            s.stage_pick = Some("new".into());
+            s.board_project = Some("/Users/you/code/shop".into());
+        });
+        settle(cx, &window);
+        let issue = |n: u64, title: &str| tessel_proto::task::IssueInfo { number: n, title: title.into(), url: format!("https://github.com/you/shop/issues/{n}"), labels: vec![] };
+        let _ = events.send(UiEvent::Answer { tag: "issues", result: Ok(Response::IssueList { issues: vec![issue(57, "Search field clips its placeholder"), issue(61, "Cart badge doesn't update after removing an item"), issue(64, "Add Apple Pay at checkout"), issue(66, "Product images load slowly on 3G")] }) });
+    }
+    if let Some(kind) = screen.name.strip_prefix("chat-").filter(|k| ["working", "permission", "question", "plan", "failed", "stalled"].contains(k)).or_else(|| screen.name.ends_with("-surfaces").then_some("surfaces")) {
+        let snap = demo::busy(sessions(shot).remove(0), kind);
+        if let UiEvent::Snapshot(s) = &snap {
+            let _ = events.send(UiEvent::Session(s.summary.clone()));
+        }
+        let _ = events.send(snap);
+    }
+    if let Some(which) = screen.name.strip_prefix("sheet-") {
+        use crate::shell::projects::Sheet;
+        let sheet = match which {
+            "clone" => Sheet::Clone,
+            "folder" => Sheet::Folder,
+            _ => Sheet::Create,
+        };
+        let _ = window.update(cx, |s, _, cx| {
+            s.open_sheet(sheet, cx);
+            if which == "folder" {
+                s.browse_host("/Users/you/code".into());
+            }
+        });
+    }
+    if let Some(step) = screen.name.strip_prefix("host-").filter(|s| *s != "new") {
+        let _ = window.update(cx, |s, _, _| set_up_box(s, step));
+    }
+    if screen.name == "deleted" {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("nav-deleted", cx));
+    }
+    if screen.name == "layout-broken" {
+        let _ = window.update(cx, |s, _, _| s.ui_error = Some("root.children[1]: \"pannes\" isn't a type. Close to it: panes".into()));
+    }
+    if screen.name.ends_with("-notice") {
+        let _ = window.update(cx, |s, _, _| s.error = Some("Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
+    }
+    settle(cx, &window);
+    fill(cx, &window, &mut cmds, &events);
+    Ok(Scene { window, cmds, _events: events, scratch })
+}
+
+pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
+    gpui_apple::seen::read();
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut cx = test_app();
+    let mut saved: Vec<PathBuf> = Vec::new();
     let only = std::env::var("TESSEL_SHOTS_ONLY").ok();
     for screen in SCREENS {
         if only.as_deref().is_some_and(|o| !screen.name.starts_with(o)) {
             continue;
         }
-        let (cmd_tx, mut cmds) = mpsc::unbounded_channel();
-        let (events, event_rx) = mpsc::unbounded_channel();
-        let scratch = std::env::temp_dir().join(format!("tessel-shots-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::create_dir_all(&scratch);
-        let launch = Launch { dark: Some(dark), ui: Some(scratch.join("ui.json")), ..(screen.launch)() };
-        let window = cx
-            .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
-            .map_err(|e| format!("opening a window: {e:#}"))?;
-        let _ = window.update(&mut cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
-        let shot = saved.first().map(PathBuf::as_path);
-        let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), ..DaemonSettings::default() };
-        for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(sessions(shot)), snapshot(shot)] {
-            let _ = events.send(ev);
-        }
-        fill(&mut cx, &window, &mut cmds, &events);
-        for (cmd, args) in screen.calls {
-            let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
-            window.update(&mut cx, |s, window, cx| s.exec(cmd, &args, window, cx)).map_err(|e| format!("{e:#}"))?.map_err(|e| format!("{} on {}: {e}", cmd, screen.name))?;
-            fill(&mut cx, &window, &mut cmds, &events);
-        }
-        for ev in [
-            UiEvent::Answer {
-                tag: "tasks",
-                result: Ok(Response::Tasks {
-                    tasks: if screen.name.ends_with("-empty") {
-                        Vec::new()
-                    } else if let Some(scene) = goal_scene(screen.name) {
-                        tasks(false).into_iter().chain(goal::family(scene)).collect()
-                    } else if screen.name.starts_with("board-many") {
-                        many()
-                    } else if screen.name == "board-decided" {
-                        tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
-                    } else {
-                        tasks(screen.name == "board-swatches")
-                    },
-                }),
-            },
-            UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
-            UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
-            UiEvent::Answer { tag: "keys", result: Ok(keys()) },
-            UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
-        ] {
-            let _ = events.send(ev);
-        }
-        if screen.name == "settings-keys-calendar-adding" {
-            let _ = window.update(&mut cx, |s, _, _| s.settings_adding = Some("calendar"));
-        } else if screen.name.contains("-calendar") {
-            let _ = events.send(UiEvent::Answer { tag: "keys", result: Ok(keys_with_calendar()) });
-            let _ = events.send(UiEvent::Calendar(calendar(screen.name.ends_with("-error"))));
-        }
-        if screen.name == "settings-you-empty" {
-            let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });
-        }
-        if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
-            settle(&mut cx, &window);
-            let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
-        }
-        if screen.name == "settings-you-adding" {
-            let _ = window.update(&mut cx, |s, _, _| s.settings_adding = Some("mcp"));
-        }
-        if let Some(scene) = goal_scene(screen.name) {
-            let open = screen.name.ends_with("-open");
-            let _ = window.update(&mut cx, |s, _, _| {
-                s.stage_pick = Some(goal::id(scene));
-                if open {
-                    s.stage_open.extend(["goal-timeline", "goal-item-search", "goal-item-wrap", "goal-asked-goal-busy"].map(str::to_owned));
-                }
-            });
-            settle(&mut cx, &window);
-            fill(&mut cx, &window, &mut cmds, &events);
-            if open {
-                let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("stage", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))), cx));
-            }
-        }
-        if screen.name == "board-open" {
-            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("tab12".into()));
-        }
-        if let Some(id) = screen.name.strip_prefix("menu-") {
-            if id == "land" {
-                let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("new".into()));
-            }
-            settle(&mut cx, &window);
-            let id: &'static str = if id == "bother" { "bother" } else { "board-land" };
-            let _ = cx.update_window(window.into(), |_, window, cx| window.click(id, cx));
-        }
-        if screen.name == "board-task" {
-            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
-        }
-        if screen.name == "board-blocked" {
-            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));
-        }
-        if screen.name == "panel-remarks" {
-            use crate::shell::remarks::About;
-            use gpui_kit::component::diff::{DiffLineRange, DiffSide};
-            let _ = window.update(&mut cx, |s, window, cx| {
-                let path = s.ws.selected.clone().unwrap_or_default();
-                let mut on = |from: usize, to: usize, text: &str| {
-                    s.remark_on(About::Chat(sid(1)), &DiffLineRange::new(path.clone(), DiffSide::Modified, from, to), window, cx);
-                    s.remarks.input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx));
-                };
-                on(14, 16, "Expired codes should say when they expired, not just that they did. Support gets asked this every week.");
-                on(19, 19, "Round down here");
-            });
-        }
-        if screen.name == "palette-said" {
-            let said = |n: u128, by_you: bool, part: &str| tessel_proto::Said { session: sid(n), item: tessel_proto::ItemId::from("said"), at_ms: now(), by_you, part: part.into() };
-            let _ = window.update(&mut cx, |s, window, cx| {
-                s.palette_ui.input.update(cx, |i, cx| i.set_value("coupon", window, cx));
-                s.palette_ui.said_for = "coupon".into();
-            });
-            let messages = vec![
-                said(1, true, "…a coupon that expired yesterday still takes 20% off at checkout, and nobody noticed until support got three emails about it on the same morning"),
-                said(3, false, "The coupon check runs before the cart total is final, so an empty cart passes it."),
-            ];
-            let _ = events.send(UiEvent::Answer { tag: "palette.said", result: Ok(Response::Found { messages }) });
-        }
-        if screen.name == "board-palette" {
-            let _ = window.update(&mut cx, |s, window, cx| {
-                s.stage_pick = Some("t1a2b".into());
-                s.open_palette(cx);
-                s.palette_ui.input.update(cx, |i, cx| i.set_value("this task", window, cx));
-            });
-        }
-        if screen.name == "board-snoozed" {
-            let mut all = sessions(shot);
-            for s in all.iter_mut().filter(|s| s.id == sid(7)) {
-                s.snoozed_until = Some(now() + 3 * 3_600_000);
-            }
-            let _ = events.send(UiEvent::Sessions(all));
-            let _ = window.update(&mut cx, |s, _, _| {
-                s.show_snoozed = true;
-                s.snoozing = Some(crate::shell::later::Later::Session(sid(6)));
-            });
-        }
-        if screen.name == "settings-agents" {
-            let rule = |id: &str, repo: &str, rule: &str| tessel_proto::Allowed { id: id.into(), repo: repo.into(), rule: tessel_proto::AllowRule { tool: "Bash".into(), rule: rule.into() }, since_ms: now() };
-            let allowed = vec![rule("a1", "/work/shop", "cargo test *"), rule("a2", "/work/shop", "kubectl get pods *"), rule("a3", "/work/billing", "pnpm run lint")];
-            let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
-        }
-        if screen.name == "chat-limit" {
-            let mut all = sessions(shot);
-            if let Some(s) = all.first_mut() {
-                s.run_state = RunState::Idle;
-                s.attention = None;
-                s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 2 * 3_600_000, carries_on: true });
-            }
-            if let Some(s) = all.get_mut(1) {
-                s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 70 * 3_600_000, carries_on: true });
-            }
-            let _ = events.send(UiEvent::Sessions(all));
-        }
-        if screen.name == "chat-queued" {
-            let mut all = sessions(shot);
-            if let Some(s) = all.first_mut() {
-                s.run_state = RunState::Working;
-                s.attention = None;
-                s.queued = vec!["Also keep coupons off gift cards".into(), "Then run the checkout tests again and show me the diff".into()];
-            }
-            let _ = events.send(UiEvent::Sessions(all));
-        }
-        if screen.name == "board-talk" || screen.name == "board-asked" {
-            let talk = screen.name == "board-talk";
-            let _ = window.update(&mut cx, |s, _, _| {
-                s.foreman = Some(sid(4));
-                if talk {
-                    s.stage_pick = Some("talk".into());
-                }
-            });
-            settle(&mut cx, &window);
-            let _ = events.send(talk_snapshot());
-        }
-        if screen.name == "board-map" {
-            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("map".into()));
-        }
-        if screen.name == "board-many-all" {
-            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("all".into()));
-        }
-        if screen.name == "board-all" {
-            let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("all".into()));
-            settle(&mut cx, &window);
-            for (n, steps) in [(2u128, vec![("Read", "src/product/stock.rs"), ("Edit", "src/product/stock.rs"), ("Grep", "low_stock"), ("Edit", "src/product/view.rs"), ("Bash", "cargo test -q stock")]), (3u128, vec![("Read", "src/hooks/retry.rs"), ("Edit", "src/hooks/retry.rs"), ("Write", "tests/retry_test.rs"), ("Bash", "cargo test -q -p hooks")])] {
-                let _ = events.send(work_snapshot(n, &steps));
-            }
-        }
-        if screen.name == "board-new" {
-            let _ = window.update(&mut cx, |s, _, _| {
-                s.stage_pick = Some("new".into());
-                s.board_project = Some("/Users/you/code/shop".into());
-            });
-            settle(&mut cx, &window);
-            let issue = |n: u64, title: &str| tessel_proto::task::IssueInfo { number: n, title: title.into(), url: format!("https://github.com/you/shop/issues/{n}"), labels: vec![] };
-            let _ = events.send(UiEvent::Answer { tag: "issues", result: Ok(Response::IssueList { issues: vec![issue(57, "Search field clips its placeholder"), issue(61, "Cart badge doesn't update after removing an item"), issue(64, "Add Apple Pay at checkout"), issue(66, "Product images load slowly on 3G")] }) });
-        }
-        if let Some(kind) = screen.name.strip_prefix("chat-").filter(|k| ["working", "permission", "question", "plan", "failed", "stalled"].contains(k)).or_else(|| screen.name.ends_with("-surfaces").then_some("surfaces")) {
-            let snap = demo::busy(sessions(shot).remove(0), kind);
-            if let UiEvent::Snapshot(s) = &snap {
-                let _ = events.send(UiEvent::Session(s.summary.clone()));
-            }
-            let _ = events.send(snap);
-        }
-        if let Some(which) = screen.name.strip_prefix("sheet-") {
-            use crate::shell::projects::Sheet;
-            let sheet = match which {
-                "clone" => Sheet::Clone,
-                "folder" => Sheet::Folder,
-                _ => Sheet::Create,
-            };
-            let _ = window.update(&mut cx, |s, _, cx| {
-                s.open_sheet(sheet, cx);
-                if which == "folder" {
-                    s.browse_host("/Users/you/code".into());
-                }
-            });
-        }
-        if let Some(step) = screen.name.strip_prefix("host-").filter(|s| *s != "new") {
-            let _ = window.update(&mut cx, |s, _, _| set_up_box(s, step));
-        }
-        if screen.name == "deleted" {
-            settle(&mut cx, &window);
-            let _ = cx.update_window(window.into(), |_, window, cx| window.click("nav-deleted", cx));
-        }
-        if screen.name == "layout-broken" {
-            let _ = window.update(&mut cx, |s, _, _| s.ui_error = Some("root.children[1]: \"pannes\" isn't a type. Close to it: panes".into()));
-        }
-        if screen.name.ends_with("-notice") {
-            let _ = window.update(&mut cx, |s, _, _| s.error = Some("Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
-        }
-        settle(&mut cx, &window);
-        fill(&mut cx, &window, &mut cmds, &events);
+        let scene = open_scene(&mut cx, screen, saved.first().map(PathBuf::as_path), dark)?;
         gpui_apple::seen::watch();
-        let frame = cx.capture_screenshot(window.into()).map_err(|e| format!("picturing {}: {e:#}", screen.name))?;
+        let frame = cx.capture_screenshot(scene.window.into()).map_err(|e| format!("picturing {}: {e:#}", screen.name))?;
         let path = dir.join(format!("{}.png", screen.name));
         let scale = frame.width() as f32 / f32::from(shot_size().width);
-        let parts = cx.update_window(window.into(), |_, window, _| parts_of(window)).unwrap_or_default();
+        let parts = cx.update_window(scene.window.into(), |_, window, _| parts_of(window)).unwrap_or_default();
         for p in problems(&gpui_apple::seen::take(), &parts, scale) {
             println!("{}\t{}\t{}\t{}\t{:.0},{:.0}", screen.name, p.kind, p.near, p.said, p.at.x, p.at.y);
         }
         save(frame, &path)?;
         saved.push(path);
-        let _ = window.update(&mut cx, |_, window, _| window.remove_window());
-        cx.run_until_parked();
-        let _ = std::fs::remove_dir_all(&scratch);
+        scene.close(&mut cx);
     }
     Ok(saved)
 }

@@ -706,6 +706,7 @@ impl Shell {
 
     pub(crate) fn link_folder(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.ws_session else { return };
+        super::outside();
         let pick = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some("Link".into()) });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = pick.await else { return };
@@ -1196,7 +1197,7 @@ impl Shell {
                     .set(Type::Callout)
                     .text_color(p.label)
                     .hover(|d| d.text_color(p.accent))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .on_click(move |_, _, cx| super::open_url(cx, &url))
                     .child(format!("#{} {}", pr.number, pr.title)),
             )
             .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)));
@@ -1238,7 +1239,7 @@ impl Shell {
                     .when(url.is_some(), |d| d.hover(|d| d.bg(p.hover)))
                     .on_click(move |_, _, cx| {
                         if let Some(url) = &url {
-                            cx.open_url(url);
+                            super::open_url(cx, url);
                         }
                     })
                     .child(div().w(px(12.)).flex_shrink_0().set(Type::Callout).text_color(color).child(glyph))

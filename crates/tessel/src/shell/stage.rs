@@ -776,14 +776,14 @@ impl Shell {
             }))));
         }
         if let Some(url) = t.pr.clone() {
-            row = row.child(small(SharedString::from(format!("task-pr-{id}")), "Pull request", Box::new(move |_, _, cx| cx.open_url(&url))));
+            row = row.child(small(SharedString::from(format!("task-pr-{id}")), "Pull request", Box::new(move |_, _, cx| super::open_url(cx, &url))));
         }
         if let Some(url) = t.source.clone() {
-            row = row.child(small(SharedString::from(format!("task-source-{id}")), if url.contains("slack.com") { "Slack" } else { "Source" }, Box::new(move |_, _, cx| cx.open_url(&url))));
+            row = row.child(small(SharedString::from(format!("task-source-{id}")), if url.contains("slack.com") { "Slack" } else { "Source" }, Box::new(move |_, _, cx| super::open_url(cx, &url))));
         }
         if let Some(url) = t.issue.clone() {
             let label = url.rsplit('/').next().filter(|n| n.chars().all(|c| c.is_ascii_digit())).map_or_else(|| "Issue".to_owned(), |n| format!("Issue #{n}"));
-            row = row.child(small(SharedString::from(format!("task-issue-{id}")), &label, Box::new(move |_, _, cx| cx.open_url(&url))));
+            row = row.child(small(SharedString::from(format!("task-issue-{id}")), &label, Box::new(move |_, _, cx| super::open_url(cx, &url))));
         }
         if let Some(s) = t.session {
             row = row.child(small(SharedString::from(format!("task-chat-{id}")), "Open chat", Box::new(cx.listener(move |this, _, _, cx| {
@@ -1303,7 +1303,7 @@ impl Shell {
                     .text_color(p.accent)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        cx.open_url(&url);
+                        super::open_url(cx, &url);
                     })
                     .test_support()
             });
@@ -1540,7 +1540,7 @@ impl Shell {
                     h_flex()
                         .gap(theme::z(8.))
                         .items_center()
-                        .child(theme::button(&p, SharedString::from(format!("task-detail-pr-{id}")), pr_name(url), Some("arrow-up-right"), theme::ButtonKind::Ghost).h(theme::z(26.)).px(theme::z(6.)).text_color(p.accent).on_click(move |_, _, cx| cx.open_url(&open)).test_support())
+                        .child(theme::button(&p, SharedString::from(format!("task-detail-pr-{id}")), pr_name(url), Some("arrow-up-right"), theme::ButtonKind::Ghost).h(theme::z(26.)).px(theme::z(6.)).text_color(p.accent).on_click(move |_, _, cx| super::open_url(cx, &open)).test_support())
                         .child(theme::badge(ci_word, ci_tone))
                         .into_any_element(),
                 ));

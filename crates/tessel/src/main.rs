@@ -56,6 +56,14 @@ fn main() {
                     std::process::exit(1);
                 }
             },
+            "--clicks" => {
+                let prefix = args.next().unwrap_or_default();
+                let done = if tessel::shots::clicks::is_boxed() { tessel::shots::clicks::run(&prefix).map(|dead| i32::from(dead > 0)) } else { tessel::shots::clicks::boxed(&prefix) };
+                std::process::exit(done.unwrap_or_else(|e| {
+                    eprintln!("tessel: {e}");
+                    1
+                }));
+            }
             "--shots" => {
                 let Some(dir) = args.next() else {
                     eprintln!("tessel: --shots needs a folder");

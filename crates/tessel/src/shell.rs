@@ -3464,7 +3464,25 @@ pub(crate) fn rings_held(key: &'static str) -> usize {
     HELD.with(|r| r.borrow().get(key).map_or(0, |v| v.iter().filter(|(h, ..)| matches!(h, Held::Ring { .. })).count()))
 }
 
+pub(crate) static OUTSIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) static INDOORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn outside() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    OUTSIDE.fetch_add(1, Relaxed);
+    !INDOORS.load(Relaxed)
+}
+
+pub(crate) fn open_url(cx: &App, url: &str) {
+    if outside() {
+        cx.open_url(url);
+    }
+}
+
 pub(crate) fn detached(cmd: &mut std::process::Command) {
+    if !outside() {
+        return;
+    }
     if let Ok(mut child) = cmd.spawn() {
         std::thread::spawn(move || child.wait());
     }

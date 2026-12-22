@@ -49,6 +49,9 @@ impl Shell {
     }
 
     fn github_from_cli(&mut self, cx: &mut Context<Self>) {
+        if !super::outside() {
+            return;
+        }
         let token = std::process::Command::new("gh").args(["auth", "token"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).filter(|t| !t.is_empty());
         let Some(token) = token else {
             self.error = Some("The GitHub CLI isn't signed in here: run gh auth login, then try again.".into());

@@ -208,6 +208,7 @@ impl Shell {
     }
 
     fn pick_file(&mut self, input: String, cx: &mut Context<Self>) {
+        super::outside();
         let pick = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = pick.await else { return };
@@ -716,6 +717,7 @@ impl Shell {
     fn save_doc(&mut self, text: String, cx: &mut Context<Self>) {
         let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join("Documents");
         let name = self.open_run().map(|(_, r)| format!("{}.md", crate::shell::workflows::file_slug(&r.name))).unwrap_or_else(|| "doc.md".into());
+        super::outside();
         let pick = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = pick.await else { return };

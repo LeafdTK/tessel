@@ -148,6 +148,7 @@ impl Shell {
             self.open_sheet(Sheet::Folder, cx);
             return;
         }
+        super::outside();
         let pick = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Open".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = pick.await else { return };
@@ -158,6 +159,7 @@ impl Shell {
     }
 
     fn browse_parent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        super::outside();
         let pick = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = pick.await else { return };

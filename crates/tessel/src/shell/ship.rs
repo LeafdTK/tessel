@@ -90,7 +90,7 @@ impl Shell {
                 .gap(px(8.))
                 .items_center()
                 .child(div().flex_1().min_w_0().set(Type::Callout).text_color(ink).child(text.clone()))
-                .when_some(url, |d, url| d.child(theme::button(&p, "shipped-open", "Open", Some("arrow-up-right"), theme::ButtonKind::Ghost).test_support().on_click(move |_, _, cx| cx.open_url(&url))))
+                .when_some(url, |d, url| d.child(theme::button(&p, "shipped-open", "Open", Some("arrow-up-right"), theme::ButtonKind::Ghost).test_support().on_click(move |_, _, cx| super::open_url(cx, &url))))
                 .when(self.rewound, |d| {
                     d.child(theme::button(&p, "shipped-undo", "Undo", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.rewind(None, cx))))
                 })

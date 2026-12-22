@@ -231,6 +231,9 @@ impl Shell {
     /// sign Claude in for the box: a token made here, in a terminal of its own.
     fn flow_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(f) = self.hosts.flow.as_mut() else { return };
+        if !super::outside() {
+            return;
+        }
         let mut login = match tessel_remote::claude_login::start() {
             Ok(l) => l,
             Err(e) => {
@@ -248,7 +251,7 @@ impl Shell {
                     let Some(f) = this.hosts.flow.as_mut() else { return };
                     match h {
                         Heard::Url(u) => {
-                            cx.open_url(&u);
+                            super::open_url(cx, &u);
                             f.sign_in = SignIn::Waiting { url: Some(u), wants_code: matches!(f.sign_in, SignIn::Waiting { wants_code: true, .. }) };
                         }
                         Heard::WantsCode => {
