@@ -293,10 +293,12 @@ impl Shell {
         let rests = cap.is_some_and(|c| used >= c);
         let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.blocked } else { p.secondary };
         let title = if rests { w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))) } else { "This week".to_owned() };
+        let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage. Tasks rest at {:.0}%", c * 100.0));
         Some(
             v_flex()
                 .id("usage-line")
                 .test_support()
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx))
                 .mx(theme::z(theme::SIDE_INSET))
                 .px(theme::z(theme::SIDE_PAD))
                 .py(theme::z(12.))

@@ -440,7 +440,7 @@ impl Shell {
                                     .text_color(if f.error.is_some() { p.failed } else { p.tertiary })
                                     .child(f.error.clone().unwrap_or_else(|| format!("{} step{}", w.steps.len(), if w.steps.len() == 1 { "" } else { "s" }))),
                             )
-                            .child(theme::button(&p, "workflow-cancel", "Cancel", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.close_workflow(cx))))
+                            .child(theme::button(&p, "workflow-cancel", "Cancel", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.close_workflow(cx))))
                             .child(
                                 theme::button(&p, "workflow-run", if f.running { "Starting…" } else { "Run" }, Some(if f.running { "loader-circle" } else { "play" }), theme::ButtonKind::Primary)
                                     .test_support()

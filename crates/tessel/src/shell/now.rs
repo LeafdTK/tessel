@@ -526,7 +526,7 @@ impl Shell {
                 continue;
             }
             let open = s.id;
-            let doing = s.activity.clone().unwrap_or_else(|| "Working".into());
+            let doing = super::sentence(&s.activity.clone().unwrap_or_else(|| "Working".into()));
             running.push(lane(SharedString::from(format!("now-run-{}", s.id)), s.goal.clone(), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), false, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
         }
 
