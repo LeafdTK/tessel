@@ -3,6 +3,7 @@
 //! everything the app can do goes through the same socket, so everything the
 //! app can do can be done (and tested) from here.
 
+mod calendar;
 mod machine;
 mod mcp;
 mod remote;
@@ -75,8 +76,9 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             (or pipe the secret in). agents get $VAR set to a placeholder
   tesselctl key ls|rm NAME|uses             your keys, and what used them
   tesselctl key add calendar [--email YOU]  pipe in your calendar's private link (https or webcal): read only by
-                                            tessel, never given to agents. your email
-                                            tells it which events you declined
+                                            tessel, never given to agents. Slack messages to you wait while
+                                            you're in a meeting. your email tells it which ones you declined
+  tesselctl calendar [--json]               today's events
   tesselctl host run NAME -- COMMAND        run a shell command on a vercel box, and print what it says
   tesselctl host tailscale NAME [--key]     put a vercel box on your tailnet, with kubectl to your cluster
                                             (--key: pipe in a reusable, ephemeral auth key first)
@@ -970,6 +972,20 @@ async fn run() -> anyhow::Result<()> {
                     show(&keys.into_iter().filter(|k| k.name == name).collect::<Vec<_>>());
                 }
                 other => bail!("key {other}? ls, add, rm or uses"),
+            }
+        }
+        "calendar" => {
+            let Response::Calendar { calendar } = client.request(Request::Calendar).await? else { bail!("unexpected reply") };
+            let now = calendar::now();
+            let (day, from, to) = calendar::today(now)?;
+            let today = calendar.on_day(&day, from, to);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&today)?);
+            } else {
+                print!("{}", calendar::lines(&calendar, &today, now));
+            }
+            if let Some(why) = &calendar.error {
+                bail!("{why}");
             }
         }
         "metrics" => {
