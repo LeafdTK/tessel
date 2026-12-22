@@ -30,7 +30,15 @@ pub(crate) struct PaletteState {
     /// the open session's files, for finding by name; asked for when the palette opens.
     pub(crate) files: std::rc::Rc<Vec<String>>,
     pub(crate) files_for: Option<SessionId>,
+    pub(crate) said: Vec<tessel_proto::Said>,
+    pub(crate) said_for: String,
+    said_soon: Option<Task<()>>,
+    pub(crate) go_to: Option<(SessionId, ItemId)>,
 }
+
+const SAID_AFTER: std::time::Duration = std::time::Duration::from_millis(160);
+const SAID_IN_ALL: usize = 5;
+const SURE: i32 = 60;
 
 impl PaletteState {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
@@ -43,6 +51,10 @@ impl PaletteState {
             focus: cx.focus_handle(),
             files: Default::default(),
             files_for: None,
+            said: Vec::new(),
+            said_for: String::new(),
+            said_soon: None,
+            go_to: None,
         }
     }
 }
@@ -191,6 +203,81 @@ impl Shell {
         }
     }
 
+    pub(crate) fn palette_ask_said(&mut self, cx: &mut Context<Self>) {
+        let text = self.palette_ui.input.read(cx).value().trim().to_string();
+        if text.chars().count() < 3 {
+            self.palette_ui.said_soon = None;
+            self.palette_ui.said.clear();
+            self.palette_ui.said_for.clear();
+            return;
+        }
+        self.palette_ui.said_soon = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAID_AFTER).await;
+            let _ = this.update(cx, |this, _| {
+                this.palette_ui.said_for = text.clone();
+                this.cmd(Cmd::Ask { tag: "palette.said", req: tessel_proto::Request::Find { text, limit: 60 } });
+            });
+        }));
+    }
+
+    pub(crate) fn palette_said(&mut self, result: Result<tessel_proto::Response, String>, cx: &mut Context<Self>) {
+        self.palette_ui.said = match result {
+            Ok(tessel_proto::Response::Found { messages }) => messages,
+            _ => Vec::new(),
+        };
+        cx.notify();
+    }
+
+    fn said_results(&self, query: &str, all: bool) -> Vec<Item> {
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        if self.palette_ui.said_for.is_empty() || query.chars().count() < 3 {
+            return Vec::new();
+        }
+        let mut chats: Vec<SessionId> = Vec::new();
+        self.palette_ui
+            .said
+            .iter()
+            .filter(|m| {
+                let part = m.part.to_lowercase();
+                self.palette_ui.said_for == query || words.iter().all(|w| part.contains(w.as_str()))
+            })
+            .filter(|m| !all || !chats.contains(&m.session) && { chats.push(m.session); true })
+            .filter_map(|m| {
+                let chat = self.model.sessions.iter().find(|s| s.id == m.session)?;
+                Some(Item {
+                    title: chat.goal.clone().into(),
+                    note: Some(if m.by_you { format!("You: {}", m.part) } else { m.part.clone() }),
+                    icon: "message-square",
+                    keys: None,
+                    cmd: "session.open",
+                    args: json!({"session": m.session.to_string(), "message": m.item.as_str()}),
+                    scope: Scope::Sessions,
+                })
+            })
+            .take(if all { SAID_IN_ALL } else { usize::MAX })
+            .collect()
+    }
+
+    pub(crate) fn go_to_said(&mut self, cx: &mut Context<Self>) {
+        let Some((session, item)) = self.palette_ui.go_to.clone() else { return };
+        let Some(open) = self.model.open.as_ref() else { return };
+        if open.id != session {
+            return;
+        }
+        let row = (0..open.len()).find(|r| open.row(*r).is_some_and(|(i, _)| i.id == item));
+        match row {
+            Some(row) => {
+                self.palette_ui.go_to = None;
+                self.scroller.update(cx, |s, cx| {
+                    s.scroll_to_item(row, cx);
+                });
+                cx.notify();
+            }
+            None if open.has_more => self.load_earlier(session, cx),
+            None => self.palette_ui.go_to = None,
+        }
+    }
+
     /// files that match, best first: by name above by path. only the winners
     /// become rows; a big repository costs a scan, not thousands of rows.
     fn file_results(&self, query: &str, limit: usize) -> Vec<(i32, Item)> {
@@ -247,6 +334,11 @@ impl Shell {
         // with nothing typed the order is the natural one; otherwise by score.
         if !query.is_empty() {
             found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
+        if scope == Scope::Sessions || scope == Scope::All {
+            let said = self.said_results(&query, scope == Scope::All);
+            let near = found.iter().filter(|(s, ..)| *s >= SURE).count().min(60 - said.len().min(60));
+            found.splice(near..near, said.into_iter().map(|it| (0, 0, it)));
         }
         found.into_iter().take(60).map(|(_, _, it)| it).collect()
     }
@@ -348,6 +440,7 @@ impl Shell {
             .on_action(cx.listener(|this, _: &crate::PaletteScope, _, cx| this.palette_scope(cx)))
             .on_click(cx.listener(|this, _, _, cx| this.close_palette(cx)))
             .flex()
+            .items_start()
             .justify_center()
             .pt(px(72.))
             .child(

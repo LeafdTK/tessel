@@ -155,7 +155,9 @@ impl Shell {
             }
             "session.open" => {
                 let id = self.find_session(need(args, "session", cmd)?)?;
+                self.palette_ui.go_to = args.get("message").and_then(Value::as_str).map(|m| (id, tessel_proto::ItemId::from(m)));
                 self.open(id, cx);
+                self.go_to_said(cx);
                 Ok(json!({"session": id.to_string()}))
             }
             "composer.attach" => {

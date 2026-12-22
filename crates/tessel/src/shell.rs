@@ -142,7 +142,7 @@ pub struct Shell {
     pub(crate) palette: std::cell::Cell<Palette>,
     /// the fill of the node being drawn, resolved before its inks were swapped.
     bg_now: std::cell::Cell<Option<Hsla>>,
-    scroller: Entity<MessageScrollerState>,
+    pub(crate) scroller: Entity<MessageScrollerState>,
     pub(crate) composer: Entity<gpui_kit::component::input::TextareaState>,
     /// the project a new session starts in, when one was picked; otherwise
     /// the latest (see `new_folder`).
@@ -612,6 +612,7 @@ impl Shell {
             cx.subscribe_in(&palette_input, window, |this, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     this.palette_ui_reset();
+                    this.palette_ask_said(cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.palette_confirm(window, cx),
@@ -1224,6 +1225,7 @@ impl Shell {
                 });
                 self.sync_prompt(false);
                 self.mark_open_seen();
+                self.go_to_said(cx);
                 // what the command line asked to see, now that there is a session to show it for.
                 let (panel, file) = (self.panel_on_launch.take(), self.file_on_launch.take());
                 if panel.is_some() || file.is_some() {
@@ -1307,6 +1309,7 @@ impl Shell {
             UiEvent::Answer { tag: "file.promise", result } => self.promise_answer(result),
             UiEvent::Answer { tag, result } if tag.starts_with("file.") => self.file_answer(tag, result, cx),
             UiEvent::Answer { tag: "palette.files", result } => self.palette_answer(result, cx),
+            UiEvent::Answer { tag: "palette.said", result } => self.palette_said(result, cx),
             UiEvent::Answer { tag: tag @ ("drop.new" | "drop.open"), result } => match result {
                 // a file sent to the box: named by where it's kept there.
                 Ok(tessel_proto::Response::Dropped { path }) => {
@@ -4050,8 +4053,12 @@ impl Shell {
                 }
             }
             Ok(_) => {}
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                self.palette_ui.go_to = None;
+                self.error = Some(e);
+            }
         }
+        self.go_to_said(cx);
         cx.notify();
     }
 }

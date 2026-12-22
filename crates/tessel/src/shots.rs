@@ -469,6 +469,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-no-sidebar", launch: Launch::default, calls: &[("factory.show", r#"{"view": "now"}"#), ("app.sidebar", "{}")] },
     Screen { name: "overview", launch: Launch::default, calls: &[("app.overview", "{}")] },
     Screen { name: "palette", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.palette", "{}")] },
+    Screen { name: "palette-said", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.palette", "{}")] },
     Screen { name: "board-issues", launch: Launch::default, calls: &[("factory.show", r#"{"view": "issues"}"#)] },
     Screen { name: "board-rules", launch: Launch::default, calls: &[("factory.show", r#"{"view": "rules"}"#)] },
     Screen { name: "sheet-create", launch: Launch::default, calls: &[] },
@@ -643,6 +644,18 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         if screen.name == "board-blocked" {
             let _ = window.update(&mut cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));
+        }
+        if screen.name == "palette-said" {
+            let said = |n: u128, by_you: bool, part: &str| tessel_proto::Said { session: sid(n), item: tessel_proto::ItemId::from("said"), at_ms: now(), by_you, part: part.into() };
+            let _ = window.update(&mut cx, |s, window, cx| {
+                s.palette_ui.input.update(cx, |i, cx| i.set_value("coupon", window, cx));
+                s.palette_ui.said_for = "coupon".into();
+            });
+            let messages = vec![
+                said(1, true, "…a coupon that expired yesterday still takes 20% off at checkout, and nobody noticed until support got three emails about it on the same morning"),
+                said(3, false, "The coupon check runs before the cart total is final, so an empty cart passes it."),
+            ];
+            let _ = events.send(UiEvent::Answer { tag: "palette.said", result: Ok(Response::Found { messages }) });
         }
         if screen.name == "board-palette" {
             let _ = window.update(&mut cx, |s, window, cx| {

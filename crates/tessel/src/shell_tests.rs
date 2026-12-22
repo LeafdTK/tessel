@@ -2118,6 +2118,29 @@ fn the_palette_finds_a_file_by_a_bit_of_its_name_and_opens_it(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn the_palette_finds_what_was_said_and_goes_to_it(cx: &mut TestAppContext) {
+    let idle = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, idle, vec![]);
+    rig.press(cx, "cmd-k");
+    rig.typed(cx, "webhook secret");
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    rig.settle(cx);
+    let asked: Vec<Cmd> = rig.asked().into_iter().filter(|c| matches!(c, Cmd::Ask { req: Request::Find { .. }, .. })).collect();
+    assert!(matches!(asked.as_slice(), [Cmd::Ask { req: Request::Find { text, .. }, .. }] if text == "webhook secret"), "asked once, when typing pauses: {asked:?}");
+    let two = session(2, "Split the auth module", RunState::Idle, None);
+    let said = tessel_proto::Said { session: two.id, item: ItemId::from("old-7"), at_ms: 1, by_you: true, part: "rotate the webhook secret".into() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "palette.said", result: Ok(Response::Found { messages: vec![said] }) }]);
+    rig.press(cx, "enter");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Open(Some(id)) if *id == two.id)), "its chat opens");
+    let text = |id: &str, order: u64| tessel_proto::Item { id: ItemId::from(id), parent: None, seq: order, order, created_ms: 1, body: ItemBody::User { text: format!("{id} says"), attachments: vec![] } };
+    rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: two.clone(), items: (20..60).map(|i| text(&format!("new-{i}"), i)).collect(), has_more: true, pending: vec![] }))]);
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "earlier", .. })), "it's further back than what's loaded");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "earlier", result: Ok(Response::Items { items: (0..20).map(|i| text(&format!("old-{i}"), i)).collect(), has_more: false }) }]);
+    let (top, waiting) = rig.shell.read_with(cx, |s, cx| (s.scroller.read(cx).logical_scroll_top().item_ix, s.palette_ui.go_to.clone()));
+    assert_eq!((top, waiting), (7, None), "the message is at the top");
+}
+
+#[gpui_kit::test]
 fn opening_and_closing_a_row_s_menu_doesn_t_fold_or_open_what_s_under_it(cx: &mut TestAppContext) {
     let idle = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions(cx, idle, vec![]);
