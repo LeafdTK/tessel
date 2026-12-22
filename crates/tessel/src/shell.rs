@@ -583,6 +583,9 @@ impl Shell {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.talk_send(window, cx);
                 }
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&task_change, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
@@ -597,6 +600,9 @@ impl Shell {
             cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = ev {
                     this.send(window, cx);
+                }
+                if let InputEvent::Change = ev {
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(&new_prompt, window, |this, _, ev: &InputEvent, window, cx| {

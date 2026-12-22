@@ -751,6 +751,7 @@ impl Shell {
                 .rounded_full()
                 .test_support()
                 .aria_label("Send")
+                .when(self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty(), |d| d.opacity(0.45).cursor_default())
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
                 .into_any_element()
         };

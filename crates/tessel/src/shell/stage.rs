@@ -1458,6 +1458,7 @@ impl Shell {
                 theme::button(&p, "talk-send", "Send", Some("arrow-up"), theme::ButtonKind::Primary)
                     .h(theme::z(32.))
                     .rounded(theme::z(16.))
+                    .when(self.talk_input.read(cx).value().trim().is_empty(), |d| d.opacity(0.45).cursor_default())
                     .on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx)))
                     .test_support(),
             );
