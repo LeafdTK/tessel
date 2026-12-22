@@ -15,7 +15,7 @@ impl KeyForm {
         Self {
             name: cx.new(|cx| InputState::new(window, cx).placeholder("stripe")),
             host: cx.new(|cx| InputState::new(window, cx).placeholder("api.stripe.com")),
-            env: cx.new(|cx| InputState::new(window, cx).placeholder("optional: STRIPE_KEY")),
+            env: cx.new(|cx| InputState::new(window, cx).placeholder("Optional: STRIPE_KEY")),
             secret: cx.new(|cx| InputState::new(window, cx).placeholder("sk_live_…").masked(true)),
         }
     }
@@ -99,7 +99,7 @@ impl Shell {
                 line(&p, format!("keyrow-{name}"), i == 0)
                     .child(row_icon(&p, "icons/key-round.svg"))
                     .child(line_text(&p, name.clone(), detail))
-                    .when(!k.stored, |d| d.child(badge(&p, "No secret here")))
+                    .when(!k.stored, |d| d.child(badge(&p, "Key missing")))
                     .when(k.uses > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("used {}×", k.uses))))
                     .child(icon_button(&p, format!("key-rm-{name}"), "trash").on_click(cx.listener(move |this, _, _, cx| {
                         this.cmd(Cmd::Ask { tag: "keys", req: Request::KeyRemove { name: name.clone() } });

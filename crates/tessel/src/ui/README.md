@@ -423,7 +423,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `workspace.tab` | Workspace: Changes |  | tab: changes|files|checks|artifacts|info |
 | `theme.set` | Theme: Tessel |  | base: tessel|orchard |
 | `theme.appearance` | Appearance: System |  | mode: system|light|dark |
-| `theme.size` | Interface size: Compact |  | size: compact|default|large |
+| `theme.size` | Interface size: Small |  | size: compact|default|large |
 | `theme.accent` | Set the accent colour |  | hex: #rrggbb, or null for the theme's own |
 | `daemon.set` | Agents: let them use tessel |  | agent_tools?: true|false. tessel's tools for agents, as each next starts |
 | `theme.use` | Use a theme |  | name: one of theme.list, or a file in ~/.tessel/themes |

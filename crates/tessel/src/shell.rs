@@ -900,7 +900,7 @@ impl Shell {
             stage_shot: 0,
             stage_swatch: None,
             board_land: None,
-            board_branch: cx.new(|cx| InputState::new(window, cx).placeholder("branch name")),
+            board_branch: cx.new(|cx| InputState::new(window, cx).placeholder("Branch name")),
             board_issues: None,
             issues_loading: false,
             board_rules: None,

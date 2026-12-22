@@ -201,7 +201,7 @@ impl Shell {
             let label = h_flex()
                 .gap(z(6.))
                 .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(pal.label).child(label_of(f)))
-                .when(optional, |d| d.child(div().set(Type::Subheadline).text_color(pal.tertiary).child("optional")));
+                .when(optional, |d| d.child(div().set(Type::Subheadline).text_color(pal.tertiary).child("Optional")));
             let current = drafts.borrow().get(&key(&id)).cloned();
             let control: AnyElement = match kind {
                 "select" | "multiselect" => {

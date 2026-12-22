@@ -201,7 +201,7 @@ impl Shell {
             .child(self.setting_row(
                 "Interface size",
                 "",
-                self.segmented("size", &[("compact", "Compact"), ("default", "Default"), ("large", "Large")], size, cx, |this, v, w, cx| {
+                self.segmented("size", &[("compact", "Small"), ("default", "Default"), ("large", "Large")], size, cx, |this, v, w, cx| {
                     this.edit_ui(|f| Self::set_in(f, "theme", "size", (v != "default").then(|| json!(v))), w, cx)
                 }),
             ))
@@ -303,7 +303,7 @@ impl Shell {
                 check.0,
                 theme::button(&p, "settings-open-file", "Open in editor", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))),
             ))
-            .child(self.setting_row("Freestyle", "No scales, contrast fixes or warnings.", {
+            .child(self.setting_row("Exact colors and sizes", "ui.json is used as written, even where text gets hard to read.", {
                 let me = cx.entity().downgrade();
                 Switch::new("freestyle").checked(self.ui.freestyle).on_click(move |on, window, cx| {
                     let on = *on;
@@ -352,9 +352,9 @@ impl Shell {
                 })),
             ))
             .child(self.setting_row(
-                "Everything",
-                if self.confirm_reset { "This deletes ui.json." } else { "" },
-                theme::button(&p, "settings-reset", if self.confirm_reset { "Delete ui.json" } else { "Reset" }, None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.reset_ui(window, cx))),
+                "Look and layout",
+                if self.confirm_reset { "This deletes ui.json. Chats, keys and your profile stay." } else { "" },
+                theme::button(&p, "settings-reset", if self.confirm_reset { "Delete ui.json" } else { "Reset" }, None, if self.confirm_reset { theme::ButtonKind::Danger } else { theme::ButtonKind::Secondary }).test_support().on_click(cx.listener(|this, _, window, cx| this.reset_ui(window, cx))),
             ));
 
         let agent_tools = self.daemon_settings.as_ref().map(|d| d.agent_tools);

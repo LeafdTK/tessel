@@ -342,7 +342,7 @@ impl Shell {
             let label = h_flex()
                 .gap_1()
                 .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(i.label.clone()))
-                .when(i.optional, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("optional")));
+                .when(i.optional, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Optional")));
             let control: AnyElement = match i.kind {
                 InputKind::Text | InputKind::Long | InputKind::Date => match f.texts.get(&i.id) {
                     Some(state) => div().id(SharedString::from(format!("wf-field-{}", i.id))).test_support().child(Input::new(state)).into_any_element(),

@@ -21,12 +21,12 @@ impl ProfileForm {
             about: cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 14).placeholder("Who you are, what you run, how you like things done")),
             link_name: cx.new(|cx| InputState::new(window, cx).placeholder("Orchard docs")),
             link_url: cx.new(|cx| InputState::new(window, cx).placeholder("https://docs.example.com")),
-            link_note: cx.new(|cx| InputState::new(window, cx).placeholder("optional, like: before touching the API")),
+            link_note: cx.new(|cx| InputState::new(window, cx).placeholder("Optional: when to read it")),
             mcp_name: cx.new(|cx| InputState::new(window, cx).placeholder("linear")),
             mcp_target: cx.new(|cx| InputState::new(window, cx).placeholder("https://mcp.linear.app/mcp")),
-            mcp_auth: cx.new(|cx| InputState::new(window, cx).placeholder("optional: a token, or the whole header value").masked(true)),
-            github_asker: cx.new(|cx| InputState::new(window, cx).placeholder("a GitHub login")),
-            slack_asker: cx.new(|cx| InputState::new(window, cx).placeholder("a Slack member ID, like U0123ABCD")),
+            mcp_auth: cx.new(|cx| InputState::new(window, cx).placeholder("Optional: a token, or the whole header value").masked(true)),
+            github_asker: cx.new(|cx| InputState::new(window, cx).placeholder("GitHub login")),
+            slack_asker: cx.new(|cx| InputState::new(window, cx).placeholder("Slack member ID, like U0123ABCD")),
         }
     }
 }
@@ -356,11 +356,7 @@ impl Shell {
                         "needs-auth" => p.blocked,
                         _ => p.tertiary,
                     };
-                    let name = match f.name.strip_prefix("claude.ai ") {
-                        Some(n) => n.to_owned(),
-                        None if f.name.starts_with("plugin:") => f.name.rsplit(':').next().unwrap_or(&f.name).to_owned(),
-                        None => f.name.clone(),
-                    };
+                    let name = server_name(&f.name);
                     pills = pills.child(
                         h_flex()
                             .id(ElementId::from(SharedString::from(format!("claude-server-{i}"))))
@@ -375,15 +371,17 @@ impl Shell {
                     );
                 }
                 claude = claude.child(pills);
-                let signin = found.iter().filter(|f| f.status == "needs-auth").count();
-                if signin > 0 {
-                    claude = claude.child(div().pt(theme::z(10.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{signin} need signing in: run /mcp in Claude Code.")));
+                for (status, why) in [("needs-auth", "Not signed in, so run /mcp in Claude Code"), ("failed", "Couldn't connect"), ("disabled", "Turned off in Claude Code"), ("pending", "Still connecting")] {
+                    let names: Vec<String> = found.iter().filter(|f| f.status == status).map(|f| server_name(&f.name)).collect();
+                    if !names.is_empty() {
+                        claude = claude.child(div().pt(theme::z(8.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{why}: {}", names.join(", "))));
+                    }
                 }
             }
         }
         let claude = card(&p, "profile-claude", "From Claude Code", vec![switch.into_any_element()]).child(claude);
 
-        let askers = card(&p, "profile-askers", "Who can ask", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
+        let askers = card(&p, "profile-askers", "Who can give it work", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
 
         page.child(about).child(docs).child(tools).child(claude).child(askers)
     }
@@ -401,6 +399,14 @@ impl Shell {
             "agents" => self.cmd(Cmd::Ask { tag: "standing", req: Request::AllowedList { repo: None } }),
             _ => {}
         }
+    }
+}
+
+fn server_name(name: &str) -> String {
+    match name.strip_prefix("claude.ai ") {
+        Some(n) => n.to_owned(),
+        None if name.starts_with("plugin:") => name.rsplit(':').next().unwrap_or(name).to_owned(),
+        None => name.to_owned(),
     }
 }
 

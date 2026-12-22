@@ -449,7 +449,7 @@ impl Shell {
         let me = cx.entity().downgrade();
         let current = self.model.open_summary().and_then(|s| s.permission_mode.clone());
         let p = self.palette.get();
-        let trigger = tool_button("mode-menu").tooltip("How much it may do unasked").child(
+        let trigger = tool_button("mode-menu").tooltip("Permissions").child(
             h_flex()
                 .gap(theme::z(6.))
                 .children(current.as_deref().and_then(mode_icon).map(|icon| Icon::empty().path(icon).size(theme::z(15.)).text_color(p.secondary)))

@@ -111,7 +111,7 @@ pub static COMMANDS: &[Spec] = &[
     c("theme.appearance", "Appearance: System", "sun-moon", None, r#"{"mode":"system"}"#, "mode: system|light|dark"),
     c("theme.appearance", "Appearance: Light", "sun", None, r#"{"mode":"light"}"#, ""),
     c("theme.appearance", "Appearance: Dark", "moon", None, r#"{"mode":"dark"}"#, ""),
-    c("theme.size", "Interface size: Compact", "a-large-small", None, r#"{"size":"compact"}"#, "size: compact|default|large"),
+    c("theme.size", "Interface size: Small", "a-large-small", None, r#"{"size":"compact"}"#, "size: compact|default|large"),
     c("theme.size", "Interface size: Default", "a-large-small", None, r#"{"size":"default"}"#, ""),
     c("theme.size", "Interface size: Large", "a-large-small", None, r#"{"size":"large"}"#, ""),
     q("theme.accent", "Set the accent color", "hex: #rrggbb, or null for the theme's own"),
