@@ -22,13 +22,7 @@
             "drag": true,
             "h": 52,
             "shrink": false,
-            "justify": "end",
-            "pr": 8,
-            "children": [
-              {
-                "type": "add"
-              }
-            ]
+            "children": []
           },
           {
             "type": "sessions"

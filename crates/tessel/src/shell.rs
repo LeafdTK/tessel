@@ -407,6 +407,7 @@ pub struct Shell {
     rename_input: Entity<InputState>,
     pub(crate) renaming: Option<SessionId>,
     pub(crate) menu_on: Option<SessionId>,
+    pub(crate) pane_page: &'static str,
 
     // the workspace panel, for the open session. what it showed for other
     // sessions is parked, so coming back finds the same file and any edits.
@@ -980,6 +981,7 @@ impl Shell {
             rename_input: rename_input.clone(),
             renaming: None,
             menu_on: None,
+            pane_page: "",
             ws: Workspace::default(),
             ws_session: None,
             ws_parked: HashMap::new(),

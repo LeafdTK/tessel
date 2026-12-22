@@ -150,6 +150,11 @@ impl Rig {
         self.settle(cx);
     }
 
+    fn chat_menu(&mut self, cx: &mut TestAppContext, id: &'static str) {
+        self.click(cx, "pane-conversation-more");
+        self.click(cx, id);
+    }
+
     fn press(&mut self, cx: &mut TestAppContext, key: &str) {
         cx.update_window(self.window, |_, window, cx| window.press(key, cx)).unwrap();
         self.settle(cx);
@@ -466,13 +471,13 @@ fn the_sidebar_and_inspector_open_and_close_from_keys_and_toolbar(cx: &mut TestA
     assert!(rig.exists(cx, sid(2).0), "and back");
 
     assert!(!rig.exists(cx, "tab-changes"));
-    rig.click(cx, "toolbar-inspector");
+    rig.chat_menu(cx, "toolbar-inspector");
     assert!(rig.exists(cx, "tab-changes"));
     rig.press(cx, "alt-cmd-i");
     assert!(!rig.exists(cx, "tab-changes"));
 
     // focus hides both; again brings the sidebar back.
-    rig.click(cx, "toolbar-inspector");
+    rig.chat_menu(cx, "toolbar-inspector");
     rig.press(cx, "shift-cmd-f");
     assert!(!rig.exists(cx, sid(2).0) && !rig.exists(cx, "delete-session"));
     rig.press(cx, "shift-cmd-f");
@@ -1184,7 +1189,7 @@ fn visual_mode_opens_a_terminal_and_the_browser_and_the_terminal_follows_the_age
     let a = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
     rig.asked();
-    rig.click(cx, "visual");
+    rig.chat_menu(cx, "visual");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetVisual { session, visual: true } if *session == a.id)));
     let modules = |rig: &Rig, cx: &mut TestAppContext| rig.shell.read_with(cx, |s, _| s.ui.panes().iter().filter_map(|p| p.module).collect::<Vec<_>>());
     let shown = modules(&rig, cx);
@@ -1270,7 +1275,7 @@ fn layout_dir(name: &str) -> std::path::PathBuf {
 fn a_layout_decides_what_is_on_screen_and_drawers_work_wherever_they_are(cx: &mut TestAppContext) {
     let idle = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions(cx, idle.clone(), vec![]);
-    assert!(rig.exists(cx, "toolbar-inspector"));
+    assert!(rig.exists(cx, "pane-conversation-more"));
 
     // a layout whose sidebar starts shut: a drawer that was open stays open across it.
     rig.layout(cx, SIDEBAR_SHUT);
@@ -1534,7 +1539,7 @@ fn the_sidebars_session_list_counts_so_a_pane_cant_add_a_second(cx: &mut TestApp
     let mut rig = Rig::with_sessions(cx, idle, vec![]);
     let r = cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("pane.show", &serde_json::json!({"module": "sessions"}), window, cx))).unwrap();
     assert!(r.is_err(), "the sidebar has the list already: {r:?}");
-    rig.click(cx, "pane-conversation-more");
+    rig.chat_menu(cx, "pane-conversation-show");
     assert!(rig.exists(cx, "pane-conversation-show-terminal") && !rig.exists(cx, "pane-conversation-show-sessions"), "and the menu doesn't offer it");
 }
 
@@ -2396,7 +2401,7 @@ fn the_run_button_starts_the_dev_script_and_stops_it(cx: &mut TestAppContext) {
     let mut rig = Rig::with_sessions_launched(cx, a.clone(), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
     // nothing set up: the button asks an agent to set it up.
     rig.feed(cx, vec![UiEvent::Answer { tag: "scripts", result: Ok(Response::Scripts { scripts: tessel_proto::WorkspaceScripts::default(), port: 41000 }) }]);
-    rig.click(cx, "run-default");
+    rig.chat_menu(cx, "menu-run");
     match rig.asked().as_slice() {
         [Cmd::Create { cwd, worktree: false, prompt, .. }] => assert!(*cwd == a.cwd && prompt.contains(".tessel/settings.toml") && prompt.contains("$TESSEL_PORT")),
         other => panic!("{other:?}"),

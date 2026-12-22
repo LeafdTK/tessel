@@ -13,10 +13,7 @@ use super::Shell;
 use crate::bridge::Cmd;
 use crate::theme::{self, Type, Typeset as _};
 use crate::ui::Module;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, Sizable as _, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::*;
 use tessel_proto::term::TermId;
 use tessel_proto::{Request, WorkspaceScripts};
@@ -146,87 +143,77 @@ impl Shell {
         cx.notify();
     }
 
-    /// the run button and its menu, in the conversation's header.
+    pub(crate) fn default_script(&self) -> Option<(String, bool)> {
+        let (s, _) = self.open_scripts()?;
+        let a = s.actions.iter().find(|a| a.default)?;
+        Some((a.id.clone(), self.running(&a.command).is_some()))
+    }
+
     pub(crate) fn run_button(&self, tight: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.model.open_summary()?;
-        if self.show_new {
+        let (name, running) = self.default_script()?;
+        if self.show_new || (tight && !running) {
             return None;
         }
         let p = self.palette.get();
-        let known = self.open_scripts();
-        let default = known.and_then(|(s, _)| s.actions.iter().find(|a| a.default));
-        let running = default.and_then(|a| self.running(&a.command)).is_some();
-        let main = match default {
-            Some(a) if tight => Button::new("run-default").ghost().small().icon(Icon::empty().path(if running { "icons/square.svg" } else { "icons/play.svg" })).tooltip(if running { format!("Stop {}", a.id) } else { format!("Run {}", a.id) }),
-            Some(a) => Button::new("run-default")
-                .outline()
-                .small()
+        let say: SharedString = if running { format!("Stop {name}") } else { format!("Run {name}") }.into();
+        Some(
+            h_flex()
+                .id("run-default")
+                .test_support()
+                .aria_label(say.clone())
+                .flex_shrink_0()
                 .h(theme::z(24.))
+                .px(theme::z(8.))
+                .gap(theme::z(6.))
+                .items_center()
                 .rounded(theme::z(theme::R_TILE))
-                .icon(Icon::empty().path(if running { "icons/square.svg" } else { "icons/play.svg" }))
-                .child(div().set(Type::Callout).child(if running { format!("Stop {}", a.id) } else { a.id.clone() }))
-                .tooltip(if running { "Stop it" } else { "Run it in a terminal" }),
-            None => Button::new("run-default").ghost().small().icon(Icon::empty().path("icons/play.svg")).tooltip("Set up run scripts for this workspace"),
+                .border_1()
+                .border_color(p.separator)
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover))
+                .set(Type::Subheadline)
+                .text_color(p.label)
+                .child(Icon::empty().path(if running { "icons/square.svg" } else { "icons/play.svg" }).size(theme::z(12.)).text_color(if running { theme::working(&p) } else { p.secondary }))
+                .child(div().max_w(theme::z(96.)).truncate().child(name))
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(say.clone()).build(w, cx))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_default_script(window, cx)))
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn script_items(&self, mut list: gpui_kit::Div, act: &super::panes::Act) -> gpui_kit::Div {
+        let p = self.palette.get();
+        let quiet = |text: &'static str| div().px(theme::z(8.)).py(theme::z(6.)).set(Type::Callout).text_color(p.secondary).child(text);
+        let Some((s, port)) = self.open_scripts() else { return list.child(quiet("Looking…")) };
+        if s.actions.is_empty() {
+            list = list.child(quiet("No run scripts yet"));
         }
-        .on_click(cx.listener(|this, _, window, cx| this.toggle_default_script(window, cx)));
-        let me = cx.entity().downgrade();
-        let menu = Popover::new("run-menu").rounded(crate::theme::z(crate::theme::R_FLOAT))
-            .p_0()
-            .anchor(Anchor::TopRight)
-            .trigger(Button::new("run-more").ghost().small().icon(Icon::empty().path("icons/chevron-down.svg")).tooltip("Scripts"))
-            .content(move |_, _, cx| {
-                let popover = cx.entity();
-                let Some(shell) = me.upgrade() else { return div().into_any_element() };
-                let this = shell.read(cx);
-                let p = this.palette.get();
-                let act = |f: Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>| {
-                    let (me, popover) = (me.clone(), popover.clone());
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        popover.update(cx, |st, cx| st.dismiss(window, cx));
-                        let _ = me.update(cx, |this, cx| f(this, window, cx));
-                    }
-                };
-                let mut list = theme::float_list(&p).w(px(300.));
-                let scripts = this.open_scripts().cloned();
-                match &scripts {
-                    None => list = list.child(div().px(px(10.)).py(px(6.)).set(Type::Callout).text_color(p.secondary).child("Looking…")),
-                    Some((s, port)) => {
-                        if s.actions.is_empty() {
-                            list = list.child(div().px(px(10.)).py(px(6.)).set(Type::Callout).text_color(p.secondary).child("No run scripts yet."));
-                        }
-                        for (i, a) in s.actions.iter().enumerate() {
-                            let on = this.running(&a.command).is_some();
-                            let command = a.command.clone();
-                            let icon = if on { "square" } else { a.icon.as_deref().unwrap_or("play") };
-                            let title = if on { format!("Stop {}", a.id) } else { a.id.clone() };
-                            list = list.child(
-                                theme::float_item(&p, SharedString::from(format!("run-action-{i}")), Some(icon), &title, Some(&a.command), false).test_support().on_click(act(Box::new(move |this, window, cx| {
-                                    match this.running(&command) {
-                                        Some(id) => this.cmd(Cmd::TermClose(id)),
-                                        None => this.run_script(command.clone(), window, cx),
-                                    }
-                                }))),
-                            );
-                        }
-                        list = list.child(theme::float_sep(&p));
-                        if let Some(setup) = s.setup.clone() {
-                            list = list.child(theme::float_item(&p, "run-setup", Some("rotate-ccw"), "Run setup again", Some(&setup), false).test_support().on_click(act(Box::new(move |this, window, cx| this.run_script(setup.clone(), window, cx)))));
-                        }
-                        let label = if s.from.is_empty() { "Set up scripts with an agent" } else { "Change scripts with an agent" };
-                        list = list.child(theme::float_item(&p, "run-ai", Some("sparkles"), label, None, false).test_support().on_click(act(Box::new(|this, _, cx| this.setup_scripts_with_ai(cx)))));
-                        list = list.child(theme::float_item(&p, "run-edit", Some("settings-2"), "Edit scripts", None, false).test_support().on_click(act(Box::new(|this, _, cx| {
-                            this.settings_section = "scripts";
-                            this.open_settings(cx);
-                        }))));
-                        list = list.child(div().px(px(10.)).pt(px(4.)).pb(px(6.)).set(Type::Subheadline).text_color(p.tertiary).child(format!("Ports {} to {}, as $TESSEL_PORT", port, port + 9)));
-                    }
-                }
-                list.into_any_element()
-            });
-        Some(h_flex().gap(px(1.)).items_center().child(main).child(menu).when(running, |d| d.child(super::live_dot(theme::working(&p), &p))).into_any_element())
+        for (i, a) in s.actions.iter().enumerate() {
+            let on = self.running(&a.command).is_some();
+            let command = a.command.clone();
+            let icon = if on { "square" } else { a.icon.as_deref().unwrap_or("play") };
+            let title = if on { format!("Stop {}", a.id) } else { a.id.clone() };
+            list = list.child(
+                theme::float_item(&p, SharedString::from(format!("run-action-{i}")), Some(icon), &title, Some(&a.command), false).test_support().on_click(act(Box::new(move |this, window, cx| match this.running(&command) {
+                    Some(id) => this.cmd(Cmd::TermClose(id)),
+                    None => this.run_script(command.clone(), window, cx),
+                }))),
+            );
+        }
+        list = list.child(theme::float_sep(&p));
+        if let Some(setup) = s.setup.clone() {
+            list = list.child(theme::float_item(&p, "run-setup", Some("rotate-ccw"), "Run setup again", Some(&setup), false).test_support().on_click(act(Box::new(move |this, window, cx| this.run_script(setup.clone(), window, cx)))));
+        }
+        let label = if s.from.is_empty() { "Set up scripts with an agent" } else { "Change scripts with an agent" };
+        list.child(theme::float_item(&p, "run-ai", Some("sparkles"), label, None, false).test_support().on_click(act(Box::new(|this, _, cx| this.setup_scripts_with_ai(cx)))))
+            .child(theme::float_item(&p, "run-edit", Some("settings-2"), "Edit scripts", None, false).test_support().on_click(act(Box::new(|this, _, cx| {
+                this.settings_section = "scripts";
+                this.open_settings(cx);
+            }))))
+            .child(theme::float_label(&p, format!("Ports {} to {}, as $TESSEL_PORT", port, port + 9)))
     }
 }
-
 
 /// the Scripts page's fields, for the workspace whose scripts they are.
 pub(crate) struct ScriptsForm {

@@ -73,6 +73,8 @@ fn fit(shares: Vec<f32>, room: f32, least: f32) -> Vec<f32> {
 pub(crate) const HEADER_H: f32 = 40.0;
 const TIGHT: f32 = 640.0;
 
+pub(crate) type Act = Rc<dyn Fn(Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>;
+
 /// a pane's place, as it is drawn now and where it is heading.
 pub(crate) struct PaneFx {
     rect: [Spring; 4],
@@ -651,28 +653,13 @@ impl Shell {
                 }
                 // the header's own spacer comes next: these sit at its far end.
                 out.push(div().flex_1().into_any_element());
-                // the workspace's scripts: the dev server a click away.
                 if !self.views.contains_key(pane_id) {
-                    if !tight {
-                        out.extend(self.visual_button(cx));
-                    }
                     out.extend(self.run_button(tight, cx));
                     out.extend(self.proof_chip(tight, cx));
                     out.extend(self.ship_button(cx));
                 }
                 if !self.drawer("sidebar").is_some_and(|d| d.open) {
                     out.push(Button::new("toolbar-overview").ghost().small().icon(Icon::empty().path("icons/layout-grid.svg")).tooltip("All chats").on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))).into_any_element());
-                }
-                if !self.show_new && self.model.open_summary().is_some() && self.has_pane("inspector") {
-                    out.push(
-                        Button::new("toolbar-inspector")
-                            .ghost()
-                            .small()
-                            .icon(Icon::empty().path("icons/panel-right.svg"))
-                            .tooltip("Show or hide workspace")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx)))
-                            .into_any_element(),
-                    );
                 }
                 out
             }
@@ -932,13 +919,13 @@ impl Shell {
         Popover::new(SharedString::from(format!("pane-{id}-new-menu"))).rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::TopRight)
-            .trigger(Button::new(SharedString::from(format!("pane-{id}-new"))).ghost().small().icon(Icon::empty().path("icons/plus.svg").text_color(p.secondary)).tooltip("New pane"))
+            .trigger(Button::new(SharedString::from(format!("pane-{id}-new"))).ghost().small().icon(Icon::empty().path("icons/columns-2.svg").text_color(p.secondary)).tooltip("Split"))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
                 let this = shell.read(cx);
                 let p = this.palette.get();
-                let mut list = theme::float_list(&p).w(px(232.)).child(theme::float_label(&p, "New pane beside this one"));
+                let mut list = theme::float_list(&p).w(px(232.)).child(theme::float_label(&p, "Open beside"));
                 for (_, m, title, icon, _) in MODULES {
                     // the ones there's only one of are already somewhere.
                     if this.shown_elsewhere(m, None) {
@@ -962,35 +949,92 @@ impl Shell {
         }
     }
 
-    /// a pane's menu: split, maximize, what it shows, close. every one has a key.
     fn pane_menu(&self, id: &str, trail: &[usize], current: Option<Module>, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity().downgrade();
         let (trail, pid) = (trail.to_vec(), id.to_owned());
         let p = self.palette.get();
+        let chat = current == Some(Module::Conversation) && !self.views.contains_key(id) && !self.show_new;
+        let reset = me.clone();
         Popover::new(SharedString::from(format!("pane-{id}-menu"))).rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::TopRight)
-            .trigger(Button::new(SharedString::from(format!("pane-{id}-more"))).ghost().small().icon(Icon::empty().path("icons/ellipsis.svg").text_color(p.secondary)).tooltip("Pane"))
+            .on_open_change(move |_, _, cx| {
+                let _ = reset.update(cx, |this, _| this.pane_page = "");
+            })
+            .trigger(Button::new(SharedString::from(format!("pane-{id}-more"))).ghost().small().icon(Icon::empty().path("icons/ellipsis.svg").text_color(p.secondary)).tooltip("More"))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
                 let this = shell.read(cx);
                 let p = this.palette.get();
                 let zoomed = this.pane_zoom.as_deref() == Some(pid.as_str());
-                let act = |f: Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>| {
+                let act: Act = {
                     let (me, popover) = (me.clone(), popover.clone());
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        popover.update(cx, |st, cx| st.dismiss(window, cx));
-                        let _ = me.update(cx, |this, cx| f(this, window, cx));
+                    Rc::new(move |f| {
+                        let (me, popover) = (me.clone(), popover.clone());
+                        Box::new(move |_, window, cx| {
+                            popover.update(cx, |st, cx| st.dismiss(window, cx));
+                            let _ = me.update(cx, |this, cx| f(this, window, cx));
+                        })
+                    })
+                };
+                let turn = |page: &'static str| {
+                    let (me, popover) = (me.clone(), popover.clone());
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        let _ = me.update(cx, |this, _| this.pane_page = page);
+                        popover.update(cx, |_, cx| cx.notify());
                     }
                 };
+                let into = |id: &str, icon: &str, name: &'static str, page: &'static str| {
+                    theme::float_item(&p, SharedString::from(format!("pane-{pid}-{id}")), Some(icon), name, None, false)
+                        .child(Icon::empty().path("icons/chevron-right.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
+                        .on_click(turn(page))
+                        .test_support()
+                };
+                let back = |name: &'static str| theme::float_item(&p, SharedString::from(format!("pane-{pid}-back")), Some("chevron-left"), name, None, false).on_click(turn("")).test_support();
+                let show = |mut list: Div| {
+                    for (_, m, title, icon, _) in MODULES {
+                        if current != Some(m) && this.shown_elsewhere(m, Some(pid.as_str())) {
+                            continue;
+                        }
+                        let t = trail.clone();
+                        list = list.child(theme::float_item(&p, SharedString::from(format!("pane-{pid}-show-{}", m.name())), Some(icon), title, None, current == Some(m)).on_click(act(Box::new(move |this, w, cx| this.set_pane_module(t.clone(), m, w, cx)))).test_support());
+                    }
+                    list
+                };
+                match this.pane_page {
+                    "scripts" => return this.script_items(theme::float_list(&p).w(px(300.)).child(back("Scripts")).child(theme::float_sep(&p)), &act).into_any_element(),
+                    "show" => return show(theme::float_list(&p).w(px(232.)).child(back("Show here")).child(theme::float_sep(&p))).into_any_element(),
+                    _ => {}
+                }
                 let (t1, t2, t3, z) = (trail.clone(), trail.clone(), trail.clone(), pid.clone());
                 let floating = this.ui.panes().into_iter().find(|p| p.id == pid).cloned();
                 let docked = floating.as_ref().is_some_and(|p| p.pip.is_none());
                 let sep = || theme::float_sep(&p);
                 let keys = |name: &str| this.keys_for(name);
-                let mut list = theme::float_list(&p)
-                    .w(px(232.))
+                let mut list = theme::float_list(&p).w(px(232.));
+                if let Some(watched) = this.model.open_summary().filter(|_| chat).map(|s| s.visual) {
+                    let run = this.default_script();
+                    let (icon, name) = match &run {
+                        Some((id, true)) => ("square", format!("Stop {id}")),
+                        Some((id, false)) => ("play", format!("Run {id}")),
+                        None => ("play", "Set up run scripts".to_owned()),
+                    };
+                    let tight = this.pane_fx.get(pid.as_str()).is_some_and(|fx| fx.rect[2].target() < TIGHT);
+                    if run.as_ref().is_none_or(|(_, on)| tight && !on) {
+                        list = list.child(theme::float_item(&p, "menu-run", Some(icon), name, None, false).on_click(act(Box::new(|this, w, cx| this.toggle_default_script(w, cx)))).test_support());
+                    }
+                    if run.is_some() {
+                        list = list.child(into("scripts", "scroll-text", "Scripts", "scripts"));
+                    }
+                    list = list.child(theme::float_item(&p, "visual", Some(if watched { "eye-off" } else { "eye" }), if watched { "Stop watching the agent" } else { "Watch the agent work" }, None, false).on_click(act(Box::new(move |this, w, cx| this.set_visual(!watched, w, cx)))).test_support());
+                    if this.has_pane("inspector") {
+                        let on = this.ui.panes().iter().any(|p| p.id == "inspector" && this.pane_open(p));
+                        list = list.child(theme::float_item_with(&p, "toolbar-inspector", Some("panel-right"), if on { "Hide side panel" } else { "Show side panel" }, None, keys("app.workspace").as_deref(), false).on_click(act(Box::new(|this, _, cx| this.toggle_inspector(cx)))).test_support());
+                    }
+                    list = list.child(sep());
+                }
+                list = list
                     .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-split-right")), Some("columns-2"), "Split right", None, keys("pane.split:right").as_deref(), false).on_click(act(Box::new(move |this, w, cx| { this.split_pane(t1.clone(), Axis::Row, w, cx); }))).test_support())
                     .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-split-down")), Some("rows-2"), "Split down", None, keys("pane.split:down").as_deref(), false).on_click(act(Box::new(move |this, w, cx| { this.split_pane(t2.clone(), Axis::Column, w, cx); }))).test_support())
                     .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-zoom")), Some(if zoomed { "minimize-2" } else { "maximize-2" }), if zoomed { "Restore" } else { "Maximize" }, None, keys("pane.zoom").as_deref(), false).on_click(act(Box::new(move |this, _, cx| this.zoom_pane(&z, cx)))).test_support())
@@ -1002,16 +1046,11 @@ impl Shell {
                         )
                     })
                     .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-close")), Some("x"), "Close pane", None, keys("pane.close").as_deref(), false).on_click(act(Box::new(move |this, w, cx| this.close_pane(t3.clone(), w, cx)))).test_support())
-                    .child(sep())
-                    .child(theme::float_label(&p, "Show here"));
-                for (_, m, title, icon, _) in MODULES {
-                    if current != Some(m) && this.shown_elsewhere(m, Some(pid.as_str())) {
-                        continue;
-                    }
-                    let t = trail.clone();
-                    list = list.child(theme::float_item(&p, SharedString::from(format!("pane-{pid}-show-{}", m.name())), Some(icon), title, None, current == Some(m)).on_click(act(Box::new(move |this, w, cx| this.set_pane_module(t.clone(), m, w, cx)))).test_support());
+                    .child(sep());
+                if current == Some(Module::Conversation) {
+                    return list.child(into("show", "layout-grid", "Show here", "show")).into_any_element();
                 }
-                list.into_any_element()
+                show(list.child(theme::float_label(&p, "Show here"))).into_any_element()
             })
     }
 
@@ -1538,7 +1577,7 @@ impl Shell {
             .ghost()
             .small()
             .rounded(theme::z(theme::R_CONTROL))
-            .icon(Icon::empty().path("icons/plus.svg"))
+            .icon(Icon::empty().path("icons/square-plus.svg").text_color(self.palette.get().secondary))
             .tooltip("New tab in this workspace")
             .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
             .into_any_element()

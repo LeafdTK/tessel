@@ -120,7 +120,7 @@ impl Shell {
         let menu = Popover::new("ship-menu").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::TopRight)
-            .trigger(Button::new("ship").ghost().small().icon(Icon::empty().path("icons/git-pull-request-arrow.svg")).tooltip("Ship this work"))
+            .trigger(Button::new("ship").ghost().small().icon(Icon::empty().path("icons/git-pull-request-arrow.svg").text_color(self.palette.get().secondary)).tooltip("Ship this work"))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };

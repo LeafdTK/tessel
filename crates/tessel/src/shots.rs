@@ -525,6 +525,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "chat-permission", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-question", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-plan", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-menu", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-menu-scripts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-failed", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-stalled", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-surfaces", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
@@ -792,6 +794,14 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     }
     if screen.name == "board-blocked" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));
+    }
+    if screen.name.starts_with("chat-menu") {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("pane-conversation-more", cx));
+        settle(cx, &window);
+        if screen.name.ends_with("-scripts") {
+            let _ = cx.update_window(window.into(), |_, window, cx| window.click("pane-conversation-scripts", cx));
+        }
     }
     if screen.name == "panel-remarks" {
         use crate::shell::remarks::About;

@@ -3,13 +3,11 @@
 //! and in the browser you see it move, outline what it's about to use, and
 //! type a letter at a time.
 //!
-//! it's an attribute of a chat, not a kind of chat: the eye in the chat's
-//! header turns it on and off.
+//! it's an attribute of a chat, not a kind of chat: the chat's menu
+//! turns it on and off.
 
 use super::Shell;
 use crate::bridge::Cmd;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::*;
 
 impl Shell {
@@ -32,24 +30,5 @@ impl Shell {
         if !has(self, crate::ui::Module::Terminal) {
             self.new_terminal(window, cx);
         }
-    }
-
-    /// the eye in the chat's header: visual mode, on and off.
-    pub(crate) fn visual_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let summary = self.model.open_summary()?;
-        if self.show_new {
-            return None;
-        }
-        let on = summary.visual;
-        let p = self.palette.get();
-        Some(
-            Button::new("visual")
-                .ghost()
-                .small()
-                .icon(Icon::empty().path(if on { "icons/eye.svg" } else { "icons/eye-off.svg" }).text_color(if on { p.accent } else { p.secondary }))
-                .tooltip(if on { "Stop watching the agent" } else { "Watch the agent work" })
-                .on_click(cx.listener(move |this, _, window, cx| this.set_visual(!on, window, cx)))
-                .into_any_element(),
-        )
     }
 }

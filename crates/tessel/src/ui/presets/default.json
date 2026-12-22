@@ -6,7 +6,7 @@
       {
         "type": "drawer", "id": "sidebar", "side": "left", "width": 264, "min": 220, "max": 380, "open": true, "border": false,
         "children": [
-          { "type": "row", "id": "sidebar-titlebar", "drag": true, "h": 52, "shrink": false, "justify": "end", "pr": 8, "children": [ { "type": "add" } ] },
+          { "type": "row", "id": "sidebar-titlebar", "drag": true, "h": 52, "shrink": false, "children": [] },
           { "type": "sessions" },
           { "type": "connection" },
           {
