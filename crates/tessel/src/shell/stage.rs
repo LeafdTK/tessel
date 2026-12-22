@@ -470,7 +470,7 @@ impl Shell {
         let at = self.stage_shot.filter(|i| *i < pictures.len()).or(screens.first().copied()).unwrap_or(0);
         let shot = self.shot_src(&pictures[at]);
         let (screen, wide) = picture_of(&pictures[at]);
-        let name = caption.map(str::to_owned).unwrap_or_else(|| screen.clone());
+        let name = caption.map(str::to_owned).or_else(|| (screens.len() < 2).then(|| screen.clone()));
         let sizes: Vec<(usize, u32)> = pictures.iter().enumerate().filter_map(|(i, s)| picture_of(s).1.map(|w| (i, w))).filter(|(i, _)| picture_of(&pictures[*i]).0 == screen).collect();
         let mut sizes = if sizes.len() > 1 { sizes } else { Vec::new() };
         sizes.sort_by_key(|(_, w)| std::cmp::Reverse(*w));
@@ -493,7 +493,7 @@ impl Shell {
             .items_center()
             .gap(theme::z(10.))
             .child(label(p, "Screenshots"))
-            .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(name))
+            .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).children(name))
             .child(h_flex().flex_shrink_0().gap(theme::z(2.)).children(switch));
         let mut sec = v_flex().w_full().gap(theme::z(8.)).child(head);
         sec = sec.child(
@@ -510,27 +510,35 @@ impl Shell {
                 .child(div().relative().size_full().p(theme::z(MAT_PAD)).child(div().size_full().rounded(theme::z(theme::nested(MAT, MAT_PAD))).overflow_hidden().bg(p.window).shadow_md().when_some(shot, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Contain))))),
         );
         if screens.len() > 1 {
-            let mut strip = h_flex().gap(theme::z(8.)).flex_wrap();
+            let mut strip = h_flex().id("stage-strip").w_full().gap(theme::z(8.)).items_start().overflow_x_scroll();
             for i in screens {
                 let path = &pictures[i];
-                let on = picture_of(path).0 == screen;
+                let called = picture_of(path).0;
+                let on = called == screen;
                 strip = strip.child(
-                    div()
+                    v_flex()
                         .id(("stage-thumb", i))
                         .test_support()
-                        .w(theme::z(96.))
-                        .h(theme::z(60.))
-                        .rounded(theme::z(theme::R_TILE))
-                        .overflow_hidden()
-                        .bg(p.fill)
-                        .border_2()
-                        .border_color(if on { p.accent } else { p.separator })
+                        .w(theme::z(112.))
+                        .flex_shrink_0()
+                        .gap(theme::z(4.))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.stage_shot = Some(i);
                             cx.notify();
                         }))
-                        .when_some(self.shot_src(path), |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover))),
+                        .child(
+                            div()
+                                .w_full()
+                                .h(theme::z(70.))
+                                .rounded(theme::z(theme::R_TILE))
+                                .overflow_hidden()
+                                .bg(p.fill)
+                                .border_2()
+                                .border_color(if on { p.accent } else { p.separator })
+                                .when_some(self.shot_src(path), |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover))),
+                        )
+                        .child(div().w_full().truncate().set(Type::Subheadline).text_color(if on { p.label } else { p.secondary }).child(called)),
                 );
             }
             sec = sec.child(strip);
@@ -1106,7 +1114,7 @@ fn own_command(cmd: &str) -> Option<&'static str> {
         ("task", "ls" | "show" | "events" | "time" | "tree") => "Looked at the tasks",
         ("task", "add" | "new" | "create" | "split") => "Started a task",
         ("task", "change") => "Sent a change to the task",
-        ("task", "land") => "Landed the task",
+        ("task", "land") => "Merged the task",
         ("task", _) => "Updated a task",
         ("slack", _) => "Looked in Slack",
         ("rule" | "rules", _) => "Looked at the rules",
@@ -1386,15 +1394,16 @@ impl Shell {
         let agent = self.agent_of(t);
         let quiet = |text: String| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(text);
         let link = task_link(t).map(|(text, url)| {
-            theme::button(&p, SharedString::from(format!("board-link-{}", t.id)), text, Some("git-pull-request"), theme::ButtonKind::Ghost)
-                .h(theme::z(24.))
-                .px(theme::z(8.))
+            frame::chip(&p, Some(frame::glyph(&p, "git-pull-request")), text)
+                .id(SharedString::from(format!("board-link-{}", t.id)))
+                .test_support()
                 .text_color(p.secondary)
+                .cursor_pointer()
+                .hover(|d| d.bg(p.hover).text_color(p.label))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     super::open_url(cx, &url);
                 })
-                .test_support()
         });
         frame::row(&p, format!("board-row-{}", t.id))
             .h(theme::z(frame::BAND_H))

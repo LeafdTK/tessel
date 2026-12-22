@@ -123,7 +123,7 @@ impl Shell {
                 match kind {
                     "metric" => put("value", json!(m.lenses.iter().map(|g| g.found).sum::<u32>())),
                     _ => {
-                        put("columns", json!(["Lens", "Found", "Refuted", "Fixed", "Landed anyway"]));
+                        put("columns", json!(["Lens", "Found", "Refuted", "Fixed", "Merged anyway"]));
                         put("rows", json!(m.lenses.iter().map(|g| json!([g.lens, g.found, pct(g.refuted, g.found), pct(g.fixed, g.found), pct(g.ignored, g.found)])).collect::<Vec<_>>()));
                     }
                 }
