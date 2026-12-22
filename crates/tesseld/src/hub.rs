@@ -615,6 +615,7 @@ impl Hub {
         hub.pr_followed = crate::prwatch::load(&hub.cfg.paths.home);
         hub.queued = queue_state::load(&hub.cfg.paths.home);
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
+        hub.calendar = calendar_state::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
         let keep: HashMap<String, (bool, Millis)> = hub.tasks.values().map(|t| (t.id.clone(), (t.state.finished(), t.updated_ms))).collect();
         crate::workers::sweep_kept(&hub.cfg.paths.home, now_ms(), |id| keep.get(id).copied());
@@ -3532,6 +3533,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         self.decide_owned();
         self.keep_current();
         self.watch_goals();
+        self.calendar_tick();
         self.triggers_tick();
         let now = now_ms();
         // every half a minute, while agents run, a look at what's under them:

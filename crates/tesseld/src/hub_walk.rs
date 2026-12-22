@@ -59,8 +59,10 @@ impl Hub {
             }
             Next::Ask(why) if waiting && goal.ask.as_deref() == Some(why.as_str()) => {}
             Next::Ask(why) => {
-                self.ping_person(format!("{}: {why}", goal.title));
+                let said = format!("{}: {why}", goal.title);
                 self.hold(id, FailureClass::EnvBlocked, why);
+                let mark = self.tasks.get(id).map(super::snooze::task_mark).unwrap_or_default();
+                self.ping_person(said, super::calendar_state::About::Task { id: id.to_owned(), mark });
             }
             Next::Done(said) => {
                 if let Some(g) = self.tasks.get_mut(id) {

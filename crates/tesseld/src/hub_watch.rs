@@ -1,3 +1,4 @@
+use super::calendar_state::About;
 use super::*;
 use tessel_proto::task::{Task, TaskState};
 
@@ -68,7 +69,7 @@ impl Hub {
             if self.kicked.get(repo).is_some_and(|at| at.elapsed() < KICK_EVERY) {
                 continue;
             }
-            let moved = tasks.iter().map(|t| self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms)).max().unwrap_or(0);
+            let moved = self.last_moved(tasks);
             if !stalled(tasks, moved, now, stall_ms) || !crate::board::factory(std::path::Path::new(repo)).decides_itself {
                 continue;
             }
@@ -79,13 +80,22 @@ impl Hub {
             self.kicked.insert(repo.clone(), std::time::Instant::now());
             let name = std::path::Path::new(&repo).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| repo.clone());
             match self.foreman(repo.clone(), text) {
-                Ok(_) => self.ping_person(format!("{name} stopped moving ({open} open, nothing running). Its factory agent is on it; what it decides shows under Decided for you.")),
-                Err(e) => self.ping_person(format!("{name} stopped moving ({open} open, nothing running), and its factory agent couldn't start: {}", e.message)),
+                Ok(_) => self.ping_person(format!("{name} stopped moving ({open} open, nothing running). Its factory agent is on it; what it decides shows under Decided for you."), About::Repo { repo }),
+                Err(e) => self.ping_person(format!("{name} stopped moving ({open} open, nothing running), and its factory agent couldn't start: {}", e.message), About::Repo { repo }),
             }
         }
     }
 
-    pub(super) fn ping_person(&self, text: String) {
+    pub(super) fn stopped(&self, repo: &str) -> bool {
+        let tasks: Vec<&Task> = self.tasks.values().filter(|t| !t.cleared && t.repo == repo).collect();
+        stalled(&tasks, self.last_moved(&tasks), now_ms(), self.cfg.stall.as_millis() as u64)
+    }
+
+    fn last_moved(&self, tasks: &[&Task]) -> u64 {
+        tasks.iter().map(|t| self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms)).max().unwrap_or(0)
+    }
+
+    pub(super) fn ping_now(&self, text: String) {
         let Some(user) = crate::profile::load(&self.cfg.paths.home).slack_askers.first().cloned().filter(|u| !u.trim().is_empty()) else { return };
         let (home, stub) = (self.cfg.paths.home.clone(), self.cfg.slack.clone());
         tokio::spawn(async move {

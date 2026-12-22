@@ -4021,3 +4021,92 @@ async fn a_calendar_link_that_is_not_https_or_webcal_is_refused_before_it_is_kep
     assert!(!calendar.connected);
     assert!(!d.cfg.paths.home.join("keys.toml").exists());
 }
+
+async fn stopped_repos(events: Vec<String>) -> (Daemon, Client, Arc<std::sync::Mutex<Vec<String>>>, Vec<Vec<String>>) {
+    let sent: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let log = sent.clone();
+    let api: Arc<dyn tesseld::slack::Api> = Arc::new(move |method: &str, params: &[(&str, String)]| {
+        if method == "chat.postMessage" {
+            log.lock().unwrap().push(params.iter().find(|(k, _)| *k == "text").map(|(_, v)| v.clone()).unwrap_or_default());
+        }
+        Ok(serde_json::json!({"ok": true, "channel": {"id": "D1"}}))
+    });
+    let web = fake_calendar(200, calendar_of(&events)).await;
+    let d = Daemon::start_with(&["plain+"], move |cfg| {
+        cfg.slack = Some(api);
+        cfg.calendar = Some(web.link);
+        cfg.stall = Duration::from_millis(300);
+    })
+    .await;
+    std::fs::write(d.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U0SEB"]}"#).unwrap();
+    let (c, _) = d.client().await;
+    calendar_until(&c, "never read", |c| c.events.len() == events.len()).await;
+    let mut ids = Vec::new();
+    for name in ["shop", "till"] {
+        let repo = d.cfg.paths.home.join(name);
+        std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+        std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\n").unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["add", "."]);
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "chore: start"]);
+        let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+        let Response::Task { task: first } = c.request(make("Land scale", vec![], false)).await.unwrap() else { panic!() };
+        let Response::Task { task: next } = c.request(make("Land metrics", vec![first.id.clone()], true)).await.unwrap() else { panic!() };
+        ids.push(vec![next.id, first.id]);
+    }
+    let held = d.cfg.paths.home.join("held-pings.json");
+    let both = |t: String| t.contains("shop stopped") && t.contains("till stopped");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while sent.lock().unwrap().len() < 2 && !std::fs::read_to_string(&held).is_ok_and(both) {
+        assert!(tokio::time::Instant::now() < deadline, "nothing stopped: {:?}", std::fs::read_to_string(&held));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    (d, c, sent, ids)
+}
+
+#[tokio::test]
+async fn slack_messages_wait_for_the_meeting_to_end_then_go_out_together() {
+    let now = secs_now();
+    let ends = now + 9;
+    let (_d, _c, sent, _) = stopped_repos(vec![event("Planning", now - 600, ends, "")]).await;
+    assert!(secs_now() < ends, "the meeting outlasted the setup");
+    assert!(sent.lock().unwrap().is_empty(), "nothing goes out in a meeting: {:?}", sent.lock().unwrap());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while sent.lock().unwrap().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "it never went out");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(secs_now() >= ends);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 1, "together: {sent:?}");
+    assert!(sent[0].contains("shop stopped moving") && sent[0].contains("till stopped moving"), "{sent:?}");
+}
+
+#[tokio::test]
+async fn what_was_settled_during_the_meeting_is_not_sent_after_it() {
+    let now = secs_now();
+    let ends = now + 9;
+    let (d, c, sent, ids) = stopped_repos(vec![event("Planning", now - 600, ends, "")]).await;
+    for id in &ids[0] {
+        c.request(Request::TaskAct { id: id.clone(), act: tessel_proto::task::TaskAct::Drop { why: String::new() } }).await.unwrap();
+    }
+    assert!(secs_now() < ends, "the meeting outlasted the setup");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while sent.lock().unwrap().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "it never went out");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let sent = sent.lock().unwrap();
+    assert!(sent.len() == 1 && sent[0].contains("till stopped moving") && !sent[0].contains("shop stopped"), "{sent:?}");
+    assert!(!d.cfg.paths.home.join("held-pings.json").exists());
+}
+
+#[tokio::test]
+async fn free_and_all_day_events_hold_nothing_back() {
+    let now = secs_now();
+    let day = |s: i64| utc_stamp(s)[..8].to_owned();
+    let trip = format!("BEGIN:VEVENT\r\nUID:trip\r\nSUMMARY:Trip\r\nDTSTART;VALUE=DATE:{}\r\nDTEND;VALUE=DATE:{}\r\nEND:VEVENT\r\n", day(now - 86_400), day(now + 2 * 86_400));
+    let (_d, _c, sent, _) = stopped_repos(vec![event("Focus", now - 600, now + 600, "TRANSP:TRANSPARENT\r\n"), trip]).await;
+    assert_eq!(sent.lock().unwrap().len(), 2);
+}

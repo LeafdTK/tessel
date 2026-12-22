@@ -84,7 +84,7 @@ impl Hub {
                 let until = w.resets_at.map_or_else(|| "until the limit resets".to_owned(), |r| format!("until the limit resets {}", days(r - (now_ms() / 1000) as i64)));
                 eprintln!("tesseld: {:.0}% of the week is used: nothing new starts {until}", w.used * 100.0);
                 if waiting > 0 {
-                    self.ping_person(format!("{:.0}% of your weekly Claude usage is spent, and you capped it at {}%. What's running finishes; nothing new starts {until}.", w.used * 100.0, self.settings.week_cap.unwrap_or(100)));
+                    self.ping_person(format!("{:.0}% of your weekly Claude usage is spent, and you capped it at {}%. What's running finishes; nothing new starts {until}.", w.used * 100.0, self.settings.week_cap.unwrap_or(100)), super::calendar_state::About::Week);
                 }
             }
             None => {
