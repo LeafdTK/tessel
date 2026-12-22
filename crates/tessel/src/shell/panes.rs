@@ -839,8 +839,8 @@ impl Shell {
                 .children(since.map(|t| div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(t)))
                 .when(stuck, |d| {
                     d.child(div().flex_1())
-                        .child(theme::button(&p, "stuck-nudge", "Nudge", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Tell it to leave the stuck step and carry on").build(w, cx)).on_click(cx.listener(|this, _, _, cx| this.nudge(cx))))
-                        .child(theme::button(&p, "stuck-restart", "Restart", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Stop it and send your last message again").build(w, cx)).on_click(cx.listener(|this, _, window, cx| this.restart_turn(window, cx))))
+                        .child(theme::button(&p, "stuck-restart", "Restart", None, theme::ButtonKind::Secondary).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Stop it and send your last message again").build(w, cx)).on_click(cx.listener(|this, _, window, cx| this.restart_turn(window, cx))))
+                        .child(theme::button(&p, "stuck-nudge", "Nudge", None, theme::ButtonKind::Primary).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Tell it to leave the stuck step and carry on").build(w, cx)).on_click(cx.listener(|this, _, _, cx| this.nudge(cx))))
                 })
         });
         let session = self.model.open.as_ref().map(|o| o.id).or(self.awaiting).unwrap_or(SessionId(uuid::Uuid::nil()));

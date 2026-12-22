@@ -183,7 +183,9 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
         "failed" => {
             summary.run_state = RunState::Errored;
             summary.attention = attention(AttentionReason::Errored);
-            items.push(item(7, ItemBody::Notice { level: NoticeLevel::Error, text: "The agent stopped: API Error 529, overloaded. Send a message to carry on.".into() }));
+            let error = r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
+            items.push(item(7, ItemBody::Text { text: error.into(), streaming: false }));
+            items.push(item(8, ItemBody::Notice { level: NoticeLevel::Error, text: error.into() }));
         }
         "stalled" => {
             summary.run_state = RunState::Stalled;

@@ -981,6 +981,16 @@ fn a_linked_folder_can_be_removed_from_the_sessions_page(cx: &mut TestAppContext
 
 // ---- the message box ----------------------------------------------------------
 
+#[test]
+fn an_api_error_is_said_in_plain_words() {
+    use crate::shell::plain_error;
+    assert_eq!(plain_error("API Error: 529 {\"type\":\"error\"}"), Some("Claude is overloaded"));
+    assert_eq!(plain_error("API Error: Overloaded"), Some("Claude is overloaded"));
+    assert_eq!(plain_error("API Error: 503 upstream"), Some("Claude isn't answering right now"));
+    assert_eq!(plain_error("API Error: 400 prompt is too long"), None);
+    assert_eq!(plain_error("the agent stopped before this turn finished"), None);
+}
+
 #[gpui_kit::test]
 fn a_plan_is_approved_or_sent_back_with_what_you_typed(cx: &mut TestAppContext) {
     let mut plan = permission("plan-1");

@@ -2470,6 +2470,7 @@ impl Shell {
                 Some(col.gap_1().when(!text.trim().is_empty(), |d| d.child(bubble)).children(sent).into_any_element())
             }
             ItemBody::Text { text, .. } if text.is_empty() => None,
+            ItemBody::Text { text, .. } if self.model.open_of(session).is_some_and(|o| said_again(o, ix, text)) => None,
             // a reply with a diagram or display maths in it is drawn piece by piece.
             #[cfg(feature = "rich")]
             ItemBody::Text { text, .. } if crate::rich::has_rich(text) => {
@@ -2648,7 +2649,19 @@ impl Shell {
                 let failed = *level == NoticeLevel::Error;
                 let color = if failed { p.failed } else { p.secondary };
                 // long errors wrap, centred, instead of running off the window.
-                let line = div().w_full().min_w_0().px(px(12.)).text_center().whitespace_normal().set(Type::Subheadline).text_color(color).child(sentence(text));
+                let plain = if failed { plain_error(text) } else { None };
+                let raw = plain.as_ref().map(|_| SharedString::from(text.clone()));
+                let line = div()
+                    .id(("notice", ix))
+                    .w_full()
+                    .min_w_0()
+                    .px(px(12.))
+                    .text_center()
+                    .whitespace_normal()
+                    .set(Type::Subheadline)
+                    .text_color(color)
+                    .child(plain.map_or_else(|| sentence(text), str::to_owned))
+                    .when_some(raw, |d, raw| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(raw.clone()).build(w, cx)));
                 // the turn that failed is the last thing here: ways out of it.
                 let last = failed && self.model.open_of(session).is_some_and(|o| ((ix + 1)..o.len()).all(|j| !o.row(j).is_some_and(|(i, d)| d == 0 && matches!(&i.body, ItemBody::User { text, .. } if from_person(text)))));
                 let said = self.model.open_of(session).and_then(last_said);
@@ -3395,6 +3408,24 @@ fn plan_button(p: &Palette, ix: usize, approve: bool) -> gpui_kit::base::test_su
     } else {
         theme::button(p, format!("plan-back-{ix}"), "Keep planning", None, theme::ButtonKind::Secondary).tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Type what should change first").build(w, cx)).test_support()
     }
+}
+
+pub(crate) fn plain_error(text: &str) -> Option<&'static str> {
+    let low = text.to_lowercase();
+    let after = low.split("api error").nth(1)?;
+    let code: String = after.trim_start_matches([':', ' ']).chars().take_while(char::is_ascii_digit).collect();
+    match code.as_str() {
+        "529" => Some("Claude is overloaded"),
+        _ if after.contains("overloaded") => Some("Claude is overloaded"),
+        "500" | "502" | "503" | "504" => Some("Claude isn't answering right now"),
+        "429" => Some("Too many requests at once"),
+        _ => None,
+    }
+}
+
+fn said_again(open: &Open, ix: usize, text: &str) -> bool {
+    let said = text.trim();
+    said.to_lowercase().contains("api error") && ((ix + 1)..open.len().min(ix + 4)).any(|j| open.row(j).is_some_and(|(i, _)| matches!(&i.body, ItemBody::Notice { level: NoticeLevel::Error, text } if text.trim() == said)))
 }
 
 fn card_reason(s: &SessionSummary) -> Option<String> {
