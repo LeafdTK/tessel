@@ -393,16 +393,22 @@ impl Shell {
         let t = &self.git.tree;
         let undo = t.undo.clone();
         v_flex()
-            .id("git-tree")
             .flex_shrink_0()
-            .max_h(relative(0.5))
-            .overflow_y_scroll()
+            .max_h(relative(0.6))
             .p(z(8.))
             .gap(z(6.))
-            .child(self.git_section("Staged", &t.staged.clone(), true, cx))
-            .child(self.git_section("Changes", &t.unstaged.clone(), false, cx))
             .child(
                 v_flex()
+                    .id("git-tree")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(z(6.))
+                    .child(self.git_section("Staged", &t.staged.clone(), true, cx))
+                    .child(self.git_section("Changes", &t.unstaged.clone(), false, cx)),
+            )
+            .child(
+                v_flex()
+                    .flex_shrink_0()
                     .gap(z(6.))
                     .px(z(4.))
                     .child(div().rounded(z(theme::R_CONTROL)).border_1().border_color(p.separator).bg(p.raised).px(z(4.)).child(Input::new(&self.git.message).id("git-message").appearance(false)))
