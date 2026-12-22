@@ -15,7 +15,7 @@ use crate::theme::{self, Type, Typeset as _};
 use crate::ui::Module;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _, h_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tessel_proto::term::TermId;
@@ -321,7 +321,7 @@ impl Shell {
 
     /// Settings → Scripts.
     pub(crate) fn scripts_settings(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        use gpui_kit::component::input::Input;
+        use super::cards::{icon_button, input};
         use gpui_kit::component::v_flex;
         let p = self.palette.get();
         let note = |t: String| div().px_4().py_3().set(Type::Callout).text_color(p.secondary).child(t);
@@ -332,32 +332,40 @@ impl Shell {
             return v_flex().child(note("Reading this workspace's scripts…".into()));
         };
         let port = self.open_scripts().map_or(0, |(_, p)| *p);
-        let input = |e: &Entity<gpui_kit::component::input::InputState>, id: String| Input::new(e).id(SharedString::from(id)).small();
-        let mut rows = v_flex().gap(px(6.)).w(px(440.));
+        let mut rows = v_flex().gap(theme::z(8.)).w_full();
         for (i, r) in f.rows.iter().enumerate() {
+            let default = if r.default {
+                h_flex()
+                    .id(SharedString::from(format!("script-{i}-default")))
+                    .px(theme::z(12.))
+                    .gap(theme::z(6.))
+                    .set(Type::Callout)
+                    .text_color(p.secondary)
+                    .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("The run button starts this one").build(window, cx))
+                    .child(Icon::empty().path("icons/check.svg").size(theme::z(13.)))
+                    .child("Default")
+                    .into_any_element()
+            } else {
+                theme::button(&p, format!("script-{i}-default"), "Make default", None, theme::ButtonKind::Ghost)
+                    .test_support()
+                    .text_color(p.secondary)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.scripts_form.as_mut() {
+                            for (j, r) in f.rows.iter_mut().enumerate() {
+                                r.default = j == i;
+                            }
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            };
             rows = rows.child(
                 h_flex()
-                    .gap(px(6.))
-                    .items_center()
-                    .child(div().w(px(90.)).child(input(&r.name, format!("script-{i}-name"))))
-                    .child(div().flex_1().min_w_0().child(input(&r.command, format!("script-{i}-command"))))
-                    .child(
-                        Button::new(SharedString::from(format!("script-{i}-default")))
-                            .ghost()
-                            .small()
-                            .icon(Icon::empty().path(if r.default { "icons/circle-check.svg" } else { "icons/circle.svg" }))
-                            .selected(r.default)
-                            .tooltip("The run button starts this one")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(f) = this.scripts_form.as_mut() {
-                                    for (j, r) in f.rows.iter_mut().enumerate() {
-                                        r.default = j == i;
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(Button::new(SharedString::from(format!("script-{i}-remove"))).ghost().small().icon(Icon::empty().path("icons/x.svg")).tooltip("Remove").on_click(cx.listener(move |this, _, _, cx| {
+                    .gap(theme::z(8.))
+                    .child(div().w(theme::z(104.)).flex_shrink_0().child(input(&p, &r.name, format!("script-{i}-name"))))
+                    .child(div().flex_1().min_w_0().child(input(&p, &r.command, format!("script-{i}-command"))))
+                    .child(div().w(theme::z(108.)).flex_shrink_0().child(default))
+                    .child(icon_button(&p, format!("script-{i}-remove"), "x").aria_label("Remove").on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.scripts_form.as_mut()
                             && i < f.rows.len()
                         {
@@ -367,7 +375,7 @@ impl Shell {
                     }))),
             );
         }
-        rows = rows.child(h_flex().child(theme::button(&p, "script-add", "Add a script", Some("plus"), theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, window, cx| {
+        rows = rows.child(h_flex().child(theme::button(&p, "script-add", "Add a script", Some("plus"), theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| {
             let first = this.scripts_form.as_ref().is_some_and(|f| f.rows.is_empty());
             let row = Self::script_row("", "", None, first, window, cx);
             if let Some(f) = this.scripts_form.as_mut() {
@@ -378,19 +386,19 @@ impl Shell {
         let mode = if f.concurrent { "together" } else { "alone" };
         v_flex()
             .child(note(format!("{} · ports {port} to {}, as $TESSEL_PORT", crate::model::project_name(summary), port + 9)))
-            .child(self.setting_row("Setup", "Runs once in each new workspace.", div().w(px(300.)).child(input(&f.setup, "scripts-setup".into()))))
+            .child(self.setting_row("Setup", "Runs once in each new workspace.", div().w(px(300.)).child(input(&p, &f.setup, "scripts-setup"))))
             .child(
                 v_flex()
                     .px_4()
-                    .py_2()
+                    .py_3()
                     .gap(px(8.))
                     .border_t_1()
                     .border_color(p.separator)
                     .child(div().set(Type::Body).child("Run scripts"))
                     .child(rows),
             )
-            .child(self.setting_row("Archive", "Runs when a workspace is removed.", div().w(px(300.)).child(input(&f.archive, "scripts-archive".into()))))
-            .child(self.setting_row("Files to copy", "Ignored files to bring along, separated by commas.", div().w(px(300.)).child(input(&f.copy, "scripts-copy".into()))))
+            .child(self.setting_row("Archive", "Runs when a workspace is removed.", div().w(px(300.)).child(input(&p, &f.archive, "scripts-archive"))))
+            .child(self.setting_row("Files to copy", "Ignored files to bring along, separated by commas.", div().w(px(300.)).child(input(&p, &f.copy, "scripts-copy"))))
             .child(self.setting_row(
                 "Run mode",
                 "Alone stops it in the other workspaces first.",
@@ -409,10 +417,10 @@ impl Shell {
                     .border_t_1()
                     .border_color(p.separator)
                     .items_center()
-                    .child(theme::button(&p, "scripts-save-team", "Save for the team", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(false, cx))))
-                    .child(theme::button(&p, "scripts-save-local", "Save for this Mac", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(true, cx))))
+                    .child(theme::button(&p, "scripts-save-local", "Save for this Mac", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(true, cx))))
+                    .child(theme::button(&p, "scripts-save-team", "Save for the team", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(false, cx))))
                     .child(div().flex_1())
-                    .child(theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| {
+                    .child(theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
                         this.settings_open = false;
                         this.setup_scripts_with_ai(cx);
                     }))),
