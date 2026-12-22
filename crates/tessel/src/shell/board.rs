@@ -477,6 +477,7 @@ impl Shell {
         match t.state {
             TaskState::Running if limit_wait(t).is_some() => limit_wait(t).unwrap_or_default(),
             TaskState::Running if t.plan => "Planning".into(),
+            TaskState::Running if t.session.is_none() && t.worker.is_none() => "Starting".into(),
             TaskState::Running => t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.activity.clone()).map(|a| super::sentence(&a)).unwrap_or_else(|| "Building".into()),
             TaskState::Proving if t.notes.last().is_some_and(|n| n.text == "in final review") => "Final review".into(),
             TaskState::Proving => "Checking".into(),
@@ -812,7 +813,7 @@ pub(super) fn page_row(p: &Palette, i: usize) -> Div {
     h_flex().w_full().min_h(theme::z(44.)).py(theme::z(8.)).gap(theme::z(12.)).items_center().when(i > 0, |d| d.border_t_1().border_color(p.separator))
 }
 
-fn page_note(p: &Palette, text: String) -> AnyElement {
+pub(super) fn page_note(p: &Palette, text: String) -> AnyElement {
     div().w_full().py(theme::z(32.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child(text).into_any_element()
 }
 

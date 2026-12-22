@@ -479,7 +479,7 @@ impl Shell {
                 below.push(self.stage_pictures(&goal.shots, None, &p, cx).into_any_element());
             }
             let head = self.goal_needs(goal, cx);
-            return self.work_page("goal-page", super::team::Work { head, rail, machines: self.goal_machines(goal), kids, chats: Vec::new(), below }, cx);
+            return self.work_page("goal-page", super::team::Work { head, rail, machines: self.goal_machines(goal), kids, chats: Vec::new(), quiet: None, below }, cx);
         }
         let side = |all: Vec<AnyElement>| (!all.is_empty()).then(|| v_flex().flex_grow(1.0).flex_shrink(1.0).flex_basis(theme::z(400.)).min_w_0().gap(theme::z(24.)).children(all));
         let left = side(self.goal_timeline(goal, &kids, cx).into_iter().collect());
@@ -505,7 +505,7 @@ impl Shell {
                     .when(!goal.shots.is_empty(), |d| d.child(self.stage_pictures(&goal.shots, None, &p, cx)))
                     .children(self.computers(&self.goal_machines(goal), cx))
                     .child(h_flex().w_full().flex_wrap().items_start().gap(theme::z(24.)).children(if over { [right, left] } else { [left, right] }.into_iter().flatten()))
-                    .children(self.goal_tasks(&kids, cx)),
+                    .children(self.goal_tasks("Tasks", &kids, cx)),
             )
             .into_any_element()
     }
@@ -541,7 +541,7 @@ impl Shell {
         };
         self.view_bar()
             .child(chip(&p, Some(super::frame::mark(state, live, &p)), state.name()))
-            .children(count.map(|c| chip(&p, Some(portion(self.goal_share(goal), if over { p.finished } else { theme::working(&p) })), c)))
+            .children(count.map(|c| chip(&p, Some(if over { glyph(&p, "list") } else { portion(self.goal_share(goal), theme::working(&p)) }), c)))
             .children(goal.due_ms.filter(|_| !goal.state.finished()).map(|d| chip(&p, Some(glyph(&p, "calendar")), due_text(d, now_ms()))))
             .children(self.goal_usage(goal, &kids).map(|u| chip(&p, Some(glyph(&p, "gauge")), u)))
             .into_any_element()
@@ -781,7 +781,7 @@ impl Shell {
         }
     }
 
-    fn goal_tasks(&self, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn goal_tasks(&self, title: &'static str, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut kids: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped).collect();
         if kids.is_empty() {
             return None;
@@ -816,7 +816,7 @@ impl Shell {
             );
         }
         let side = if long { self.goal_side(key, open, "Show all", "Show less", cx) } else { div().set(Type::Subheadline).text_color(p.secondary).child(total.to_string()).into_any_element() };
-        Some(section(&p, "Tasks", Some(side), list).into_any_element())
+        Some(section(&p, title, Some(side), list).into_any_element())
     }
 
     fn goal_timeline(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {

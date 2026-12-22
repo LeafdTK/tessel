@@ -104,6 +104,7 @@ impl Shell {
 
     pub(crate) fn agent_of(&self, t: &Task) -> Agent {
         let mood = match Lane::of(t) {
+            _ if self.wants_you(t) => Mood::Needs,
             Lane::Needs => Mood::Needs,
             Lane::Done => Mood::Done,
             _ if self.task_live(t) => Mood::Working,
@@ -122,7 +123,7 @@ impl Shell {
         let doing = match mood {
             Mood::Needs | Mood::Done => t.title.clone(),
             _ => limit_wait(t).unwrap_or_else(|| match self.goal_doing(t) {
-                d if mood == Mood::Waiting || matches!(d.as_str(), "Building" | "Starting") => t.title.clone(),
+                _ if mood == Mood::Waiting => t.title.clone(),
                 d => d,
             }),
         };
@@ -383,12 +384,13 @@ impl Shell {
             )
             .child(counts(working, asking, &p))
             .when(!busy.is_empty() || done > 0, |d| {
+                let under = !busy.is_empty();
                 d.child(div().h(px(1.)).w_full().bg(p.separator)).child(
                     v_flex()
                         .w_full()
                         .gap(theme::z(4.))
                         .children(busy.into_iter().map(|a| h_flex().w_full().gap(theme::z(8.)).items_center().child(face(&a.key, theme::z(16.), a.mood, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(a.on.clone()))))
-                        .when(done > 0, |d| d.child(div().pl(theme::z(24.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{done} done today")))),
+                        .when(done > 0, |d| d.child(div().when(under, |d| d.pl(theme::z(24.))).set(Type::Subheadline).text_color(p.secondary).child(format!("{done} done today")))),
                 )
             })
             .into_any_element()

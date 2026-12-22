@@ -139,18 +139,15 @@ impl Shell {
                 None => ex,
             };
             ex = ex.child(
-                div()
-                    .id("now-conversation")
-                    .test_support()
-                    .cursor_pointer()
-                    .set(Type::Subheadline)
-                    .text_color(p.secondary)
-                    .hover(|d| d.text_color(p.label))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                h_flex().child(self.act_button(
+                    "now-conversation".into(),
+                    "Open chat",
+                    |this, _, cx| {
                         this.stage_pick_now(Some("talk".into()));
                         cx.notify();
-                    }))
-                    .child("Open chat"),
+                    },
+                    cx,
+                )),
             );
             col = col.child(ex);
         }
@@ -211,6 +208,27 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn chat_answer(&self, s: &SessionSummary, at: &str, cx: &mut Context<Self>) -> AnyElement {
+        let id = s.id;
+        if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
+            return if s.pr.as_ref().and_then(super::following::trouble).is_some() {
+                self.act_button(format!("{at}-fix-{id}"), "Fix", move |this, _, cx| this.fix_pr(id, cx), cx)
+            } else {
+                self.act_button(format!("{at}-answer-{id}"), "Answer", move |this, window, cx| this.open_chat(id, window, cx), cx)
+            };
+        }
+        let last = s.last_seq;
+        self.act_button(
+            format!("{at}-done-{id}"),
+            "Got it",
+            move |this, _, cx| {
+                this.cmd(Cmd::MarkSeen { session: id, seq: last });
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
     fn chat_need(&self, s: &SessionSummary, roomy: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = s.id;
@@ -223,7 +241,7 @@ impl Shell {
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
         };
         let row = self.need_row(format!("now-open-{id}"), &id.to_string(), &s.goal, &lead, asking, roomy);
-        let quiet = |id: String, label: &'static str, on: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Ghost).on_click(on).test_support();
+        let quiet = |id: String, label: &'static str, on: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Secondary).on_click(on).test_support();
         let row = if asking && lead.chars().count() > ALLOW_IN_A_ROW {
             row.child(self.act_button(format!("now-read-{id}"), "Read it all", open, cx))
         } else if asking {
@@ -237,23 +255,8 @@ impl Shell {
                     }))))
                     .child(self.act_button(format!("now-allow-{id}"), "Allow", move |this, _, cx| this.now_answer(id, true, cx), cx)),
             )
-        } else if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
-            if s.pr.as_ref().and_then(super::following::trouble).is_some() {
-                row.child(self.act_button(format!("now-fix-{id}"), "Fix", move |this, _, cx| this.fix_pr(id, cx), cx))
-            } else {
-                row.child(self.act_button(format!("now-answer-{id}"), "Answer", open, cx))
-            }
         } else {
-            let last = s.last_seq;
-            row.child(self.act_button(
-                format!("now-done-{id}"),
-                "Got it",
-                move |this, _, cx| {
-                    this.cmd(Cmd::MarkSeen { session: id, seq: last });
-                    cx.notify();
-                },
-                cx,
-            ))
+            row.child(self.chat_answer(s, "now", cx))
         };
         row.child(self.later_el(Later::Session(id), &id.to_string(), cx))
             .child(frame::time(&p, super::stage::age_of(since, now)))
@@ -351,14 +354,10 @@ impl Shell {
                             .gap(theme::z(1.))
                             .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
                             .child(
-                                h_flex()
-                                    .min_w_0()
-                                    .items_end()
-                                    .gap(theme::z(8.))
-                                    .set(Type::Subheadline)
-                                    .text_color(p.secondary)
-                                    .child(div().min_w_0().line_clamp(2).text_ellipsis().child(decision_line(&last.text)))
-                                    .when(notes.len() > 1, |d| d.child(div().flex_shrink_0().text_color(p.tertiary).child(format!("and {} more", notes.len() - 1)))),
+                                div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(match notes.len() {
+                                    1 => decision_line(&last.text),
+                                    n => format!("{} (and {} more)", super::stage::clip(&decision_line(&last.text), 1, DECIDED_CHARS), n - 1),
+                                }),
                             ),
                     )
                     .child(self.act_button(format!("now-change-{}", t.id), "Change", move |this, window, cx| this.answer_task(&change, false, window, cx), cx))
@@ -568,6 +567,7 @@ const NEEDS_SHOWN: usize = 6;
 const ROOMY_UNTIL: usize = 3;
 const ALLOW_IN_A_ROW: usize = 90;
 const DECIDED_SHOWN: usize = 5;
+const DECIDED_CHARS: usize = 120;
 const DECIDED_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
 const RUNNING_SHOWN: usize = 8;
 

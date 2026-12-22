@@ -22,6 +22,7 @@ pub(crate) struct Work<'a> {
     pub kids: Vec<&'a Task>,
     pub chats: Vec<&'a SessionSummary>,
     pub machines: Vec<&'a Task>,
+    pub quiet: Option<AnyElement>,
     pub below: Vec<AnyElement>,
 }
 
@@ -69,12 +70,13 @@ impl Shell {
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
         let (w, _) = self.stage_size();
         let side = w >= f32::from(theme::z(RAIL_FROM));
-        let Work { head, rail, kids, chats, machines, below } = work;
+        let Work { head, rail, kids, chats, machines, quiet, below } = work;
         let main = v_flex()
             .flex_1()
             .min_w_0()
             .gap(theme::z(24.))
             .when(!kids.is_empty() || !chats.is_empty(), |d| d.child(self.lanes(&kids, &chats, cx)))
+            .children(quiet)
             .children(self.computers(&machines, cx));
         let (beside, under) = if side { (rail, Vec::new()) } else { (Vec::new(), rail) };
         v_flex()
@@ -230,7 +232,7 @@ impl Shell {
                                 .test_support(),
                         )
                         .child(
-                            small(format!("work-deny-{id}"), "Deny", theme::ButtonKind::Ghost)
+                            small(format!("work-deny-{id}"), "Deny", theme::ButtonKind::Secondary)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.now_answer(id, false, cx);
@@ -239,6 +241,7 @@ impl Shell {
                         ),
                 )
             })
+            .when(lane == Lane::Needs && s.asking.is_none(), |d| d.child(v_flex().w_full().pt(theme::z(4.)).child(self.chat_answer(s, "work", cx))))
             .into_any_element()
     }
 
@@ -419,7 +422,11 @@ impl Shell {
         let team = self.team_named(repo);
         let agents = self.team_agents(&team);
         let rail = [self.rail_goals(&team.goals, cx), self.rail_agents(&agents, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
-        self.work_page("team-page", Work { head: None, rail, kids: team.tasks.clone(), chats: team.chats.clone(), machines: self.team_machines(&team), below: Vec::new() }, cx)
+        let quiet = (team.tasks.is_empty() && team.chats.is_empty()).then(|| {
+            let past: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.walk && !self.is_goal(t) && t.state.finished()).collect();
+            self.goal_tasks("Earlier", &past, cx).unwrap_or_else(|| super::board::page_note(&self.palette.get(), "No tasks yet".into()))
+        });
+        self.work_page("team-page", Work { head: None, rail, kids: team.tasks.clone(), chats: team.chats.clone(), machines: self.team_machines(&team), quiet, below: Vec::new() }, cx)
     }
 
     pub(crate) fn team_machines<'a>(&self, team: &super::map::Team<'a>) -> Vec<&'a Task> {
