@@ -275,7 +275,7 @@ impl Shell {
                 col = col.child(answers);
             }
             col = col.child(
-                theme::button(&p, "map-open", "Open Task", None, theme::ButtonKind::Secondary)
+                theme::button(&p, "map-open", "Open task", None, theme::ButtonKind::Secondary)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.stage_pick_now(Some(id.clone()));
                         cx.notify();
@@ -297,7 +297,7 @@ impl Shell {
                 col = col.child(theme::button(&p, "map-origin-link", "Open in Slack", Some("arrow-up-right"), theme::ButtonKind::Secondary).on_click(move |_, _, cx| cx.open_url(&link)).test_support());
             }
             col = col.child(
-                theme::button(&p, "map-open", "Open Chat", None, theme::ButtonKind::Secondary)
+                theme::button(&p, "map-open", "Open chat", None, theme::ButtonKind::Secondary)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_key("app.view", serde_json::json!({"view": "chats"}), window, cx);
                         this.run_key("session.open", serde_json::json!({"session": sid.to_string()}), window, cx);

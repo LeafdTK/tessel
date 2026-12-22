@@ -246,14 +246,14 @@ impl Shell {
                     .child(div().flex_1().min_w_0().children(result.map(|(t, c)| div().flex().items_center().gap(theme::z(8.)).when(busy, |d| d.child(super::live_dot(p.info, &p))).child(div().truncate().set(Type::Subheadline).text_color(c).child(t)))))
                     .when(!busy, |d| {
                         d.child(
-                            theme::button(&p, "slack-drafts", "Save as Drafts", None, theme::ButtonKind::Ghost)
+                            theme::button(&p, "slack-drafts", "Save as drafts", None, theme::ButtonKind::Ghost)
                                 .h(theme::z(32.))
                                 .rounded(theme::z(theme::by_height(32.)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.read_slack(r1.clone(), false, cx)))
                                 .test_support(),
                         )
                         .child(
-                            theme::button(&p, "slack-read", "Read and Start", None, theme::ButtonKind::Secondary)
+                            theme::button(&p, "slack-read", "Read and start", None, theme::ButtonKind::Secondary)
                                 .h(theme::z(32.))
                                 .rounded(theme::z(theme::by_height(32.)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.read_slack(r2.clone(), true, cx)))

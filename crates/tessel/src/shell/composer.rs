@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 /// permission modes on offer: what the agent calls it, what we call it, what it means.
 /// "bypass permissions" is left out on purpose: it is not something to reach by a stray click.
 pub(crate) const MODES: [(&str, &str, &str); 4] = [
-    ("default", "Ask First", "Asks before editing files or running commands"),
-    ("acceptEdits", "Accept Edits", "Edits files freely, asks before running commands"),
+    ("default", "Ask first", "Asks before editing files or running commands"),
+    ("acceptEdits", "Accept edits", "Edits files freely, asks before running commands"),
     ("auto", "Auto", "Works without asking, and stops itself at anything risky"),
     ("plan", "Plan", "Reads and plans, and changes nothing until you approve"),
 ];
@@ -48,7 +48,7 @@ pub(crate) fn pretty_model(id: &str) -> Option<String> {
 pub(crate) fn mode_name(mode: Option<&str>) -> &'static str {
     match mode {
         None => "Default",
-        Some(m) => MODES.iter().find(|(id, ..)| *id == m).map_or("Custom Mode", |(_, name, _)| name),
+        Some(m) => MODES.iter().find(|(id, ..)| *id == m).map_or("Custom mode", |(_, name, _)| name),
     }
 }
 
@@ -636,7 +636,7 @@ impl Shell {
                     .child(Icon::empty().path("icons/plug.svg").size(theme::z(15.)).text_color(if broken > 0 { p.blocked } else { p.secondary }))
                     .when(!servers.is_empty(), |d| d.child(div().set(Type::Callout).text_color(p.secondary).child(servers.len().to_string()))),
             )
-            .tooltip(if broken > 0 { format!("{broken} tool server{} need{} attention", if broken == 1 { "" } else { "s" }, if broken == 1 { "s" } else { "" }) } else { "Tool Servers".into() });
+            .tooltip(if broken > 0 { format!("{broken} tool server{} need{} attention", if broken == 1 { "" } else { "s" }, if broken == 1 { "s" } else { "" }) } else { "Tool servers".into() });
         Popover::new("mcp-popover").rounded(crate::theme::z(crate::theme::R_FLOAT)).p_0().anchor(Anchor::BottomRight).trigger(trigger).content(move |_, _, cx| {
             let Some(shell) = me.upgrade() else { return div().into_any_element() };
             let this = shell.read(cx);
@@ -652,7 +652,7 @@ impl Shell {
                     .h(px(32.))
                     .px(px(10.))
                     .child(div().flex_1().set(Type::Callout).font_weight(FontWeight(550.)).child("Tool servers"))
-                    .child(Button::new("mcp-refresh").ghost().small().icon(Icon::empty().path("icons/refresh-cw.svg")).tooltip("Check Again").on_click(move |_, _, cx| {
+                    .child(Button::new("mcp-refresh").ghost().small().icon(Icon::empty().path("icons/refresh-cw.svg")).tooltip("Check again").on_click(move |_, _, cx| {
                         if let Some(id) = session {
                             let _ = refresh.update(cx, |this, cx| {
                                 this.cmd(Cmd::RefreshMcp(id));
@@ -767,8 +767,8 @@ mod tests {
     #[test]
     fn modes_have_plain_names() {
         assert_eq!(mode_name(Some("plan")), "Plan");
-        assert_eq!(mode_name(Some("default")), "Ask First");
-        assert_eq!(mode_name(Some("bypassPermissions")), "Custom Mode");
+        assert_eq!(mode_name(Some("default")), "Ask first");
+        assert_eq!(mode_name(Some("bypassPermissions")), "Custom mode");
         assert_eq!(mode_name(None), "Default");
     }
 }

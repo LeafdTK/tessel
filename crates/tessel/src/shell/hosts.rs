@@ -1032,11 +1032,11 @@ impl Shell {
             block = block.child(self.setting_row(
                 "Relay",
                 relay_about,
-                self.segmented("net-relay", &[("n0", "iroh's"), ("own", "Your Own"), ("none", "None")], relay, cx, |this, v, w, cx| {
+                self.segmented("net-relay", &[("n0", "iroh's"), ("own", "Your own"), ("none", "None")], relay, cx, |this, v, w, cx| {
                     let typed = this.hosts.relay_input.as_ref().map(|i| i.read(cx).value().trim().to_owned()).unwrap_or_default();
                     match v {
                         "own" if typed.is_empty() => {
-                            this.hosts.said = Some("Write your relay's address below, then Use It.".into());
+                            this.hosts.said = Some("Write your relay's address below, then Use it.".into());
                             this.hosts.relay_own_next = true;
                             cx.notify();
                         }
@@ -1062,7 +1062,7 @@ impl Shell {
                         .pb_2()
                         .gap_2()
                         .child(div().flex_1().rounded(px(theme::R_TILE)).border_1().border_color(p.separator).bg(p.raised).px_2().py_1().child(div().id("net-relay-url").test_support().child(Input::new(input).appearance(false))))
-                        .child(theme::button(&p, "net-relay-use", "Use It", None, ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| {
+                        .child(theme::button(&p, "net-relay-use", "Use it", None, ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| {
                             let url = this.hosts.relay_input.as_ref().map(|i| i.read(cx).value().trim().to_owned()).unwrap_or_default();
                             this.hosts.relay_own_next = false;
                             this.set_net(|n| n.relay = Relay::Own(url), window, cx);

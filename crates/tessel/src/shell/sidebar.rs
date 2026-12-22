@@ -126,7 +126,7 @@ impl Shell {
                 .items_center()
                 .invisible()
                 .group_hover(group.clone(), |s| s.visible())
-                .child(Button::new(SharedString::from(format!("project-{title}-new"))).ghost().small().rounded(px(5.5)).icon(Icon::empty().path("icons/plus.svg")).tooltip("New Session Here").on_click(cx.listener(move |this, _, window, cx| {
+                .child(Button::new(SharedString::from(format!("project-{title}-new"))).ghost().small().rounded(px(5.5)).icon(Icon::empty().path("icons/plus.svg")).tooltip("New session here").on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     // a workspace of its own unless asked otherwise (a plain folder can't have one).
                     this.new_worktree = true;

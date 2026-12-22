@@ -380,7 +380,7 @@ impl Shell {
                             .gap(theme::z(10.))
                             .justify_end()
                             .child(stage_button(&p, "task-change-cancel", "Cancel", theme::ButtonKind::Ghost, false, cx.listener(|this, _, window, cx| this.cancel_answer(window, cx))))
-                            .when(!self.dropping_task, |d| d.child(stage_button(&p, "task-change-rule", "Send and Remember", theme::ButtonKind::Secondary, false, cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx)))))
+                            .when(!self.dropping_task, |d| d.child(stage_button(&p, "task-change-rule", "Send and remember", theme::ButtonKind::Secondary, false, cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx)))))
                             .child(stage_button(&p, "task-change-send", if self.dropping_task { "Drop" } else { "Send" }, theme::ButtonKind::Primary, false, cx.listener(|this, _, window, cx| this.change_task(window, cx)))),
                     ),
             );
@@ -677,14 +677,14 @@ impl Shell {
                     .child(div().w(theme::z(12.)))
                     .child(answer_button(&p, SharedString::from(format!("task-choose-{id}")), &label, theme::ButtonKind::Primary, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: shown }, cx))))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
+                    .child(ask(id.clone(), "Something else", theme::ButtonKind::Ghost, cx));
             }
             TaskState::Review if !t.options.is_empty() => {
                 for (i, o) in t.options.iter().enumerate() {
                     let j = id.clone();
                     row = row.child(answer_button(&p, SharedString::from(format!("task-choose-{id}-{i}")), &o.label, if i == 0 { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, small, cx.listener(move |this, _, _, cx| this.act_task(&j, TaskAct::Choose { index: i }, cx))));
                 }
-                row = row.child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx)).child(ask(id.clone(), "Something Else", theme::ButtonKind::Ghost, cx));
+                row = row.child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx)).child(ask(id.clone(), "Something else", theme::ButtonKind::Ghost, cx));
             }
             TaskState::Review if blocked(t) => {
                 row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx));
@@ -717,11 +717,11 @@ impl Shell {
                 row = row.child(act("ready", "Start", theme::ButtonKind::Primary, TaskAct::Ready, cx)).child(act("plan", "Plan", theme::ButtonKind::Secondary, TaskAct::Plan, cx));
             }
             TaskState::Dropped => {
-                row = row.child(act("revive", if t.session.is_some() { "Bring Back" } else { "Start Again" }, theme::ButtonKind::Primary, TaskAct::Ready, cx));
+                row = row.child(act("revive", if t.session.is_some() { "Bring back" } else { "Start again" }, theme::ButtonKind::Primary, TaskAct::Ready, cx));
             }
             TaskState::Landed => {
                 if let Some(why) = draft_reason(t).filter(|_| pr_open(t)) {
-                    row = row.child(act("continue", "Finish the Pull Request", theme::ButtonKind::Primary, TaskAct::Change { text: format!("{}: {why}", tessel_proto::task::FINISH_PR) }, cx));
+                    row = row.child(act("continue", "Finish the pull request", theme::ButtonKind::Primary, TaskAct::Change { text: format!("{}: {why}", tessel_proto::task::FINISH_PR) }, cx));
                 }
                 row = row.child(act("clear", "Clear", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
             }
@@ -775,7 +775,7 @@ impl Shell {
             }))));
         }
         if let Some(url) = t.pr.clone() {
-            row = row.child(small(SharedString::from(format!("task-pr-{id}")), "Pull Request", Box::new(move |_, _, cx| cx.open_url(&url))));
+            row = row.child(small(SharedString::from(format!("task-pr-{id}")), "Pull request", Box::new(move |_, _, cx| cx.open_url(&url))));
         }
         if let Some(url) = t.source.clone() {
             row = row.child(small(SharedString::from(format!("task-source-{id}")), if url.contains("slack.com") { "Slack" } else { "Source" }, Box::new(move |_, _, cx| cx.open_url(&url))));
@@ -785,7 +785,7 @@ impl Shell {
             row = row.child(small(SharedString::from(format!("task-issue-{id}")), &label, Box::new(move |_, _, cx| cx.open_url(&url))));
         }
         if let Some(s) = t.session {
-            row = row.child(small(SharedString::from(format!("task-chat-{id}")), "Open Chat", Box::new(cx.listener(move |this, _, _, cx| {
+            row = row.child(small(SharedString::from(format!("task-chat-{id}")), "Open chat", Box::new(cx.listener(move |this, _, _, cx| {
                 this.factory_view = false;
                 this.switch_open(s, false, cx);
                 cx.notify();
@@ -953,7 +953,7 @@ pub(crate) fn stuck(t: &Task) -> bool {
 }
 
 fn pr_name(url: &str) -> String {
-    url.rsplit('/').next().filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map_or_else(|| "Pull Request".to_owned(), |n| format!("PR #{n}"))
+    url.rsplit('/').next().filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).map_or_else(|| "Pull request".to_owned(), |n| format!("PR #{n}"))
 }
 
 fn task_link(t: &Task) -> Option<(String, String)> {
@@ -1150,7 +1150,7 @@ impl Shell {
             .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(self.board_label()))
             .child(div().flex_1())
             .child(
-                theme::button(&p, "runs-new", if roomy { "New Task" } else { "" }, Some("plus"), theme::ButtonKind::Secondary)
+                theme::button(&p, "runs-new", if roomy { "New task" } else { "" }, Some("plus"), theme::ButtonKind::Secondary)
                     .flex_shrink_0()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.stage_pick_now(Some("new".into()));
@@ -1358,7 +1358,7 @@ impl Shell {
         let rows = std::rc::Rc::new(self.runs_rows(cx));
         let count = rows.len();
         let body: AnyElement = if count == 0 {
-            let empty = if self.tasks.is_empty() { "No tasks yet. Ask on Now, or start one with New Task." } else { "Nothing here." };
+            let empty = if self.tasks.is_empty() { "No tasks yet. Ask on Now, or start one with New task." } else { "Nothing here." };
             div().w_full().py(theme::z(32.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child(empty).into_any_element()
         } else {
             let list = rows.clone();

@@ -537,7 +537,7 @@ impl Shell {
                         .ghost()
                         .small()
                         .icon(Icon::empty().path("icons/panel-left.svg"))
-                        .tooltip("Show Sidebar")
+                        .tooltip("Show sidebar")
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                 )
             })
@@ -616,14 +616,14 @@ impl Shell {
                 let ink = if self.window_active { p.label } else { p.secondary };
                 let title = match self.views.get(pane_id) {
                     Some(v) => self.model.sessions.iter().find(|s| s.id == v.session).map_or_else(|| "Chat".to_owned(), |s| s.goal.clone()),
-                    None => self.model.open_summary().filter(|_| !self.show_new).map_or_else(|| "New Session".to_owned(), |s| s.goal.clone()),
+                    None => self.model.open_summary().filter(|_| !self.show_new).map_or_else(|| "New session".to_owned(), |s| s.goal.clone()),
                 };
                 let mut out = vec![
                     Button::new("toolbar-sidebar")
                         .ghost()
                         .small()
                         .icon(Icon::empty().path("icons/panel-left.svg"))
-                        .tooltip(if self.drawer("sidebar").is_some_and(|d| d.open) { "Hide Sidebar" } else { "Show Sidebar" })
+                        .tooltip(if self.drawer("sidebar").is_some_and(|d| d.open) { "Hide sidebar" } else { "Show sidebar" })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                         .into_any_element(),
                 ];
@@ -641,7 +641,7 @@ impl Shell {
                     out.extend(self.ship_button(cx));
                 }
                 if !self.drawer("sidebar").is_some_and(|d| d.open) {
-                    out.push(Button::new("toolbar-overview").ghost().small().icon(Icon::empty().path("icons/layout-grid.svg")).tooltip("All Sessions").on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))).into_any_element());
+                    out.push(Button::new("toolbar-overview").ghost().small().icon(Icon::empty().path("icons/layout-grid.svg")).tooltip("All sessions").on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))).into_any_element());
                 }
                 if !self.show_new && self.model.open_summary().is_some() && self.has_pane("inspector") {
                     out.push(
@@ -649,7 +649,7 @@ impl Shell {
                             .ghost()
                             .small()
                             .icon(Icon::empty().path("icons/panel-right.svg"))
-                            .tooltip("Show or Hide the Workspace")
+                            .tooltip("Show or hide the workspace")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_inspector(cx)))
                             .into_any_element(),
                     );
@@ -668,7 +668,7 @@ impl Shell {
                 ]
             }
             Some(m) => vec![icon(m.icon()), div().set(Type::Callout).font_weight(FontWeight(550.)).child(m.title()).into_any_element()],
-            None => vec![icon("square-dashed"), div().set(Type::Callout).text_color(p.secondary).child("Empty Pane").into_any_element()],
+            None => vec![icon("square-dashed"), div().set(Type::Callout).text_color(p.secondary).child("Empty pane").into_any_element()],
         }
     }
 
@@ -905,7 +905,7 @@ impl Shell {
         Popover::new(SharedString::from(format!("pane-{id}-new-menu"))).rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::TopRight)
-            .trigger(Button::new(SharedString::from(format!("pane-{id}-new"))).ghost().small().icon(Icon::empty().path("icons/plus.svg").text_color(p.secondary)).tooltip("New Pane"))
+            .trigger(Button::new(SharedString::from(format!("pane-{id}-new"))).ghost().small().icon(Icon::empty().path("icons/plus.svg").text_color(p.secondary)).tooltip("New pane"))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };

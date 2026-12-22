@@ -81,16 +81,16 @@ pub static COMMANDS: &[Spec] = &[
     c("pane.close", "Close pane", "x", Some("⌘ W"), "{}", "pane?"),
     c("pane.pip", "Float pane as picture in picture", "minimize-2", None, "{}", "pane?, corner?: tl, tr, bl or br (default br)"),
     c("pane.dock", "Put pane back in the layout", "dock", None, "{}", "pane?"),
-    c("pane.show", "Show Conversation here", "message-square", None, r#"{"module":"conversation"}"#, "module, pane?"),
-    c("pane.show", "Show Sessions here", "list", None, r#"{"module":"sessions"}"#, ""),
-    c("pane.show", "Show Workspace here", "panels-top-left", None, r#"{"module":"workspace"}"#, ""),
-    c("pane.show", "Show Changes here", "git-compare", None, r#"{"module":"changes"}"#, ""),
-    c("pane.show", "Show Files here", "folder", None, r#"{"module":"files"}"#, ""),
-    c("pane.show", "Show Checks here", "circle-check", None, r#"{"module":"checks"}"#, ""),
-    c("pane.show", "Show Artifacts here", "sparkles", None, r#"{"module":"artifacts"}"#, ""),
-    c("pane.show", "Show Info here", "info", None, r#"{"module":"info"}"#, ""),
-    c("pane.show", "Show Surfaces here", "layout-dashboard", None, r#"{"module":"surfaces"}"#, ""),
-    c("pane.show", "Show Terminal here", "square-terminal", None, r#"{"module":"terminal"}"#, ""),
+    c("pane.show", "Show conversation here", "message-square", None, r#"{"module":"conversation"}"#, "module, pane?"),
+    c("pane.show", "Show sessions here", "list", None, r#"{"module":"sessions"}"#, ""),
+    c("pane.show", "Show workspace here", "panels-top-left", None, r#"{"module":"workspace"}"#, ""),
+    c("pane.show", "Show changes here", "git-compare", None, r#"{"module":"changes"}"#, ""),
+    c("pane.show", "Show files here", "folder", None, r#"{"module":"files"}"#, ""),
+    c("pane.show", "Show checks here", "circle-check", None, r#"{"module":"checks"}"#, ""),
+    c("pane.show", "Show artifacts here", "sparkles", None, r#"{"module":"artifacts"}"#, ""),
+    c("pane.show", "Show info here", "info", None, r#"{"module":"info"}"#, ""),
+    c("pane.show", "Show surfaces here", "layout-dashboard", None, r#"{"module":"surfaces"}"#, ""),
+    c("pane.show", "Show terminal here", "square-terminal", None, r#"{"module":"terminal"}"#, ""),
     c("pane.show", "Show Git here", "git-graph", None, r#"{"module":"git"}"#, ""),
     q("files.open", "Open a file", "path: relative to the session's folder, line?, col?, session?"),
     c("files.close", "Close the open file", "x", None, "{}", ""),
@@ -238,11 +238,11 @@ mod tests {
 
     #[test]
     fn search_prefers_word_starts_and_runs() {
-        assert!(score("sr", "Split right").unwrap() > score("sr", "Show Sessions here").unwrap_or(i32::MIN));
+        assert!(score("sr", "Split right").unwrap() > score("sr", "Show sessions here").unwrap_or(i32::MIN));
         assert!(score("split", "Split down").is_some());
         assert!(score("xyz", "Split right").is_none());
         assert!(score("", "anything") == Some(0));
         assert!(score("thm", "Theme: Orchard").is_some());
-        assert!(score("sessions", "All sessions").unwrap() > score("sessions", "Show Sessions here").unwrap(), "whole and early wins");
+        assert!(score("sessions", "All sessions").unwrap() > score("sessions", "Show sessions here").unwrap(), "whole and early wins");
     }
 }

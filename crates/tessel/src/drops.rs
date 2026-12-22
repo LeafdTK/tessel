@@ -459,7 +459,7 @@ mod out {
 /// what's on the clipboard to attach, as files: copied files (from the
 /// Finder), or a copied picture (written to a png first). none when it's text
 /// to paste as text. which one the copying app offered first wins: a browser's
-/// "Copy Image" leads with the picture (its address trails), a spreadsheet's cells
+/// "Copy image" leads with the picture (its address trails), a spreadsheet's cells
 /// lead with their text (a picture of them trails). tests never read the real one.
 pub fn clipboard_files() -> Option<Vec<PathBuf>> {
     #[cfg(all(target_os = "macos", not(test)))]

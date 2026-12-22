@@ -1151,16 +1151,16 @@ impl Action {
     /// what a button with this action says when it says nothing else.
     pub fn tooltip(&self) -> String {
         match self {
-            Action::Toggle(id) => format!("Show or Hide {}", sentence(id)),
-            Action::NewSession => "New Session".into(),
-            Action::Overview => "All Sessions".into(),
-            Action::Stop => "Stop the Agent".into(),
+            Action::Toggle(id) => format!("Show or hide {}", sentence(id)),
+            Action::NewSession => "New session".into(),
+            Action::Overview => "All sessions".into(),
+            Action::Stop => "Stop the agent".into(),
             Action::Send => "Send".into(),
-            Action::Attach => "Attach Images or PDFs".into(),
-            Action::Next => "Next Session That Needs You".into(),
+            Action::Attach => "Attach images or PDFs".into(),
+            Action::Next => "Next session that needs you".into(),
             Action::Allow => "Allow".into(),
-            Action::Focus => "Focus on This Session".into(),
-            Action::Customize => "Customize This Window…".into(),
+            Action::Focus => "Focus on this session".into(),
+            Action::Customize => "Customize this window…".into(),
             Action::Settings => "Settings".into(),
         }
     }

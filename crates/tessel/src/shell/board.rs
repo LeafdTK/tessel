@@ -266,11 +266,11 @@ impl Shell {
         let glass = crate::glass::liquid();
         let typed = self.task_title.read(cx).value().to_string();
         let (start_label, draft_label) = match (self.slack_mention(&typed), split_tasks(&typed)) {
-            (Some(c), _) => (format!("Read #{}", c.name), "Read into Drafts".to_owned()),
+            (Some(c), _) => (format!("Read #{}", c.name), "Read into drafts".to_owned()),
             (None, split) => match split {
             Split::List { items, .. } => (format!("Start {} Tasks", items.len()), format!("Save {} as Drafts", items.len())),
-            Split::Plan { .. } => ("Plan It".to_owned(), "Save as Draft".to_owned()),
-            _ => ("Start".to_owned(), "Save as Draft".to_owned()),
+            Split::Plan { .. } => ("Plan it".to_owned(), "Save as draft".to_owned()),
+            _ => ("Start".to_owned(), "Save as draft".to_owned()),
             },
         };
         let mut chips = h_flex().flex_wrap().gap(theme::z(8.));
@@ -419,9 +419,9 @@ impl Shell {
         let checking = self.checkup.as_ref().filter(|(r, _)| *r == repo).map(|(_, got)| got.clone());
         let (line, action) = match &checking {
             Some(None) => (format!("Looking through {name} for bugs and rough edges"), None),
-            Some(Some(Ok(0))) => (format!("Looked through {name} and found nothing to fix"), Some("Check Again")),
-            Some(Some(Ok(n))) => (format!("Looked through {name} and filed {n} task{}", if *n == 1 { "" } else { "s" }), Some("Check Again")),
-            Some(Some(Err(e))) => (e.clone(), Some("Try Again")),
+            Some(Some(Ok(0))) => (format!("Looked through {name} and found nothing to fix"), Some("Check again")),
+            Some(Some(Ok(n))) => (format!("Looked through {name} and filed {n} task{}", if *n == 1 { "" } else { "s" }), Some("Check again")),
+            Some(Some(Err(e))) => (e.clone(), Some("Try again")),
             None => (format!("Look through {name} for bugs and rough edges"), Some("Check")),
         };
         let r = repo.clone();

@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 /// accents to pick from. none of them is a status colour: those mean something.
 const ACCENTS: [(&str, &str, Option<&str>); 7] = [
-    ("default", "The Theme's Own", None),
+    ("default", "The theme's own", None),
     ("blue", "Blue", Some("#0a84ff")),
     ("indigo", "Indigo", Some("#5e5ce6")),
     ("purple", "Purple", Some("#a050dc")),
@@ -301,7 +301,7 @@ impl Shell {
             .child(self.setting_row(
                 "ui.json",
                 check.0,
-                theme::button(&p, "settings-open-file", "Open in Editor", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))),
+                theme::button(&p, "settings-open-file", "Open in editor", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))),
             ))
             .child(self.setting_row("Freestyle", "No scales, contrast fixes or warnings.", {
                 let me = cx.entity().downgrade();

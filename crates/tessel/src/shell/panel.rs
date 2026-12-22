@@ -1268,7 +1268,7 @@ impl Shell {
             );
         }
         if !files.is_empty() {
-            col = col.child(self.section("Created Files"));
+            col = col.child(self.section("Created files"));
         }
         for path in files {
             let (name, dir) = split_path(path);

@@ -315,7 +315,7 @@ pub const HEADER_H: f32 = 32.0;
 pub const ROW_H: f32 = 42.0;
 /// how far below its place a brand new row starts.
 pub const ENTER_FROM: f32 = 12.0;
-pub const QUEUE_TITLE: &str = "Needs You";
+pub const QUEUE_TITLE: &str = "Needs you";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {

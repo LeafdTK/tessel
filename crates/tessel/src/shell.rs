@@ -2415,9 +2415,9 @@ impl Shell {
             ItemBody::Tool { tool, input, status, .. } if tool == "ExitPlanMode" && input.get("plan").and_then(|v| v.as_str()).is_some_and(|t| !t.trim().is_empty()) => {
                 let plan = input.get("plan").and_then(|v| v.as_str()).unwrap_or_default().to_owned();
                 let title = match status {
-                    ToolStatus::AwaitingPermission => "Plan · Waiting for You",
+                    ToolStatus::AwaitingPermission => "Plan · Waiting for you",
                     ToolStatus::Ok => "Plan · Approved",
-                    ToolStatus::Denied | ToolStatus::Failed => "Plan · Sent Back",
+                    ToolStatus::Denied | ToolStatus::Failed => "Plan · Sent back",
                     _ => "Plan",
                 };
                 Some(
@@ -2796,8 +2796,8 @@ impl Shell {
                             .gap(px(8.))
                             .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)))
                             .child(div().flex_1().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child("Plan ready"))
-                            .child(theme::button(&p, format!("plan-back-{ix}"), "Keep Planning", None, theme::ButtonKind::Secondary).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Type what should change first").build(w, cx)).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
-                            .child(theme::button(&p, format!("plan-approve-{ix}"), "Approve Plan", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, _, _| {
+                            .child(theme::button(&p, format!("plan-back-{ix}"), "Keep planning", None, theme::ButtonKind::Secondary).test_support().tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Type what should change first").build(w, cx)).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
+                            .child(theme::button(&p, format!("plan-approve-{ix}"), "Approve plan", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, _, _| {
                                 this.answer(approve.clone(), PermissionDecision::Allow { updated_input: None })
                             }))),
                     );
@@ -2844,7 +2844,7 @@ impl Shell {
                     card = card.child(div().set(Type::Body).text_color(p.label).child(question)).child(opts);
                 }
                 let rid = req.request_id.clone();
-                card = card.child(h_flex().justify_end().child(theme::button(&p, format!("skip-{ix}"), "Don't Answer", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(
+                card = card.child(h_flex().justify_end().child(theme::button(&p, format!("skip-{ix}"), "Don't answer", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(
                     move |this, _, _, _| this.answer(rid.clone(), PermissionDecision::Deny { message: "the user chose not to answer".into() }),
                 ))));
             } else {

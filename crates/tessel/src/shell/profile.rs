@@ -247,7 +247,7 @@ impl Shell {
         let adding = self.settings_adding;
 
         let save = button(&p, "profile-about-save", "Save", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.save_profile(|p| p, cx)));
-        let about = card(&p, "profile-about", "About You", if changed { vec![save.into_any_element()] } else { vec![] })
+        let about = card(&p, "profile-about", "About you", if changed { vec![save.into_any_element()] } else { vec![] })
             .child(card_body().child(edge(&p).px(theme::z(2.)).child(Textarea::new(&f.about).appearance(false))));
 
         let toggle = |id: &'static str, what: &'static str, cx: &mut Context<Self>| {
@@ -269,7 +269,7 @@ impl Shell {
                 inset(&p, "link-form")
                     .child(h_flex().gap(theme::z(8.)).child(field(&p, "Name", Input::new(&f.link_name).id("link-name").small())).child(field(&p, "URL", Input::new(&f.link_url).id("link-url").small())))
                     .child(field(&p, "When to read it", Input::new(&f.link_note).id("link-note").small()))
-                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("link-cancel", cx)).child(button(&p, "link-add", "Add Link", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx))))),
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("link-cancel", cx)).child(button(&p, "link-add", "Add link", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx))))),
             );
         }
         if profile.links.is_empty() && adding != Some("link") {
@@ -303,7 +303,7 @@ impl Shell {
                 inset(&p, "mcp-form")
                     .child(h_flex().gap(theme::z(8.)).child(div().w(theme::z(180.)).child(field(&p, "Name", Input::new(&f.mcp_name).id("mcp-name").small()))).child(field(&p, "URL or command", Input::new(&f.mcp_target).id("mcp-target").small())))
                     .child(field(&p, "Authorization header", Input::new(&f.mcp_auth).id("mcp-auth").small()))
-                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add Server", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add server", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
             );
         }
         if profile.mcp.is_empty() && adding != Some("mcp") {
@@ -330,7 +330,7 @@ impl Shell {
                     }))),
             );
         }
-        let tools = card(&p, "profile-mcp", "MCP Servers", vec![toggle("mcp-new", "mcp", cx).into_any_element()]).child(tools);
+        let tools = card(&p, "profile-mcp", "MCP servers", vec![toggle("mcp-new", "mcp", cx).into_any_element()]).child(tools);
 
         let on = profile.claude_servers;
         let switch = gpui_kit::component::switch::Switch::new("profile-claude-servers").checked(on).on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -383,7 +383,7 @@ impl Shell {
         }
         let claude = card(&p, "profile-claude", "From Claude Code", vec![switch.into_any_element()]).child(claude);
 
-        let askers = card(&p, "profile-askers", "Who Can Ask", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
+        let askers = card(&p, "profile-askers", "Who can ask", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
 
         page.child(about).child(docs).child(tools).child(claude).child(askers)
     }

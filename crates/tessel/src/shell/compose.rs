@@ -370,7 +370,7 @@ impl Shell {
                 let waiting = self.awaiting.and_then(|id| self.model.summary(id)).filter(|_| self.model.open.is_none() && !self.show_new);
                 let title = match self.model.open_summary().filter(|_| !self.show_new).or(waiting) {
                     Some(s) => s.goal.clone(),
-                    None => "New Session".to_owned(),
+                    None => "New session".to_owned(),
                 };
                 let ink = if self.window_active { p.label } else { p.secondary };
                 self.styled(div().set(Type::Title).text_color(ink).truncate().child(title), s).into_any_element()
@@ -427,7 +427,7 @@ impl Shell {
                                             .ghost()
                                             .small()
                                             .icon(Icon::empty().path("icons/panel-left.svg"))
-                                            .tooltip("Show Sidebar")
+                                            .tooltip("Show sidebar")
                                             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                                     ),
                                 )

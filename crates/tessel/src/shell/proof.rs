@@ -135,7 +135,7 @@ impl Shell {
                     .gap_2()
                     .items_center()
                     .child(div().flex_1().set(Type::Subheadline).text_color(p.secondary).child("Only tessel's own checks so far."))
-                    .child(theme::button(&p, "rules-set-up", "Set Up", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.set_up_rules(cx)))),
+                    .child(theme::button(&p, "rules-set-up", "Set up", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.set_up_rules(cx)))),
             );
         }
         let row = |id: String, title: String, tag: String, path: String, cx: &mut Context<Self>| {
@@ -293,7 +293,7 @@ impl Shell {
             col = col.child(dim(why.clone()));
         }
         if proof.skipped {
-            col = col.child(h_flex().px_3().pt_1().child(theme::button(&p, "proof-anyway", "Review Anyway", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.prove(session, true, cx)))));
+            col = col.child(h_flex().px_3().pt_1().child(theme::button(&p, "proof-anyway", "Review anyway", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.prove(session, true, cx)))));
         }
         let standing: Vec<_> = proof.standing().collect();
         for (ix, f) in standing.iter().enumerate() {

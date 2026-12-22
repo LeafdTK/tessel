@@ -84,7 +84,7 @@ impl Shell {
                                 this.settings_adding = None;
                                 cx.notify();
                             })))
-                            .child(button(&p, "key-add", "Add Key", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_key(window, cx)))),
+                            .child(button(&p, "key-add", "Add key", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_key(window, cx)))),
                     ),
             );
         }
@@ -108,7 +108,7 @@ impl Shell {
             );
         }
         let actions = vec![
-            button(&p, "key-github", "Use GitHub CLI Login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element(),
+            button(&p, "key-github", "Use GitHub CLI login", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.github_from_cli(cx))).into_any_element(),
             add_button(&p, "key-new", "Add").on_click(cx.listener(|this, _, _, cx| {
                 this.settings_adding = if this.settings_adding == Some("key") { None } else { Some("key") };
                 cx.notify();
@@ -126,7 +126,7 @@ impl Shell {
                         .child(div().flex_1().min_w_0().set(Type::Code).text_color(p.secondary).truncate().child(format!("{} {}{}", u.method, u.host, u.path))),
                 );
             }
-            page = page.child(card(&p, "keys-recent", "Recent Use", vec![]).child(recent));
+            page = page.child(card(&p, "keys-recent", "Recent use", vec![]).child(recent));
         }
         page
     }
