@@ -4,6 +4,7 @@
 use super::*;
 use base64::Engine as _;
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::progress::ProgressCircle;
 use tessel_proto::{Attachment, ModelInfo};
@@ -444,9 +445,15 @@ impl Shell {
             .text_size(theme::z(size))
             .child(queued)
             .child(
-                gpui_kit::component::input::Textarea::new(&self.composer)
-                    .when(bare, |i| i.appearance(false))
-                    .on_paste(move |item, window, cx| paste.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)),
+                div()
+                    .relative()
+                    .w_full()
+                    .child(fit_hint(&self.composer, &self.composer_short))
+                    .child(
+                        gpui_kit::component::input::Textarea::new(&self.composer)
+                            .when(bare, |i| i.appearance(false))
+                            .on_paste(move |item, window, cx| paste.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false)),
+                    ),
             )
             .into_any_element()
     }
@@ -719,6 +726,28 @@ pub(crate) fn pick_face(p: &Palette, lead: impl IntoElement, name: impl Into<Sha
         .child(div().flex().flex_shrink_0().size(theme::z(16.)).items_center().justify_center().child(lead))
         .child(div().min_w_0().truncate().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(if chosen { p.label } else { p.secondary }).child(name.into()))
         .child(gpui_kit::component::Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
+}
+
+pub(crate) const HINT: &str = "Tell the agent what to do. @ for files, / for commands";
+pub(crate) const SHORT_HINT: &str = "Tell the agent what to do";
+const HINT_ROOM: f32 = 24.;
+
+fn fit_hint(composer: &Entity<TextareaState>, short: &Rc<Cell<bool>>) -> impl IntoElement {
+    let (composer, short) = (composer.clone(), short.clone());
+    canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let long = window.text_system().shape_line(HINT.into(), size, &[style.to_run(HINT.len())], None).width();
+            let narrow = bounds.size.width < long + theme::z(HINT_ROOM);
+            if short.replace(narrow) != narrow {
+                window.defer(cx, move |window, cx| composer.update(cx, |c, cx| c.set_placeholder(if narrow { SHORT_HINT } else { HINT }, window, cx)));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 pub(crate) fn tool_button(id: impl Into<ElementId>) -> Button {

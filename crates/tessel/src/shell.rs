@@ -91,7 +91,7 @@ use tessel_proto::{
     RunState, SessionId, SessionSummary, ToolStatus,
 };
 #[cfg(feature = "rich")]
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -160,6 +160,7 @@ pub struct Shell {
     bg_now: std::cell::Cell<Option<Hsla>>,
     pub(crate) scroller: Entity<MessageScrollerState>,
     pub(crate) composer: Entity<gpui_kit::component::input::TextareaState>,
+    pub(crate) composer_short: Rc<Cell<bool>>,
     /// the project a new session starts in, when one was picked; otherwise
     /// the latest (see `new_folder`).
     pub(crate) new_project: Option<String>,
@@ -550,7 +551,7 @@ impl Shell {
         let palette = theme::apply(forced, &ui.theme, window, cx);
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         // three lines to start, growing with what's written; return sends, shift-return is a new line.
-        let composer = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(3, 12).submit_on_enter(true).placeholder("Tell the agent what to do. @ for files, / for commands"));
+        let composer = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(3, 12).submit_on_enter(true).placeholder(composer::HINT));
         let new_prompt = cx.new(|cx| InputState::new(window, cx).placeholder("Describe a task"));
         let starts = starts::Picking::new(window, cx);
         let model_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
@@ -810,6 +811,7 @@ impl Shell {
             scroller,
             composer,
             new_project: std::env::var("TESSEL_DEFAULT_CWD").ok().filter(|d| !d.is_empty()),
+            composer_short: Default::default(),
             new_prompt,
             // each session in a workspace of its own, where the folder allows.
             new_worktree: true,
