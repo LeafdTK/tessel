@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::component::input::{Textarea, TextareaState};
-use tessel_proto::profile::{Link, McpServer, Profile};
+use tessel_proto::profile::{FoundServer, Link, McpServer, Profile};
 use tessel_proto::{Request, Response};
 
 pub(crate) struct ProfileForm {
@@ -133,7 +133,9 @@ impl Shell {
     fn save_profile(&mut self, change: impl FnOnce(Profile) -> Profile, cx: &mut Context<Self>) {
         let Some(current) = self.profile.clone() else { return };
         let mut next = change(current);
-        next.about = self.profile_inputs.about.read(cx).value().trim().to_owned();
+        if self.settings_section == "you" {
+            next.about = self.profile_inputs.about.read(cx).value().trim().to_owned();
+        }
         self.cmd(Cmd::Ask { tag: "profile", req: Request::ProfileSet { profile: next } });
         cx.notify();
     }
@@ -237,6 +239,24 @@ impl Shell {
             )
     }
 
+    fn adding_toggle(&self, id: &'static str, what: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        super::cards::add_button(&self.palette.get(), id, "Add")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings_adding = if this.settings_adding == Some(what) { None } else { Some(what) };
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn adding_cancel(&self, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        super::cards::button(&self.palette.get(), id, "Cancel", None, theme::ButtonKind::Ghost)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings_adding = None;
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     pub(crate) fn profile_settings(&self, cx: &mut Context<Self>) -> Div {
         use super::cards::*;
         let p = self.palette.get();
@@ -250,26 +270,13 @@ impl Shell {
         let about = card(&p, "profile-about", "About you", if changed { vec![save.into_any_element()] } else { vec![] })
             .child(card_body().child(edge(&p).px(theme::z(2.)).child(Textarea::new(&f.about).appearance(false))));
 
-        let toggle = |id: &'static str, what: &'static str, cx: &mut Context<Self>| {
-            add_button(&p, id, "Add").on_click(cx.listener(move |this, _, _, cx| {
-                this.settings_adding = if this.settings_adding == Some(what) { None } else { Some(what) };
-                cx.notify();
-            }))
-        };
-        let cancel = |id: &'static str, cx: &mut Context<Self>| {
-            button(&p, id, "Cancel", None, theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| {
-                this.settings_adding = None;
-                cx.notify();
-            }))
-        };
-
         let mut docs = card_body();
         if adding == Some("link") {
             docs = docs.child(
                 inset(&p, "link-form")
                     .child(h_flex().gap(theme::z(8.)).child(field(&p, "Name", Input::new(&f.link_name).id("link-name").small())).child(field(&p, "URL", Input::new(&f.link_url).id("link-url").small())))
                     .child(field(&p, "When to read it", Input::new(&f.link_note).id("link-note").small()))
-                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("link-cancel", cx)).child(button(&p, "link-add", "Add link", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx))))),
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(self.adding_cancel("link-cancel", cx)).child(button(&p, "link-add", "Add link", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx))))),
             );
         }
         if profile.links.is_empty() && adding != Some("link") {
@@ -295,7 +302,18 @@ impl Shell {
                     }))),
             );
         }
-        let docs = card(&p, "profile-docs", "Docs", vec![toggle("link-new", "link", cx).into_any_element()]).child(docs);
+        let docs = card(&p, "profile-docs", "Docs", vec![self.adding_toggle("link-new", "link", cx)]).child(docs);
+
+        page.child(about).child(docs)
+    }
+
+    pub(crate) fn agents_profile(&self, cx: &mut Context<Self>) -> Div {
+        use super::cards::*;
+        let p = self.palette.get();
+        let page = v_flex().gap(theme::z(12.));
+        let Some(profile) = &self.profile else { return page };
+        let f = &self.profile_inputs;
+        let adding = self.settings_adding;
 
         let mut tools = card_body();
         if adding == Some("mcp") {
@@ -303,7 +321,7 @@ impl Shell {
                 inset(&p, "mcp-form")
                     .child(h_flex().gap(theme::z(8.)).child(div().w(theme::z(180.)).child(field(&p, "Name", Input::new(&f.mcp_name).id("mcp-name").small()))).child(field(&p, "URL or command", Input::new(&f.mcp_target).id("mcp-target").small())))
                     .child(field(&p, "Authorization header", Input::new(&f.mcp_auth).id("mcp-auth").small()))
-                    .child(h_flex().justify_end().gap(theme::z(8.)).child(cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add server", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(self.adding_cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add server", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
             );
         }
         if profile.mcp.is_empty() && adding != Some("mcp") {
@@ -330,7 +348,7 @@ impl Shell {
                     }))),
             );
         }
-        let tools = card(&p, "profile-mcp", "MCP servers", vec![toggle("mcp-new", "mcp", cx).into_any_element()]).child(tools);
+        let tools = card(&p, "profile-mcp", "MCP servers", vec![self.adding_toggle("mcp-new", "mcp", cx)]).child(tools);
 
         let on = profile.claude_servers;
         let switch = gpui_kit::component::switch::Switch::new("profile-claude-servers").checked(on).on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -348,34 +366,15 @@ impl Shell {
             None => claude = claude.child(empty(&p, "Asking Claude Code…")),
             Some(found) if found.is_empty() => claude = claude.child(empty(&p, "Claude Code has none set up.")),
             Some(found) => {
-                let mut pills = h_flex().flex_wrap().gap(theme::z(6.));
-                for (i, f) in found.iter().enumerate() {
-                    let dot = match f.status.as_str() {
-                        "connected" => p.finished,
-                        "failed" => p.failed,
-                        "needs-auth" => p.blocked,
-                        _ => p.tertiary,
+                for (i, server) in worst_first(found).into_iter().enumerate() {
+                    let mark = match server.status.as_str() {
+                        "needs-auth" => theme::badge("Sign in with /mcp", p.blocked),
+                        "failed" => theme::badge("Couldn't connect", p.failed),
+                        "pending" => badge(&p, "Connecting"),
+                        "disabled" => badge(&p, "Off"),
+                        _ => badge(&p, "Connected"),
                     };
-                    let name = server_name(&f.name);
-                    pills = pills.child(
-                        h_flex()
-                            .id(ElementId::from(SharedString::from(format!("claude-server-{i}"))))
-                            .h(theme::z(26.))
-                            .px(theme::z(10.))
-                            .gap(theme::z(6.))
-                            .rounded(theme::z(theme::by_height(26.)))
-                            .bg(p.fill)
-                            .when(!on || !f.usable(), |d| d.opacity(0.5))
-                            .child(div().size(theme::z(6.)).rounded_full().bg(dot))
-                            .child(div().set(Type::Subheadline).text_color(p.label).child(name)),
-                    );
-                }
-                claude = claude.child(pills);
-                for (status, why) in [("needs-auth", "Not signed in, so run /mcp in Claude Code"), ("failed", "Couldn't connect"), ("disabled", "Turned off in Claude Code"), ("pending", "Still connecting")] {
-                    let names: Vec<String> = found.iter().filter(|f| f.status == status).map(|f| server_name(&f.name)).collect();
-                    if !names.is_empty() {
-                        claude = claude.child(div().pt(theme::z(8.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{why}: {}", names.join(", "))));
-                    }
+                    claude = claude.child(line(&p, format!("claude-server-{i}"), i == 0).when(!on, |d| d.opacity(0.5)).child(row_icon(&p, "icons/plug.svg")).child(line_text(&p, server_name(&server.name), server_from_where(&server.name).to_owned())).child(mark));
                 }
             }
         }
@@ -383,7 +382,7 @@ impl Shell {
 
         let askers = card(&p, "profile-askers", "Who can give it work", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
 
-        page.child(about).child(docs).child(tools).child(claude).child(askers)
+        page.child(tools).child(claude).child(askers)
     }
 
     pub(crate) fn fill_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -396,9 +395,34 @@ impl Shell {
         match self.settings_section {
             "keys" => self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys }),
             "you" => self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile }),
-            "agents" => self.cmd(Cmd::Ask { tag: "standing", req: Request::AllowedList { repo: None } }),
+            "agents" => {
+                self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile });
+                self.cmd(Cmd::Ask { tag: "standing", req: Request::AllowedList { repo: None } });
+            }
             _ => {}
         }
+    }
+}
+
+fn worst_first(found: &[FoundServer]) -> Vec<&FoundServer> {
+    let mut all: Vec<&FoundServer> = found.iter().collect();
+    all.sort_by_key(|f| match f.status.as_str() {
+        "needs-auth" => 0,
+        "failed" => 1,
+        "pending" => 2,
+        "disabled" => 4,
+        _ => 3,
+    });
+    all
+}
+
+fn server_from_where(name: &str) -> &'static str {
+    if name.starts_with("claude.ai ") {
+        "claude.ai"
+    } else if name.starts_with("plugin:") {
+        "Plugin"
+    } else {
+        "Claude Code settings"
     }
 }
 
@@ -412,8 +436,8 @@ fn server_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{asker, link_from, server_from, with_asker, with_link, with_server};
-    use tessel_proto::profile::{Link, Profile};
+    use super::{asker, link_from, server_from, with_asker, with_link, with_server, worst_first};
+    use tessel_proto::profile::{FoundServer, Link, Profile};
 
     #[test]
     fn a_server_is_a_url_or_a_command() {
@@ -428,6 +452,13 @@ mod tests {
         assert!(server_from("a", "npx 'open", "").is_err());
         assert!(server_from("a", "npx a", "secret").is_err(), "a header can't go to a command");
         assert!(server_from("", "https://x.dev", "").is_err());
+    }
+
+    #[test]
+    fn a_server_that_needs_you_comes_first() {
+        let f = |name: &str, status: &str| FoundServer { name: name.into(), status: status.into(), ..Default::default() };
+        let all = [f("a", "connected"), f("b", "disabled"), f("c", "failed"), f("d", "pending"), f("e", "needs-auth"), f("f", "connected")];
+        assert_eq!(worst_first(&all).iter().map(|f| f.name.as_str()).collect::<String>(), "ecdafb");
     }
 
     #[test]

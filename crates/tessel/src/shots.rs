@@ -483,7 +483,6 @@ const SCREENS: &[Screen] = &[
     Screen { name: "chat-notice", launch: Launch::default, calls: &[] },
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-empty", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
-    Screen { name: "settings-you-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-keys-filling", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
@@ -510,6 +509,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-models", launch: Launch::default, calls: &[("app.settings", r#"{"section": "models"}"#)] },
     Screen { name: "settings-terminal", launch: Launch::default, calls: &[("app.settings", r#"{"section": "terminal"}"#)] },
     Screen { name: "settings-agents", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
+    Screen { name: "settings-agents-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
+    Screen { name: "settings-agents-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
     Screen { name: "settings-scripts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.settings", r#"{"section": "scripts"}"#)] },
     Screen { name: "settings-hosts", launch: Launch::default, calls: &[("app.settings", r#"{"section": "hosts"}"#)] },
     Screen { name: "settings-customize", launch: Launch::default, calls: &[("app.settings", r#"{"section": "customize"}"#)] },
@@ -730,16 +731,16 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     if screen.name == "settings-you-empty" {
         let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });
     }
-    if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
-        settle(cx, &window);
-        let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
-    }
     if screen.name == "settings-keys-filling" {
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("key-fill-stripe", cx));
     }
-    if screen.name == "settings-you-adding" {
-        let _ = window.update(cx, |s, _, _| s.settings_adding = Some("mcp"));
+    if let Some(form) = match screen.name {
+        "settings-you-adding" => Some("link"),
+        "settings-agents-adding" => Some("mcp"),
+        _ => None,
+    } {
+        let _ = window.update(cx, |s, _, _| s.settings_adding = Some(form));
     }
     if let Some(scene) = goal_scene(screen.name) {
         let open = screen.name.ends_with("-open");
@@ -842,7 +843,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             s.snoozing = Some(crate::shell::later::Later::Session(sid(6)));
         });
     }
-    if screen.name == "settings-agents" {
+    if screen.name.starts_with("settings-agents") {
         let rule = |id: &str, repo: &str, rule: &str| tessel_proto::Allowed { id: id.into(), repo: repo.into(), rule: tessel_proto::AllowRule { tool: "Bash".into(), rule: rule.into() }, since_ms: now() };
         let allowed = vec![rule("a1", "/work/shop", "cargo test *"), rule("a2", "/work/shop", "kubectl get pods *"), rule("a3", "/work/billing", "pnpm run lint")];
         let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
@@ -975,6 +976,10 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     }
     if screen.name.ends_with("-notice") {
         let _ = window.update(cx, |s, _, _| s.error = Some("Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
+    }
+    if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))), cx));
     }
     settle(cx, &window);
     fill(cx, &window, &mut cmds, &events);

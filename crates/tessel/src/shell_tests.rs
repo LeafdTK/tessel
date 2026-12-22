@@ -3482,6 +3482,8 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
     rig.settle(cx);
     assert_eq!(rig.shell.read_with(cx, |s, cx| s.profile_inputs.about.read(cx).value().to_string()), "I run Orchard, kubeops and tessel.", "two answers before a frame: the last one shows");
     assert!(!rig.exists(cx, "profile-about-save"), "and nothing reads as unsaved");
+    rig.click(cx, "settings-tab-agents");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "profile", req: tessel_proto::Request::Profile })), "the agents page reads it too");
     rig.click(cx, "mcp-new");
     rig.click(cx, "mcp-name");
     rig.typed(cx, "Linear");
@@ -3496,6 +3498,8 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
         }
         other => panic!("{other:?}"),
     }
+    rig.click(cx, "settings-tab-you");
+    rig.asked();
     rig.click(cx, "profile-link-orchard-docs-rm");
     match rig.asked().as_slice() {
         [Cmd::Ask { req: tessel_proto::Request::ProfileSet { profile }, .. }] => assert!(profile.links.is_empty()),

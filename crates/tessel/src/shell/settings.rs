@@ -415,7 +415,14 @@ impl Shell {
         let current = self.settings_section;
         let (title, rows) = match current {
             "conversation" => ("Chat", conversation_rows),
-            "agents" => ("Agents", agents_rows),
+            "agents" => (
+                "Agents",
+                v_flex()
+                    .gap(theme::z(12.))
+                    .child(super::cards::frame(&p).overflow_hidden().child(div().mt(px(-1.)).child(agents_rows)))
+                    .child(self.agents_profile(cx))
+                    .child(self.allowed_card(cx)),
+            ),
             "notifications" => ("Notifications", self.notify_page(cx)),
             "shortcuts" => ("Shortcuts", self.shortcuts_page(cx)),
             "models" => ("Models", v_flex().child(self.models_settings(cx))),
@@ -515,12 +522,11 @@ impl Shell {
                                 // squeeze into the window and clip instead of scrolling.
                                 .child(div().flex_shrink_0().px_1().set(Type::Headline).child(title))
                                 // a page that lays out cards of its own (hosts) gets no card around it.
-                                .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "notifications" | "shortcuts") {
+                                .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "agents" | "notifications" | "shortcuts") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     super::cards::frame(&p).overflow_hidden().child(div().mt(px(-1.)).child(rows)).into_any_element()
-                                })
-                                .when(current == "agents", |d| d.child(div().flex_shrink_0().pt(theme::z(8.)).child(self.allowed_card(cx)))),
+                                }),
                         ),
                     ),
             )
