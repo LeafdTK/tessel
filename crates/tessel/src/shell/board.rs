@@ -786,7 +786,7 @@ pub(crate) fn page() -> Div {
 }
 
 pub(crate) fn page_card(p: &Palette) -> Div {
-    v_flex().w_full().px(theme::z(14.)).rounded(theme::z(theme::R_CARD)).bg(p.raised).border_1().border_color(p.separator)
+    super::cards::frame(p).w_full().px(theme::z(14.))
 }
 
 pub(super) fn page_row(p: &Palette, i: usize) -> Div {

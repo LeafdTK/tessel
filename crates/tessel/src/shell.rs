@@ -2153,7 +2153,7 @@ impl Shell {
                     .rounded(px(theme::R_CARD))
                     .border_1()
                     .border_color(if focused { p.accent } else { p.separator })
-                    .bg(p.sidebar)
+                    .bg(p.raised)
                     .opacity(fade)
                     .on_click(cx.listener(move |this, _, _, cx| this.close_overview(Some(sid), cx)))
                     .child(
@@ -4085,12 +4085,9 @@ impl Shell {
                     .child(div().flex_1().min_w_0().set(Type::Callout).text_color(ink).when(status == "completed", |d| d.line_through()).child(words)),
             );
         }
-        v_flex()
+        cards::frame(&p)
             .p_3()
             .gap(px(10.))
-            .rounded(px(theme::R_CARD))
-            .border_1()
-            .border_color(p.separator)
             .child(
                 h_flex()
                     .gap_2()

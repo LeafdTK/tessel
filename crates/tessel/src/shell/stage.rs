@@ -1025,7 +1025,7 @@ pub(crate) fn width_of(seen: std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElem
 }
 
 fn card(p: &Palette) -> Div {
-    v_flex().min_w_0().p(theme::z(18.)).gap(theme::z(10.)).rounded(theme::z(theme::R_PANEL)).border_1().border_color(p.separator).bg(p.raised)
+    super::cards::frame(p).min_w_0().p(theme::z(18.)).gap(theme::z(10.))
 }
 
 pub(crate) fn foreman_plain(text: &str) -> String {

@@ -165,7 +165,7 @@ impl Shell {
         let pal = self.palette.get();
         let fields: Vec<Value> = p.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
         let title = s(p, "title").map(str::to_owned);
-        let card = v_flex().gap(z(12.)).p(z(16.)).rounded(px(theme::R_CARD)).border_1().border_color(pal.separator).bg(pal.raised);
+        let card = super::cards::frame(&pal).gap(z(12.)).p(z(16.));
         let label_of = |f: &Value| s(f, "label").unwrap_or("").to_owned();
         if p.get("answered").and_then(Value::as_bool) == Some(true) {
             let answers = p.get("answers").cloned().unwrap_or(Value::Null);
@@ -444,13 +444,9 @@ impl Shell {
                         )
                         .children(status)
                 });
-                v_flex()
+                super::cards::frame(&pal)
                     .p(z(16.))
                     .gap(z(14.))
-                    .rounded(z(theme::R_CARD))
-                    .border_1()
-                    .border_color(pal.separator)
-                    .bg(pal.raised)
                     .children(head)
                     .children(kids())
                     .into_any_element()

@@ -1263,7 +1263,7 @@ impl Shell {
         }
         for (id, text) in plans {
             col = col.child(
-                div().mx_3().mb_2().p_3().rounded(px(theme::R_CARD)).border_1().border_color(p.separator).set(Type::Callout).text_color(p.label).child(
+                super::cards::frame(&p).mx_3().mb_2().p_3().set(Type::Callout).text_color(p.label).child(
                     TextView::markdown(ElementId::from(SharedString::from(format!("artifact-plan-{id}"))), text.clone()).selectable(true).style(theme::prose(&p)),
                 ),
             );

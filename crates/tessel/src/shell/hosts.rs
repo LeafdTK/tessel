@@ -832,7 +832,7 @@ impl Shell {
     pub(crate) fn hosts_settings(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
         let current = self.hosts.list.current.clone();
-        let card = || v_flex().flex_shrink_0().rounded(px(theme::R_CARD)).border_1().border_color(p.separator).bg(if crate::glass::liquid() && p.dark { p.fill } else if crate::glass::liquid() { p.raised } else { p.window }).overflow_hidden();
+        let card = || super::cards::frame(&p).overflow_hidden();
         let connected = |id: &str| self.hosts.on.as_deref() == Some(id) && matches!(self.model.connection, crate::model::Connection::Connected);
 
         // this mac, then each host: what it is, how it's doing, and one menu.
@@ -869,7 +869,7 @@ impl Shell {
                 .hover(|d| d.bg(p.hover))
                 .on_click(cx.listener(|this, _, window, cx| this.setup_flow_new(window, cx)))
                 .child(div().size(px(30.)).flex_shrink_0().flex().items_center().justify_center().rounded(px(8.)).bg(p.fill).child(Icon::empty().path("icons/plus.svg").size(z(15.)).text_color(p.label)))
-                .child(v_flex().child(div().set(Type::Body).child("Add a dev box")).child(div().set(Type::Subheadline).text_color(p.secondary).child("A machine over ssh, or a Vercel sandbox"))),
+                .child(v_flex().child(div().set(Type::Body).child("Add a dev box")).child(div().set(Type::Subheadline).text_color(p.secondary).child("A machine over SSH, or a Vercel sandbox"))),
         );
         v_flex()
             .gap_3()

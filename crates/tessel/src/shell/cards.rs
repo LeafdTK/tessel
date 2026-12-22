@@ -6,22 +6,19 @@ use gpui_kit::component::Icon;
 pub(crate) fn card_bg(p: &Palette) -> Hsla {
     if crate::glass::liquid() && p.dark {
         p.fill
-    } else if crate::glass::liquid() {
-        p.raised
     } else {
-        p.window
+        p.raised
     }
 }
 
+pub(crate) fn frame(p: &Palette) -> Div {
+    v_flex().flex_shrink_0().rounded(theme::z(R_CARD)).border_1().border_color(p.separator).bg(card_bg(p))
+}
+
 pub(crate) fn card(p: &Palette, id: &'static str, title: &'static str, actions: Vec<AnyElement>) -> Observed<Stateful<Div>> {
-    v_flex()
+    frame(p)
         .id(id)
         .test_support()
-        .flex_shrink_0()
-        .rounded(theme::z(R_CARD))
-        .border_1()
-        .border_color(p.separator)
-        .bg(card_bg(p))
         .child(
             h_flex()
                 .min_h(theme::z(52.))
