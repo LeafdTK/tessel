@@ -10,6 +10,7 @@ pub(crate) struct Notice {
     left: Duration,
     told: Option<String>,
     about: Option<(String, SessionId)>,
+    pub(crate) layout_closed: bool,
 }
 
 impl Notice {
@@ -32,7 +33,7 @@ impl Shell {
         let looking = self.window_active && !self.notice_hovered;
         if self.notice.tick(self.error.as_deref(), looking, Duration::from_secs(1)) {
             self.error = None;
-            self.notice = Notice::default();
+            self.notice = Notice { layout_closed: self.notice.layout_closed, ..Default::default() };
         }
     }
 
@@ -75,25 +76,15 @@ impl Shell {
                 .when(failed, |d| {
                     d.child(theme::button(&p, "notice-ask", "Ask the agent", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(move |this, _, window, cx| this.ask_about(&ask, window, cx))))
                 })
-                .child(
-                    h_flex()
-                        .id("notice-close")
-                        .test_support()
-                        .aria_label("Close")
-                        .flex_shrink_0()
-                        .size(px(24.))
-                        .justify_center()
-                        .rounded(px(theme::R_TILE))
-                        .text_color(p.secondary)
-                        .cursor_pointer()
-                        .hover(move |d| d.bg(p.hover))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_notice(cx)))
-                        .child(Icon::empty().path("icons/x.svg").size(px(13.))),
-                )
+                .child(close(&p, "notice-close").on_click(cx.listener(|this, _, _, cx| this.close_notice(cx))))
         });
-        let layout = self.ui_error.clone().map(|e| {
-            notice_card(&p, "ui-error", Some("The layout file has a mistake, so the last good one is showing.".into()), e, true)
+        let layout = self.ui_error.as_deref().filter(|_| !self.notice.layout_closed).map(|e| {
+            notice_card(&p, "ui-error", Some("Your layout file has a mistake, so the last one that worked is showing".into()), plainly(e), true)
                 .child(theme::button(&p, "ui-error-open", "Open ui.json", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))))
+                .child(close(&p, "ui-error-close").on_click(cx.listener(|this, _, _, cx| {
+                    this.notice.layout_closed = true;
+                    cx.notify();
+                })))
         });
         (notice.is_some() || layout.is_some()).then(|| v_flex().min_w_0().items_center().gap(px(6.)).children(layout).children(notice).into_any_element())
     }
@@ -121,6 +112,28 @@ impl Shell {
         }
         self.close_notice(cx);
     }
+}
+
+fn close(p: &theme::Palette, id: &'static str) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    let wash = p.hover;
+    h_flex()
+        .id(id)
+        .test_support()
+        .aria_label("Close")
+        .flex_shrink_0()
+        .size(px(24.))
+        .justify_center()
+        .rounded(px(theme::R_TILE))
+        .text_color(p.secondary)
+        .cursor_pointer()
+        .hover(move |d| d.bg(wash))
+        .child(Icon::empty().path("icons/x.svg").size(px(13.)))
+}
+
+fn plainly(mistake: &str) -> String {
+    let said = mistake.split_once(": ").filter(|(at, _)| !at.contains(' ') || at.starts_with("root")).map_or(mistake, |(_, rest)| rest);
+    let first = said.split_once(". ").map_or(said, |(first, _)| first);
+    format!("{}.", super::sentence(first.trim_end_matches('.')))
 }
 
 fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<String>, said: String, failed: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
@@ -152,7 +165,14 @@ fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<String>, said:
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Notice};
+    use super::{Duration, Notice, plainly};
+
+    #[test]
+    fn a_layout_mistake_reads_as_a_sentence() {
+        let e = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).unwrap_err();
+        assert_eq!(plainly(&e), "There is no \"pannes\" component (did you mean \"panel\"?).");
+        assert_eq!(plainly("theme.size: 3 is out of range. use \"compact\""), "3 is out of range.");
+    }
 
     #[test]
     fn a_notice_stays_long_enough_to_read_and_waits_for_you_to_look() {

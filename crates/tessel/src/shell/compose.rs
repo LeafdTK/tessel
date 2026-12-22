@@ -205,6 +205,7 @@ impl Shell {
             }
             Err(e) => {
                 self.ui_error = Some(e);
+                self.notice.layout_closed = false;
                 cx.notify();
             }
         }

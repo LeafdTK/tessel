@@ -988,7 +988,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         });
     }
     if screen.name == "layout-broken" {
-        let _ = window.update(cx, |s, _, _| s.ui_error = Some("root.children[1]: \"pannes\" isn't a type. Close to it: panes".into()));
+        let _ = window.update(cx, |s, _, _| s.ui_error = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).err());
     }
     if screen.name.ends_with("-notice") {
         let _ = window.update(cx, |s, _, _| s.failed_in(screen.name.starts_with("chat").then(|| sid(1)), "Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
