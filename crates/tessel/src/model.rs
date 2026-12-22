@@ -216,6 +216,10 @@ impl Open {
     }
 }
 
+fn waits(s: &SessionSummary) -> bool {
+    s.asking.is_some() || matches!(s.run_state, tessel_proto::RunState::NeedsPermission | tessel_proto::RunState::NeedsInput | tessel_proto::RunState::Stalled) || s.attention.as_ref().is_some_and(|a| matches!(a.reason, AttentionReason::NeedsPermission | AttentionReason::NeedsInput | AttentionReason::Blocked))
+}
+
 impl Model {
     pub fn summary(&self, id: SessionId) -> Option<&SessionSummary> {
         self.sessions.iter().find(|s| s.id == id)
@@ -282,10 +286,11 @@ impl Model {
 
     pub fn waiting_on_you(&self) -> usize {
         let now = crate::shell::now_ms();
-        let waits = |s: &SessionSummary| {
-            s.asking.is_some() || matches!(s.run_state, tessel_proto::RunState::NeedsPermission | tessel_proto::RunState::NeedsInput | tessel_proto::RunState::Stalled) || s.attention.as_ref().is_some_and(|a| matches!(a.reason, AttentionReason::NeedsPermission | AttentionReason::NeedsInput | AttentionReason::Blocked))
-        };
         self.sessions.iter().filter(|s| waits(s) && !crate::shell::later::asleep_session(s, now)).count()
+    }
+
+    pub fn working(&self) -> usize {
+        self.sessions.iter().filter(|s| s.run_state.is_busy() && !waits(s)).count()
     }
 
     /// the next session that wants you after the current one, wrapping around.

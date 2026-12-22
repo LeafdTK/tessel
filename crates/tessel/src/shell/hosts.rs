@@ -642,7 +642,7 @@ impl Shell {
         let remote = self.on_host();
         let down = matches!(self.model.connection, crate::model::Connection::Down(_));
         let connecting = !matches!(self.model.connection, crate::model::Connection::Connected);
-        let working = self.model.sessions.iter().filter(|s| s.run_state.is_busy()).count();
+        let working = self.model.working();
         let chats = self.model.sessions.len();
         let mut about = vec![if chats == 1 { "1 chat".to_owned() } else { format!("{chats} chats") }];
         if working > 0 {
