@@ -217,7 +217,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn proof_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn proof_chip(&self, tight: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.model.open_summary()?;
         let proof = s.proof.as_ref()?;
         if self.show_new {
@@ -234,19 +234,20 @@ impl Shell {
                 .test_support()
                 .aria_label(SharedString::from(format!("Proof: {}", verdict_word(proof))))
                 .h(theme::z(24.))
-                .px(theme::z(9.))
-                .min_w_0()
-                .overflow_hidden()
+                .px(theme::z(if tight { 5. } else { 9. }))
+                .flex_shrink_0()
                 .gap(px(6.))
-                .rounded(theme::z(12.))
-                .border_1()
-                .border_color(p.separator)
+                .rounded(theme::z(theme::R_TILE))
+                .when(!tight, |d| d.border_1().border_color(p.separator))
                 .hover(|d| d.bg(p.hover))
                 .on_click(cx.listener(|this, _, _, cx| this.show_checks(cx)))
                 .when(proof.verdict == Verdict::Proving, |d| d.child(super::live_dot(theme::working(&p), &p)))
                 .when(proof.verdict != Verdict::Proving, |d| d.child(Icon::empty().path(if proof.verdict == Verdict::Proven { "icons/badge-check.svg" } else { "icons/circle-alert.svg" }).size(theme::z(12.)).text_color(ink)))
-                .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(ink).child(verdict_word(proof)))
-                .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Open the checks").build(window, cx))
+                .when(!tight, |d| d.child(div().set(Type::Subheadline).text_color(ink).child(verdict_word(proof))))
+                .tooltip({
+                    let say = if tight { format!("{}: open the checks", verdict_word(proof)) } else { "Open the checks".to_owned() };
+                    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(say.clone()).build(window, cx)
+                })
                 .into_any_element(),
         )
     }

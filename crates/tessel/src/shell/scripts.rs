@@ -147,7 +147,7 @@ impl Shell {
     }
 
     /// the run button and its menu, in the conversation's header.
-    pub(crate) fn run_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn run_button(&self, tight: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.model.open_summary()?;
         if self.show_new {
             return None;
@@ -157,11 +157,12 @@ impl Shell {
         let default = known.and_then(|(s, _)| s.actions.iter().find(|a| a.default));
         let running = default.and_then(|a| self.running(&a.command)).is_some();
         let main = match default {
+            Some(a) if tight => Button::new("run-default").ghost().small().icon(Icon::empty().path(if running { "icons/square.svg" } else { "icons/play.svg" })).tooltip(if running { format!("Stop {}", a.id) } else { format!("Run {}", a.id) }),
             Some(a) => Button::new("run-default")
                 .outline()
                 .small()
                 .h(theme::z(24.))
-                .rounded(theme::z(12.))
+                .rounded(theme::z(theme::R_TILE))
                 .icon(Icon::empty().path(if running { "icons/square.svg" } else { "icons/play.svg" }))
                 .child(div().set(Type::Callout).child(if running { format!("Stop {}", a.id) } else { a.id.clone() }))
                 .tooltip(if running { "Stop it" } else { "Run it in a terminal" }),

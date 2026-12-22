@@ -2075,7 +2075,7 @@ impl Shell {
                     "layout-grid",
                     "All chats",
                     false,
-                    theme::count_pill(&p, if needing > 0 { format!("{needing} need you") } else { self.model.sessions.len().to_string() }, needing > 0).into_any_element(),
+                    theme::count_pill(&p, if needing > 0 { needing } else { self.model.sessions.len() }.to_string(), needing > 0).into_any_element(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx)))
                 .test_support(),
@@ -2119,7 +2119,7 @@ impl Shell {
             .h(px(crate::model::ROW_H - 3.))
             .my(px(1.5))
             .mx_2()
-            .pl(px(SESSION_INDENT))
+            .pl(px(SESSION_INDENT - MARK_COL))
             .pr_2()
             .rounded(theme::z(theme::by_height(crate::model::ROW_H - 3.)))
             // liquid: the chat you're in is a bead of glass tinted with the accent;
@@ -2133,6 +2133,7 @@ impl Shell {
             .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
             .on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover_warm(sid, *on, cx)))
             .on_click(cx.listener(move |this, _, _, cx| this.open(sid, cx)))
+            .child(div().w(px(MARK_COL)).flex_shrink_0().self_start().pt(px(5.)).child(mark(state)))
             .child(
                 v_flex()
                     .flex_1()
@@ -2142,7 +2143,6 @@ impl Shell {
                     .child(
                         h_flex()
                             .gap(px(6.))
-                            .child(div().w(px(6.)).flex_shrink_0().flex().justify_center().child(mark_small(state, &p)))
                             .child(div().flex_1().overflow_hidden().set(Type::Subheadline).text_color(if stale { p.tertiary } else { p.secondary }).truncate().child(meta))
                             .when(self.sessions_trace && !s.trace.is_empty(), |d| d.child(trace(&s.trace, p.tertiary, 48., 10.))),
                     ),
@@ -2155,11 +2155,6 @@ impl Shell {
         let p = self.palette.get();
         let fade = self.overview_fade.value().clamp(0.0, 1.0);
         let needing = self.model.waiting_on_you();
-        let title = match needing {
-            0 => "All chats".to_owned(),
-            1 => "All chats · 1 needs you".to_owned(),
-            n => format!("All chats · {n} need you"),
-        };
         let mut layer = div()
             .id("overview-layer")
             .absolute()
@@ -2181,11 +2176,13 @@ impl Shell {
                     .pl(px(theme::WINDOW_BUTTONS_W + 12.))
                     .flex()
                     .items_center()
+                    .gap(theme::z(12.))
                     .opacity(fade)
                     .pr(px(12.))
-                    .set(Type::Title)
-                    .text_color(p.label)
-                    .child(div().flex_shrink_0().max_w(px(280.)).truncate().child(title))
+                    .border_b_1()
+                    .border_color(p.separator)
+                    .child(div().flex_shrink_0().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).child("All chats"))
+                    .when(needing > 0, |d| d.child(h_flex().gap(theme::z(6.)).items_center().child(mark(Mark::Diamond(p.failed))).child(div().set(Type::Subheadline).text_color(p.label).child(format!("{needing} {}", if needing == 1 { "needs you" } else { "need you" })))))
                     .child(div().flex_1())
                     // always a way back, not only escape.
                     .child(
@@ -2590,7 +2587,7 @@ impl Shell {
                         .child(
                             h_flex()
                                 .gap(px(8.))
-                                .when(asked.is_some(), |d| d.child(status_dot(theme::needs(&p), false, &p)))
+                                .when(asked.is_some(), |d| d.child(frame::mark(frame::Mark::Needs, false, &p)))
                                 .child(div().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(if asked.is_some() { p.label } else { p.secondary }).child(title)),
                         )
                         .child(div().set(Type::Prose).text_color(p.label).child(TextView::markdown(ElementId::from(SharedString::from(format!("plan-{}", item.id))), plan).selectable(true).style(theme::prose(&p))))
@@ -2984,7 +2981,7 @@ impl Shell {
                     .child(
                         h_flex()
                             .gap(px(8.))
-                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)))
+                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(frame::mark(frame::Mark::Needs, false, &p)))
                             .child(div().flex_1().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child("Plan ready"))
                             .child(plan_button(&p, ix, false).on_click(cx.listener(move |this, _, window, cx| this.keep_planning(back.clone(), window, cx))))
                             .child(plan_button(&p, ix, true).on_click(cx.listener(move |this, _, _, _| {
@@ -3072,7 +3069,7 @@ impl Shell {
                         h_flex()
                             .gap(px(8.))
                             .set(Type::Body)
-                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)))
+                            .child(h_flex().w(px(14.)).flex_shrink_0().justify_center().child(frame::mark(frame::Mark::Needs, false, &p)))
                             .child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).text_color(p.label).child(kind))
                             .child(div().min_w_0().truncate().text_color(p.secondary).child(what)),
                     )
@@ -3389,6 +3386,7 @@ pub(crate) const NAV_H: f32 = hosts::PICKER_H + PICKER_GAP + NAV_ROW_H * 2.0 + N
 /// disclosure and tile.
 /// where a chat's title starts in the sidebar: under its project's name.
 const SESSION_INDENT: f32 = 30.0;
+const MARK_COL: f32 = 22.0;
 
 /// a session's second line, and the time to show beside its name: why it
 /// wants you and for how long, or what it is doing and for how long.
@@ -3535,7 +3533,7 @@ pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
         _ if working_below(s) => Mark::Working(theme::working(p)),
         (_, Some(AttentionReason::Finished)) => Mark::Check(p.finished),
         (RunState::Working | RunState::Starting, _) => Mark::Working(theme::working(p)),
-        (RunState::Stalled, _) => Mark::Dot(theme::needs(p)),
+        (RunState::Stalled, _) => Mark::Diamond(theme::needs(p)),
         (RunState::Limited { .. }, _) => Mark::Dot(p.tertiary),
         _ => Mark::Ring(p.tertiary.opacity(0.7)),
     }
@@ -3621,16 +3619,11 @@ fn paint_ring(bounds: Bounds<Pixels>, core: Hsla, track: Hsla, window: &mut Wind
 #[derive(Clone, Copy)]
 enum Held {
     Ring { core: Hsla, track: Hsla },
-    Pulse { core: Hsla },
 }
 
 fn paint_held(h: Held, bounds: Bounds<Pixels>, window: &mut Window) {
     match h {
         Held::Ring { core, track } => paint_ring(bounds, core, track, window),
-        Held::Pulse { core } => {
-            let alpha = 0.45 + 0.55 * ((now_ms() % 1400) as f32 / 1400.0 * std::f32::consts::PI).sin();
-            window.paint_quad(fill(bounds, core.opacity(alpha)).corner_radii(bounds.size.width / 2.));
-        }
     }
 }
 
@@ -3720,30 +3713,17 @@ thread_local! {
     static MARK_PALETTE: std::cell::Cell<Palette> = std::cell::Cell::new(Palette::dark());
 }
 
-/// a state as a small dot, for a line of text: 6pt, and while working a
-/// slow pulse instead of the orbiting ring.
-fn mark_small(m: Mark, p: &Palette) -> Div {
-    let (core, live) = match m {
-        Mark::Working(c) => (c, true),
-        Mark::Ring(_) => (p.tertiary.opacity(0.55), false),
-        Mark::Dot(c) | Mark::Diamond(c) | Mark::Check(c) | Mark::Cross(c) => (c, false),
-    };
-    if live {
-        return div().relative().size(px(6.)).child(held_canvas(Held::Pulse { core }).absolute().size_full());
-    }
-    div().size(px(6.)).rounded_full().bg(core)
-}
-
-/// draw a mark in a fixed 14pt box so rows line up whatever the shape.
 fn mark(m: Mark) -> impl IntoElement {
-    let slot = h_flex().size(px(14.)).flex_shrink_0().justify_center();
-    // every state is orchard's dot: the colour says which, the ring says it's moving,
-    // and the words beside it always say it too.
     let p = MARK_PALETTE.with(|c| c.get());
-    match m {
-        Mark::Working(c) => slot.items_center().child(status_dot(c, true, &p)),
-        Mark::Dot(c) | Mark::Ring(c) | Mark::Diamond(c) | Mark::Check(c) | Mark::Cross(c) => slot.items_center().child(status_dot(c, false, &p)),
-    }
+    let kind = match m {
+        Mark::Working(_) => frame::Mark::Working,
+        Mark::Diamond(_) => frame::Mark::Needs,
+        Mark::Check(_) => frame::Mark::Done,
+        Mark::Cross(_) => frame::Mark::Failed,
+        Mark::Dot(_) => frame::Mark::Queued,
+        Mark::Ring(_) => frame::Mark::Rest,
+    };
+    frame::mark(kind, true, &p)
 }
 
 /// the report inside a subagent's hand-back, which arrives as a user message
@@ -4261,7 +4241,7 @@ impl Shell {
             let status = t.get("status").and_then(|s| s.as_str()).unwrap_or("pending");
             let (mark, words, ink): (AnyElement, String, Hsla) = match status {
                 "completed" => (gpui_kit::component::Icon::empty().path("icons/circle-check.svg").size(px(14.)).text_color(p.finished).into_any_element(), text("content"), p.tertiary),
-                "in_progress" => (status_dot(theme::working(&p), true, &p).into_any_element(), Some(text("activeForm")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("content")), p.label),
+                "in_progress" => (frame::mark(frame::Mark::Working, true, &p).into_any_element(), Some(text("activeForm")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("content")), p.label),
                 _ => (div().size(px(10.)).rounded_full().border_1().border_color(p.tertiary).into_any_element(), text("content"), p.secondary),
             };
             list = list.child(
@@ -4422,7 +4402,7 @@ impl Shell {
             .set(Type::Callout)
             .cursor_pointer()
             .child(div().size(px(15.)).flex_shrink_0().flex().items_center().justify_center().child(if live {
-                status_dot(theme::working(&p), true, &p).into_any_element()
+                frame::mark(frame::Mark::Working, true, &p).into_any_element()
             } else {
                 gpui_kit::component::Icon::empty().path("icons/list-checks.svg").size(px(14.)).text_color(p.tertiary).into_any_element()
             }))

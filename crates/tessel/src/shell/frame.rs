@@ -22,6 +22,8 @@ pub(crate) enum Mark {
     Draft,
     Done,
     Dropped,
+    Failed,
+    Rest,
 }
 
 impl Mark {
@@ -34,6 +36,8 @@ impl Mark {
             Mark::Draft => "Drafts",
             Mark::Done => "Done",
             Mark::Dropped => "Dropped",
+            Mark::Failed => "Failed",
+            Mark::Rest => "Idle",
         }
     }
 
@@ -43,6 +47,8 @@ impl Mark {
             Mark::Working | Mark::Checking => theme::working(p),
             Mark::Queued | Mark::Draft | Mark::Dropped => p.tertiary,
             Mark::Done => p.finished,
+            Mark::Failed => p.failed,
+            Mark::Rest => p.tertiary.opacity(0.7),
         }
     }
 }
@@ -115,7 +121,8 @@ pub(crate) fn mark(kind: Mark, live: bool, p: &Palette) -> Div {
                         round(c, r + 0.5, ink, window);
                         stroke(&[at(0.30, 0.52), at(0.44, 0.66), at(0.70, 0.37)], 1.6, paper, window);
                     }
-                    Mark::Dropped => {
+                    Mark::Rest => round(c, 2.5, ink, window),
+                    Mark::Dropped | Mark::Failed => {
                         round(c, r + 0.5, ink, window);
                         stroke(&[at(0.35, 0.35), at(0.65, 0.65)], 1.5, paper, window);
                         stroke(&[at(0.65, 0.35), at(0.35, 0.65)], 1.5, paper, window);

@@ -156,7 +156,7 @@ impl Shell {
                 .child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(question));
             ex = match reply {
                 Some(r) => ex.child(div().set(Type::Body).text_color(p.label).line_clamp(6).text_ellipsis().child(inline(&r, &p))),
-                None if busy => ex.child(h_flex().gap(theme::z(8.)).items_center().child(super::status_dot(theme::working(&p), true, &p)).child(div().set(Type::Body).text_color(p.secondary).child("Working on it"))),
+                None if busy => ex.child(h_flex().gap(theme::z(8.)).items_center().child(super::frame::mark(super::frame::Mark::Working, true, &p)).child(div().set(Type::Body).text_color(p.secondary).child("Working on it"))),
                 None => ex,
             };
             ex = ex.child(

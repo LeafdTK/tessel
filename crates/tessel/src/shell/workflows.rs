@@ -629,7 +629,7 @@ impl Shell {
                 row = row.child(div().w(px(12.)).h(px(1.)).bg(p.separator));
             }
             let mark: AnyElement = match step.state {
-                StepState::Working => status_dot(theme::working(&p), true, &p).into_any_element(),
+                StepState::Working => super::frame::mark(super::frame::Mark::Working, true, &p).into_any_element(),
                 StepState::Asking => Icon::empty().path("icons/circle-question-mark.svg").size(theme::z(13.)).text_color(theme::needs(&p)).into_any_element(),
                 StepState::Done => Icon::empty().path("icons/circle-check.svg").size(theme::z(13.)).text_color(p.finished).into_any_element(),
                 StepState::Failed => Icon::empty().path("icons/circle-x.svg").size(theme::z(13.)).text_color(p.failed).into_any_element(),

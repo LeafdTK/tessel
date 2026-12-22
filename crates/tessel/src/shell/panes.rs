@@ -71,6 +71,7 @@ fn fit(shares: Vec<f32>, room: f32, least: f32) -> Vec<f32> {
     lens
 }
 pub(crate) const HEADER_H: f32 = 40.0;
+const TIGHT: f32 = 640.0;
 
 /// a pane's place, as it is drawn now and where it is heading.
 pub(crate) struct PaneFx {
@@ -521,15 +522,16 @@ impl Shell {
             .id(SharedString::from(format!("pane-{id}-header")))
             .h(px(HEADER_H))
             .flex_shrink_0()
-            .pl(px(6. + inset))
-            .pr_2()
+            .relative()
+            .pl(px(12. + inset))
+            .pr(px(12.))
             .gap(px(6.))
             .border_b_1()
             .border_color(p.separator)
             // a pane's header is title bar: it moves the window.
             .on_double_click(|_, window, _| window.titlebar_double_click())
             .on_mouse_move(self.moves_window(cx))
-            .when(live, |d| d.child(grip))
+            .when(live, |d| d.child(grip.absolute().left(px(inset)).top_0().bottom_0()))
             // the conversation has its own; any other pane in the corner gets one, so the sidebar is never out of reach.
             .when(under_window_buttons && module != Some(Module::Conversation) && self.drawer("sidebar").is_some_and(|d| !d.open), |d| {
                 d.child(
@@ -623,7 +625,8 @@ impl Shell {
         let icon = |name: &str| div().flex_shrink_0().child(Icon::empty().path(format!("icons/{name}.svg")).small().text_color(p.tertiary)).into_any_element();
         match module {
             Some(Module::Conversation) => {
-                let ink = if self.window_active { p.label } else { p.secondary };
+                let ink = p.label;
+                let tight = self.pane_fx.get(pane_id).is_some_and(|fx| fx.rect[2].target() < TIGHT);
                 let title = match self.views.get(pane_id) {
                     Some(v) => self.model.summary(v.session).map_or_else(|| "Chat".to_owned(), |s| s.goal.clone()),
                     None => self.model.open_summary().filter(|_| !self.show_new).map_or_else(|| "New chat".to_owned(), |s| s.goal.clone()),
@@ -641,17 +644,20 @@ impl Shell {
                     })
                     .into_iter()
                     .collect();
-                let tabbed = !self.views.contains_key(pane_id) && !self.show_new && self.model.open_summary().is_some();
-                if !tabbed {
-                    out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Headline).font_weight(FontWeight(550.)).text_color(ink).child(title).into_any_element());
+                let main = self.model.open_summary().filter(|_| !self.views.contains_key(pane_id) && !self.show_new);
+                match main {
+                    Some(s) => out.push(self.chat_place(s, ink, tight, cx)),
+                    None => out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(title).into_any_element()),
                 }
                 // the header's own spacer comes next: these sit at its far end.
                 out.push(div().flex_1().into_any_element());
                 // the workspace's scripts: the dev server a click away.
                 if !self.views.contains_key(pane_id) {
-                    out.extend(self.visual_button(cx));
-                    out.extend(self.run_button(cx));
-                    out.extend(self.proof_chip(cx));
+                    if !tight {
+                        out.extend(self.visual_button(cx));
+                    }
+                    out.extend(self.run_button(tight, cx));
+                    out.extend(self.proof_chip(tight, cx));
                     out.extend(self.ship_button(cx));
                 }
                 if !self.drawer("sidebar").is_some_and(|d| d.open) {
@@ -677,11 +683,11 @@ impl Shell {
                 let (title, exited) = self.term_title(pane_id).unwrap_or_else(|| ("Terminal".into(), None));
                 vec![
                     icon(Module::Terminal.icon()),
-                    div().min_w_0().flex_shrink(1.0).truncate().set(Type::Callout).font_weight(FontWeight(550.)).child(title).into_any_element(),
+                    div().min_w_0().flex_shrink(1.0).truncate().set(Type::Body).font_weight(FontWeight::SEMIBOLD).child(title).into_any_element(),
                     div().when(exited.is_none(), |d| d.hidden()).flex_shrink_0().child(theme::badge("exited", p.tertiary)).into_any_element(),
                 ]
             }
-            Some(m) => vec![icon(m.icon()), div().set(Type::Callout).font_weight(FontWeight(550.)).child(m.title()).into_any_element()],
+            Some(m) => vec![icon(m.icon()), div().set(Type::Body).font_weight(FontWeight::SEMIBOLD).child(m.title()).into_any_element()],
             None => vec![icon("square-dashed"), div().set(Type::Callout).text_color(p.secondary).child("Empty pane").into_any_element()],
         }
     }
@@ -834,7 +840,7 @@ impl Shell {
                 .pb(theme::z(8.))
                 .gap(theme::z(10.))
                 .set(Type::Callout)
-                .child(if stuck { h_flex().size(px(18.)).flex_shrink_0().justify_center().child(status_dot(theme::needs(&p), false, &p)) } else { live_dot(theme::working(&p), &p) })
+                .child(if stuck { h_flex().size(px(18.)).flex_shrink_0().justify_center().child(super::frame::mark(super::frame::Mark::Needs, false, &p)) } else { live_dot(theme::working(&p), &p) })
                 .child(div().min_w_0().truncate().text_color(p.label).child(what))
                 .children(since.map(|t| div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(t)))
                 .when(stuck, |d| {
@@ -1527,6 +1533,46 @@ impl Shell {
         cx.notify();
     }
 
+    fn tab_new(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("tab-new")
+            .ghost()
+            .small()
+            .rounded(theme::z(theme::R_CONTROL))
+            .icon(Icon::empty().path("icons/plus.svg"))
+            .tooltip("New tab in this workspace")
+            .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
+            .into_any_element()
+    }
+
+    fn chat_place(&self, s: &SessionSummary, ink: Hsla, tight: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let name = project_name(s);
+        let lone = self.tabs_beside(s.id).len() < 2;
+        let title = |text: String| div().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(text);
+        h_flex()
+            .id("chat-place")
+            .test_support()
+            .min_w_0()
+            .flex_shrink(1.0)
+            .gap(theme::z(7.))
+            .items_center()
+            .when(!lone || !tight, |d| d.child(super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p)))
+            .map(|d| {
+                if !lone {
+                    return d.child(title(name));
+                }
+                if tight {
+                    return d.child(mark(state_mark(s, &p))).child(title(s.goal.clone())).child(self.tab_new(cx));
+                }
+                d.child(div().flex_shrink(12.0).min_w_0().max_w(theme::z(140.)).truncate().set(Type::Body).text_color(p.secondary).child(name))
+                    .child(Icon::empty().path("icons/chevron-right.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
+                    .child(mark(state_mark(s, &p)))
+                    .child(title(s.goal.clone()))
+                    .child(self.tab_new(cx))
+            })
+            .into_any_element()
+    }
+
     /// the workspace's tabs, over the conversation: what each is doing, the one
     /// open, and a + for another.
     fn workspace_tabs_el(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1534,6 +1580,9 @@ impl Shell {
             return None;
         }
         let open = self.model.open_summary()?.id;
+        if self.tabs_beside(open).len() < 2 {
+            return None;
+        }
         self.workspace_tabs_for(open, cx)
     }
 
@@ -1594,15 +1643,7 @@ impl Shell {
                     .child(close),
             );
         }
-        strip = strip.child(
-            Button::new("tab-new")
-                .ghost()
-                .small()
-                .rounded(theme::z(theme::R_CONTROL))
-                .icon(Icon::empty().path("icons/plus.svg"))
-                .tooltip("New tab in this workspace")
-                .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))),
-        );
+        strip = strip.child(self.tab_new(cx));
         Some(strip.into_any_element())
     }
 }
