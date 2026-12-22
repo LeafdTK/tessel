@@ -1750,11 +1750,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.start_proof(session, anyway, false);
                 Ok(Response::Ack)
             }
-            Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land } => {
+            Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept } => {
                 let made = if attachments.is_empty() && land.is_none() {
-                    self.task_create_from(repo, title, spec, deps, parent, ready, budget_usd, plan, from)
+                    self.task_create_from(repo, title, spec, deps, parent, ready, budget_usd, plan, from, accept)
                 } else {
-                    match self.task_create(repo, title, spec, deps, parent, false, budget_usd, plan) {
+                    match self.task_create(repo, title, spec, deps, parent, false, budget_usd, plan, accept) {
                         Ok(Response::Task { task }) => {
                             if let Some(t) = self.tasks.get_mut(&task.id) {
                                 t.land = land;
@@ -1766,6 +1766,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 };
                 made
             }
+            Request::TaskAccept { id, accept } => self.task_accept(&id, accept),
             Request::TaskEdit { id, title, spec, deps, note, resume } => {
                 if let (Some(b), Some(t)) = (resume.filter(|b| !b.trim().is_empty()), self.tasks.get_mut(&id)) {
                     t.resume = Some(b);
@@ -3193,7 +3194,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             StepDoes::Task(title) => {
                 let repo = step.repo.as_deref().map(render).unwrap_or_default();
                 let spec = step.spec.as_deref().map(render).unwrap_or_default();
-                match self.task_create(repo, render(title), spec, Vec::new(), None, true, None, false) {
+                match self.task_create(repo, render(title), spec, Vec::new(), None, true, None, false, Vec::new()) {
                     Ok(Response::Task { task }) => filed = Some(format!("Filed {}: {}", task.id, task.title)),
                     Ok(_) => {}
                     Err(e) => problem = Some(e.message),
@@ -3725,7 +3726,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionUnqueue { .. } | Request::TaskEdit { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionUnqueue { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 
@@ -3736,6 +3737,9 @@ mod tasks;
 
 #[path = "hub_flow.rs"]
 mod flow;
+
+#[path = "hub_accept.rs"]
+mod accept;
 
 #[path = "hub_workers.rs"]
 mod workers_state;

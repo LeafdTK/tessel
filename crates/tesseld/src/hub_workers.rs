@@ -137,7 +137,7 @@ impl Hub {
                     let _ = fleet.send(Cmd::Act { worker: at.worker.clone(), remote: remote.id.clone(), act: TaskAct::Drop });
                 }
                 let spec = format!("{}\n\nFiled by the agent working on “{}” ({}).", remote.spec.trim(), t.title, t.id);
-                if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), remote.title.clone(), spec, Vec::new(), t.parent.clone(), true, remote.budget_usd, false) {
+                if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), remote.title.clone(), spec, Vec::new(), t.parent.clone(), true, remote.budget_usd, false, Vec::new()) {
                     self.note(&made.id, "tessel", format!("filed by {}'s agent in its sandbox, and brought here so it outlives that sandbox", t.id));
                     self.note(&task, "tessel", format!("its agent filed “{}” ({})", made.title, made.id));
                     self.task_saved(&made.id);

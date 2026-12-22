@@ -92,7 +92,7 @@ impl Hub {
             let from: Vec<String> = t.from.into_iter().filter(|ts| !entry.used.contains_key(ts)).collect();
             let links: Vec<String> = from.iter().filter_map(|ts| o.links.get(ts).cloned()).collect();
             let spec = if links.is_empty() { t.spec } else { format!("{}\n\nFrom Slack: {}", t.spec.trim_end(), links.join(" ")) };
-            let Ok(Response::Task { task }) = self.task_create(repo.to_owned(), t.title, spec, Vec::new(), None, false, None, false) else { continue };
+            let Ok(Response::Task { task }) = self.task_create(repo.to_owned(), t.title, spec, Vec::new(), None, false, None, false, Vec::new()) else { continue };
             if let Some(made) = self.tasks.get_mut(&task.id) {
                 made.source = links.first().cloned();
             }

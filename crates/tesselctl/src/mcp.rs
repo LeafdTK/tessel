@@ -41,7 +41,7 @@ tessel draws it in its own style: you pick structure and tone, not colours. Kind
             "description": WINDOW,
             "inputSchema": {"type": "object", "properties": {
                 "cmd": {"type": "string", "description": "a command id, like pane.split"},
-                "args": {"type": "object", "description": "its arguments"}
+                "args": {"type": "object"}
             }, "required": ["cmd"]}
         },
         {
@@ -103,9 +103,9 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks. ops: add (title, spec, repo, after, ready, plan), list, show, note (text, after), start, land, drop, clear, tell (text), choose (index), settings (patch), presence, decide (id, text), repo (title, owner), notify (kind, text), remember (text). Ids by prefix.",
+            "description": "The board's tasks, ids by prefix. add (title, spec, repo, after, ready, plan, accept), accept (items: a goal's list; or id, accept: what a step finishes), note (text, after), tell, decide, remember, outcome (text), choose (index), settings (patch), repo (title, owner), notify (kind, text).",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "kind": {"type": "string"},
@@ -117,6 +117,8 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "spec": {"type": "string"},
                 "text": {"type": "string"},
                 "after": {"type": "array", "items": {"type": "string"}},
+                "accept": {"type": "array", "items": {"type": "string"}},
+                "items": {"type": "array", "items": {"type": "object"}},
                 "ready": {"type": "boolean"}
             }, "required": ["op"]}
         },
@@ -144,7 +146,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                     "optional": {"type": "boolean"},
                     "placeholder": {"type": "string"}
                 }, "required": ["id", "label"]}},
-                "submit": {"type": "string", "description": "the button's label (default Continue)"}
+                "submit": {"type": "string", "description": "button label"}
             }, "required": ["fields"]}
         },
         {
@@ -152,8 +154,8 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "description": surface,
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["put", "set", "remove"]},
-                "surface": {"type": "string", "description": "a name for the surface, yours to choose"},
-                "node": {"type": "object", "description": "put: the element tree"},
+                "surface": {"type": "string"},
+                "node": {"type": "object"},
                 "region": {"type": "string", "enum": ["inline", "pane"], "description": "put: where it shows (default inline)"},
                 "element": {"type": "string", "description": "set: the id of the element to change; leave out for the surface's top element"},
                 "props": {"type": "object", "description": "set: props to merge (null removes one)"}
@@ -396,7 +398,7 @@ impl Server {
                         let deps = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
                         let ready = args.get("ready").and_then(Value::as_bool).unwrap_or(false);
                         let plan = args.get("plan").and_then(Value::as_bool).unwrap_or(false);
-                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None }).await? {
+                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent: None, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args) }).await? {
                             Response::Task { task } => format!("added {}", line(&task)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
@@ -429,6 +431,17 @@ impl Server {
                                 Response::Task { task } => format!("{op}: {}", line(&task)),
                                 other => anyhow::bail!("unexpected reply: {other:?}"),
                             }
+                        }
+                    }
+                    "accept" => {
+                        let id = Some(s("id").trim_start_matches('@').to_owned()).filter(|i| !i.is_empty()).or_else(|| std::env::var("TESSEL_TASK").ok()).ok_or_else(|| anyhow::anyhow!("accept is for a goal's planner: give the id of the goal or the step"))?;
+                        let accept = match args.get("items").filter(|i| i.is_array()) {
+                            Some(items) => serde_json::from_value(Value::Array(items.as_array().into_iter().flatten().map(|i| { let mut i = i.clone(); if i.get("id").is_none() { i["id"] = json!(""); } i }).collect())).map_err(|e| anyhow::anyhow!("those aren't acceptance items: {e}"))?,
+                            None => accept_ids(args),
+                        };
+                        match self.ask(Request::TaskAccept { id, accept }).await? {
+                            Response::Task { task } => format!("{} {}:\n{}", if task.plan { "the goal's list" } else { "what it finishes" }, task.id, task.accept.iter().map(|a| format!("- {}{}: {}", a.id, if a.hidden { " (hidden)" } else { "" }, a.title)).collect::<Vec<_>>().join("\n")),
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
                     "outcome" => {
@@ -626,6 +639,10 @@ async fn within<T>(limit: Duration, what: &str, fut: impl std::future::Future<Ou
     tokio::time::timeout(limit, fut).await.map_err(|_| anyhow::anyhow!("{what} didn't answer in {}s. the page may be frozen (a script that never yields), or tessel may need restarting", limit.as_secs()))
 }
 
+fn accept_ids(args: &Value) -> Vec<tessel_proto::task::Accept> {
+    args.get("accept").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|id| tessel_proto::task::Accept { id: id.trim().to_owned(), ..Default::default() }).collect()
+}
+
 fn show_task(t: &tessel_proto::task::Task) -> String {
     let mut out = vec![format!("{} {:?} {}", t.id, t.state, t.title)];
     if !t.spec.trim().is_empty() {
@@ -633,6 +650,13 @@ fn show_task(t: &tessel_proto::task::Task) -> String {
     }
     if let Some(a) = &t.ask {
         out.push(format!("asks: {a}"));
+    }
+    for a in t.accept.iter().filter(|a| !a.hidden) {
+        out.push(format!("accept {}: {}; expect {}", a.id, a.title, a.expect));
+    }
+    match t.accept.iter().filter(|a| a.hidden).count() {
+        0 => {}
+        n => out.push(format!("accept: {n} more kept back for the final walk")),
     }
     for (n, o) in t.options.iter().enumerate() {
         out.push(format!("option {n}: {} {}", o.label, o.what));

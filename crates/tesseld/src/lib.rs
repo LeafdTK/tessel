@@ -3,6 +3,7 @@
 
 /// one-line descriptions of tool calls. lives in the protocol crate so clients describe tools the same way.
 pub use tessel_proto::activity;
+pub mod accept;
 pub mod board;
 pub mod browser;
 pub mod land;

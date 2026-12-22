@@ -276,6 +276,12 @@ pub enum Request {
         attachments: Vec<crate::Attachment>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         land: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accept: Vec<crate::task::Accept>,
+    },
+    TaskAccept {
+        id: String,
+        accept: Vec<crate::task::Accept>,
     },
     TaskEdit {
         id: String,

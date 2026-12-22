@@ -1,7 +1,7 @@
 use super::*;
 use super::flow::{Fact, Retry};
 use crate::board::{self, Next};
-use tessel_proto::task::{FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskOption, TaskState};
+use tessel_proto::task::{Accept, FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskOption, TaskState};
 
 const NOBODY: ClientId = ClientId::MAX;
 
@@ -106,10 +106,10 @@ impl Hub {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn task_create_from(&mut self, repo: String, title: String, spec: String, deps: Vec<String>, parent: Option<String>, ready: bool, budget_usd: Option<f64>, plan: bool, from: Option<SessionId>) -> Result<Response, RpcError> {
+    pub(super) fn task_create_from(&mut self, repo: String, title: String, spec: String, deps: Vec<String>, parent: Option<String>, ready: bool, budget_usd: Option<f64>, plan: bool, from: Option<SessionId>, accept: Vec<Accept>) -> Result<Response, RpcError> {
         let planner = from.and_then(|s| self.tasks.values().find(|t| t.plan && t.session == Some(s) && matches!(t.state, TaskState::Running | TaskState::Review | TaskState::Planned)).cloned());
         let Some(p) = planner else {
-            let made = self.task_create(repo, title, spec, deps, parent, ready, budget_usd, plan)?;
+            let made = self.task_create(repo, title, spec, deps, parent, ready, budget_usd, plan, accept)?;
             let Response::Task { task } = made else { return Ok(made) };
             let Some(by) = from.filter(|s| self.sessions.contains_key(s)) else { return Ok(Response::Task { task }) };
             if let Some(t) = self.tasks.get_mut(&task.id) {
@@ -121,13 +121,12 @@ impl Hub {
             self.task_saved(&task.id);
             return Ok(Response::Task { task: self.tasks[&task.id].clone() });
         };
-        let r = self.task_create(p.repo.clone(), title, spec, deps, Some(p.id.clone()), true, budget_usd, false)?;
+        let accept = crate::accept::pick(&p.accept, &accept).map_err(|e| RpcError::new(ErrorCode::Invalid, e))?;
+        let r = self.task_create(p.repo.clone(), title, spec, deps, Some(p.id.clone()), true, budget_usd, false, accept)?;
         if let Response::Task { task } = &r {
             let filed = format!("its planner filed “{}” ({})", task.title, task.id);
             match p.state {
-                TaskState::Review => {
-                    let _ = self.advance(&p.id, TaskState::Planned, Kind::Split, filed);
-                }
+                TaskState::Review if !self.tasks.get(&p.id).is_some_and(|g| self.unlisted(g)) => self.plan_settled(&p.id, filed),
                 _ => self.record(&p.id, Kind::Split, filed),
             }
         }
@@ -135,7 +134,7 @@ impl Hub {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn task_create(&mut self, repo: String, title: String, spec: String, deps: Vec<String>, parent: Option<String>, ready: bool, budget_usd: Option<f64>, plan: bool) -> Result<Response, RpcError> {
+    pub(super) fn task_create(&mut self, repo: String, title: String, spec: String, deps: Vec<String>, parent: Option<String>, ready: bool, budget_usd: Option<f64>, plan: bool, accept: Vec<Accept>) -> Result<Response, RpcError> {
         let title = title.trim().to_owned();
         if title.is_empty() {
             return Err(RpcError::new(ErrorCode::Invalid, "a task needs a title"));
@@ -196,7 +195,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept,
             created_ms: now,
             updated_ms: now,
         };
@@ -593,7 +592,8 @@ impl Hub {
         }
         let pooled = crate::workers::config(&self.cfg.paths.home).is_some() && !crate::workers::is_worker(&self.cfg.paths.home);
         let parallel = self.settings.parallel.unwrap_or(if pooled { WORKER_PARALLEL } else { DEFAULT_PARALLEL }) as usize;
-        for id in board::pick(&self.tasks, parallel) {
+        let unready = self.tasks.values().filter(|t| self.unlisted(t)).map(|t| t.id.clone()).collect();
+        for id in board::pick_but(&self.tasks, parallel, &unready) {
             match self.tasks.get(&id).and_then(|t| self.worker_for(t)) {
                 Some((image, vcpus)) => self.place(&id, image, vcpus),
                 None => self.start_task(&id),
@@ -613,6 +613,7 @@ impl Hub {
         }
         let Some(t) = self.tasks.get(id) else { return };
         let (repo, title, mut prompt) = (t.repo.clone(), t.title.clone(), board::task_prompt(t));
+        prompt.push_str(&crate::accept::step_brief(&t.accept));
         prompt.push_str(&self.linked_brief(t));
         if std::path::Path::new(&repo).join("AGENTS.md").is_file() {
             prompt.push_str("\n\nRead AGENTS.md (and the AGENTS.md of each folder you change) before you change anything, and follow it: its generated-files steps, commit scopes and stable interfaces too.");
@@ -670,7 +671,7 @@ impl Hub {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}", board::plan_prompt(t), board::taste_brief(&self.cfg.paths.home)));
+        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::taste_brief(&self.cfg.paths.home)));
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),
@@ -788,6 +789,9 @@ impl Hub {
                 if self.tell_agent(session, board::reshape_prompt(shape)) {
                     return true;
                 }
+            }
+            if filed > 0 && self.relist(&id, session) {
+                return true;
             }
             if filed == 0 {
                 self.hold(&id, FailureClass::NoDiff, "the planner filed no tasks");
@@ -1766,7 +1770,7 @@ Then stop."
             self.note(&id, "tessel", format!("new feedback on PR #{} went to its agent", f.number));
         } else {
             let spec = format!("{}\n\nThe task that opened it:\n{}", f.text, t.spec);
-            if let Ok(Response::Task { task }) = self.task_create(t.repo.clone(), format!("Address feedback on PR #{}", f.number), spec, Vec::new(), None, false, t.budget_usd, false) {
+            if let Ok(Response::Task { task }) = self.task_create(t.repo.clone(), format!("Address feedback on PR #{}", f.number), spec, Vec::new(), None, false, t.budget_usd, false, Vec::new()) {
                 if let Some(n) = self.tasks.get_mut(&task.id) {
                     n.land = Some(format!("branch:{}", f.head));
                     n.source = t.pr.clone();
@@ -2068,7 +2072,7 @@ Then stop."
             if open || filed.len() >= 5 {
                 continue;
             }
-            if let Ok(Response::Task { task }) = self.task_create(repo.clone(), fail.title, fail.spec, Vec::new(), None, f.checkup_ready, None, false) {
+            if let Ok(Response::Task { task }) = self.task_create(repo.clone(), fail.title, fail.spec, Vec::new(), None, f.checkup_ready, None, false, Vec::new()) {
                 filed.push(task.id);
             }
         }
@@ -2105,7 +2109,7 @@ Then stop."
             return Ok(Response::Task { task: t.clone() });
         }
         let spec = crate::issues::spec(&issue);
-        let Ok(Response::Task { task }) = self.task_create(repo, issue.title.clone(), spec, Vec::new(), None, false, None, false) else {
+        let Ok(Response::Task { task }) = self.task_create(repo, issue.title.clone(), spec, Vec::new(), None, false, None, false, Vec::new()) else {
             return Err(RpcError::new(ErrorCode::Invalid, format!("couldn't file #{}", issue.number)));
         };
         let id = task.id;
@@ -2194,7 +2198,7 @@ Then stop."
         }
         let spec = crate::mentions::spec(&m, &thread);
         let title = if thread.title.trim().is_empty() { m.text.lines().next().unwrap_or("From GitHub").to_owned() } else { thread.title.clone() };
-        let Ok(Response::Task { task }) = self.task_create(repo, title, spec, Vec::new(), None, false, None, false) else { return };
+        let Ok(Response::Task { task }) = self.task_create(repo, title, spec, Vec::new(), None, false, None, false, Vec::new()) else { return };
         let id = task.id;
         let on_branch = thread.head.clone().filter(|_| m.pr && thread.open && thread.same_repo);
         if let Some(t) = self.tasks.get_mut(&id) {

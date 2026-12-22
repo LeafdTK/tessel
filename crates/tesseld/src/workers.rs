@@ -601,6 +601,7 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         from: None,
         attachments: Vec::new(),
         land: task.land.clone(),
+        accept: task.accept.clone(),
     };
     let mut last = String::new();
     for _ in 0..6 {

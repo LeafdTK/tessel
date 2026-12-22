@@ -146,6 +146,10 @@ pub fn ready(tasks: &BTreeMap<String, Task>) -> Vec<String> {
 }
 
 pub fn pick(tasks: &BTreeMap<String, Task>, parallel: usize) -> Vec<String> {
+    pick_but(tasks, parallel, &std::collections::HashSet::new())
+}
+
+pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::collections::HashSet<String>) -> Vec<String> {
     let mut active = tasks.values().filter(|t| t.state.active()).count();
     let mut per_plan: HashMap<&str, usize> = HashMap::new();
     let mut writing: Vec<String> = Vec::new();
@@ -163,6 +167,9 @@ pub fn pick(tasks: &BTreeMap<String, Task>, parallel: usize) -> Vec<String> {
         }
         let Some(t) = tasks.get(&id) else { continue };
         let plan = t.parent.as_deref();
+        if plan.is_some_and(|p| unready.contains(p)) {
+            continue;
+        }
         if plan.is_some_and(|p| per_plan.get(p).copied().unwrap_or(0) >= PLAN_AT_ONCE) {
             continue;
         }
@@ -402,7 +409,7 @@ pub fn plan_prompt(t: &Task) -> String {
     let mut p = format!(
         "Plan this task, don't do it: split it into as many small tasks as it takes (usually 2 to 8, at most 15), each making one change that can be checked on its own. If it's already a list of separate things, file one task per item. Read only what you need to plan well. \
 The tasks run at the same time, each in its own copy of the repository, like a team. Shape the plan for that: \
-when several tasks share code, the first task lays it down: the types, the interfaces between the parts, a fake that stands in for what isn't built yet, and the acceptance checks each later task will have to pass, so the others build against it instead of waiting on each other. \
+when several tasks share code, the first task lays it down: the types, the interfaces between the parts, a stand-in the tests can use for what isn't built yet (never shown in the app itself), and the acceptance checks each later task will have to pass, so the others build against it instead of waiting on each other. \
 Up to {PLAN_AT_ONCE} of a plan's tasks run at once. \
 Split by feature, not by layer, and give each task files of its own so no two tasks edit the same file: end each spec with a line `Owns:` and the files or folders it changes, in backticks. Two tasks that own the same files never run at once. \
 A task waits only on what it truly can't be built without; keep the longest chain to {LONGEST_CHAIN} or fewer (shared base, features, then whatever joins them up). \
@@ -682,7 +689,7 @@ mod tests {
             tokens: None,
             week_share: None,
             also: Vec::new(),
-            outcome: None, snoozed: None, branch: None, resume: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(),
             created_ms: at,
             updated_ms: at,
         }

@@ -708,7 +708,7 @@ async fn run() -> anyhow::Result<()> {
                     let plan = args.flag("--plan");
                     let land = args.opt("--land")?;
                     let title = args.rest.join(" ");
-                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land }).await?)?;
+                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land, accept: Vec::new() }).await?)?;
                     println!("{}", line(&t));
                 }
                 "issues" => {
