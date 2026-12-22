@@ -20,7 +20,7 @@ use std::rc::Rc;
 const ROW_H: f32 = 28.0;
 /// one lane of the graph.
 const LANE_W: f32 = 12.0;
-const INSET: f32 = 14.0;
+const INSET: f32 = 12.0;
 const PAGE: u32 = 200;
 
 pub(crate) struct GitView {
@@ -392,7 +392,8 @@ impl Shell {
         v_flex()
             .flex_shrink_0()
             .max_h(relative(0.75))
-            .p(z(8.))
+            .px(z(4.))
+            .py(z(8.))
             .gap(z(6.))
             .child(
                 v_flex()
@@ -469,7 +470,7 @@ impl Shell {
                         return h_flex()
                             .id("git-more")
                             .h(px(ROW_H))
-                            .px(px(16.))
+                            .px(px(12.))
                             .set(Type::Callout)
                             .text_color(p.secondary)
                             .cursor_pointer()
@@ -531,7 +532,7 @@ impl Shell {
                         .test_support()
                         .w_full()
                         .h(px(ROW_H))
-                        .pr(px(16.))
+                        .pr(px(12.))
                         .gap_2()
                         .when(on, |d| d.bg(p.selection))
                         .when(!on, |d| d.hover(|d| d.bg(p.hover)))
