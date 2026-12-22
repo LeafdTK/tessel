@@ -3673,7 +3673,7 @@ async fn a_chat_carries_on_once_by_itself_when_its_limit_resets() {
 
 #[tokio::test]
 async fn a_chat_that_meets_the_same_limit_again_waits_for_the_person() {
-    let d = Daemon::start_with(&["limit:1:plain+"], |c| c.limit_margin = Duration::ZERO).await;
+    let d = Daemon::start_with(&["limit:3:plain+"], |c| c.limit_margin = Duration::ZERO).await;
     let (c, _) = d.client().await;
     let s = at_the_limit(&d, &c).await;
     let stopped = until(&c, s.id, "it carried on into the same limit", |s| s.waiting.as_ref().is_none_or(|w| !w.carries_on) && s.run_state != RunState::Working).await;
