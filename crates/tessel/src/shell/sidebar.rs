@@ -213,6 +213,7 @@ impl Shell {
                     let this = shell.read(cx);
                     let p = this.palette.get();
                     let armed = this.confirm_delete == Some(sid);
+                    let why = this.model.summary(sid).and_then(|s| this.why_not_archive(s));
                     let act = |f: Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>, close: bool| {
                         let (me, popover) = (me.clone(), popover.clone());
                         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -253,6 +254,11 @@ impl Shell {
                             cx.notify();
                         }), true)))
                         .child(theme::float_sep(&p))
+                        .child(
+                            theme::float_item(&p, SharedString::from(format!("session-{sid}-archive")), Some("archive"), "Archive chat", why, false)
+                                .map(|d| if why.is_some() { d.opacity(0.4) } else { d.on_click(act(Box::new(move |this, _, _| this.archive(sid, true)), true)) })
+                                .test_support(),
+                        )
                         .child(
                             theme::float_danger(&p, SharedString::from(format!("session-{sid}-delete")), Some("trash"), if armed { "Click again to delete" } else { "Delete chat" }, armed.then_some("It stays in Recently Deleted for 30 days"))
                                 .on_click(act(Box::new(move |this, _, cx| this.delete(sid, cx)), armed)),
@@ -331,21 +337,10 @@ impl Shell {
         }
         let p = self.palette.get();
         let me = cx.entity().downgrade();
-        let n = self.deleted.len();
-        let row = h_flex()
-            .id("nav-deleted")
-            .test_support()
-            .w_full()
-            .h(theme::z(30.))
-            .px(theme::z(theme::SIDE_PAD))
-            .gap(theme::z(10.))
-            .child(Icon::empty().path("icons/trash.svg").size(theme::z(15.)).text_color(p.secondary))
-            .child(div().flex_1().set(Type::Body).font_weight(FontWeight::NORMAL).text_color(p.label).child("Recently deleted"))
-            .child(theme::count_pill(&p, n.to_string(), false));
         let popover = Popover::new("deleted-popover").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::BottomLeft)
-            .trigger(Button::new("nav-deleted-open").ghost().w_full().h_auto().p_0().rounded(theme::z(theme::by_height(30.))).child(row))
+            .trigger(super::archive::shelf_trigger(&p, "nav-deleted", "trash", "Recently deleted", self.deleted.len()))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
@@ -364,26 +359,15 @@ impl Shell {
                 for d in &this.deleted {
                     let id = d.id;
                     let project = crate::model::folder_name(d.worktree.as_ref().map_or(d.cwd.as_str(), |w| w.repo.as_str()));
-                    let mut about = vec![project, format!("deleted {}", deleted_ago(d.deleted_ms))];
+                    let mut about = vec![project, format!("deleted {}", ago(d.deleted_ms))];
                     if d.kept_work {
                         about.push("changes kept".into());
                     }
                     let armed = this.confirm_purge == Some(id);
                     list = list.child(
-                        h_flex()
-                            .id(SharedString::from(format!("deleted-{id}")))
+                        super::archive::shelf_item(format!("deleted-{id}"))
                             .test_support()
-                            .px(px(8.))
-                            .py(px(6.))
-                            .gap(px(8.))
-                            .rounded(px(theme::R_TILE))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().truncate().set(Type::Body).text_color(p.label).child(d.goal.clone()))
-                                    .child(div().truncate().set(Type::Subheadline).text_color(p.tertiary).child(about.join(" · "))),
-                            )
+                            .child(super::archive::shelf_words(&p, d.goal.clone(), about.join(" · ")))
                             .child(
                                 theme::button(&p, format!("deleted-{id}-restore"), "Restore", None, theme::ButtonKind::Secondary)
                                     .test_support()
@@ -404,11 +388,11 @@ impl Shell {
                     .child(list)
                     .into_any_element()
             });
-        Some(div().pt(px(8.)).px(theme::z(theme::SIDE_INSET)).child(popover).into_any_element())
+        Some(popover.into_any_element())
     }
 }
 
-fn deleted_ago(ms: u64) -> String {
+pub(crate) fn ago(ms: u64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let s = now.saturating_sub(ms) / 1000;
     match s {

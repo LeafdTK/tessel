@@ -101,6 +101,7 @@ impl Shell {
             .filter(|s| s.palette && s.id != "app.palette" && s.id != "theme.set")
             .filter(|s| match s.id {
                 "session.stop" => self.model.open_summary().is_some_and(|s| s.run_state.is_busy()),
+                "session.archive" => self.model.open_summary().is_some_and(|o| if s.preset == "{}" { o.archived_ms.is_none() && self.why_not_archive(o).is_none() } else { o.archived_ms.is_some() }),
                 "session.allow" => self.model.open.as_ref().is_some_and(|o| o.pending.iter().any(|p| !p.is_question)),
                 _ => true,
             })
@@ -143,11 +144,12 @@ impl Shell {
         let open = self.model.open_summary().map(|s| s.id);
         let mut sessions: Vec<&SessionSummary> = self.model.sessions.iter().collect();
         sessions.sort_by_key(|s| (Some(s.id) != open, s.attention.is_none(), std::cmp::Reverse(s.updated_ms.max(s.created_ms))));
-        for s in sessions {
+        for s in sessions.into_iter().chain(&self.model.archived) {
+            let project = crate::model::project_name(s);
             items.push(Item {
                 title: s.goal.clone().into(),
-                note: Some(crate::model::project_name(s)),
-                icon: if s.worktree.is_some() { "git-branch" } else { "folder" },
+                note: Some(if s.archived_ms.is_some() { format!("{project} · Archived") } else { project }),
+                icon: if s.archived_ms.is_some() { "archive" } else if s.worktree.is_some() { "git-branch" } else { "folder" },
                 keys: None,
                 cmd: "session.open",
                 args: json!({"session": s.id.to_string()}),
@@ -247,11 +249,11 @@ impl Shell {
             })
             .filter(|m| !all || !chats.contains(&m.session) && { chats.push(m.session); true })
             .filter_map(|m| {
-                let chat = self.model.sessions.iter().find(|s| s.id == m.session)?;
+                let chat = self.model.summary(m.session)?;
                 Some(Item {
                     title: chat.goal.clone().into(),
                     note: Some(if m.by_you { format!("You: {}", m.part) } else { m.part.clone() }),
-                    icon: "message-square",
+                    icon: if chat.archived_ms.is_some() { "archive" } else { "message-square" },
                     keys: None,
                     cmd: "session.open",
                     args: json!({"session": m.session.to_string(), "message": m.item.as_str()}),

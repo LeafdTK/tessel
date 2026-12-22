@@ -11,6 +11,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub struct Model {
     pub sessions: Vec<SessionSummary>,
+    pub archived: Vec<SessionSummary>,
     pub open: Option<Open>,
     /// chats shown in other panes: followed, but not the one you type into.
     pub others: std::collections::HashMap<SessionId, Open>,
@@ -259,7 +260,7 @@ fn waits(s: &SessionSummary) -> bool {
 
 impl Model {
     pub fn summary(&self, id: SessionId) -> Option<&SessionSummary> {
-        self.sessions.iter().find(|s| s.id == id)
+        self.sessions.iter().chain(&self.archived).find(|s| s.id == id)
     }
 
     pub fn open_summary(&self) -> Option<&SessionSummary> {
@@ -268,11 +269,23 @@ impl Model {
 
     pub fn set_sessions(&mut self, mut sessions: Vec<SessionSummary>) {
         sessions.sort_by_key(|s| (s.created_ms, s.id));
-        self.sessions = sessions;
+        (self.archived, self.sessions) = sessions.into_iter().partition(|s| s.archived_ms.is_some());
+        self.sort_archived();
+    }
+
+    fn sort_archived(&mut self) {
+        self.archived.sort_by_key(|s| (std::cmp::Reverse(s.archived_ms), s.id));
     }
 
     /// returns true if this session just started wanting attention.
     pub fn update_session(&mut self, summary: SessionSummary) -> bool {
+        self.archived.retain(|s| s.id != summary.id);
+        if summary.archived_ms.is_some() {
+            self.sessions.retain(|s| s.id != summary.id);
+            self.archived.push(summary);
+            self.sort_archived();
+            return false;
+        }
         match self.sessions.iter_mut().find(|s| s.id == summary.id) {
             Some(existing) => {
                 let newly = summary.attention.is_some() && existing.attention.as_ref().map(|a| a.reason) != summary.attention.as_ref().map(|a| a.reason);
@@ -303,6 +316,7 @@ impl Model {
     pub fn remove_session(&mut self, id: SessionId) {
         self.others.remove(&id);
         self.sessions.retain(|s| s.id != id);
+        self.archived.retain(|s| s.id != id);
         if self.open.as_ref().is_some_and(|o| o.id == id) {
             self.open = None;
         }
@@ -711,7 +725,7 @@ mod tests {
             asking: None,
             run: None,
             origin: None,
-            queued: Vec::new(), snoozed_until: None, waiting: None, carry_on_off: false,
+            queued: Vec::new(), snoozed_until: None, archived_ms: None, waiting: None, carry_on_off: false,
             proof: None,
             last_seq: 1,
             created_ms: n as u64,

@@ -189,6 +189,15 @@ impl Shell {
                 self.cmd(Cmd::Delete { session: id, remove_worktree: false });
                 done
             }
+            "session.archive" => {
+                let id = self.session_arg(args)?;
+                let on = args.get("on").and_then(Value::as_bool).unwrap_or(true);
+                if on && let Some(why) = self.model.summary(id).and_then(|s| self.why_not_archive(s)) {
+                    return Err(format!("this chat can't be archived. {why}"));
+                }
+                self.archive(id, on);
+                done
+            }
             "session.model" => {
                 let id = self.session_arg(args)?;
                 self.cmd(Cmd::SetModel { session: id, model: need(args, "model", cmd)?.to_owned() });
@@ -813,12 +822,13 @@ impl Shell {
         if what == "@open" {
             return self.model.open_summary().map(|s| s.id).ok_or_else(|| "no chat is open".into());
         }
-        let by_id: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.id.to_string().starts_with(what)).collect();
+        let by_id: Vec<&SessionSummary> = self.model.sessions.iter().chain(&self.model.archived).filter(|s| s.id.to_string().starts_with(what)).collect();
         if by_id.len() == 1 {
             return Ok(by_id[0].id);
         }
         let lower = what.to_lowercase();
         let by_name: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.goal.to_lowercase().contains(&lower)).collect();
+        let by_name = if by_name.is_empty() { self.model.archived.iter().filter(|s| s.goal.to_lowercase().contains(&lower)).collect() } else { by_name };
         match by_name.as_slice() {
             [one] => Ok(one.id),
             [] if by_id.is_empty() => Err(format!("no chat matches \"{what}\"")),

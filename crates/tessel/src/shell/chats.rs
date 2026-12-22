@@ -239,7 +239,7 @@ impl Shell {
         let p = self.palette.get();
         let t = self.transcript_opts;
         let column = || div().w_full().max_w(px(t.width)).px(px(t.gutter));
-        let summary = self.model.sessions.iter().find(|s| s.id == view.session);
+        let summary = self.model.summary(view.session);
         let loaded = self.model.open_of(view.session).is_some();
         let waiting = self.model.open_of(view.session).is_some_and(|o| !o.pending.is_empty());
         let draft = self.drafts.get(&view.session).filter(|d| !d.trim().is_empty()).cloned();

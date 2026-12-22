@@ -102,6 +102,11 @@ pub enum Request {
         session: SessionId,
         on: bool,
     },
+    SessionArchive {
+        cmd_id: Uuid,
+        session: SessionId,
+        on: bool,
+    },
     PermissionAlways {
         cmd_id: Uuid,
         session: SessionId,

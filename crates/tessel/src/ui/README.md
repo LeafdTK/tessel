@@ -395,6 +395,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `session.open` | Open a chat |  | session: id prefix, @open, or part of its name |
 | `session.send` | Send a message |  | text, session? |
 | `session.rename` | Rename a chat |  | name, session? |
+| `session.archive` | Archive this chat |  | session?; on?: false brings it back |
 | `session.delete` | Delete a session |  | session |
 | `session.model` | Change the model |  | model, session? |
 | `session.tab` | New tab in this workspace |  | a new session in the open session's folder |

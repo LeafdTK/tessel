@@ -1728,6 +1728,63 @@ async fn notifications_change_a_part_at_a_time_and_are_kept() {
     d.stop().await;
 }
 
+async fn archive(c: &Client, session: SessionId, on: bool) -> Result<Response, tessel_client::ClientError> {
+    c.request(Request::SessionArchive { cmd_id: Uuid::new_v4(), session, on }).await
+}
+
+#[tokio::test]
+async fn an_archived_chat_keeps_everything_until_you_restore_it_or_write_to_it() {
+    let mut d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("hi")).await;
+    until(&c, s.id, "a warm agent, between turns", |s| s.warm && wants(s) == Some(AttentionReason::Finished)).await;
+    let Response::Session { summary } = archive(&c, s.id, true).await.unwrap() else { panic!() };
+    let at = summary.archived_ms.expect("archived");
+    until(&c, s.id, "its agent let go, and nothing asked of you", |s| !s.warm && s.attention.is_none() && s.run_state == RunState::Idle).await;
+    let Response::Session { summary } = archive(&c, s.id, true).await.unwrap() else { panic!() };
+    assert_eq!(summary.archived_ms, Some(at), "archiving twice changes nothing");
+    let Response::Found { messages } = c.request(Request::Find { text: "hi".into(), limit: 0 }).await.unwrap() else { panic!() };
+    assert!(messages.iter().any(|m| m.session == s.id), "it can still be searched");
+
+    d.stop().await;
+    d.boot(&["plain"]).await;
+    let (c, _) = d.client().await;
+    assert_eq!(list(&c).await[0].archived_ms, Some(at), "it stays archived over a restart");
+    assert_eq!(said(&snapshot(&c, s.id).await), ["hi"]);
+    let Response::Session { summary } = archive(&c, s.id, false).await.unwrap() else { panic!() };
+    assert_eq!(summary.archived_ms, None);
+
+    archive(&c, s.id, true).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "one more thing".into(), attachments: vec![], queue: false }).await.unwrap();
+    until(&c, s.id, "back once you write to it", |s| s.archived_ms.is_none() && wants(s) == Some(AttentionReason::Finished)).await;
+
+    archive(&c, s.id, true).await.unwrap();
+    c.request(Request::SessionDelete { cmd_id: Uuid::new_v4(), session: s.id, remove_worktree: false }).await.unwrap();
+    let Response::Session { summary } = c.request(Request::SessionRestore { session: s.id }).await.unwrap() else { panic!() };
+    assert_eq!(summary.archived_ms, None, "a chat back from the deleted ones is in the list");
+}
+
+#[tokio::test]
+async fn a_chat_that_works_or_waits_on_you_is_not_archived_and_the_refusal_says_why() {
+    let d = Daemon::start(&["perm_allow"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("please write the file")).await;
+    until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
+    let refused = |r: Result<Response, tessel_client::ClientError>| match r {
+        Err(tessel_client::ClientError::Rpc(e)) => (e.code, e.message),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused(archive(&c, s.id, true).await), (ErrorCode::Conflict, "this chat waits on your answer".into()));
+    let still = list(&c).await.remove(0);
+    assert!(still.warm && still.archived_ms.is_none() && still.run_state == RunState::NeedsPermission, "and it was left alone");
+    assert_eq!(refused(archive(&c, SessionId::new(), true).await).0, ErrorCode::NotFound);
+
+    let request_id = snapshot(&c, s.id).await.pending[0].request_id.clone();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: s.id, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    until(&c, s.id, "finished", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    archive(&c, s.id, true).await.unwrap();
+}
+
 #[tokio::test]
 async fn deleted_chats_are_kept_thirty_days() {
     let mut d = Daemon::start(&["plain"]).await;

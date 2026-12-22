@@ -48,6 +48,7 @@ mod cards;
 mod now;
 mod notice;
 mod notify;
+mod archive;
 pub(crate) mod later;
 mod map;
 mod workflows;
@@ -1200,9 +1201,8 @@ impl Shell {
                     self.scripts.remove(&summary.cwd);
                     self.scripts_tried.remove(&summary.cwd);
                 }
-                let newly = self.model.update_session(summary);
+                let newly = self.session_came(summary, cx);
                 self.remember_projects();
-                self.reflow_sidebar();
                 if is_open && self.window_active {
                     self.mark_open_seen();
                 } else if newly && let Some(reason) = reason {
@@ -1214,13 +1214,7 @@ impl Shell {
                 let was_open = self.model.open.as_ref().is_some_and(|o| o.id == id);
                 // closing the open tab moves to the one beside it, as a browser does:
                 // the next to its right, else its left.
-                let beside = was_open
-                    .then(|| {
-                        let tabs = self.workspace_tabs();
-                        let at = tabs.iter().position(|s| s.id == id)?;
-                        tabs.get(at + 1).or(at.checked_sub(1).and_then(|i| tabs.get(i))).map(|s| s.id)
-                    })
-                    .flatten();
+                let beside = was_open.then(|| self.tab_beside(id)).flatten();
                 self.model.remove_session(id);
                 self.forget_page(id);
                 // panes that showed it go back to showing the focused chat.
@@ -1327,6 +1321,7 @@ impl Shell {
             UiEvent::Answer { tag, result } if tag.starts_with("git.") => self.git_answer(tag, result, cx),
             UiEvent::Answer { tag, result } if tag.starts_with("procs.") => self.procs_answer(tag, result, cx),
             UiEvent::Answer { tag: "host.restart", result } => self.host_restart_answer(result, cx),
+            UiEvent::Answer { tag: tag @ ("archive.on" | "archive.off"), result } => self.archive_answer(tag, result, cx),
             UiEvent::Answer { tag, result } if tag.starts_with("deleted.") => self.deleted_answer(tag, result, cx),
             UiEvent::Answer { tag: tag @ ("workflows" | "workflow.run"), result } => self.workflows_answer(tag, result, cx),
             UiEvent::Answer { tag: "earlier", result } => self.earlier_answer(result, cx),
@@ -2061,7 +2056,8 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx)))
                 .test_support(),
             );
-        let list = list.children(self.deleted_row(cx));
+        let shelves: Vec<AnyElement> = [self.archived_row(cx), self.deleted_row(cx)].into_iter().flatten().collect();
+        let list = list.when(!shelves.is_empty(), |d| d.child(v_flex().pt(px(8.)).px(theme::z(theme::SIDE_INSET)).children(shelves)));
         v_flex().id("sidebar-sessions").flex_1().min_h_0().child(nav).child(list)
     }
 

@@ -17,6 +17,8 @@ use tessel_proto::*;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+const OLDER: &str = "the daemon is older than tesselctl: `tesselctl daemon restart` runs the new one";
+
 const HELP: &str = "tesselctl: drive the tessel daemon
 
   tesselctl version                         client and daemon versions
@@ -122,8 +124,10 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl rules SESSION [--json]          the rules, knowledge and checks that apply where it works
   tesselctl rm SESSION [--worktree]         delete (optionally with its worktree): kept 30 days in recently deleted,
                                             with the worktree's uncommitted work
+  tesselctl archive SESSION                 take a chat out of the list, keeping it and its worktree
+  tesselctl archived [--json]               what's archived
   tesselctl deleted [--json]                what's in recently deleted
-  tesselctl restore SESSION                 bring a deleted chat back (and its worktree, with its work)
+  tesselctl restore SESSION                 bring an archived or deleted chat back (and its worktree, with its work)
   tesselctl purge SESSION                   delete a deleted chat for good
   tesselctl open PATH[:LINE[:COL]]... [--wait]   show files in the window, the caret at LINE;
                                             --wait returns once each is closed (0 saved or
@@ -459,7 +463,7 @@ async fn run() -> anyhow::Result<()> {
             println!("tesselctl {} (protocol {PROTO_MAJOR}.{PROTO_MINOR})", env!("CARGO_PKG_VERSION"));
             println!("tesseld   {} (protocol {}.{}) pid {}", welcome.build, welcome.proto_major, welcome.proto_minor, welcome.daemon_pid);
             if daemon_behind(welcome.proto_major, welcome.proto_minor) {
-                println!("the daemon is older than tesselctl: `tesselctl daemon restart` runs the new one");
+                println!("{OLDER}");
             }
             if client_too_old(welcome.min_client_minor) {
                 println!("tesselctl is older than the daemon needs (protocol {}.{} at least)", welcome.proto_major, welcome.min_client_minor);
@@ -467,12 +471,13 @@ async fn run() -> anyhow::Result<()> {
         }
         "ls" => {
             let Response::Sessions { sessions } = client.request(Request::SessionList).await? else { bail!("unexpected reply") };
+            let shown: Vec<_> = sessions.iter().filter(|s| s.archived_ms.is_none()).collect();
             if json {
                 println!("{}", serde_json::to_string(&sessions)?);
-            } else if sessions.is_empty() {
+            } else if shown.is_empty() {
                 println!("no sessions");
             } else {
-                for s in &sessions {
+                for s in shown {
                     println!("{}", summary_line(s));
                 }
             }
@@ -491,7 +496,7 @@ async fn run() -> anyhow::Result<()> {
             let name = args.opt("--name")?;
             let (branch, pr, issue) = (args.opt("--branch")?, args.opt("--pr")?, args.opt("--issue")?);
             let from = branch.is_some() || pr.is_some() || issue.is_some();
-            anyhow::ensure!(!from || welcome.proto_minor >= 58, "the daemon is older than tesselctl: `tesselctl daemon restart` runs the new one");
+            anyhow::ensure!(!from || welcome.proto_minor >= 58, OLDER);
             let worktree = (want_worktree || from || base.is_some() || name.is_some()).then_some(WorktreeSpec { base, name, branch, pr, issue });
             let goal = args.opt("--goal")?;
             let model = args.opt("--model")?;
@@ -581,7 +586,7 @@ async fn run() -> anyhow::Result<()> {
                 let found = here
                     .and_then(|h| sessions.iter().find(|s| s.id == h))
                     .and_then(|s| within(&s.cwd).map(|(_, rel)| (s.id, rel)))
-                    .or_else(|| sessions.iter().filter_map(|s| within(&s.cwd).map(|(depth, rel)| (depth, s.id, rel))).max_by_key(|(d, ..)| *d).map(|(_, id, rel)| (id, rel)));
+                    .or_else(|| sessions.iter().filter_map(|s| within(&s.cwd).map(|(depth, rel)| ((depth, s.archived_ms.is_none()), s.id, rel))).max_by_key(|(d, ..)| *d).map(|(_, id, rel)| (id, rel)));
                 let Some((session, rel)) = found else {
                     bail!("{} isn't in any session's folder; tessel opens files where its sessions work", full.display());
                 };
@@ -1215,7 +1220,7 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         "feedback" => {
-            anyhow::ensure!(welcome.proto_minor >= 58, "the daemon is older than tesselctl: `tesselctl daemon restart` runs the new one");
+            anyhow::ensure!(welcome.proto_minor >= 58, OLDER);
             let session = resolve(&client, &args.next("a session")?).await?;
             if args.rest.first().is_some_and(|a| a == "send") {
                 args.rest.remove(0);
@@ -1407,6 +1412,24 @@ async fn run() -> anyhow::Result<()> {
             let session = resolve(&client, &args.next("a session")?).await?;
             client.request(Request::SessionDelete { cmd_id: Uuid::new_v4(), session, remove_worktree }).await?;
         }
+        "archive" => {
+            anyhow::ensure!(welcome.proto_minor >= 59, OLDER);
+            let session = resolve(&client, &args.next("a session")?).await?;
+            client.request(Request::SessionArchive { cmd_id: Uuid::new_v4(), session, on: true }).await?;
+        }
+        "archived" => {
+            let Response::Sessions { mut sessions } = client.request(Request::SessionList).await? else { bail!("unexpected reply") };
+            sessions.retain(|s| s.archived_ms.is_some());
+            sessions.sort_by_key(|s| std::cmp::Reverse(s.archived_ms));
+            if json {
+                println!("{}", serde_json::to_string(&sessions)?);
+            } else if sessions.is_empty() {
+                println!("nothing archived");
+            }
+            for s in sessions.iter().filter(|_| !json) {
+                println!("{}", summary_line(s));
+            }
+        }
         "deleted" => {
             let Response::Deleted { sessions } = client.request(Request::DeletedSessions).await? else { bail!("unexpected reply") };
             if json {
@@ -1424,14 +1447,23 @@ async fn run() -> anyhow::Result<()> {
         }
         "restore" | "purge" => {
             let Response::Deleted { sessions } = client.request(Request::DeletedSessions).await? else { bail!("unexpected reply") };
-            let prefix = args.next("a deleted session")?;
-            let hits: Vec<_> = sessions.iter().filter(|d| d.id.to_string().starts_with(&prefix)).collect();
-            let session = match hits.as_slice() {
-                [one] => one.id,
-                [] => bail!("nothing deleted starts with {prefix} (tesselctl deleted)"),
-                _ => bail!("{prefix} names more than one deleted session"),
-            };
+            let prefix = args.next("a session")?;
+            let mut hits: Vec<(SessionId, bool)> = sessions.iter().map(|d| (d.id, false)).collect();
             if cmd == "restore" {
+                let Response::Sessions { sessions } = client.request(Request::SessionList).await? else { bail!("unexpected reply") };
+                hits.extend(sessions.iter().filter(|s| s.archived_ms.is_some()).map(|s| (s.id, true)));
+            }
+            hits.retain(|(id, _)| id.to_string().starts_with(&prefix));
+            let (session, archived) = match hits.as_slice() {
+                [one] => *one,
+                [] if cmd == "restore" => bail!("nothing archived or deleted starts with {prefix} (tesselctl archived, tesselctl deleted)"),
+                [] => bail!("nothing deleted starts with {prefix} (tesselctl deleted)"),
+                many => bail!("{prefix} matches {} sessions; use more of the id", many.len()),
+            };
+            if archived {
+                let Response::Session { summary } = client.request(Request::SessionArchive { cmd_id: Uuid::new_v4(), session, on: false }).await? else { bail!("unexpected reply") };
+                println!("back: {}  {}", &summary.id.to_string()[..8], summary.goal);
+            } else if cmd == "restore" {
                 let Response::Session { summary } = client.request(Request::SessionRestore { session }).await? else { bail!("unexpected reply") };
                 println!("back: {}  {}", &summary.id.to_string()[..8], summary.goal);
             } else {

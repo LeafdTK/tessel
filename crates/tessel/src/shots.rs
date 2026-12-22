@@ -52,7 +52,7 @@ fn chat(n: u128, goal: &str, state: RunState, cost: f64, proof: Option<Proof>) -
         asking: None,
         run: None,
         origin: None,
-        queued: Vec::new(), snoozed_until: None, waiting: None, carry_on_off: false,
+        queued: Vec::new(), snoozed_until: None, archived_ms: None, waiting: None, carry_on_off: false,
         proof,
         last_seq: 6,
         created_ms: now() - n as u64 * 600_000,
@@ -271,6 +271,26 @@ fn sessions(shot: Option<&Path>) -> Vec<SessionSummary> {
         slack_answer(),
         blocked_chat(),
     ]
+}
+
+fn with_archived(scene: &str, mut all: Vec<SessionSummary>) -> Vec<SessionSummary> {
+    if !scene.starts_with("archived") {
+        return all;
+    }
+    let put_by = |mut s: SessionSummary, ago: u64| {
+        s.attention = None;
+        s.warm = false;
+        s.archived_ms = Some(now() - ago);
+        s
+    };
+    if scene == "archived-chat" {
+        let first = all.remove(0);
+        all.push(put_by(first, 7_200_000));
+    }
+    all.push(put_by(chat(21, "Work out why the nightly export of every order since 2019 times out before it reaches the second page", RunState::Idle, 1.84, None), 3 * 86_400_000));
+    all.push(put_by(chat(22, "Dark mode for the receipt email", RunState::Idle, 0.27, None), 40_000));
+    all.push(put_by(chat(23, "Coupons that stack: what other shops do, and what it would take here", RunState::Idle, 0.93, None), 26 * 3_600_000));
+    all
 }
 
 fn blocked_chat() -> SessionSummary {
@@ -521,6 +541,11 @@ const SCREENS: &[Screen] = &[
     Screen { name: "host-ready", launch: Launch::default, calls: &[("host.add", "{}")] },
     Screen { name: "workflow-form", launch: Launch::default, calls: &[("workflow.run", r#"{"workflow": "release"}"#)] },
     Screen { name: "deleted", launch: Launch::default, calls: &[] },
+    Screen { name: "archived", launch: Launch::default, calls: &[] },
+    Screen { name: "archived-chat", launch: Launch::default, calls: &[] },
+    Screen { name: "archived-menu", launch: Launch::default, calls: &[] },
+    Screen { name: "archived-menu-busy", launch: Launch::default, calls: &[] },
+    Screen { name: "archived-palette", launch: Launch::default, calls: &[] },
     Screen { name: "layout-broken", launch: Launch::default, calls: &[] },
 ];
 
@@ -646,7 +671,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
     let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), ..DaemonSettings::default() };
-    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(sessions(shot)), snapshot(shot)] {
+    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(with_archived(screen.name, sessions(shot))), snapshot(shot)] {
         let _ = events.send(ev);
     }
     fill(cx, &window, &mut cmds, &events);
@@ -895,6 +920,27 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     if screen.name == "deleted" {
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("nav-deleted", cx));
+    }
+    if screen.name == "archived-chat" {
+        let _ = window.update(cx, |s, _, cx| s.open(sid(1), cx));
+    }
+    if screen.name == "archived" {
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("nav-archived", cx));
+    }
+    if screen.name.starts_with("archived-menu") {
+        let chat = sid(if screen.name.ends_with("-busy") { 2 } else { 3 });
+        settle(cx, &window);
+        let _ = cx.update_window(window.into(), |_, window, cx| {
+            window.hover(chat.0, cx);
+            window.click(gpui_kit::SharedString::from(format!("session-{chat}-more")), cx);
+        });
+    }
+    if screen.name == "archived-palette" {
+        let _ = window.update(cx, |s, window, cx| {
+            s.open_palette(cx);
+            s.palette_ui.input.update(cx, |i, cx| i.set_value("coupons", window, cx));
+        });
     }
     if screen.name == "layout-broken" {
         let _ = window.update(cx, |s, _, _| s.ui_error = Some("root.children[1]: \"pannes\" isn't a type. Close to it: panes".into()));

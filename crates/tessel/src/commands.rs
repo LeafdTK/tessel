@@ -55,6 +55,8 @@ pub static COMMANDS: &[Spec] = &[
     q("session.open", "Open a chat", "session: id prefix, @open, or part of its name"),
     q("session.send", "Send a message", "text, session?"),
     q("session.rename", "Rename a chat", "name, session?"),
+    c("session.archive", "Archive this chat", "archive", None, "{}", "session?; on?: false brings it back"),
+    c("session.archive", "Restore this chat", "archive-restore", None, r#"{"on":false}"#, ""),
     q("session.delete", "Delete a session", "session"),
     q("session.model", "Change the model", "model, session?"),
     c("session.fork", "Fork to new tab", "message-square-plus", None, "{}", "workspace?: true for a new worktree; before?: a message of yours (item id), to start from just before it with it in the message box; session?. carries the conversation on, and opens it"),

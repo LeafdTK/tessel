@@ -528,7 +528,7 @@ impl SessionState {
             asking: self.pending.iter().find(|p| !p.is_question && p.plan.is_none()).map(|p| p.request_id.clone()),
             run: self.run.clone(),
             origin: None,
-            queued: Vec::new(), snoozed_until: None,
+            queued: Vec::new(), snoozed_until: None, archived_ms: None,
             waiting: None,
             carry_on_off: false,
             proof: self.proof.clone(),

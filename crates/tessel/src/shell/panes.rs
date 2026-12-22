@@ -625,7 +625,7 @@ impl Shell {
             Some(Module::Conversation) => {
                 let ink = if self.window_active { p.label } else { p.secondary };
                 let title = match self.views.get(pane_id) {
-                    Some(v) => self.model.sessions.iter().find(|s| s.id == v.session).map_or_else(|| "Chat".to_owned(), |s| s.goal.clone()),
+                    Some(v) => self.model.summary(v.session).map_or_else(|| "Chat".to_owned(), |s| s.goal.clone()),
                     None => self.model.open_summary().filter(|_| !self.show_new).map_or_else(|| "New chat".to_owned(), |s| s.goal.clone()),
                 };
                 let mut out: Vec<AnyElement> = self
@@ -1494,19 +1494,10 @@ mod tests {
 }
 
 impl Shell {
-    /// the open session's workspace: every session working in the same folder,
-    /// oldest first. each is a tab.
-    pub(crate) fn workspace_tabs(&self) -> Vec<&SessionSummary> {
-        match self.model.open_summary() {
-            Some(open) => self.tabs_beside(open.id),
-            None => Vec::new(),
-        }
-    }
-
     /// the chats in the same workspace as `session`, oldest first.
     pub(crate) fn tabs_beside(&self, session: SessionId) -> Vec<&SessionSummary> {
-        let Some(open) = self.model.sessions.iter().find(|s| s.id == session) else { return Vec::new() };
-        let mut tabs: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.cwd == open.cwd).collect();
+        let Some(open) = self.model.summary(session) else { return Vec::new() };
+        let mut tabs: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.cwd == open.cwd && s.id != session).chain([open]).collect();
         tabs.sort_by_key(|s| (s.created_ms, s.id));
         tabs
     }

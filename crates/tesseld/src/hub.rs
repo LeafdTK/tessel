@@ -313,6 +313,7 @@ pub struct Hub {
     limits: HashMap<SessionId, limit_state::Limit>,
     allowed: Vec<tessel_proto::Allowed>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
+    archived: HashMap<SessionId, Millis>,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
     fleet: Option<mpsc::UnboundedSender<crate::workers::Cmd>>,
@@ -485,6 +486,7 @@ impl Hub {
             limits: Default::default(),
             allowed: Default::default(),
             snoozed: Default::default(),
+            archived: Default::default(),
             pr_polled: Default::default(),
             auto_decided: Default::default(),
             fleet: None,
@@ -628,6 +630,7 @@ impl Hub {
         hub.limits = limit_state::load(&hub.cfg.paths.home);
         hub.allowed = allowed_state::load(&hub.cfg.paths.home);
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
+        hub.archived = archive_state::load(&hub.cfg.paths.home);
         hub.calendar = calendar_state::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
         for t in hub.tasks.values_mut() {
@@ -1341,6 +1344,7 @@ impl Hub {
                     if let Some(agent) = &live.agent {
                         agent.kill();
                     }
+                    self.unarchive(session);
                     self.browser_watch.remove(&session);
                     self.pr_read.lock().unwrap().remove(&session);
                     let b = self.browser.clone();
@@ -1861,6 +1865,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             Request::SessionSnooze { session, until_ms } => self.snooze_session(session, until_ms),
             Request::SessionCarryOn { session, on, .. } => self.set_carry_on(session, on),
+            Request::SessionArchive { session, on, .. } => self.archive_session(session, on),
             Request::SessionNotify { session, kind, text } => self.apply(session, Input::Notify { blocked: kind.trim() == "blocked", text }).map(|_| Response::Ack),
             Request::Presence => Ok(Response::Presence { here: self.here(), idle_ms: now_ms().saturating_sub(self.acted_ms) }),
             Request::Decided { id, text } => self.decided(&id, text),
@@ -2768,6 +2773,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let names = attachments.into_iter().map(|a| a.name).collect();
         self.apply(session, Input::UserSent { item_id: ItemId(format!("user/{cmd_id}")), text, attachments: names })?;
         self.dont_carry_on(session);
+        self.unarchive(session);
         Ok(())
     }
 
@@ -3866,7 +3872,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::PrFeedbackSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::PermissionAlways { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::PrFeedbackSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionArchive { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::PermissionAlways { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 
@@ -3898,6 +3904,8 @@ pub(crate) use goals_state::bring_up_to_date;
 mod queue_state;
 #[path = "hub_limit.rs"]
 mod limit_state;
+#[path = "hub_archive.rs"]
+mod archive_state;
 #[path = "hub_allowed.rs"]
 mod allowed_state;
 #[path = "hub_pr.rs"]

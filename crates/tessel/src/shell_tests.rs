@@ -56,7 +56,7 @@ fn session(n: u128, goal: &str, state: RunState, attention: Option<AttentionReas
         asking: None,
         run: None,
         origin: None,
-        queued: Vec::new(), snoozed_until: None, waiting: None, carry_on_off: false,
+        queued: Vec::new(), snoozed_until: None, archived_ms: None, waiting: None, carry_on_off: false,
         proof: None,
         last_seq: 5,
         created_ms: n as u64,
@@ -2773,6 +2773,66 @@ fn a_deleted_chat_waits_in_recently_deleted_to_be_brought_back_or_deleted_for_go
     rig.feed(cx, vec![UiEvent::Answer { tag: "deleted.restore", result: Ok(tessel_proto::Response::Session { summary: back }) }]);
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Open(Some(id)) if *id == sid(2))), "and it opens, back where it was");
     assert!(rig.exists(cx, sid(2).0));
+}
+
+fn archive_asks(rig: &mut Rig) -> Vec<(SessionId, bool)> {
+    rig.asked().into_iter().filter_map(|c| if let Cmd::Ask { req: tessel_proto::Request::SessionArchive { session, on, .. }, .. } = c { Some((session, on)) } else { None }).collect()
+}
+
+#[gpui_kit::test]
+fn an_archived_chat_leaves_the_list_and_can_be_found_opened_and_restored(cx: &mut TestAppContext) {
+    let mut rig = notify_rig(cx, Some(Default::default()));
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let b = SessionSummary { cwd: a.cwd.clone(), ..session(2, "Write tests", RunState::Idle, Some(AttentionReason::Finished)) };
+    rig.feed(cx, vec![UiEvent::Sessions(vec![a.clone(), b.clone()])]);
+    assert!(!rig.exists(cx, "nav-archived"), "nothing archived, nothing shown");
+    rig.asked();
+    let run = |rig: &Rig, cx: &mut TestAppContext, args: serde_json::Value| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("session.archive", &args, window, cx))).unwrap();
+    run(&rig, cx, serde_json::json!({})).unwrap();
+    assert_eq!(archive_asks(&mut rig), [(a.id, true)]);
+
+    let put_by = |s: &SessionSummary, at| SessionSummary { archived_ms: Some(at), attention: None, ..s.clone() };
+    rig.feed(cx, vec![UiEvent::Session(put_by(&a, 5))]);
+    assert!(rig.opened().iter().any(|c| matches!(c, Cmd::Open(Some(id)) if *id == b.id)), "the tab beside it opens");
+    let tab = eid(format!("tab-{}", a.id));
+    assert!(rig.exists(cx, b.id.0) && rig.exists(cx, "nav-archived"));
+    rig.shell.read_with(cx, |s, _| {
+        assert_eq!((s.model.sessions.len(), s.model.archived.len()), (1, 1));
+        assert!(s.palette_items().iter().any(|i| i.title == "Fix login"), "search still finds it");
+    });
+
+    rig.click(cx, "nav-archived-open");
+    rig.click(cx, eid(format!("archived-{}", a.id)));
+    assert!(rig.opened().iter().any(|c| matches!(c, Cmd::Open(Some(id)) if *id == a.id)), "it can be read without restoring it");
+    rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: put_by(&a, 5), items: vec![], has_more: false, pending: vec![] }))]);
+    assert!(rig.exists(cx, "archived-chat"));
+    rig.click(cx, "archived-chat-restore");
+    assert_eq!(archive_asks(&mut rig), [(a.id, false)]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "archive.off", result: Ok(tessel_proto::Response::Session { summary: a.clone() }) }]);
+    assert!(!rig.exists(cx, "nav-archived") && !rig.exists(cx, "archived-chat"));
+    assert!(rig.exists(cx, tab), "back beside the others");
+    rig.shell.read_with(cx, |s, _| assert_eq!((s.model.sessions.len(), s.model.archived.len()), (2, 0)));
+}
+
+#[gpui_kit::test]
+fn a_chat_that_works_cannot_be_archived_and_neither_can_any_on_an_older_daemon(cx: &mut TestAppContext) {
+    let mut rig = notify_rig(cx, Some(Default::default()));
+    let run = |rig: &Rig, cx: &mut TestAppContext| cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("session.archive", &serde_json::json!({}), window, cx))).unwrap();
+    assert!(run(&rig, cx).unwrap_err().contains("still working"));
+    let row = sid(1);
+    cx.update_window(rig.window, |_, window, cx| window.hover(row.0, cx)).unwrap();
+    rig.click(cx, eid(format!("session-{row}-more")));
+    rig.click(cx, eid(format!("session-{row}-archive")));
+    assert!(archive_asks(&mut rig).is_empty(), "dimmed, it does nothing");
+
+    rig.feed(cx, vec![UiEvent::Session(session(1, "Fix login", RunState::Idle, None))]);
+    rig.click(cx, eid(format!("session-{row}-archive")));
+    assert_eq!(archive_asks(&mut rig), [(row, true)]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "archive.on", result: Err("this chat still has a command running".into()) }]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.error.clone()).as_deref(), Some("Couldn't archive it: this chat still has a command running."));
+
+    rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { notify: None, projects: None, ..Default::default() })]);
+    assert!(run(&rig, cx).unwrap_err().contains("restart"));
 }
 
 #[gpui_kit::test]
