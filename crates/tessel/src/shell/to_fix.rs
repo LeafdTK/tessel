@@ -258,7 +258,7 @@ impl Shell {
             .px(px(super::proof::EDGE))
             .py(px(5.))
             .gap_2()
-            .child(gpui_kit::component::checkbox::Checkbox::new(SharedString::from(format!("fix-tick-{}", f.id))).checked(on).on_click(cx.listener(move |this, _, _, cx| {
+            .child(super::tick(SharedString::from(format!("fix-tick-{}", f.id)), f.title.clone(), on, &p).test_support().on_click(cx.listener(move |this, _, _, cx| {
                 this.to_fix.picks.insert(tick.clone(), !on);
                 cx.notify();
             })))

@@ -3360,6 +3360,18 @@ pub(crate) fn choice_mark(on: bool, many: bool, p: &Palette) -> Div {
         .when(on && !many, |d| d.child(div().size(px(6.)).rounded_full().bg(ink)))
 }
 
+pub(crate) fn tick(id: impl Into<ElementId>, name: impl Into<SharedString>, on: bool, p: &Palette) -> Stateful<Div> {
+    let ring = p.accent;
+    choice_mark(on, true, p)
+        .id(id)
+        .role(gpui_kit::Role::CheckBox)
+        .aria_label(name)
+        .aria_toggled(if on { gpui_kit::accesskit::Toggled::True } else { gpui_kit::accesskit::Toggled::False })
+        .tab_index(0)
+        .focus_visible(move |d| d.border_color(ring))
+        .cursor_pointer()
+}
+
 pub(crate) fn live_dot(core: Hsla, p: &Palette) -> Div {
     let size = theme::z(14.);
     let dot = theme::z(4.);

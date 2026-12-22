@@ -555,10 +555,12 @@ impl Shell {
             "checkbox" => {
                 let checked = p.get("checked").and_then(Value::as_bool).unwrap_or(false);
                 let send = ev(id.clone(), "change", Value::Bool(!checked));
-                gpui_kit::component::checkbox::Checkbox::new(ElementId::from(eid("")))
-                    .checked(checked)
-                    .label(s(&p, "label").unwrap_or("").to_owned())
-                    .on_click(move |_, _, _| send())
+                let label = s(&p, "label").unwrap_or("").to_owned();
+                let whole = send.clone();
+                h_flex()
+                    .gap_2()
+                    .child(super::tick(eid(""), label.clone(), checked, &pal).test_support().on_click(move |_, _, _| send()))
+                    .child(div().id(eid("-label")).cursor_pointer().set(Type::Callout).text_color(pal.label).child(label).on_click(move |_, _, _| whole()))
                     .into_any_element()
             }
             "choice" => {
