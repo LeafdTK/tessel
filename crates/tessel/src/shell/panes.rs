@@ -649,7 +649,7 @@ impl Shell {
                 let main = self.model.open_summary().filter(|_| !self.views.contains_key(pane_id) && !self.show_new);
                 match main {
                     Some(s) => out.push(self.chat_place(s, ink, tight, cx)),
-                    None => out.push(div().min_w_0().flex_shrink(1.0).truncate().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(title).into_any_element()),
+                    None => out.push(div().min_w_0().flex_shrink(1.0).when(self.drawer("sidebar").is_some(), |d| d.ml(px(8.))).truncate().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(title).into_any_element()),
                 }
                 // the header's own spacer comes next: these sit at its far end.
                 out.push(div().flex_1().into_any_element());
@@ -1568,6 +1568,7 @@ impl Shell {
         h_flex()
             .id("chat-place")
             .test_support()
+            .when(self.drawer("sidebar").is_some(), |d| d.ml(px(8.)))
             .min_w_0()
             .flex_shrink(1.0)
             .gap(theme::z(7.))

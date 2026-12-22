@@ -2134,7 +2134,7 @@ impl Shell {
         let folder = self.new_folder();
         let plain = folder.as_deref().and_then(|f| self.folder_is_git(f)) == Some(false);
         let worktree = self.new_worktree && !plain;
-        let offers_starts = worktree && folder.is_some() && !self.authoring && !self.teaching && crate::bridge::STARTS_FROM.load(std::sync::atomic::Ordering::Relaxed);
+        let offers_starts = worktree && !self.authoring && !self.teaching;
         let from = self.starting_from().filter(|_| offers_starts).and_then(starts::Origin::warning);
         let picker = self.project_picker(cx);
         let chips = self.attachment_chips(cx);

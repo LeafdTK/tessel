@@ -112,7 +112,7 @@ impl Shell {
         let mut ix = 0;
         for part in lanes.chunk_by(|a, b| a.0 == b.0) {
             let kind = part[0].0;
-            list = list.child(frame::band(&p, Some(frame::mark(kind, false, &p)), kind.name(), Some(part.len())).h(theme::z(frame::ROW_H)));
+            list = list.child(frame::band(&p, Some(frame::mark(kind, false, &p)), kind.name(), Some(part.len())));
             for (_, s) in part {
                 list = list.child(self.overview_row(s, self.overview && ix == self.overview_cursor, wide, many, now, cx));
                 ix += 1;
@@ -157,7 +157,7 @@ impl Shell {
             .aria_label(SharedString::from(format!("{}, {detail}", s.goal)))
             .h(theme::z(frame::ROW_H))
             .cursor_pointer()
-            .when(focused, |d| d.bg(p.hover))
+            .when(focused, |d| d.relative().child(div().absolute().left(theme::z(6.)).right(theme::z(6.)).top(theme::z(3.)).bottom(theme::z(3.)).rounded(theme::z(theme::R_CONTROL)).bg(p.selection)))
             .on_click(cx.listener(move |this, _, _, cx| this.close_overview(Some(sid), cx)))
             .child(mark(state_mark(s, &p)))
             .child(

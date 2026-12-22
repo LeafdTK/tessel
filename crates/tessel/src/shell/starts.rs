@@ -168,10 +168,23 @@ impl Shell {
 
     pub(crate) fn start_chip(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
+        if self.new_folder().is_none() || !crate::bridge::STARTS_FROM.load(std::sync::atomic::Ordering::Relaxed) {
+            let connected = matches!(self.model.connection, crate::model::Connection::Connected);
+            return h_flex()
+                .id("start-from-waiting")
+                .h(theme::z(theme::CONTROL_H))
+                .px(theme::z(8.))
+                .opacity(0.6)
+                .child(super::composer::pick_face(&p, Icon::empty().path("icons/git-branch.svg").size(theme::z(14.)).text_color(p.secondary), "New branch", false))
+                .when(connected && self.new_folder().is_some(), |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Restart the daemon to start from another branch").build(w, cx)))
+                .into_any_element();
+        }
         let from = self.starting_from().cloned();
         let (icon, name) = from.as_ref().map_or(("icons/git-branch.svg", "New branch".to_owned()), |f| (f.icon(), f.name()));
         let (me, opened, search) = (cx.entity().downgrade(), cx.entity().downgrade(), self.starts.search.clone());
-        Popover::new("start-from-popover")
+        let letters = name.chars().count() as f32;
+        let tip: SharedString = if from.is_some() { name.clone().into() } else { "Branch, pull request or issue to start from".into() };
+        let picker = Popover::new("start-from-popover")
             .rounded(theme::z(theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::TopRight)
@@ -185,7 +198,7 @@ impl Shell {
                 }
             })
             .trigger(
-                super::composer::tool_button("start-from").tooltip("Branch, pull request or issue to start from").max_w(theme::z(150.)).child(super::composer::pick_face(
+                super::composer::tool_button("start-from").tooltip(tip).w_full().justify_start().child(super::composer::pick_face(
                     &p,
                     Icon::empty().path(icon).size(theme::z(14.)).text_color(p.secondary),
                     name,
@@ -196,8 +209,8 @@ impl Shell {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
                 shell.read(cx).start_list(&me, &popover, cx)
-            })
-            .into_any_element()
+            });
+        div().min_w_0().map(|d| if letters > 14. { d.flex_basis(theme::z(150.)).flex_grow(1.).max_w(theme::z(letters * 7.5 + 58.)) } else { d.flex_shrink_0() }).child(picker).into_any_element()
     }
 
     fn start_list(&self, me: &WeakEntity<Shell>, popover: &Entity<PopoverState>, cx: &App) -> AnyElement {
