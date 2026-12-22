@@ -73,7 +73,12 @@ fn squashed_ref(branch: &str) -> String {
 }
 
 pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>) -> Result<Landed, Stuck> {
-    let result = land_once(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence).await;
+    land_proven(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence, false).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: bool) -> Result<Landed, Stuck> {
+    let result = land_once(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence, proven).await;
     if result.is_ok()
         && let Ok(branch) = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await
     {
@@ -85,7 +90,7 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
     result
 }
 
-async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>) -> Result<Landed, Stuck> {
+async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: bool) -> Result<Landed, Stuck> {
     let mode = if concerns.is_some() && mode != Land::Keep { Land::PullRequest } else { mode };
     let other = |e: String| Stuck::Other(e);
     let up = crate::ship::remote_main(root).await;
@@ -213,7 +218,8 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
             git(ws, &["commit", "-q", "-m", "chore: regenerate"]).await.map_err(other)?;
         }
     }
-    for command in verify.iter().filter(|_| concerns.is_none()) {
+    let same = proven && regenerate.is_empty() && started.as_deref().map(str::trim) == Some(pinned.as_str());
+    for command in verify.iter().filter(|_| concerns.is_none() && !same) {
         let v = crate::proof::run_check(ws, command, None).await;
         if !v.ok {
             return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
@@ -474,6 +480,22 @@ mod tests {
         sh(&ws, &["commit", "-q", "-am", "fix: three"]);
         land(backend(), &ws, &root, "Three", &[], Land::Main, None, Some("https://github.com/someone/else/issues/9"), None, None).await.unwrap();
         assert_eq!(sh(&root, &["log", "-1", "--format=%B"]), "fix: three", "another repository's issue isn't closed from here");
+    }
+
+    #[tokio::test]
+    async fn what_was_just_proven_isnt_checked_again_unless_main_moved_under_it() {
+        let (_base, root, ws) = repo();
+        std::fs::write(ws.join("c.txt"), "c\n").unwrap();
+        let fails = ["false".to_owned()];
+        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, true).await;
+        assert!(landed.is_ok(), "{landed:?}");
+
+        let (_base, root, ws) = repo();
+        std::fs::write(ws.join("c.txt"), "c\n").unwrap();
+        std::fs::write(root.join("b.txt"), "moved\n").unwrap();
+        sh(&root, &["commit", "-q", "-am", "feat: main moves"]);
+        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, true).await;
+        assert!(matches!(landed, Err(Stuck::Checks(_))), "{landed:?}");
     }
 
     #[tokio::test]
