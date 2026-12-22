@@ -491,7 +491,7 @@ impl Server {
                             Response::Tasks { tasks } => tasks,
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         };
-                        let id = tasks.iter().find(|t| !want.is_empty() && t.id.to_lowercase().starts_with(&want)).map(|t| t.id.clone()).ok_or_else(|| anyhow::anyhow!("decide needs the id of the task it belongs to"))?;
+                        let id = own_task(&want, &tasks, std::env::var("TESSEL_TASK").ok()).ok_or_else(|| anyhow::anyhow!("decide needs the id of the task it belongs to"))?;
                         match self.ask(Request::Decided { id, text: s("text") }).await? {
                             Response::Task { task } => format!("recorded on {}: they'll see it and can keep or change it", task.id),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
@@ -504,10 +504,17 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    "note" => match self.ask(Request::TaskEdit { id: s("id"), title: None, spec: None, resume: None, deps: args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()), note: Some(s("text")) }).await? {
-                        Response::Task { task } => format!("noted on {}", line(&task)),
-                        other => anyhow::bail!("unexpected reply: {other:?}"),
-                    },
+                    "note" => {
+                        let tasks = match self.ask(Request::TaskList).await? {
+                            Response::Tasks { tasks } => tasks,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        };
+                        let id = own_task(&s("id").trim_start_matches('@').to_lowercase(), &tasks, std::env::var("TESSEL_TASK").ok()).ok_or_else(|| anyhow::anyhow!("note needs the id of the task it belongs to"))?;
+                        match self.ask(Request::TaskEdit { id, title: None, spec: None, resume: None, deps: args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()), note: Some(s("text")) }).await? {
+                            Response::Task { task } => format!("noted on {}", line(&task)),
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
                     _ => match self.ask(Request::TaskList).await? {
                         Response::Tasks { tasks } => {
                             let here = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
@@ -708,8 +715,23 @@ fn board_word(t: &tessel_proto::task::Task) -> String {
     }
 }
 
+fn own_task(want: &str, tasks: &[tessel_proto::task::Task], own: Option<String>) -> Option<String> {
+    tasks.iter().find(|t| !want.is_empty() && t.id.to_lowercase().starts_with(want)).map(|t| t.id.clone()).or(own.filter(|o| !o.is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_note_goes_to_the_task_it_names_or_the_agents_own() {
+        let task = |id: &str| -> tessel_proto::task::Task { serde_json::from_value(serde_json::json!({"id": id, "title": id, "repo": "/r", "state": "running", "created_ms": 1, "updated_ms": 1})).unwrap() };
+        let tasks = [task("tdd059"), task("t11111")];
+        let own = || Some("tdd059".to_owned());
+        assert_eq!(super::own_task("t111", &tasks, own()).as_deref(), Some("t11111"));
+        assert_eq!(super::own_task("tbf191", &tasks, own()).as_deref(), Some("tdd059"), "the hub's name for it, on a worker");
+        assert_eq!(super::own_task("", &tasks, own()).as_deref(), Some("tdd059"));
+        assert_eq!(super::own_task("tbf191", &tasks, None), None);
+    }
+
     use super::*;
 
     #[test]
