@@ -72,6 +72,11 @@ fn drafted(t: &Task) -> Option<String> {
     None
 }
 
+fn still_drafts(kids: &[&Task]) -> Option<String> {
+    let open: Vec<String> = kids.iter().filter(|t| t.outcome.is_none()).filter_map(|t| drafted(t).map(|why| format!("{}: {why}", t.title))).collect();
+    (!open.is_empty()).then(|| format!("still open as draft pull requests: {}", open.join("; ")))
+}
+
 fn gives_up(failure: Option<FailureClass>) -> bool {
     matches!(failure, Some(FailureClass::VerifyFailed | FailureClass::JudgeVeto | FailureClass::Timeout))
 }
@@ -730,11 +735,15 @@ impl Hub {
         if self.tasks.get(parent).is_none_or(|p| p.state != TaskState::Planned) {
             return;
         }
-        let kids: Vec<TaskState> = self.tasks.values().filter(|t| t.parent.as_deref() == Some(parent)).map(|t| t.state).collect();
-        if kids.is_empty() || !kids.iter().all(|s| s.finished()) {
+        let kids: Vec<&Task> = self.tasks.values().filter(|t| t.parent.as_deref() == Some(parent)).collect();
+        if kids.is_empty() || !kids.iter().all(|t| t.state.finished()) {
             return;
         }
-        let landed = kids.iter().filter(|s| **s == TaskState::Landed).count();
+        let landed = kids.iter().filter(|t| t.state == TaskState::Landed).count();
+        if let Some(why) = still_drafts(&kids).filter(|_| landed == kids.len()) {
+            self.hold(parent, FailureClass::Cancelled, why);
+            return;
+        }
         if landed == kids.len() {
             self.tasks.get_mut(parent).unwrap().landed = Some(format!("{landed} tasks"));
             self.note(parent, "tessel", format!("all {landed} of its tasks landed"));
@@ -2407,5 +2416,23 @@ impl Hub {
             crate::sandbox::profile(std::path::Path::new(cwd), std::path::Path::new(repo), &home, &self.cfg.paths.home)
         });
         (env, profile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_goal_waits_for_draft_pull_requests() {
+        let task = |title: &str, notes: serde_json::Value| -> Task {
+            serde_json::from_value(serde_json::json!({"id": title, "title": title, "repo": "/r", "state": "landed", "created_ms": 1, "updated_ms": 1, "notes": notes})).unwrap()
+        };
+        let said = |by: &str, text: String| serde_json::json!({"at_ms": 1, "by": by, "text": text});
+        let merged = task("Search", serde_json::json!([]));
+        let open = task("Export", serde_json::json!([said("tessel", format!("{DRAFTED}empty rows break"))]));
+        let taken = task("Import", serde_json::json!([said("tessel", format!("{DRAFTED}slow")), said("you", "fine".into())]));
+        assert_eq!(still_drafts(&[&merged, &taken]), None);
+        assert_eq!(still_drafts(&[&merged, &open]).as_deref(), Some("still open as draft pull requests: Export: empty rows break"));
     }
 }
