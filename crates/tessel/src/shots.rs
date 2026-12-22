@@ -458,6 +458,11 @@ const SCREENS: &[Screen] = &[
     Screen { name: "new-from-issue", launch: Launch::default, calls: &[] },
     Screen { name: "new-from-chosen", launch: Launch::default, calls: &[] },
     Screen {
+        name: "chat-grip",
+        launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("checks".into()), ..Default::default() },
+        calls: &[],
+    },
+    Screen {
         name: "chat-to-fix",
         launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), panel: Some("checks".into()), ..Default::default() },
         calls: &[],
@@ -848,6 +853,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = events.send(UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback: demo::to_fix() }) });
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("fix-check-unit", cx));
+    }
+    if screen.name == "chat-grip" {
+        let _ = cx.update_window(window.into(), |_, window, cx| window.click("pane-conversation-header", cx));
     }
     if screen.name == "chat-context" {
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("context", cx));

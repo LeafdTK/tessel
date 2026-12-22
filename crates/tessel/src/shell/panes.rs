@@ -490,7 +490,7 @@ impl Shell {
     fn pane_el(&self, pane: Option<&Pane>, module: Option<Module>, id: &str, under_buttons: f32, now: Millis, cx: &mut Context<Self>) -> AnyElement {
         let under_window_buttons = under_buttons > 0.5;
         let p = self.palette.get();
-        let group = SharedString::from(format!("pane-{id}"));
+        let group = SharedString::from(format!("pane-{id}-head"));
         let trail = pane.map(|p| p.trail.clone()).unwrap_or_default();
         let live = pane.is_some();
         // the window's buttons sit over the top left pane when nothing else is there.
@@ -509,6 +509,8 @@ impl Shell {
             .text_color(p.tertiary)
             // shown on hover, so it isn't mistaken for the window's title bar.
             .invisible()
+            .flex()
+            .items_center()
             .group_hover(group.clone(), |s| s.visible())
             .hover(|d| d.text_color(p.label))
             .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Drag onto another pane to move this one").build(window, cx))
@@ -522,6 +524,7 @@ impl Shell {
             .child(Icon::empty().path("icons/grip-vertical.svg").small());
         let header = h_flex()
             .id(SharedString::from(format!("pane-{id}-header")))
+            .group(group)
             .h(px(HEADER_H))
             .flex_shrink_0()
             .relative()
@@ -560,7 +563,6 @@ impl Shell {
         let compact = self.ui.theme.compact.unwrap_or(false);
         let felt = self.felt_on();
         v_flex()
-            .group(group)
             .size_full()
             .when(!compact, |d| d.rounded(px(theme::R_PANEL)).border_1())
             // on felt a pane is set into the cloth: a dark rim and a hairline of light
