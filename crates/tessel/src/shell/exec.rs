@@ -206,7 +206,7 @@ impl Shell {
             "model.favorite" => {
                 let id = self.session_arg(args)?;
                 let favs = self.favorites();
-                let n = args.get("n").and_then(Value::as_u64).ok_or("say which favourite: n, from 1")? as usize;
+                let n = args.get("n").and_then(Value::as_u64).ok_or("say which favorite: n, from 1")? as usize;
                 let fav = favs.get(n.wrapping_sub(1)).cloned().ok_or_else(|| format!("there are {} favourites", favs.len()))?;
                 self.pick_favorite(id, &fav, cx);
                 Ok(serde_json::to_value(&fav).unwrap_or_default())

@@ -161,6 +161,7 @@ pub struct Shell {
     pub(crate) scroller: Entity<MessageScrollerState>,
     pub(crate) composer: Entity<gpui_kit::component::input::TextareaState>,
     pub(crate) composer_short: Rc<Cell<bool>>,
+    pub(crate) composer_height: Rc<Cell<f32>>,
     /// the project a new session starts in, when one was picked; otherwise
     /// the latest (see `new_folder`).
     pub(crate) new_project: Option<String>,
@@ -812,6 +813,7 @@ impl Shell {
             composer,
             new_project: std::env::var("TESSEL_DEFAULT_CWD").ok().filter(|d| !d.is_empty()),
             composer_short: Default::default(),
+            composer_height: Default::default(),
             new_prompt,
             // each session in a workspace of its own, where the folder allows.
             new_worktree: true,

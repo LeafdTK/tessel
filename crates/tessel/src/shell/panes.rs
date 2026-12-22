@@ -765,6 +765,7 @@ impl Shell {
             .then(|| self.model.open_summary().filter(|_| !self.show_new && self.glow_on()).and_then(|s| super::glow_of(s, &p, now_ms(), self.done_at.get(&s.id).copied())))
             .flatten();
         let composer = super::composer::message_box(&p)
+            .child(super::composer::height_of(&self.composer_height))
             .id("composer-box")
             // what the agent is up to, as light under the glass (see `glow_of`).
             .children(glow.map(|(c, k, breathe)| super::glow_el(c, k, breathe, 46.)))

@@ -526,6 +526,7 @@ impl Shell {
         let me = cx.entity().downgrade();
         Some(
             Popover::new("context-popover").rounded(crate::theme::z(crate::theme::R_FLOAT))
+                .offset(above_box(self.composer_height.get()))
                 .p_0()
                 .anchor(Anchor::BottomRight)
                 .trigger(trigger)
@@ -544,9 +545,7 @@ impl Shell {
                             col = col
                                 .child(h_flex().items_end().gap_2().child(div().set(Type::Title).child(format!("{pct}%"))).child(div().pb(px(2.)).set(Type::Callout).text_color(p.secondary).child("of the context used")))
                                 .child(div().my_2().h(px(6.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(color).w(relative((pct as f32 / 100.0).clamp(0.0, 1.0)))))
-                                .child(row("Used", format!("{} tokens", panel::thousands(used))))
-                                .child(row("Room left", format!("{} tokens", panel::thousands(window.saturating_sub(used)))))
-                                .child(row("Window", format!("{} tokens", panel::thousands(window))));
+                                .child(div().pb(px(6.)).set(Type::Callout).text_color(p.secondary).child(format!("{} of {} tokens", panel::thousands(used), panel::thousands(window))));
                         }
                         None => col = col.child(row("Used so far", format!("{} tokens", panel::thousands(used)))),
                     }
@@ -554,7 +553,7 @@ impl Shell {
                         col = col.child(row("Model", this.model_name(m)));
                     }
                     col = col.child(row("Spent", format!("${:.2}", s.cost_usd)));
-                    col.child(div().pt_2().set(Type::Subheadline).text_color(p.secondary).child(format!("At {CONTEXT_WARN}% the agent starts summarising its own history to make room.")))
+                    col.child(div().pt_2().set(Type::Subheadline).text_color(p.secondary).child(format!("At {CONTEXT_WARN}% the agent starts summarizing its own history to make room.")))
                         .when(!this.usage.is_empty(), |d| d.child(div().my_3().h(px(1.)).bg(p.separator)).child(usage_list(&p, &this.usage)))
                         .into_any_element()
                 })
@@ -585,6 +584,7 @@ impl Shell {
         let me = cx.entity().downgrade();
         Some(
             Popover::new("usage-popover").rounded(crate::theme::z(crate::theme::R_FLOAT))
+                .offset(above_box(self.composer_height.get()))
                 .p_0()
                 .anchor(Anchor::BottomRight)
                 .trigger(trigger)
@@ -727,7 +727,7 @@ fn used_percent(w: &tessel_proto::UsageWindow) -> u32 {
 }
 
 fn usage_list(p: &Palette, usage: &[tessel_proto::UsageWindow]) -> Div {
-    let mut col = v_flex().gap(px(12.)).child(div().set(Type::Headline).child("Usage limits"));
+    let mut col = v_flex().gap(px(12.)).child(div().set(Type::Headline).child("Account limits"));
     for w in usage {
         let pct = used_percent(w);
         let color = if w.status == "rejected" || pct >= 95 { p.failed } else if pct >= USAGE_WARN { p.label } else { p.accent };
@@ -739,11 +739,13 @@ fn usage_list(p: &Palette, usage: &[tessel_proto::UsageWindow]) -> Div {
                 .children(w.resets_at.map(|t| div().set(Type::Subheadline).text_color(p.secondary).child(format!("Resets {}", resets(t))))),
         );
     }
-    col.child(div().set(Type::Subheadline).text_color(p.tertiary).child("For the whole account."))
+    col
 }
 
 const BOX_R: f32 = theme::R_CARD + 4.;
 const TOOLS_IN: f32 = 2.;
+const BOX_BOTTOM: f32 = 10.;
+const BOX_GAP: f32 = 6.;
 
 pub(crate) fn message_box(p: &Palette) -> Div {
     let liquid = crate::glass::liquid();
@@ -752,12 +754,32 @@ pub(crate) fn message_box(p: &Palette) -> Div {
         .w_full()
         .px(theme::z(14.))
         .pt(theme::z(12.))
-        .pb(theme::z(10.))
+        .pb(theme::z(BOX_BOTTOM))
         .gap(theme::z(10.))
         .rounded(theme::z(BOX_R))
         .border_1()
         .border_color(p.separator)
         .when(!liquid, |d| d.bg(p.raised).shadow_md())
+}
+
+pub(crate) fn height_of(seen: &Rc<Cell<f32>>) -> impl IntoElement {
+    let seen = seen.clone();
+    canvas(
+        move |b, window, _| {
+            let h = f32::from(b.size.height);
+            if (seen.replace(h) - h).abs() > 1.0 {
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn above_box(height: f32) -> Pixels {
+    let below = theme::z(BOX_BOTTOM + theme::CONTROL_H + 2.);
+    (px(height) - below).max(px(0.)) + theme::z(BOX_GAP)
 }
 
 pub(crate) fn box_glass() -> Option<AnyElement> {
