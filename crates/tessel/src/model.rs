@@ -641,49 +641,6 @@ pub struct Rect {
     pub h: f32,
 }
 
-pub const CARD_MIN_W: f32 = 264.0;
-pub const CARD_H: f32 = 124.0;
-pub const CARD_GAP: f32 = 16.0;
-pub const GRID_MARGIN: f32 = 24.0;
-
-/// where `count` cards go in an area `width` wide starting at `top`: as many
-/// columns as fit at the minimum card width, stretched to fill the row.
-pub fn grid(count: usize, width: f32, top: f32) -> Vec<Rect> {
-    let usable = (width - 2.0 * GRID_MARGIN).max(CARD_MIN_W);
-    let cols = (((usable + CARD_GAP) / (CARD_MIN_W + CARD_GAP)).floor() as usize).max(1);
-    let card_w = (usable - CARD_GAP * (cols as f32 - 1.0)) / cols as f32;
-    (0..count)
-        .map(|i| Rect {
-            x: GRID_MARGIN + (i % cols) as f32 * (card_w + CARD_GAP),
-            y: top + (i / cols) as f32 * (CARD_H + CARD_GAP),
-            w: card_w,
-            h: CARD_H,
-        })
-        .collect()
-}
-
-/// the card to move to from `from` with an arrow key, in a grid of `count`
-/// cards and `cols` columns. stays put at the edges; never leaves the grid.
-pub fn grid_step(from: usize, count: usize, cols: usize, dx: i32, dy: i32) -> usize {
-    if count == 0 {
-        return 0;
-    }
-    let cols = cols.max(1) as i32;
-    let (col, row) = (from as i32 % cols, from as i32 / cols);
-    let (ncol, nrow) = (col + dx, row + dy);
-    if ncol < 0 || ncol >= cols || nrow < 0 {
-        return from.min(count - 1);
-    }
-    let to = nrow * cols + ncol;
-    if to as usize >= count { from.min(count - 1) } else { to as usize }
-}
-
-/// how many columns `grid` used for this width.
-pub fn grid_cols(width: f32) -> usize {
-    let usable = (width - 2.0 * GRID_MARGIN).max(CARD_MIN_W);
-    (((usable + CARD_GAP) / (CARD_MIN_W + CARD_GAP)).floor() as usize).max(1)
-}
-
 /// "3s", "4m", "2h", "5d".
 pub fn ago(since: Millis, now: Millis) -> String {
     let s = now.saturating_sub(since) / 1000;
@@ -1044,47 +1001,6 @@ mod tests {
         assert_eq!(shown.held(&shown), shown);
         assert_eq!(layout(vec![]).held(&shown), shown, "from empty, everything is a newcomer in its real order");
         assert_eq!(shown.held(&layout(vec![])), layout(vec![]));
-    }
-
-    #[test]
-    fn the_grid_fills_the_width_and_wraps() {
-        let cells = grid(7, 1180.0, 68.0);
-        let cols = grid_cols(1180.0);
-        assert_eq!(cols, 4, "four 264-wide cards fit in 1180 with margins and gaps");
-        assert_eq!(cells.len(), 7);
-        // the row is filled edge to edge, margins aside.
-        assert!((cells[0].x - GRID_MARGIN).abs() < 0.01);
-        assert!((cells[3].x + cells[3].w - (1180.0 - GRID_MARGIN)).abs() < 0.01);
-        assert!(cells[0].w >= CARD_MIN_W);
-        // the fifth card starts the second row, directly under the first.
-        assert_eq!((cells[4].x, cells[4].y), (cells[0].x, cells[0].y + CARD_H + CARD_GAP));
-        // cards never overlap.
-        for (i, a) in cells.iter().enumerate() {
-            for b in &cells[i + 1..] {
-                let apart = a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01;
-                assert!(apart, "{a:?} overlaps {b:?}");
-            }
-        }
-        // a window too narrow for one card still gets one column, not zero.
-        assert_eq!(grid_cols(120.0), 1);
-        assert_eq!(grid(3, 120.0, 0.0).len(), 3);
-        assert!(grid(0, 800.0, 0.0).is_empty());
-    }
-
-    #[test]
-    fn arrow_keys_move_within_the_grid_and_stop_at_its_edges() {
-        // 7 cards, 4 columns:  0 1 2 3 / 4 5 6
-        let go = |from, dx, dy| grid_step(from, 7, 4, dx, dy);
-        assert_eq!(go(0, 1, 0), 1);
-        assert_eq!(go(3, 1, 0), 3, "right edge");
-        assert_eq!(go(0, -1, 0), 0, "left edge");
-        assert_eq!(go(1, 0, 1), 5);
-        assert_eq!(go(3, 0, 1), 3, "nothing below the last column of a short row");
-        assert_eq!(go(5, 0, -1), 1);
-        assert_eq!(go(1, 0, -1), 1, "top edge");
-        assert_eq!(go(6, 1, 0), 6, "the last card is the end");
-        assert_eq!(grid_step(0, 0, 4, 1, 0), 0, "an empty grid has nowhere to go");
-        assert_eq!(grid_step(99, 3, 4, 0, 0), 2, "a stale position is brought back inside");
     }
 
     #[test]

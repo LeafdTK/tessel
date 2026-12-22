@@ -2351,8 +2351,8 @@ fn all_sessions_always_has_a_way_back_and_says_when_there_are_none(cx: &mut Test
     rig.feed(cx, vec![UiEvent::Connected, UiEvent::Sessions(vec![])]);
     rig.press(cx, "shift-cmd-\\");
     assert!(rig.exists(cx, "overview-empty"), "an empty overview says so");
-    rig.click(cx, "overview-close");
-    assert!(!rig.shell.read_with(cx, |s, _| s.overview_for_test()), "and back is one click");
+    rig.press(cx, "escape");
+    assert!(!rig.shell.read_with(cx, |s, _| s.overview_for_test()), "and escape leaves it");
 }
 
 #[gpui_kit::test]

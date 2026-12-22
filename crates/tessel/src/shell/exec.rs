@@ -391,6 +391,7 @@ impl Shell {
                             self.exec("app.factory", &json!({"on": true}), window, cx)?;
                         }
                         self.factory_view = true;
+                        self.leave_overview();
                     }
                     "chats" => self.factory_view = false,
                     other => return Err(format!("view: {other} isn't chats or factory")),
@@ -411,6 +412,7 @@ impl Shell {
                     self.exec("app.factory", &json!({"on": true}), window, cx)?;
                 }
                 self.factory_view = true;
+                self.leave_overview();
                 match pick.as_str() {
                     "issues" => self.ask_issues(),
                     "rules" => self.ask_rules(),
@@ -455,6 +457,7 @@ impl Shell {
                     Some(text) => self.act_task(&id, tessel_proto::task::TaskAct::Change { text: text.to_owned() }, cx),
                     None => {
                         self.factory_view = true;
+                        self.leave_overview();
                         self.answer_task(&id, false, window, cx);
                     }
                 }

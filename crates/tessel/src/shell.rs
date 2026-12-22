@@ -51,6 +51,7 @@ mod now;
 mod notice;
 mod notify;
 mod archive;
+mod overview;
 pub(crate) mod later;
 mod map;
 mod workflows;
@@ -70,7 +71,7 @@ pub(crate) use compose::{Drawer, TranscriptOpts};
 pub(crate) use panel::{Tab, Workspace};
 
 use crate::bridge::{Bridge, Cmd, UiEvent};
-use crate::model::{Change, Connection, Entry, Model, Open, Rect, SidebarLayout, Want, ago, grid, grid_cols, grid_step, project_name, wants, wants_since};
+use crate::model::{Change, Connection, Entry, Model, Open, Rect, SidebarLayout, Want, ago, project_name, wants, wants_since};
 use crate::ui::Show;
 use crate::motion::{PANEL, SMOOTH, Spring, Springs, Ticker, fly};
 use crate::theme::{self, Palette, Type, Typeset as _};
@@ -452,15 +453,10 @@ pub struct Shell {
     /// the pointer is resting on the list, so rows hold their places.
     sidebar_hovered: bool,
 
-    // the overview: every session as a card. each card is a frame that flies
-    // between its sidebar row and its place in the grid.
     overview: bool,
     /// how present the overview is, 0 to 1.
     overview_fade: Spring,
-    /// each card's frame: x, y, width, height.
-    cards: HashMap<SessionId, [Spring; 4]>,
     card_order: Vec<SessionId>,
-    /// the card the arrow keys are on.
     overview_cursor: usize,
     overview_focus: FocusHandle,
     /// the overview just opened and should take the keyboard.
@@ -1006,7 +1002,6 @@ impl Shell {
             sidebar_hovered: false,
             overview: false,
             overview_fade: Spring::unit(0.0),
-            cards: HashMap::new(),
             card_order: Vec::new(),
             overview_cursor: 0,
             overview_focus: cx.focus_handle(),
@@ -1594,6 +1589,7 @@ impl Shell {
         self.show_new = false;
         self.error = None;
         self.confirm_delete = None;
+        self.leave_overview();
         self.switch_open(id, false, cx);
         cx.notify();
     }
@@ -1639,91 +1635,6 @@ impl Shell {
         }
     }
 
-    // ---- the overview --------------------------------------------------------------
-
-    /// where a session's sidebar row is, in window coordinates. this is where
-    /// its card flies from and back to.
-    fn row_rect(&self, id: SessionId) -> Rect {
-        let top = self.shown.row_tops().get(&id).copied().unwrap_or(0.0);
-        // a row scrolled out of view, or a closed sidebar, still gets a
-        // sensible place to fly to: clamped to the window's edge.
-        let y = (theme::TOOLBAR_H + NAV_H + top).min(self.viewport.1 - crate::model::ROW_H);
-        let (size, w) = self.drawer("sidebar").map_or((theme::SIDEBAR_W, 0.0), |d| (d.size, d.w.value()));
-        Rect { x: 8.0 - size + w, y, w: size - 16.0, h: crate::model::ROW_H }
-    }
-
-    /// the transcript pane, where a chosen card grows to.
-    fn content_rect(&self) -> Rect {
-        let side = |side: crate::ui::Side| -> f32 { self.drawers.iter().filter(|d| d.side == side).map(|d| d.w.target()).sum() };
-        let (x, right) = (side(crate::ui::Side::Left), side(crate::ui::Side::Right));
-        Rect { x, y: theme::TOOLBAR_H, w: (self.viewport.0 - x - right).max(200.0), h: (self.viewport.1 - theme::TOOLBAR_H).max(200.0) }
-    }
-
-    pub fn toggle_overview(&mut self, cx: &mut Context<Self>) {
-        if self.overview {
-            self.close_overview(None, cx);
-        } else {
-            self.open_overview(cx);
-        }
-    }
-
-    pub fn open_overview(&mut self, cx: &mut Context<Self>) {
-        self.overview = true;
-        self.focus_overview = true;
-        self.card_order = self.model.cards(self.shown.rows());
-        let open = self.model.open.as_ref().map(|o| o.id);
-        self.overview_cursor = open.and_then(|id| self.card_order.iter().position(|c| *c == id)).unwrap_or(0);
-        let cells = grid(self.card_order.len(), self.viewport.0, theme::TOOLBAR_H + 16.0);
-        for (id, cell) in self.card_order.clone().into_iter().zip(cells) {
-            let from = self.row_rect(id);
-            // a card already in flight (the overview was reopened mid-close)
-            // carries on from where it is.
-            let card = self.cards.entry(id).or_insert_with(|| [Spring::points(from.x), Spring::points(from.y), Spring::points(from.w), Spring::points(from.h)]);
-            for (spring, to) in card.iter_mut().zip([cell.x, cell.y, cell.w, cell.h]) {
-                spring.to(to, SMOOTH);
-            }
-        }
-        self.cards.retain(|id, _| self.card_order.contains(id));
-        self.overview_fade.to(1.0, SMOOTH);
-        cx.notify();
-    }
-
-    /// leave the overview. with a session chosen, its card grows into the
-    /// transcript; every other card flies home to its row.
-    pub fn close_overview(&mut self, chosen: Option<SessionId>, cx: &mut Context<Self>) {
-        if !self.overview {
-            return;
-        }
-        self.overview = false;
-        if let Some(id) = chosen {
-            self.open(id, cx);
-        }
-        let content = self.content_rect();
-        for id in self.card_order.clone() {
-            let to = if chosen == Some(id) { content } else { self.row_rect(id) };
-            if let Some(card) = self.cards.get_mut(&id) {
-                for (spring, to) in card.iter_mut().zip([to.x, to.y, to.w, to.h]) {
-                    spring.to(to, SMOOTH);
-                }
-            }
-        }
-        self.overview_fade.to(0.0, SMOOTH);
-        cx.notify();
-    }
-
-    pub fn overview_move(&mut self, dx: i32, dy: i32, cx: &mut Context<Self>) {
-        if self.overview {
-            self.overview_cursor = grid_step(self.overview_cursor, self.card_order.len(), grid_cols(self.viewport.0), dx, dy);
-            cx.notify();
-        }
-    }
-
-    pub fn overview_open_cursor(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.card_order.get(self.overview_cursor).copied().filter(|_| self.overview) {
-            self.close_overview(Some(id), cx);
-        }
-    }
-
     /// jump to the session that has been waiting on you longest.
     pub fn next_attention(&mut self, cx: &mut Context<Self>) {
         let current = self.model.open.as_ref().map(|o| o.id);
@@ -1741,6 +1652,7 @@ impl Shell {
 
     pub fn show_new_session(&mut self, cx: &mut Context<Self>) {
         self.ask_workflows();
+        self.leave_overview();
         self.show_new = true;
         cx.notify();
     }
@@ -2025,7 +1937,7 @@ impl Shell {
     /// every session, the ones that need you first. fills the height it is given and scrolls.
     pub(crate) fn sessions_list(&self, now: Millis, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.palette.get();
-        let open = self.model.open.as_ref().map(|o| o.id).filter(|_| !self.show_new);
+        let open = self.model.open.as_ref().map(|o| o.id).filter(|_| !self.show_new && !self.overview);
 
         let mut list = v_flex().id("sidebar-list").flex_1().overflow_y_scroll().pb_2().on_hover(cx.listener(|this, hovered: &bool, _, cx| {
             this.sidebar_hovered = *hovered;
@@ -2095,13 +2007,13 @@ impl Shell {
             .flex_shrink_0()
             .pb(px(NAV_PAD))
             .child(div().mx_2().mb(px(PICKER_GAP)).child(self.host_picker(cx)))
-            .child(nav_row("nav-new", "square-pen", "New chat", self.show_new, self.keycaps_for("session.new").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
+            .child(nav_row("nav-new", "square-pen", "New chat", self.show_new && !self.overview, self.keycaps_for("session.new").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
             .child(
                 nav_row(
                     "nav-all",
                     "layout-grid",
                     "All chats",
-                    false,
+                    self.overview,
                     theme::count_pill(&p, if needing > 0 { needing } else { self.model.sessions.len() }.to_string(), needing > 0).into_any_element(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx)))
@@ -2178,144 +2090,6 @@ impl Shell {
             )
             // the menu: centred on the row, inside its corner, never past it.
             .child(h_flex().absolute().right(px(6.)).top_0().bottom_0().items_center().child(menu))
-    }
-
-    fn overview_layer(&self, now: Millis, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette.get();
-        let fade = self.overview_fade.value().clamp(0.0, 1.0);
-        let needing = self.model.waiting_on_you();
-        let mut layer = div()
-            .id("overview-layer")
-            .absolute()
-            .inset_0()
-            // while it is up, nothing underneath can be clicked by accident.
-            .occlude()
-            .track_focus(&self.overview_focus)
-            .key_context("Overview")
-            .on_action(cx.listener(|this, _: &crate::CloseOverview, _, cx| this.close_overview(None, cx)))
-            .on_action(cx.listener(|this, _: &crate::OverviewOpen, _, cx| this.overview_open_cursor(cx)))
-            .on_action(cx.listener(|this, _: &crate::OverviewLeft, _, cx| this.overview_move(-1, 0, cx)))
-            .on_action(cx.listener(|this, _: &crate::OverviewRight, _, cx| this.overview_move(1, 0, cx)))
-            .on_action(cx.listener(|this, _: &crate::OverviewUp, _, cx| this.overview_move(0, -1, cx)))
-            .on_action(cx.listener(|this, _: &crate::OverviewDown, _, cx| this.overview_move(0, 1, cx)))
-            .bg(p.window.opacity(fade))
-            .child(
-                self.drag_region("overview-titlebar", cx)
-                    .h(px(theme::TOOLBAR_H))
-                    .pl(px(theme::WINDOW_BUTTONS_W + 12.))
-                    .flex()
-                    .items_center()
-                    .gap(theme::z(12.))
-                    .opacity(fade)
-                    .pr(px(12.))
-                    .border_b_1()
-                    .border_color(p.separator)
-                    .child(div().flex_shrink_0().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).child("All chats"))
-                    .when(needing > 0, |d| d.child(h_flex().gap(theme::z(6.)).items_center().child(mark(Mark::Diamond(p.failed))).child(div().set(Type::Subheadline).text_color(p.label).child(format!("{needing} {}", if needing == 1 { "needs you" } else { "need you" })))))
-                    .child(div().flex_1())
-                    // always a way back, not only escape.
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .gap(px(6.))
-                            .child(theme::keycaps(&p, "esc"))
-                            .child(
-                                theme::button(&p, "overview-close", "Back", Some("arrow-left"), theme::ButtonKind::Secondary)
-                                    .test_support()
-                                    .aria_label("Back")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_overview(None, cx))),
-                            ),
-                    ),
-            );
-        // nothing to show: say so, and offer the way to make one.
-        if self.card_order.is_empty() {
-            layer = layer.child(
-                v_flex()
-                    .id("overview-empty")
-                    .test_support()
-                    .absolute()
-                    .top(px(theme::TOOLBAR_H))
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .items_center()
-                    .justify_center()
-                    .gap(theme::z(10.))
-                    .opacity(fade)
-                    .child(gpui_kit::component::Icon::empty().path("icons/layout-grid.svg").size(theme::z(24.)).text_color(p.tertiary))
-                    .child(div().set(Type::Headline).text_color(p.label).child("No chats yet"))
-                    .child(div().set(Type::Callout).text_color(p.secondary).child("The ones that need you come first."))
-                    .child(
-                        theme::button(&p, "overview-new", "New chat", Some("square-pen"), theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| {
-                            this.close_overview(None, cx);
-                            if let Err(e) = this.exec("session.new", &serde_json::json!({}), window, cx) {
-                                this.error = Some(e);
-                            }
-                        })),
-                    ),
-            );
-        }
-        for (ix, id) in self.card_order.iter().enumerate() {
-            let (Some(card), Some(s)) = (self.cards.get(id), self.model.summary(*id)) else { continue };
-            let [x, y, w, h] = [card[0].value(), card[1].value(), card[2].value(), card[3].value()];
-            // the card's contents are laid out once, at the size the card is
-            // heading for, and only ever clipped by the moving frame. nothing
-            // re-wraps mid-flight.
-            let inner_w = if self.overview { card[2].target() } else { grid(1, self.viewport.0, 0.0)[0].w.max(card[2].value()) };
-            let in_queue = s.attention.is_some();
-            let (second, time) = row_lines(s, in_queue, now);
-            let why = card_reason(s);
-            let second = if wants(s) == Some(Want::Blocked) && why.is_some() { None } else { Some(second) };
-            let said = second.clone().or_else(|| why.clone()).unwrap_or_default();
-            let actions = self.card_actions(s, cx);
-            let focused = self.overview && ix == self.overview_cursor;
-            let sid = *id;
-            layer = layer.child(
-                div()
-                    .id(ElementId::from(SharedString::from(format!("card-{sid}"))))
-                    .test_support()
-                    .aria_label(SharedString::from(format!("{}, {said}", s.goal)))
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(w.max(1.0)))
-                    .h(px(h.max(1.0)))
-                    .overflow_hidden()
-                    .rounded(px(theme::R_CARD))
-                    .border_1()
-                    .border_color(if focused { p.accent } else { p.separator })
-                    .bg(p.raised)
-                    .opacity(fade)
-                    .on_click(cx.listener(move |this, _, _, cx| this.close_overview(Some(sid), cx)))
-                    .child(
-                        v_flex()
-                            .w(px(inner_w))
-                            .h(px(crate::model::CARD_H))
-                            .p_3()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(mark(state_mark(s, &p)))
-                                    .child(div().flex_1().overflow_hidden().set(Type::Headline).text_color(p.label).truncate().child(s.goal.clone()))
-                                    .children(time.map(|t| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(t))),
-                            )
-                            .children(second.map(|t| div().pl(px(22.)).set(Type::Callout).text_color(if actions.is_some() { p.label } else { p.secondary }).truncate().child(t)))
-                            .children(why.map(|w| div().pl(px(22.)).set(Type::Subheadline).text_color(p.secondary).map(|d| if wants(s) == Some(Want::Blocked) { d.line_clamp(2).text_ellipsis() } else { d.truncate() }).child(now::inline(&w, &p))))
-                            .child(div().flex_1())
-                            .child(
-                                h_flex()
-                                    .pl(px(22.))
-                                    .gap_2()
-                                    .items_center()
-                                    .child(div().flex_1().overflow_hidden().set(Type::Subheadline).text_color(p.tertiary).truncate().child(project_name(s)))
-                                    .when(actions.is_none() && !s.trace.is_empty(), |d| d.child(trace(&s.trace, p.secondary, 96., 16.)))
-                                    .children(actions),
-                            ),
-                    ),
-            );
-        }
-        layer
     }
 
     /// a stretch of title bar: dragging it moves the window, double-clicking zooms.
@@ -3126,9 +2900,8 @@ impl Shell {
 
     /// advance everything that is moving. returns true while anything still is.
     fn animate(&mut self, cx: &App) -> bool {
-        let cards_moving = self.overview_fade.is_moving() || self.cards.values().any(|c| c.iter().any(Spring::is_moving));
         let drawers_moving = self.drawers.iter().any(|d| d.w.is_moving()) || self.panes_moving();
-        let moving = drawers_moving || self.zoom.as_ref().is_some_and(|z| z.way.is_moving()) || self.row_fx.is_moving() || self.prompt_open.is_moving() || cards_moving;
+        let moving = drawers_moving || self.zoom.as_ref().is_some_and(|z| z.way.is_moving()) || self.row_fx.is_moving() || self.prompt_open.is_moving() || self.overview_fade.is_moving();
         if !moving {
             self.ticker.rest();
             return false;
@@ -3145,15 +2918,6 @@ impl Shell {
         still |= self.overview_fade.step(dt, reduced);
         if let Some(z) = self.zoom.as_mut() {
             still |= z.way.step(dt, reduced);
-        }
-        for card in self.cards.values_mut() {
-            for spring in card.iter_mut() {
-                still |= spring.step(dt, reduced);
-            }
-        }
-        if !self.overview && !self.overview_fade.is_moving() && self.overview_fade.value() == 0.0 {
-            // fully closed: the cards are sidebar rows again.
-            self.cards.clear();
         }
         if !self.prompt_open.is_moving() && self.prompt_open.value() == 0.0 {
             self.prompt_ghost.clear();
@@ -3408,8 +3172,6 @@ const NAV_ROW_H: f32 = theme::SIDE_ROW_H;
 const NAV_PAD: f32 = 8.0;
 /// how far the list starts below the top of the sidebar's content.
 const PICKER_GAP: f32 = 6.0;
-/// the machine card, then new session and all sessions.
-pub(crate) const NAV_H: f32 = hosts::PICKER_H + PICKER_GAP + NAV_ROW_H * 2.0 + NAV_PAD;
 
 /// how far in a session's row starts: under its project's name, past the
 /// disclosure and tile.
