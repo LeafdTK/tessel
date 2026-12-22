@@ -31,7 +31,7 @@ fn typed(subject: &str) -> bool {
     regex::Regex::new(r"^[a-z]+(\([^)]*\))?!?: \S").is_ok_and(|re| re.is_match(subject)) && subject.chars().count() <= 72
 }
 
-async fn subject(backend: &Arc<dyn Backend>, ws: &Path, main: &str, title: &str) -> String {
+pub(crate) async fn subject(backend: &Arc<dyn Backend>, ws: &Path, main: &str, title: &str) -> String {
     let subjects = git(ws, &["log", "--format=%s", &format!("{main}..HEAD")]).await.unwrap_or_default();
     let mine: Vec<&str> = subjects.lines().filter(|l| !l.trim().is_empty()).collect();
     if let [one] = mine.as_slice()

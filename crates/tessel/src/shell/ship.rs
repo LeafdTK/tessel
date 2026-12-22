@@ -136,7 +136,6 @@ impl Shell {
                 // what there is to do depends on whether there's a pull request.
                 let pr = this.ws.pr.as_ref().filter(|_| this.ws_session == Some(session)).and_then(|s| s.pr.clone());
                 let open_pr = pr.as_ref().filter(|p| p.state.eq_ignore_ascii_case("open"));
-                let goal = this.model.open_summary().map(|s| s.goal.clone()).unwrap_or_default();
                 let mut list = theme::float_list(&p).w(px(300.)).child(theme::float_label(&p, "Pull request"));
                 match open_pr {
                     Some(pr) => {
@@ -147,8 +146,8 @@ impl Shell {
                     }
                     None => {
                         list = list
-                            .child(theme::float_item(&p, "ship-pr", Some("git-pull-request"), "Create pull request", None, false).test_support().on_click(step(ShipStep::PullRequest { title: goal.clone(), body: String::new(), draft: false })))
-                            .child(theme::float_item(&p, "ship-draft", Some("git-pull-request-draft"), "Create draft pull request", None, false).test_support().on_click(step(ShipStep::PullRequest { title: goal.clone(), body: String::new(), draft: true })));
+                            .child(theme::float_item(&p, "ship-pr", Some("git-pull-request"), "Create pull request", None, false).test_support().on_click(step(ShipStep::PullRequest { title: String::new(), body: String::new(), draft: false })))
+                            .child(theme::float_item(&p, "ship-draft", Some("git-pull-request-draft"), "Create draft pull request", None, false).test_support().on_click(step(ShipStep::PullRequest { title: String::new(), body: String::new(), draft: true })));
                     }
                 }
                 list = list
@@ -156,8 +155,8 @@ impl Shell {
                     .child(theme::float_item(&p, "ship-push", Some("upload"), "Push", None, false).test_support().on_click(step(ShipStep::Push)))
                     .child(theme::float_sep(&p))
                     .child(theme::float_label(&p, "Straight into main"))
-                    .child(theme::float_item(&p, "ship-main", Some("git-commit-horizontal"), "Squash into main", None, false).test_support().on_click(step(ShipStep::MergeIntoMain { squash: true, message: goal.clone(), push: false })))
-                    .child(theme::float_item(&p, "ship-main-push", Some("upload"), "Squash into main and push", None, false).test_support().on_click(step(ShipStep::MergeIntoMain { squash: true, message: goal.clone(), push: true })))
+                    .child(theme::float_item(&p, "ship-main", Some("git-commit-horizontal"), "Squash into main", None, false).test_support().on_click(step(ShipStep::MergeIntoMain { squash: true, message: String::new(), push: false })))
+                    .child(theme::float_item(&p, "ship-main-push", Some("upload"), "Squash into main and push", None, false).test_support().on_click(step(ShipStep::MergeIntoMain { squash: true, message: String::new(), push: true })))
                     .child(theme::float_item(&p, "ship-main-rebase", Some("git-branch"), "Rebase into main", None, false).test_support().on_click(step(ShipStep::MergeIntoMain { squash: false, message: String::new(), push: false })));
                 list.into_any_element()
             });

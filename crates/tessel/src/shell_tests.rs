@@ -2328,7 +2328,7 @@ fn work_ships_by_pull_request_or_straight_into_main_and_conflicts_go_to_the_agen
     };
     rig.click(cx, "ship");
     rig.click(cx, "ship-main");
-    assert_eq!(shipped(&mut rig), Some((a.id, tessel_proto::ShipStep::MergeIntoMain { squash: true, message: "Fix login".into(), push: false })), "one commit, named for the work");
+    assert_eq!(shipped(&mut rig), Some((a.id, tessel_proto::ShipStep::MergeIntoMain { squash: true, message: String::new(), push: false })), "one commit, named by the daemon for what it did");
     assert!(rig.exists(cx, "shipped"), "it says it's working on it");
 
     // a conflict: said, and one click hands it to the agent.

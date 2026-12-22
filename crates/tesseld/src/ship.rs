@@ -122,6 +122,18 @@ async fn conflicted(dir: &Path) -> String {
     format!("Conflicts in {}. Nothing was changed.", if files.is_empty() { "some files".to_owned() } else { files.join(", ") })
 }
 
+pub async fn titled(backend: &std::sync::Arc<dyn tessel_agent::Backend>, ws: &Path, root: &Path, goal: &str, mut step: ShipStep) -> ShipStep {
+    let blank = match &mut step {
+        ShipStep::PullRequest { title, .. } => Some((title, home(root).await.upstream)),
+        ShipStep::MergeIntoMain { squash: true, message, .. } => Some((message, home(root).await.branch)),
+        _ => None,
+    };
+    if let Some((words, base)) = blank.filter(|(w, _)| w.trim().is_empty()) {
+        *words = crate::land::subject(backend, ws, &base, goal).await;
+    }
+    step
+}
+
 /// do one step. what it did, in words, and a link if it made one.
 pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<(String, Option<String>), String> {
     let Home { remote, branch: main, upstream } = home(root).await;
@@ -271,6 +283,22 @@ mod tests {
         assert_eq!(github_repo("https://github.com/LeafdTK/tessel.git").as_deref(), Some("LeafdTK/tessel"));
         assert_eq!(github_repo("git@github.com:o/r.git").as_deref(), Some("o/r"));
         assert_eq!(github_repo("/tmp/r.git"), None);
+    }
+
+    #[tokio::test]
+    async fn work_without_a_title_is_named_for_what_it_did() {
+        let (base, root, ws) = repo("titled");
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        sh(&ws, &["commit", "-q", "-am", "fix: count higher"]);
+        let backend: std::sync::Arc<dyn tessel_agent::Backend> = std::sync::Arc::new(tessel_agent::replay::ReplayBackend::new(vec![vec![]]));
+        let goal = "can you fix this it's broken again";
+        let pr = |title: &str| ShipStep::PullRequest { title: title.into(), body: String::new(), draft: false };
+        assert_eq!(titled(&backend, &ws, &root, goal, pr("")).await, pr("fix: count higher"));
+        assert_eq!(titled(&backend, &ws, &root, goal, pr("Mine")).await, pr("Mine"), "a title somebody gave stays");
+        let main = |squash: bool, message: &str| ShipStep::MergeIntoMain { squash, message: message.into(), push: false };
+        assert_eq!(titled(&backend, &ws, &root, goal, main(true, "")).await, main(true, "fix: count higher"));
+        assert_eq!(titled(&backend, &ws, &root, goal, main(false, "")).await, main(false, ""), "a rebase keeps its own commits");
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[tokio::test]

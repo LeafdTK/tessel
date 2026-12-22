@@ -1939,6 +1939,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let goal = live.state.meta.goal.clone();
                 let failed = live.state.proof.as_ref().filter(|p| !force && p.verdict == tessel_proto::proof::Verdict::Failed).map(|p| (p.fingerprint.clone(), p.blocking()));
                 let gate = crate::rules::config(std::path::Path::new(&root)).gate;
+                let backend = self.backend.clone();
                 if force
                     && let Some(live) = self.sessions.get_mut(&session)
                     && let Some(p) = live.state.proof.as_mut().filter(|p| p.verdict == tessel_proto::proof::Verdict::Failed && !p.overridden)
@@ -1955,6 +1956,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     {
                         return Err(RpcError::new(ErrorCode::Conflict, format!("proof failed: {blocking} blocking. fix them, prove it again, or ship anyway")));
                     }
+                    let step = crate::ship::titled(&backend, &dir, std::path::Path::new(&root), &goal, step).await;
                     crate::ship::ship(&dir, std::path::Path::new(&root), &goal, step)
                         .await
                         .map(|(said, url)| Response::Shipped { said, url })
