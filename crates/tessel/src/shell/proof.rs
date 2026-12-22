@@ -226,7 +226,9 @@ impl Shell {
                 .test_support()
                 .aria_label(SharedString::from(format!("Proof: {}", verdict_word(proof))))
                 .h(px(28.))
-                .px(px(11.))
+                .px(px(9.))
+                .min_w_0()
+                .overflow_hidden()
                 .gap(px(6.))
                 .rounded(px(14.))
                 .border_1()
@@ -235,7 +237,8 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.show_checks(cx)))
                 .when(proof.verdict == Verdict::Proving, |d| d.child(super::live_dot(theme::working(&p), &p)))
                 .when(proof.verdict != Verdict::Proving, |d| d.child(Icon::empty().path(if proof.verdict == Verdict::Proven { "icons/badge-check.svg" } else { "icons/circle-alert.svg" }).size(theme::z(12.)).text_color(ink)))
-                .child(div().set(Type::Subheadline).text_color(ink).child(verdict_word(proof)))
+                .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(ink).child(verdict_word(proof)))
+                .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("Open the checks").build(window, cx))
                 .into_any_element(),
         )
     }

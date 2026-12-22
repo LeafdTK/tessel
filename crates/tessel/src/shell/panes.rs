@@ -523,7 +523,7 @@ impl Shell {
             .flex_shrink_0()
             .pl(px(6. + inset))
             .pr_2()
-            .gap_2()
+            .gap(px(6.))
             .border_b_1()
             .border_color(p.separator)
             // a pane's header is title bar: it moves the window.

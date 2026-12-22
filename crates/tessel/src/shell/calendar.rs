@@ -15,7 +15,7 @@ impl CalendarForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             link: cx.new(|cx| InputState::new(window, cx).placeholder("https://… or webcal://…").masked(true)),
-            email: cx.new(|cx| InputState::new(window, cx).placeholder("optional: you@example.com")),
+            email: cx.new(|cx| InputState::new(window, cx).placeholder("Optional: you@example.com")),
         }
     }
 }
