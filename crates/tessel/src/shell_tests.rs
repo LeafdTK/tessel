@@ -2493,7 +2493,7 @@ fn work_ships_by_pull_request_or_straight_into_main_and_conflicts_go_to_the_agen
 
     // a pull request, from the palette's command too.
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("ship.pr", &serde_json::json!({"draft": true}), window, cx))).unwrap().unwrap();
-    assert!(matches!(shipped(&mut rig), Some((_, tessel_proto::ShipStep::PullRequest { draft: true, .. }))));
+    assert!(matches!(shipped(&mut rig), Some((_, tessel_proto::ShipStep::PullRequest { draft: true, title, .. })) if title.is_empty()), "the daemon names it from the work");
     rig.feed(cx, vec![UiEvent::Answer { tag: "ship", result: Ok(Response::Shipped { said: "Opened a pull request into main.".into(), url: Some("https://github.com/o/r/pull/7".into()) }) }]);
     assert!(rig.exists(cx, "shipped-open"), "with its link");
 }
