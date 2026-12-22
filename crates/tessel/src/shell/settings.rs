@@ -515,7 +515,7 @@ impl Shell {
                                 // squeeze into the window and clip instead of scrolling.
                                 .child(div().flex_shrink_0().px_1().set(Type::Headline).child(title))
                                 // a page that lays out cards of its own (hosts) gets no card around it.
-                                .child(if matches!(current, "hosts" | "you" | "keys" | "notifications" | "shortcuts") {
+                                .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "notifications" | "shortcuts") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     super::cards::frame(&p).overflow_hidden().child(div().mt(px(-1.)).child(rows)).into_any_element()
@@ -563,15 +563,18 @@ impl Shell {
     }
 
     fn factory_settings(&self, cx: &mut Context<Self>) -> Div {
+        use super::cards::*;
         let p = self.palette.get();
+        let page = v_flex().gap(theme::z(12.));
         let Some(d) = self.daemon_settings.clone() else {
-            return v_flex().child(div().p_4().set(Type::Callout).text_color(p.secondary).child("Restart the daemon to use these."));
+            return page.child(empty(&p, "Restart the daemon to use these."));
         };
-        let choice = |key: String, current: String, options: &[(&'static str, String)], set: std::rc::Rc<dyn Fn(&str) -> serde_json::Value>, cx: &mut Context<Self>| {
-            let mut tray = theme::tray(&p);
+        type Set = std::rc::Rc<dyn Fn(&str) -> Value>;
+        let choice = |key: &'static str, current: &str, options: &[(&'static str, String)], wide: bool, set: Set, cx: &mut Context<Self>| {
+            let mut tray = theme::tray(&p).when(wide, |d| d.w_full());
             for (value, label) in options.iter().cloned() {
                 let set = set.clone();
-                tray = tray.child(theme::segment(&p, SharedString::from(format!("{key}-{value}")), label, current == value).test_support().on_click(cx.listener(move |this, _, window, cx| {
+                tray = tray.child(theme::segment(&p, SharedString::from(format!("{key}-{value}")), label, current == value).test_support().when(wide, |d| d.flex_1().justify_center()).on_click(cx.listener(move |this, _, window, cx| {
                     if let Err(e) = this.exec("daemon.set", &set(value), window, cx) {
                         this.error = Some(e);
                     }
@@ -579,58 +582,103 @@ impl Shell {
             }
             tray
         };
-        let named = |value: &'static str, fallback: &str| -> (&'static str, String) {
-            let found = self.models.iter().find(|m| m.value == value || m.id == value);
-            let label = match found {
+        let words = |options: &[(&'static str, &str)]| options.iter().map(|(v, l)| (*v, (*l).to_owned())).collect::<Vec<_>>();
+
+        let mut levels = words(&[("me", "Everything"), ("agent", "Big decisions"), ("ui", "Design only"), ("full", "Nothing")]);
+        let level = match d.autonomy.as_str() {
+            "custom" if d.bother.trim().is_empty() => "agent",
+            known @ ("me" | "ui" | "full" | "custom") => known,
+            _ => "agent",
+        };
+        let about = match level {
+            "me" => "Finished work waits for you to approve it.".to_owned(),
+            "ui" => "How something looks or reads. It decides the rest.".to_owned(),
+            "full" => "It decides everything itself.".to_owned(),
+            "custom" => format!("Only when {}.", d.bother.trim().trim_end_matches('.')),
+            _ => "Product choices, risks and unclear tasks.".to_owned(),
+        };
+        if level == "custom" {
+            levels.push(("custom", "Your rule".to_owned()));
+        }
+        let interrupt = v_flex()
+            .px_4()
+            .py_3()
+            .gap(theme::z(10.))
+            .border_t_1()
+            .border_color(p.separator)
+            .child(v_flex().gap(px(2.)).child(div().set(Type::Body).child("Interrupt me for")).child(div().set(Type::Subheadline).text_color(p.secondary).child(about)))
+            .child(choice("autonomy", level, &levels, true, std::rc::Rc::new(|v: &str| if v == "custom" { json!({}) } else { json!({"autonomy": v}) }), cx));
+        let decisions = card(&p, "factory-decisions", "Decisions", vec![]).child(interrupt).child(self.setting_row(
+            "When a task is done",
+            "",
+            choice("land", &d.land, &words(&[("main", "Land on main"), ("pr", "Open a PR"), ("keep", "Keep the branch")]), false, std::rc::Rc::new(|v: &str| json!({"land": v})), cx),
+        ));
+
+        let named = |value: &str, fallback: &str| {
+            let label = match self.models.iter().find(|m| m.value == value || m.id == value) {
                 Some(m) if m.name.chars().any(|c| c.is_ascii_digit()) => m.name.clone(),
                 Some(m) if !m.id.is_empty() => model_name(&m.id),
                 _ if value.starts_with("claude-") => model_name(value),
                 _ => fallback.to_owned(),
             };
-            (value, label)
+            (value.to_owned(), label)
         };
-        let models: Vec<(&'static str, String)> = vec![named("haiku", "Haiku"), named("sonnet", "Sonnet"), named("opus", "Opus"), named("claude-fable-5-2", "Fable")];
-        let mut col = v_flex();
-        col = col.child(self.setting_row("Bother me", "", choice("autonomy".into(), d.autonomy.clone(), &[("me", "For anything".to_owned()), ("agent", "Critical decisions".to_owned()), ("ui", "UI choices".to_owned()), ("full", "Never".to_owned())], std::rc::Rc::new(|v: &str| json!({"autonomy": v})), cx)));
-        col = col.child(self.setting_row("When a task is done", "", choice("land".into(), d.land.clone(), &[("main", "Land on main".to_owned()), ("pr", "Open a PR".to_owned()), ("keep", "Keep the branch".to_owned())], std::rc::Rc::new(|v: &str| json!({"land": v})), cx)));
-        for (job, name, _) in tessel_proto::ROLES {
+        let known = [named("haiku", "Haiku"), named("sonnet", "Sonnet"), named("opus", "Opus"), named("claude-fable-5-2", "Fable")];
+        let mut models = card(&p, "factory-models", "Models", vec![]);
+        for ((job, name, _), id) in tessel_proto::ROLES.into_iter().zip(role_menus()) {
             let current = d.role(job);
-            let mut options: Vec<(&'static str, String)> = Vec::new();
+            let mut options: Vec<(String, String)> = Vec::new();
             if job == "check" {
-                options.push(("auto", "By size".to_owned()));
+                options.push(("auto".to_owned(), "Automatic".to_owned()));
             }
-            options.extend(models.iter().cloned());
+            options.extend(known.iter().cloned());
             let same = |v: &str| self.models.iter().any(|m| (m.value == v || m.id == v) && (m.value == current || m.id == current));
-            let listed = options.iter().map(|(v, _)| *v).find(|v| *v == current).or_else(|| options.iter().map(|(v, _)| *v).find(|v| same(v)));
-            let chosen = listed.unwrap_or_else(|| {
-                options.push(("own", model_name(&current)));
-                "own"
+            let listed = options.iter().find(|(v, _)| *v == current).or_else(|| options.iter().find(|(v, _)| same(v))).cloned();
+            let (current, label) = listed.unwrap_or_else(|| {
+                let own = (current.clone(), model_name(&current));
+                options.push(own.clone());
+                own
             });
             let roles = d.roles.clone();
-            let set: std::rc::Rc<dyn Fn(&str) -> serde_json::Value> = std::rc::Rc::new(move |m: &str| {
-                if m == "own" {
-                    return json!({});
-                }
-                let mut r = roles.clone();
-                r.insert(job.to_owned(), m.to_owned());
-                json!({"roles": r})
-            });
-            col = col.child(self.setting_row(name, "", choice(format!("role-{job}"), chosen.to_owned(), &options, set, cx)));
+            let menu = self.select(
+                super::select::Select { id, label, options, current, width: Some(180.), height: theme::CONTROL_H, up: false },
+                std::rc::Rc::new(move |this: &mut Shell, model: &str, window: &mut Window, cx: &mut Context<Shell>| {
+                    let mut roles = roles.clone();
+                    roles.insert(job.to_owned(), model.to_owned());
+                    if let Err(e) = this.exec("daemon.set", &json!({"roles": roles}), window, cx) {
+                        this.error = Some(e);
+                    }
+                }),
+                cx,
+            );
+            models = models.child(self.setting_row(role_label(name), "", menu));
         }
+
         let parallel = d.parallel.map_or_else(|| "auto".to_owned(), |n| n.to_string());
-        col = col.child(self.setting_row("Tasks at once", "", choice("parallel".into(), parallel, &[("auto", "Auto".to_owned()), ("1", "1".to_owned()), ("2", "2".to_owned()), ("3", "3".to_owned()), ("4", "4".to_owned()), ("6", "6".to_owned()), ("8", "8".to_owned())], std::rc::Rc::new(|v: &str| json!({"parallel": v.parse::<u32>().ok()})), cx)));
         let cap = d.week_cap.map_or_else(|| "off".to_owned(), |c| c.to_string());
-        let mut caps: Vec<(&'static str, String)> = vec![("40", "40%".to_owned()), ("60", "60%".to_owned()), ("80", "80%".to_owned()), ("off", "All of it".to_owned())];
+        let mut caps = words(&[("40", "40%"), ("60", "60%"), ("80", "80%"), ("off", "All")]);
+        let mut chosen = cap.as_str();
         if !caps.iter().any(|(v, _)| *v == cap) {
             caps.insert(0, ("own", format!("{cap}%")));
+            chosen = "own";
         }
-        let current = if caps[0].0 == "own" { "own".to_owned() } else { cap };
-        col = col.child(self.setting_row("Weekly limit to use", "", choice("week-cap".into(), current, &caps, std::rc::Rc::new(move |v: &str| if v == "own" { json!({}) } else { json!({"week_cap": v.parse::<u32>().ok()}) }), cx)));
-        col
+        let limits = card(&p, "factory-limits", "Limits", vec![])
+            .child(self.setting_row(
+                "Tasks at once",
+                "",
+                choice("parallel", &parallel, &words(&[("auto", "Auto"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("6", "6"), ("8", "8")]), false, std::rc::Rc::new(|v: &str| json!({"parallel": v.parse::<u32>().ok()})), cx),
+            ))
+            .child(self.setting_row(
+                "Share of the weekly limit",
+                "",
+                choice("week-cap", chosen, &caps, false, std::rc::Rc::new(|v: &str| if v == "own" { json!({}) } else { json!({"week_cap": v.parse::<u32>().ok()}) }), cx),
+            ));
+        page.child(decisions).child(models).child(limits)
     }
 
-    pub(crate) fn setting_row(&self, label: &'static str, hint: &'static str, control: impl IntoElement) -> Div {
+    pub(crate) fn setting_row(&self, label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Div {
         let p = self.palette.get();
+        let (label, hint) = (label.into(), hint.into());
         h_flex()
             .min_h(px(52.))
             .px_4()
@@ -920,6 +968,17 @@ fn installed_fonts(cx: &App) -> std::sync::Arc<Vec<String>> {
         .clone()
 }
 
+fn role_menus() -> impl Iterator<Item = &'static str> {
+    static IDS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| tessel_proto::ROLES.iter().map(|(job, ..)| format!("role-{job}")).collect());
+    IDS.iter().map(String::as_str)
+}
+
+fn role_label(name: &str) -> String {
+    let mut chars = name.chars();
+    let first = chars.next().map(|c| c.to_lowercase().to_string()).unwrap_or_default();
+    format!("Model for {first}{}", chars.as_str())
+}
+
 fn model_name(id: &str) -> String {
     let mut parts = id.trim_start_matches("claude-").split('-');
     let family = parts.next().unwrap_or_default();
@@ -934,6 +993,13 @@ fn model_name(id: &str) -> String {
 
 #[cfg(test)]
 mod model_names {
+    #[test]
+    fn a_role_says_it_picks_a_model() {
+        assert_eq!(super::role_label("Building"), "Model for building");
+        assert_eq!(super::role_label("Answering in Slack"), "Model for answering in Slack");
+        assert_eq!(super::role_menus().count(), tessel_proto::ROLES.len());
+    }
+
     #[test]
     fn a_model_id_reads_as_its_name_and_version() {
         assert_eq!(super::model_name("claude-opus-5-5"), "Opus 5.5");
