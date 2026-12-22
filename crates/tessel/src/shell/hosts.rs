@@ -450,8 +450,8 @@ impl Shell {
         let has_token = super::INDOORS.load(std::sync::atomic::Ordering::Relaxed) || tessel_remote::vercel::token().is_some();
         self.hosts.form = Some(HostForm {
             vercel: false,
-            name: field("Dev box", "", window, cx),
-            ssh: field("you@devbox.example.com, or a Host from ~/.ssh/config", "", window, cx),
+            name: field("Build server", "", window, cx),
+            ssh: field("you@host.example.com, or a Host from ~/.ssh/config", "", window, cx),
             key: field("~/.ssh/id_ed25519", "", window, cx),
             port: field("7731", &tessel_remote::quic::DEFAULT_PORT.to_string(), window, cx),
             vcpus: 2,
@@ -879,7 +879,7 @@ impl Shell {
                         .rounded(px(theme::R_TILE))
                         .hover(|d| d.bg(p.hover))
                         .child(div().size(px(26.)).flex_shrink_0().flex().items_center().justify_center().rounded(px(6.)).bg(p.fill).child(Icon::empty().path("icons/plus.svg").size(z(14.)).text_color(p.label)))
-                        .child(div().set(Type::Body).text_color(p.label).child("Connect a dev box"))
+                        .child(div().set(Type::Body).text_color(p.label).child("Add a host"))
                         .on_click(settings(true)),
                 )
                 .child(theme::float_sep(&p))
@@ -931,7 +931,7 @@ impl Shell {
                 .hover(|d| d.bg(p.hover))
                 .on_click(cx.listener(|this, _, window, cx| this.setup_flow_new(window, cx)))
                 .child(div().size(px(30.)).flex_shrink_0().flex().items_center().justify_center().rounded(px(8.)).bg(p.fill).child(Icon::empty().path("icons/plus.svg").size(z(15.)).text_color(p.label)))
-                .child(v_flex().child(div().set(Type::Body).child("Add a dev box")).child(div().set(Type::Subheadline).text_color(p.secondary).child("A machine over SSH, or a Vercel sandbox"))),
+                .child(v_flex().child(div().set(Type::Body).child("Add a host")).child(div().set(Type::Subheadline).text_color(p.secondary).child("Over SSH, or a Vercel sandbox"))),
         );
         v_flex()
             .gap_3()

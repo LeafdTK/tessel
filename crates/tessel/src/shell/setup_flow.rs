@@ -367,7 +367,7 @@ impl Shell {
         let running = step == Step::Setup && self.flow_run().is_none_or(|r| r.done.is_none());
         let failed = self.flow_run().and_then(|r| r.done.as_ref()).is_some_and(Result::is_err);
         let title = match step {
-            Step::Where => "Add a dev box".to_owned(),
+            Step::Where => "Add a host".to_owned(),
             Step::Bring => "Bring your Claude".to_owned(),
             Step::Setup if failed => format!("{name} isn't set up"),
             Step::Setup => format!("Setting up {name}"),
@@ -445,7 +445,7 @@ impl Shell {
                 v_flex()
                     .id("setup-flow")
                     .test_support()
-                    .aria_label("Set up a dev box")
+                    .aria_label("Set up a host")
                     .w(px(600.))
                     .max_w(relative(0.92))
                     .max_h(relative(0.92))
@@ -499,8 +499,8 @@ impl Shell {
                 h_flex()
                     .gap_3()
                     .items_stretch()
-                    .child(card("flow-kind-ssh", "server", "A machine over SSH", "A cloud VM or a box at home", !vercel, false, cx))
-                    .child(card("flow-kind-vercel", "cloud", "A Vercel sandbox", "Runs only while you use it", vercel, true, cx)),
+                    .child(card("flow-kind-ssh", "server", "Over SSH", "A cloud VM or a computer at home", !vercel, false, cx))
+                    .child(card("flow-kind-vercel", "cloud", "Vercel sandbox", "Runs only while you use it", vercel, true, cx)),
             )
             .child(self.flow_fields(cx))
             .into_any_element()

@@ -252,7 +252,7 @@ impl Shell {
         let Some(tx) = PROMISED.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { return };
         let _ = tx.send(match result {
             Ok(tessel_proto::Response::Bytes { data, .. }) => base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string()),
-            Ok(_) => Err("the box's tessel is too old to send files".into()),
+            Ok(_) => Err("the host's tessel is too old to send files".into()),
             Err(e) => Err(e),
         });
     }
@@ -282,7 +282,7 @@ impl Shell {
                 }
                 Err(e) => format!("It came garbled: {e}."),
             },
-            Ok(_) => "The box's tessel is too old to send files. Update tessel there.".into(),
+            Ok(_) => "The host's tessel is too old to send files. Update tessel there.".into(),
             Err(e) => format!("Couldn't download it: {e}."),
         });
         cx.notify();

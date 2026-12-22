@@ -459,7 +459,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `browser.open` | Open the browser |  | url?: where to go (the workspace's server if not given) |
 | `browser.pick` | Point at part of the page |  |  |
 | `host.use` | Show this Mac |  | host: a host's id or name (Settings › Hosts), or mac. the window shows that machine's chats |
-| `host.add` | Add a dev box… |  | opens Settings › Hosts to add one (`tesselctl host add` does it without the window) |
+| `host.add` | Add a host… |  | opens Settings › Hosts to add one (`tesselctl host add` does it without the window) |
 | `host.list` | Every host |  |  |
 | `host.bring` | Bring your Claude to a host… |  | host: id or name. its sign-in, CLAUDE.md, settings, skills, git identity: picked in the setup flow |
 | `app.factory` | Software factory: On |  | on: true|false. proving changes against the house rules |

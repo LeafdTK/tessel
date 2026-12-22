@@ -1375,8 +1375,8 @@ impl Shell {
                         self.draft_append = Some(mention);
                     }
                 }
-                Ok(_) => self.error = Some("The box's tessel is too old to take files. Update tessel there.".into()),
-                Err(e) => self.error = Some(format!("Couldn't send it to the box: {e}")),
+                Ok(_) => self.error = Some("The host's tessel is too old to take files. Update tessel there.".into()),
+                Err(e) => self.error = Some(format!("Couldn't send it to the host: {e}")),
             },
             UiEvent::Answer { tag: "folder.info", result } => {
                 if let Some(path) = self.folder_asked.borrow_mut().take() {

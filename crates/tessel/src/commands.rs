@@ -140,7 +140,7 @@ pub static COMMANDS: &[Spec] = &[
     c("browser.open", "Open the browser", "globe", None, "{}", "url?: where to go (the workspace's server if not given)"),
     c("browser.pick", "Point at part of the page", "mouse-pointer-click", None, "{}", ""),
     c("host.use", "Show this Mac", "laptop", None, r#"{"host":"mac"}"#, "host: a host's id or name (Settings › Hosts), or mac. the window shows that machine's chats"),
-    c("host.add", "Add a dev box…", "server", None, "{}", "opens Settings › Hosts to add one (`tesselctl host add` does it without the window)"),
+    c("host.add", "Add a host…", "server", None, "{}", "opens Settings › Hosts to add one (`tesselctl host add` does it without the window)"),
     q("host.list", "Every host", ""),
     q("host.bring", "Bring your Claude to a host…", "host: id or name. its sign-in, CLAUDE.md, settings, skills, git identity: picked in the setup flow"),
     c("app.factory", "Software factory: On", "factory", None, r#"{"on":true}"#, "on: true|false. proving changes against the house rules"),
