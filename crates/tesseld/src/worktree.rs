@@ -56,6 +56,10 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
         Some(b) => b.clone(),
         None => default_base(&repo_path).await,
     };
+    let from = match &spec.resume {
+        Some(b) => remote_or_local(&repo_path, b).await,
+        None => base.clone(),
+    };
 
     let name = match &spec.name {
         Some(n) => {
@@ -86,10 +90,16 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
         std::fs::create_dir_all(parent).map_err(|e| RpcError::new(ErrorCode::Internal, format!("creating {}: {e}", parent.display())))?;
     }
     let path_str = path.to_string_lossy().into_owned();
-    git(&repo_path, &["worktree", "add", "-b", &branch, &path_str, &base], Duration::from_secs(120))
+    git(&repo_path, &["worktree", "add", "-b", &branch, &path_str, &from], Duration::from_secs(120))
         .await
         .map_err(|e| RpcError::new(ErrorCode::Invalid, format!("git worktree add failed: {e}")))?;
-    if let Ok(start) = git(&repo_path, &["rev-parse", &format!("{base}^{{commit}}")], QUICK).await {
+    let mut start = git(&repo_path, &["rev-parse", &format!("{from}^{{commit}}")], QUICK).await;
+    if spec.resume.is_some()
+        && let Ok(left) = git(&repo_path, &["merge-base", &from, &base], QUICK).await
+    {
+        start = Ok(left);
+    }
+    if let Ok(start) = start {
         let _ = git(&repo_path, &["update-ref", &base_ref(&branch), start.trim()], QUICK).await;
     }
     if let Some(url) = &spec.issue
@@ -364,6 +374,44 @@ mod tests {
         assert!(Path::new(&made.path).join("pushed.txt").exists(), "what was pushed to the branch is there");
         let here = create(src.to_str().unwrap(), &WorktreeSpec { base: Some("main".into()), name: Some("plain".into()), ..Default::default() }, &tmp.path().join("ws"), "").await;
         assert!(here.is_ok(), "a branch the remote has as well still works");
+    }
+
+    #[tokio::test]
+    async fn work_picked_up_again_is_still_measured_from_main() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (seed, bare, src) = (tmp.path().join("seed"), tmp.path().join("bare.git"), tmp.path().join("r"));
+        std::fs::create_dir_all(&seed).unwrap();
+        repo(&seed).await;
+        let run = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        run(&seed, &["branch", "-M", "main"]);
+        run(tmp.path(), &["clone", "-q", "--bare", seed.to_str().unwrap(), bare.to_str().unwrap()]);
+        run(&seed, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        run(&seed, &["config", "user.name", "t"]);
+        run(&seed, &["config", "user.email", "t@example.invalid"]);
+        let left = run(&seed, &["rev-parse", "HEAD"]);
+        run(&seed, &["checkout", "-qb", "tessel/panel"]);
+        std::fs::write(seed.join("panel.txt"), "made before the sandbox broke\n").unwrap();
+        run(&seed, &["add", "-A"]);
+        run(&seed, &["commit", "-qm", "feat: panel"]);
+        run(&seed, &["push", "-q", "origin", "tessel/panel"]);
+        run(&seed, &["checkout", "-q", "main"]);
+        std::fs::write(seed.join("other.txt"), "someone else landed\n").unwrap();
+        run(&seed, &["add", "-A"]);
+        run(&seed, &["commit", "-qm", "feat: other"]);
+        run(&seed, &["push", "-q", "origin", "main"]);
+        run(tmp.path(), &["clone", "-q", bare.to_str().unwrap(), src.to_str().unwrap()]);
+        let spec = WorktreeSpec { resume: Some("tessel/panel".into()), name: Some("panel".into()), ..Default::default() };
+        let made = create(src.to_str().unwrap(), &spec, &tmp.path().join("ws"), "").await.unwrap();
+        let ws = Path::new(&made.path);
+        assert!(ws.join("panel.txt").exists(), "the work so far is there");
+        assert_eq!(run(ws, &["rev-parse", &base_ref("tessel/panel")]), left);
+        let change = crate::proof::change(ws).await.unwrap();
+        assert_eq!(change.paths, ["panel.txt"], "a reviewer sees what was done before, and nothing of main's");
+        assert_eq!(change.subjects, ["feat: panel"]);
     }
 
     #[tokio::test]

@@ -695,22 +695,22 @@ impl Hub {
         let name = self.free_name(id, &title, &create.cwd);
         let also: Vec<String> = self.tasks.get(id).map(|t| t.also.iter().map(|a| a.repo.clone()).collect()).unwrap_or_default();
         let on_pr = self.tasks.get(id).filter(|t| t.source.as_deref().and_then(crate::mentions::thread_of).is_some_and(|(_, _, pr)| pr));
-        let mut base = match on_pr.and_then(|t| t.land.as_deref()).map(board::parse_land) {
+        let base = match on_pr.and_then(|t| t.land.as_deref()).map(board::parse_land) {
             Some(board::Land::Branch(b)) => Some(b),
             _ => None,
         };
-        let mut name = name;
+        let (mut name, mut resume) = (name, None);
         if let Some(b) = self.tasks.get(id).and_then(|t| t.resume.clone()) {
             let same = b.strip_prefix("tessel/").map(str::to_owned).filter(|n| crate::worktree::slug(n) == *n).filter(|n| board::git(std::path::Path::new(&create.cwd), &["show-ref", "--verify", "--quiet", &format!("refs/heads/tessel/{n}")]).is_none());
             if let Some(n) = same {
                 name = n;
             }
-            base = Some(b);
+            resume = Some(b);
         }
         if let Some(t) = self.tasks.get_mut(id) {
             t.branch = Some(format!("tessel/{}", crate::worktree::slug(&name)));
         }
-        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, name: Some(name), ..Default::default() }, also);
+        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, resume, name: Some(name), ..Default::default() }, also);
     }
 
     fn free_name(&self, id: &str, title: &str, repo: &str) -> String {
