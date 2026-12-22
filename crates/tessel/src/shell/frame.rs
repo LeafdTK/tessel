@@ -9,7 +9,7 @@ pub(crate) const GUTTER: f32 = 20.;
 pub(crate) const VIEW_H: f32 = 40.;
 pub(crate) const BAND_H: f32 = 40.;
 pub(crate) const ROW_H: f32 = 44.;
-const MARK: f32 = 14.;
+pub(crate) const MARK: f32 = 14.;
 const PROJECTS: usize = 8;
 const TIGHT: f32 = 600.;
 
@@ -165,7 +165,7 @@ pub(crate) fn portion(share: f32, ink: Hsla) -> Div {
 }
 
 pub(crate) fn lead(el: impl IntoElement) -> Div {
-    h_flex().w(theme::z(22.)).flex_shrink_0().justify_center().child(el)
+    h_flex().w(theme::z(18.)).flex_shrink_0().child(el)
 }
 
 pub(crate) fn band(p: &Palette, lead: Option<Div>, title: impl Into<SharedString>, n: Option<usize>) -> Div {
@@ -534,7 +534,7 @@ impl Shell {
                 theme::side_row(&p, SharedString::from(format!("stage-project-{name}")), here, theme::SIDE_ROW_H)
                     .test_support()
                     .items_center()
-                    .child(super::avatar::letter(&name, f32::from(theme::z(17.)), f32::from(theme::z(5.)), &p))
+                    .child(super::avatar::letter(&name, f32::from(theme::z(theme::SIDE_ICON)), f32::from(theme::z(5.)), &p))
                     .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
                     .when(needs > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(needs.to_string())))
                     .when(needs == 0 && live, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))

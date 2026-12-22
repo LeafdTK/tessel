@@ -32,15 +32,15 @@
           },
           {
             "type": "row",
-            "px": 12,
-            "py": 8,
-            "gap": 4,
+            "pb": 8,
             "children": [
               {
                 "type": "button",
                 "id": "settings",
                 "action": "settings",
-                "icon": "settings"
+                "icon": "settings",
+                "label": "Settings",
+                "variant": "text"
               }
             ]
           }

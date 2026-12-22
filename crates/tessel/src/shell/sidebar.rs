@@ -71,9 +71,9 @@ impl Shell {
         let name = title.to_owned();
         let count = if queue { self.model.attention_queue().len() } else { self.model.sessions.iter().filter(|s| project_name(s) == title && s.attention.is_none()).count() };
         let tile = if queue {
-            div().size(theme::z(16.)).flex_shrink_0().flex().items_center().justify_center().rounded(theme::z(4.)).bg(theme::needs(&p).opacity(0.16)).child(Icon::empty().path("icons/bell.svg").size(theme::z(10.)).text_color(theme::needs(&p))).into_any_element()
+            div().size(theme::z(theme::SIDE_ICON)).flex_shrink_0().flex().items_center().justify_center().rounded(theme::z(4.)).bg(theme::needs(&p).opacity(0.16)).child(Icon::empty().path("icons/bell.svg").size(theme::z(10.)).text_color(theme::needs(&p))).into_any_element()
         } else {
-            super::avatar::letter(title, 18., 5., &p).into_any_element()
+            super::avatar::letter(title, f32::from(theme::z(theme::SIDE_ICON)), f32::from(theme::z(5.)), &p).into_any_element()
         };
         let mut row = h_flex()
             .id(SharedString::from(format!("project-{title}")))
@@ -82,11 +82,10 @@ impl Shell {
             // a little air above and below, so a hovered header never touches a selected row.
             .h(px(crate::model::HEADER_H - 3.))
             .my(px(1.5))
-            .mx_2()
-            .pl(px(8.))
-            .pr(px(8.))
+            .mx(theme::z(theme::SIDE_INSET))
+            .px(theme::z(theme::SIDE_PAD))
             // the name starts where the chats' titles do: one line down the list.
-            .gap(px(4.))
+            .gap(theme::z(theme::SIDE_GAP))
             .items_center()
             .rounded(theme::z(theme::by_height(crate::model::HEADER_H - 3.)))
             // liquid: each project's header is a strip of glass over the desktop.

@@ -753,6 +753,16 @@ impl Shell {
         self.goal.log.values().rev().find(|e| e.task_id == t.id && e.from != Some(e.to)).map_or(t.updated_ms, |e| e.at_ms)
     }
 
+    pub(crate) fn goal_card_time(&self, t: &Task, now: u64) -> Option<String> {
+        let started = t.session.is_some() || t.worker.is_some();
+        match Lane::of(t) {
+            Lane::Todo | Lane::Needs => None,
+            Lane::Working if !started => None,
+            _ if limit_wait(t).is_some() => None,
+            _ => Some(super::stage::age_of(self.goal_since(t), now)),
+        }
+    }
+
     pub(crate) fn goal_card_line(&self, t: &Task, now: u64) -> String {
         match Lane::of(t) {
             Lane::Todo if super::later::asleep_task(t, now) => sentence(&super::later::until_label(t.snoozed.as_ref().map_or(0, |z| z.until_ms), chrono::Local::now())),
@@ -768,18 +778,15 @@ impl Shell {
             Lane::Working if t.session.is_none() && t.worker.is_none() && limit_wait(t).is_none() => "Starting".to_owned(),
             Lane::Working | Lane::Checking => match limit_wait(t) {
                 Some(w) => w,
-                None => {
-                    let age = super::stage::age_of(self.goal_since(t), now);
-                    match self.stage_doing(t) {
-                        doing if matches!(doing.as_str(), "Building" | "Checking" | "Working") => age,
-                        doing => format!("{doing} · {age}"),
-                    }
-                }
+                None => match self.stage_doing(t) {
+                    doing if matches!(doing.as_str(), "Building" | "Checking" | "Working") => String::new(),
+                    doing => doing,
+                },
             },
             Lane::Needs if t.state == TaskState::Landed => "Ready to merge".to_owned(),
             Lane::Needs => first_sentences(&sentence(&needs_split(t.ask.as_deref().unwrap_or("It waits for you")).0), 90),
-            Lane::Done if t.walk => walked(&t.tried).unwrap_or_else(|| when(self.goal_since(t), now)),
-            Lane::Done => when(self.goal_since(t), now),
+            Lane::Done if t.walk => walked(&t.tried).unwrap_or_default(),
+            Lane::Done => String::new(),
         }
     }
 
@@ -789,7 +796,6 @@ impl Shell {
             return None;
         }
         let p = self.palette.get();
-        let now = now_ms();
         let lanes = Lane::ALL.into_iter().filter(|l| kids.iter().any(|t| Lane::of(t) == *l)).count();
         let across = |n: usize| px(((self.goal.width.get() - f32::from(theme::z(GAP)) * (n - 1) as f32) / n as f32 - 0.05).max(1.));
         let mut row = h_flex().id("goal-board").test_support().w_full().items_start().gap(theme::z(if lanes == 2 { 24. } else { GAP }));
@@ -820,27 +826,7 @@ impl Shell {
             );
             let mut cards = if lanes == 1 { h_flex().w_full().flex_wrap().items_stretch().gap(theme::z(GAP)) } else { v_flex().w_full().gap(theme::z(8.)) };
             for t in mine {
-                let id = t.id.clone();
-                cards = cards.child(
-                    v_flex()
-                        .id(SharedString::from(format!("goal-card-{}", t.id)))
-                        .test_support()
-                        .map(|d| if lanes == 1 { d.w(across(3)) } else { d.w_full() })
-                        .p(theme::z(12.))
-                        .gap(theme::z(6.))
-                        .rounded(theme::z(theme::R_CARD))
-                        .bg(p.raised)
-                        .border_1()
-                        .border_color(p.separator)
-                        .cursor_pointer()
-                        .hover(|d| d.border_color(p.tertiary))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.stage_pick_now(Some(id.clone()));
-                            cx.notify();
-                        }))
-                        .child(div().w_full().set(Type::Body).text_color(p.label).child(t.title.clone()))
-                        .child(div().w_full().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.goal_card_line(t, now))),
-                );
+                cards = cards.child(div().map(|d| if lanes == 1 { d.w(across(3)) } else { d.w_full() }).child(self.lane_card(t, lane, cx)));
             }
             col = col.child(cards);
             if long {

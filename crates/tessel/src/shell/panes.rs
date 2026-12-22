@@ -613,10 +613,18 @@ impl Shell {
 
     pub(crate) fn gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.drawer("sidebar").is_none().then(|| {
+            let p = self.palette.get();
             div()
                 .flex_shrink_0()
-                .p_2()
-                .child(Button::new("rail-settings").ghost().small().icon(Icon::empty().path("icons/settings.svg")).tooltip("Settings").on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))))
+                .pb(theme::z(theme::SIDE_INSET))
+                .child(
+                    theme::side_row(&p, "rail-settings", false, theme::SIDE_ROW_H)
+                        .test_support()
+                        .items_center()
+                        .child(theme::side_icon(&p, "settings"))
+                        .child(div().flex_1().set(Type::Body).text_color(p.label).child("Settings"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                )
                 .into_any_element()
         })
     }

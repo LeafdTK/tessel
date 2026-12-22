@@ -163,8 +163,8 @@ pub(crate) fn shelf_trigger(p: &Palette, id: &'static str, icon: &str, label: &'
         .w_full()
         .h(theme::z(30.))
         .px(theme::z(theme::SIDE_PAD))
-        .gap(theme::z(10.))
-        .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary))
+        .gap(theme::z(theme::SIDE_GAP))
+        .child(theme::side_icon(p, icon))
         .child(div().flex_1().set(Type::Body).font_weight(FontWeight::NORMAL).text_color(p.label).child(label))
         .child(theme::count_pill(p, n.to_string(), false));
     Button::new(SharedString::from(format!("{id}-open"))).ghost().w_full().h_auto().p_0().rounded(theme::z(theme::by_height(30.))).child(row)

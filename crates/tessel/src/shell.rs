@@ -1996,7 +1996,7 @@ impl Shell {
                         h_flex()
                             .id(ElementId::from(SharedString::from(format!("sub-{sid}-{task}"))))
                             .h(px(crate::model::SUB_H))
-                            .ml(px(SESSION_INDENT + 2.))
+                            .ml(theme::z(theme::SIDE_INSET + theme::SIDE_PAD + MARK_COL))
                             .mr_2()
                             .pr_2()
                             .gap_2()
@@ -2018,14 +2018,15 @@ impl Shell {
         let nav_row = |id: &'static str, icon: &'static str, label: &'static str, on: bool, trailing: AnyElement| {
             theme::side_row(&p, id, on, NAV_ROW_H)
                 .items_center()
-                .child(gpui_kit::component::Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary))
+                .child(theme::side_icon(&p, icon))
                 .child(div().flex_1().set(Type::Body).text_color(p.label).child(label))
                 .child(trailing)
         };
         let nav = v_flex()
             .flex_shrink_0()
             .pb(px(NAV_PAD))
-            .child(div().mx_2().mb(px(PICKER_GAP)).child(self.host_picker(cx)))
+            .gap(theme::z(1.))
+            .child(div().mx(theme::z(theme::SIDE_INSET)).mb(theme::z(PICKER_GAP)).child(self.host_picker(cx)))
             .child(nav_row("nav-new", "square-pen", "New chat", self.show_new && !self.overview, self.keycaps_for("session.new").into_any_element()).on_click(cx.listener(|this, _, _, cx| this.show_new_session(cx))))
             .child(
                 nav_row(
@@ -2040,7 +2041,7 @@ impl Shell {
             );
         let shelves: Vec<AnyElement> = [self.archived_row(cx), self.deleted_row(cx)].into_iter().flatten().collect();
         let list = list.when(!shelves.is_empty(), |d| d.child(v_flex().pt(px(8.)).px(theme::z(theme::SIDE_INSET)).children(shelves)));
-        v_flex().id("sidebar-sessions").flex_1().min_h_0().child(nav).child(list)
+        v_flex().id("sidebar-sessions").size_full().min_h_0().child(nav).child(list).children(self.usage_line())
     }
 
     /// a chat in the sidebar: what it is, and under it one quiet line with
@@ -2076,9 +2077,8 @@ impl Shell {
             .relative()
             .h(px(crate::model::ROW_H - 3.))
             .my(px(1.5))
-            .mx_2()
-            .pl(px(SESSION_INDENT - MARK_COL))
-            .pr_2()
+            .mx(theme::z(theme::SIDE_INSET))
+            .px(theme::z(theme::SIDE_PAD))
             .rounded(theme::z(theme::by_height(crate::model::ROW_H - 3.)))
             // liquid: the chat you're in is a bead of glass tinted with the accent;
             // one that's working (or wants you) glows under its glass.
@@ -2091,7 +2091,7 @@ impl Shell {
             .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
             .on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover_warm(sid, *on, cx)))
             .on_click(cx.listener(move |this, _, _, cx| this.open(sid, cx)))
-            .child(div().w(px(MARK_COL)).flex_shrink_0().self_start().pt(px(5.)).child(mark(state)))
+            .child(div().w(theme::z(MARK_COL)).pl(theme::z((theme::SIDE_ICON - frame::MARK) / 2.)).flex_shrink_0().self_start().pt(px(5.)).child(mark(state)))
             .child(
                 v_flex()
                     .flex_1()
@@ -3154,11 +3154,7 @@ const NAV_PAD: f32 = 8.0;
 /// how far the list starts below the top of the sidebar's content.
 const PICKER_GAP: f32 = 6.0;
 
-/// how far in a session's row starts: under its project's name, past the
-/// disclosure and tile.
-/// where a chat's title starts in the sidebar: under its project's name.
-const SESSION_INDENT: f32 = 30.0;
-const MARK_COL: f32 = 22.0;
+const MARK_COL: f32 = theme::SIDE_ICON + theme::SIDE_GAP;
 
 /// a session's second line, and the time to show beside its name: why it
 /// wants you and for how long, or what it is doing and for how long.

@@ -623,6 +623,8 @@ pub const SIDE_ROW_H: f32 = 30.0;
 pub const SIDE_TWO_H: f32 = 39.0;
 pub const SIDE_INSET: f32 = 8.0;
 pub const SIDE_PAD: f32 = 8.0;
+pub const SIDE_ICON: f32 = 17.0;
+pub const SIDE_GAP: f32 = 10.0;
 
 pub const fn by_height(h: f32) -> f32 {
     h * 0.3
@@ -856,12 +858,17 @@ pub fn side_row(p: &Palette, id: impl Into<SharedString>, on: bool, h: f32) -> g
         .aria_selected(on)
         .mx(z(SIDE_INSET))
         .px(z(SIDE_PAD))
-        .gap(z(10.))
+        .gap(z(SIDE_GAP))
         .h(z(h))
         .rounded(z(by_height(h)))
         .cursor_pointer()
         .when(on, |d| d.bg(p.selection))
         .when(!on, move |d| d.hover(move |d| d.bg(p.hover)))
+}
+
+pub fn side_icon(p: &Palette, icon: &str) -> gpui_kit::Div {
+    use gpui_kit::component::{h_flex, Icon};
+    h_flex().w(z(SIDE_ICON)).flex_shrink_0().justify_center().child(Icon::empty().path(format!("icons/{icon}.svg")).size(z(15.)).text_color(p.secondary))
 }
 
 pub fn floating(p: &Palette) -> Hsla {

@@ -160,7 +160,7 @@ impl Shell {
     fn need_row(&self, key: String, who: &str, title: &str, lead: &str, mono: bool, roomy: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
         let p = self.palette.get();
         let lead = lead.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ");
-        frame::row(&p, key).cursor_pointer().child(face(who, theme::z(22.), Mood::Needs, &p)).child(
+        frame::row(&p, key).cursor_pointer().child(frame::lead(face(who, theme::z(22.), Mood::Needs, &p))).child(
             v_flex()
                 .flex_1()
                 .min_w_0()
@@ -266,7 +266,7 @@ impl Shell {
         let mono = doing.contains(' ') && doing.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
         frame::row(&p, id)
             .cursor_pointer()
-            .child(face(who, theme::z(22.), if live { Mood::Working } else { Mood::Waiting }, &p))
+            .child(frame::lead(face(who, theme::z(22.), if live { Mood::Working } else { Mood::Waiting }, &p)))
             .child(
                 v_flex()
                     .flex_1()
@@ -343,7 +343,7 @@ impl Shell {
                 frame::row(&p, format!("now-decided-{}", t.id))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(open.clone(), cx)))
-                    .child(face(&t.id, theme::z(22.), self.agent_of(t).mood, &p))
+                    .child(frame::lead(face(&t.id, theme::z(22.), self.agent_of(t).mood, &p)))
                     .child(
                         v_flex()
                             .flex_1()
@@ -506,7 +506,7 @@ impl Shell {
         for (what, key, title, until) in asleep {
             col = col.child(
                 frame::row(&p, format!("now-asleep-{key}"))
-                    .child(face(&key, theme::z(22.), Mood::Waiting, &p))
+                    .child(frame::lead(face(&key, theme::z(22.), Mood::Waiting, &p)))
                     .child(div().flex_1().min_w_0().set(Type::Body).text_color(p.secondary).truncate().child(title))
                     .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(sentence(&until_label(until, local))))
                     .child(

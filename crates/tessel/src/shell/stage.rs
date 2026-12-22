@@ -235,10 +235,10 @@ impl Shell {
             Focus::Task(t) if self.is_goal(t) => "team".into(),
             Focus::Task(_) => "all".to_owned(),
             Focus::All => "all".into(),
-            Focus::New => "new".into(),
+            Focus::New => "all".into(),
             Focus::Issues => "issues".into(),
             Focus::Rules => "rules".into(),
-            Focus::Talk => "talk".into(),
+            Focus::Talk => "now".into(),
         };
         let pick = |pick: &'static str, cx: &mut Context<Self>| -> Click {
             Box::new(cx.listener(move |this: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
@@ -255,7 +255,7 @@ impl Shell {
         let nav_row = |id: &'static str, icon: &str, label: String, on: bool| {
             theme::side_row(&p, id, on, theme::SIDE_ROW_H)
                 .items_center()
-                .child(h_flex().w(theme::z(17.)).flex_shrink_0().justify_center().child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(15.)).text_color(p.secondary)))
+                .child(theme::side_icon(&p, icon))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
         let need_count = self.needing(|r| self.in_board(r));
@@ -294,7 +294,7 @@ impl Shell {
         rests.then(|| w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))))
     }
 
-    fn usage_line(&self) -> Option<AnyElement> {
+    pub(crate) fn usage_line(&self) -> Option<AnyElement> {
         let p = self.palette.get();
         let now = (super::now_ms() / 1000) as i64;
         let w = self.usage.iter().find(|w| w.name == "seven_day")?;
@@ -514,17 +514,13 @@ impl Shell {
         }
         let total = proof.verify.len() + proof.tried.len();
         let passed = proof.verify.iter().filter(|v| v.ok).count() + proof.tried.iter().filter(|t| t.ok).count();
-        let mut chips = h_flex().w_full().flex_wrap().gap(theme::z(8.));
+        let mut chips = h_flex().w_full().flex_wrap().gap_x(theme::z(20.)).gap_y(theme::z(8.));
         let chip = |ok: bool, text: String| {
             h_flex()
-                .h(theme::z(28.))
-                .px(theme::z(10.))
-                .gap(theme::z(7.))
+                .gap(theme::z(8.))
                 .items_center()
-                .rounded(theme::z(theme::R_CARD))
-                .bg(if ok { p.fill } else { p.failed.opacity(0.10) })
-                .child(div().size(theme::z(7.)).rounded_full().bg(if ok { p.finished } else { p.failed }))
-                .child(div().text_size(theme::z(13.)).text_color(if ok { p.label } else { p.failed }).child(text))
+                .child(super::frame::mark(if ok { super::frame::Mark::Done } else { super::frame::Mark::Failed }, false, p))
+                .child(div().set(Type::Callout).text_color(p.label).child(text))
         };
         for v in &proof.verify {
             chips = chips.child(chip(v.ok, check_name(&v.command, v.rule.as_deref())));
@@ -569,13 +565,17 @@ impl Shell {
         if t.review.is_none() && findings.is_empty() {
             return None;
         }
-        let title = match findings.iter().filter(|f| f.severity == Severity::Block).count() {
-            0 if findings.is_empty() => "Review".to_owned(),
-            0 => "Review notes".to_owned(),
-            1 => "1 problem".to_owned(),
-            n => format!("{n} problems"),
+        let blocks = findings.iter().filter(|f| f.severity == Severity::Block).count();
+        let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let said = match (blocks, findings.len()) {
+            (_, 0) => None,
+            (0, n) => Some((count(n, "note"), p.tertiary)),
+            (b, _) => Some((count(b, "problem"), p.failed)),
         };
-        let mut sec = v_flex().w_full().gap(theme::z(12.)).child(label(p, &title));
+        let mut sec = v_flex()
+            .w_full()
+            .gap(theme::z(12.))
+            .child(h_flex().items_center().gap(theme::z(10.)).child(label(p, "Review")).children(said.map(|(text, ink)| div().set(Type::Subheadline).text_color(ink).child(text))));
         if let Some(r) = &t.review {
             sec = sec.child(h_flex().w_full().gap(theme::z(14.)).child(div().w(theme::z(3.)).flex_shrink_0().self_stretch().rounded_full().bg(p.accent.opacity(0.5))).child(div().flex_1().min_w_0().max_w(theme::z(800.)).set(Type::Prose).text_color(p.secondary).child(r.clone())));
         }
@@ -585,19 +585,19 @@ impl Shell {
                 (Some(file), None) => file.clone(),
                 _ => String::new(),
             };
-            let tone = if f.severity == Severity::Block { p.failed } else { p.tertiary };
+            let kind = if f.severity == Severity::Block { super::frame::Mark::Failed } else { super::frame::Mark::Rest };
             sec = sec.child(
                 h_flex()
                     .w_full()
-                    .gap(theme::z(12.))
+                    .gap(theme::z(8.))
                     .items_start()
-                    .child(div().mt(theme::z(7.)).size(theme::z(7.)).flex_shrink_0().rounded_full().bg(tone))
+                    .child(div().mt(theme::z(2.)).child(super::frame::mark(kind, false, p)))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap(theme::z(2.))
-                            .child(div().min_w_0().text_size(theme::z(15.)).font_weight(FontWeight::MEDIUM).text_color(p.label).child(f.title.clone()))
+                            .child(div().min_w_0().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(f.title.clone()))
                             .when(!at.is_empty(), |d| d.child(div().min_w_0().truncate().set(Type::Code).text_color(p.tertiary).child(at.clone())))
                             .when(!f.why.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child(f.why.clone()))),
                     ),
@@ -936,7 +936,8 @@ fn clock(ms: u64) -> String {
 pub(super) fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
-        1_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3),
+        1_000..100_000 => format!("{:.1}k", n as f64 / 1e3),
+        100_000..1_000_000 => format!("{:.0}k", n as f64 / 1e3),
         _ => format!("{:.1}M", n as f64 / 1e6),
     }
 }
@@ -1182,7 +1183,8 @@ impl Shell {
         if used > 0 {
             return Some(format!("{} tokens", tokens(used)));
         }
-        (cost >= 0.005).then(|| format!("${cost:.2}"))
+        let counted = self.tasks.iter().any(|t| t.tokens.is_some());
+        (cost >= 0.005 && !counted).then(|| format!("${cost:.2}"))
     }
 
     fn runs_view(&self, cx: &mut Context<Self>) -> AnyElement {

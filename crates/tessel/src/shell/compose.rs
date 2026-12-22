@@ -566,6 +566,16 @@ impl Shell {
     fn button_el(&self, n: &Node, cx: &mut Context<Self>) -> AnyElement {
         let pr = &n.props;
         let action = pr.action.clone().expect("the parser insists buttons have actions");
+        if let (Variant::Text, Some(icon), Some(label)) = (pr.variant, &pr.icon, &pr.label) {
+            let p = self.palette.get();
+            let row = theme::side_row(&p, n.element_id().to_string(), false, theme::SIDE_ROW_H)
+                .test_support()
+                .items_center()
+                .child(theme::side_icon(&p, icon))
+                .child(div().flex_1().set(Type::Body).text_color(p.label).child(label.clone()))
+                .on_click(cx.listener(move |this, _, window, cx| this.run(&action, window, cx)));
+            return self.styled(div().w_full().child(row), &n.style).into_any_element();
+        }
         let mut b = Button::new(eid(n.element_id()));
         b = match pr.variant {
             Variant::Ghost => b.ghost(),

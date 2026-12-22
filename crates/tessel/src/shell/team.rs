@@ -175,7 +175,7 @@ impl Shell {
         }
     }
 
-    fn card_shell(&self, id: String, title: String, who: &str, mood: Mood, role: String) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    fn card_shell(&self, id: String, title: String, who: &str, mood: Mood, role: String, time: Option<String>) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
         let p = self.palette.get();
         v_flex()
             .id(SharedString::from(id))
@@ -197,7 +197,8 @@ impl Shell {
                     .gap(theme::z(6.))
                     .items_center()
                     .child(face(who, theme::z(16.), mood, &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(role)),
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(role))
+                    .children(time.map(|t| div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(t))),
             )
     }
 
@@ -210,7 +211,7 @@ impl Shell {
             Lane::Todo => (Mood::Waiting, Some("Snoozed".to_owned())),
             _ => (Mood::Done, None),
         };
-        self.card_shell(format!("work-chat-{id}"), s.goal.clone(), &id.to_string(), mood, "Chat".into())
+        self.card_shell(format!("work-chat-{id}"), s.goal.clone(), &id.to_string(), mood, "Chat".into(), matches!(lane, Lane::Working | Lane::Done).then(|| super::stage::age_of(s.updated_ms, now_ms())))
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
             .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
             .when(s.asking.is_some(), |d| {
@@ -241,7 +242,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn lane_card(&self, t: &Task, lane: Lane, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn lane_card(&self, t: &Task, lane: Lane, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
         let agent = self.agent_of(t);
@@ -249,9 +250,9 @@ impl Shell {
         let line = match lane {
             Lane::Needs => None,
             _ if limit_wait(t).is_some() => limit_wait(t),
-            _ => Some(self.goal_card_line(t, now_ms())),
+            _ => Some(self.goal_card_line(t, now_ms())).filter(|l| !l.is_empty()),
         };
-        self.card_shell(format!("goal-card-{}", t.id), t.title.clone(), &agent.key, agent.mood, agent.role)
+        self.card_shell(format!("goal-card-{}", t.id), t.title.clone(), &agent.key, agent.mood, agent.role, self.goal_card_time(t, now_ms()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.stage_pick_now(Some(id.clone()));
                 cx.notify();
