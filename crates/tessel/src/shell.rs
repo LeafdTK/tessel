@@ -581,7 +581,13 @@ impl Shell {
                 }
             })
         };
+        let git = git::GitView::new(window, cx);
         let subscriptions = vec![
+            cx.subscribe_in(&git.message, window, |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
             menu_keys,
             // the changes list narrows as you type.
             cx.subscribe_in(&shortcut_search, window, |_, _, ev: &InputEvent, _, cx| {
@@ -884,7 +890,7 @@ impl Shell {
             pane_terms: HashMap::new(),
             term_opening: Default::default(),
             term_focus: None,
-            git: git::GitView::new(window, cx),
+            git,
             procs: procs::ProcsView::default(),
             hosts: hosts::HostsView::new(tessel_proto::local::home()),
             bench_term: launch.bench_term.then(terminal::BenchTerm::default),

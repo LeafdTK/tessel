@@ -1024,7 +1024,7 @@ impl Shell {
             let menu_id = ElementId::from(SharedString::from(format!("file-menu-{}", row.path)));
             let status = changed.get(row.path.as_str()).map(|s| match s {
                 ChangeStatus::Added | ChangeStatus::Untracked => ("A", p.finished),
-                ChangeStatus::Modified => ("M", p.blocked),
+                ChangeStatus::Modified => ("M", p.secondary),
                 ChangeStatus::Deleted => ("D", p.failed),
                 ChangeStatus::Unknown => ("?", p.tertiary),
             });
@@ -1063,9 +1063,9 @@ impl Shell {
                             .justify_center()
                             .child(gpui_kit::component::Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(14.)).text_color(if is_dir { p.secondary } else { p.tertiary })),
                     )
-                    .child(div().flex_1().min_w_0().overflow_hidden().set(Type::Callout).text_color(status.map_or(p.label, |(_, ink)| ink)).truncate().child(row.name))
+                    .child(div().flex_1().min_w_0().overflow_hidden().set(Type::Callout).text_color(status.filter(|(l, _)| *l != "M").map_or(p.label, |(_, ink)| ink)).truncate().child(row.name))
                     .children(status.map(|(letter, ink)| div().flex_shrink_0().ml_2().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(letter)))
-                    .when(holds_changes, |d| d.child(div().flex_shrink_0().ml_2().size(px(5.)).rounded_full().bg(p.blocked.opacity(0.8))));
+                    .when(holds_changes, |d| d.child(div().flex_shrink_0().ml_2().size(px(5.)).rounded_full().bg(p.tertiary)));
             // a right click: download it, show it, copy its path.
             tree = tree.child(div().id(menu_id).child(row_el).context_menu(menu));
         }

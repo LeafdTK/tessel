@@ -21,6 +21,7 @@ use std::rc::Rc;
 const ROW_H: f32 = 28.0;
 /// one lane of the graph.
 const LANE_W: f32 = 12.0;
+const INSET: f32 = 14.0;
 const PAGE: u32 = 200;
 
 pub(crate) struct GitView {
@@ -282,7 +283,7 @@ impl Shell {
         let (letter, tint) = match f.status {
             ChangeStatus::Added => ("A", p.finished),
             ChangeStatus::Untracked => ("U", p.finished),
-            ChangeStatus::Modified => ("M", p.blocked),
+            ChangeStatus::Modified => ("M", p.secondary),
             ChangeStatus::Deleted => ("D", p.failed),
             ChangeStatus::Unknown => ("?", p.tertiary),
         };
@@ -299,6 +300,7 @@ impl Shell {
             .test_support()
             .group(id.clone())
             .h(z(26.))
+            .relative()
             .px(z(8.))
             .gap(z(8.))
             .rounded(z(theme::R_TILE))
@@ -323,13 +325,14 @@ impl Shell {
                     h_flex()
                         .flex_shrink_0()
                         .gap_1()
+                        .group_hover(id.clone(), |s| s.invisible())
                         .set(Type::Subheadline)
                         .when(f.added > 0, |d| d.child(div().text_color(p.finished).child(format!("+{}", f.added))))
                         .when(f.removed > 0, |d| d.child(div().text_color(p.failed).child(format!("−{}", f.removed)))),
                 )
             })
             .child(
-                div().invisible().group_hover(id.clone(), |s| s.visible()).child(
+                h_flex().absolute().top_0().bottom_0().right(z(2.)).items_center().invisible().group_hover(id.clone(), |s| s.visible()).child(
                     theme::button(&p, SharedString::from(format!("{id}-act")), "", Some(if staged { "minus" } else { "plus" }), ButtonKind::Ghost)
                         .h(z(22.))
                         .px(z(6.))
@@ -410,7 +413,9 @@ impl Shell {
                 v_flex()
                     .flex_shrink_0()
                     .gap(z(6.))
-                    .px(z(4.))
+                    .pt(z(8.))
+                    .px(z(8.))
+                    .pb(z(4.))
                     .child(div().rounded(z(theme::R_CONTROL)).border_1().border_color(p.separator).bg(p.raised).px(z(4.)).child(Input::new(&self.git.message).id("git-message").appearance(false)))
                     .child(
                         h_flex()
@@ -438,7 +443,7 @@ impl Shell {
                                     })),
                             )
                             .child(
-                                theme::button(&p, "git-commit", "Commit", Some("git-commit-horizontal"), theme::when(!t.staged.is_empty(), ButtonKind::Primary))
+                                theme::button(&p, "git-commit", "Commit", Some("git-commit-horizontal"), theme::when(!t.staged.is_empty() && !self.git.message.read(cx).value().trim().is_empty(), ButtonKind::Primary))
                                     .test_support()
                                     .aria_label("Commit")
                                     .on_click(cx.listener(|this, _, _, cx| this.git_commit(cx))),
@@ -456,7 +461,7 @@ impl Shell {
         }
         let rows = self.git.rows.clone();
         let lanes = rows.iter().map(|(_, r)| r.width).max().unwrap_or(1).min(12);
-        let gutter = LANE_W * f32::from(lanes) + 8.0;
+        let gutter = LANE_W * f32::from(lanes) + INSET;
         let selected = self.git.selected.clone();
         let me = cx.entity().downgrade();
         let more = self.git.more;
@@ -470,7 +475,7 @@ impl Shell {
                         return h_flex()
                             .id("git-more")
                             .h(px(ROW_H))
-                            .px_3()
+                            .px(px(16.))
                             .set(Type::Callout)
                             .text_color(p.secondary)
                             .cursor_pointer()
@@ -489,7 +494,7 @@ impl Shell {
                     let graph = canvas(
                         |_, _, _| (),
                         move |b, (), window, _| {
-                            let x = |lane: u16| b.origin.x + px(4. + LANE_W * f32::from(lane) + LANE_W / 2.);
+                            let x = |lane: u16| b.origin.x + px(INSET - 2. + LANE_W * f32::from(lane) + LANE_W / 2.);
                             let y = |l: Level| match l {
                                 Level::Top => b.origin.y,
                                 Level::Middle => b.origin.y + b.size.height / 2.,
@@ -532,7 +537,7 @@ impl Shell {
                         .test_support()
                         .w_full()
                         .h(px(ROW_H))
-                        .pr_2()
+                        .pr(px(16.))
                         .gap_2()
                         .when(on, |d| d.bg(p.selection))
                         .when(!on, |d| d.hover(|d| d.bg(p.hover)))
