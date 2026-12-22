@@ -431,7 +431,7 @@ impl Shell {
         let p = self.palette.get();
         let label = |text: &'static str| div().set(Type::Callout).font_weight(FontWeight(550.)).child(text);
         let hint = |text: String| div().set(Type::Subheadline).text_color(p.secondary).child(text);
-        let field = |input: &Entity<InputState>, id: &'static str| div().flex_1().child(Input::new(input).id(id));
+        let field = |input: &Entity<InputState>, id: &'static str| div().flex_1().child(super::cards::input(&p, input, id));
         let remote = self.on_host();
         let title = match sheet {
             Sheet::Create => "Create project",
@@ -443,7 +443,7 @@ impl Shell {
             .gap_2()
             .child(label("Parent folder"))
             .child(h_flex().gap_2().child(field(&self.project_parent, "project-parent")).when(!remote, |d| {
-                d.child(theme::button(&p, "project-browse", "Browse", None, theme::ButtonKind::Secondary).h(theme::z(32.)).test_support().on_click(cx.listener(|this, _, window, cx| this.browse_parent(window, cx))))
+                d.child(theme::button(&p, "project-browse", "Browse", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.browse_parent(window, cx))))
             }));
 
         let mut body = v_flex().gap_5();
@@ -461,39 +461,12 @@ impl Shell {
                 for (id, t, name, what, icon) in TEMPLATES {
                     let on = self.template == t;
                     cards = cards.child(
-                        v_flex()
-                            .id(SharedString::from(format!("template-{id}")))
-                            .test_support()
+                        super::cards::pick_card(&p, format!("template-{id}").into(), icon, name, what, on)
                             .aria_label(SharedString::from(format!("{name} template{}", if on { ", chosen" } else { "" })))
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .p_4()
-                            .rounded(px(theme::R_CARD))
-                            .border_1()
-                            .border_color(if on { p.accent } else { p.separator })
-                            .when(on, |d| d.bg(p.accent.opacity(0.06)))
-                            .when(!on, |d| d.hover(|d| d.bg(p.hover)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.template = t;
                                 cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .size(px(40.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(theme::R_CONTROL))
-                                    .border_1()
-                                    .border_color(p.separator)
-                                    .bg(p.window)
-                                    .text_color(p.label)
-                                    .child(Icon::empty().path(format!("icons/{icon}.svg"))),
-                            )
-                            .child(div().set(Type::Body).font_weight(FontWeight(550.)).child(name))
-                            .child(div().w_full().text_center().set(Type::Subheadline).text_color(p.secondary).child(what)),
+                            })),
                     );
                 }
                 body = body.child(v_flex().gap_2().child(label("Template")).child(cards));
@@ -543,21 +516,22 @@ impl Shell {
                     .aria_label(title)
                     .w(px(600.))
                     .max_w(relative(0.92))
-                    .p_6()
-                    .gap_5()
+                    .max_h(relative(0.92))
                     .rounded(px(theme::R_PANEL))
                     .border_1()
                     .border_color(p.separator)
                     .bg(p.raised)
                     .shadow_lg()
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight(650.)).child(title))
-                    .child(body)
-                    .children(self.sheet_error.clone().map(|e| div().set(Type::Callout).text_color(p.failed).child(e)))
+                    .child(super::cards::dialog_head(&p, title, None))
+                    .child(super::cards::dialog_body("sheet-body", body))
+                    .children(self.sheet_error.clone().map(|e| div().px(theme::z(super::cards::DIALOG_PAD)).pb(theme::z(12.)).set(Type::Callout).text_color(p.failed).child(e)))
                     // a clone on a dev box that wanted a sign-in: bring this mac's, then try again.
                     .when(self.wants_github(), |d| {
                         d.child(
                             h_flex()
+                                .px(theme::z(super::cards::DIALOG_PAD))
+                                .pb(theme::z(12.))
                                 .gap_3()
                                 .items_center()
                                 .child(
@@ -569,9 +543,7 @@ impl Shell {
                         )
                     })
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .justify_end()
+                        super::cards::dialog_foot()
                             .child(theme::button(&p, "project-cancel", "Cancel", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.close_sheet(cx))))
                             .child(
                                 theme::button(
@@ -598,13 +570,13 @@ impl Shell {
         let p = self.palette.get();
         let path = h_flex()
             .gap_2()
-            .child(div().flex_1().child(Input::new(&self.project_parent).id("host-folder-path")))
-            .child(theme::button(&p, "host-folder-go", "Go", None, theme::ButtonKind::Secondary).h(theme::z(32.)).test_support().on_click(cx.listener(|this, _, _, cx| {
+            .child(div().flex_1().child(super::cards::input(&p, &self.project_parent, "host-folder-path")))
+            .child(theme::button(&p, "host-folder-go", "Go", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
                 let path = this.project_parent.read(cx).value().trim().to_owned();
                 this.browse_host(if path.is_empty() { "~".into() } else { path });
                 cx.notify();
             })));
-        let mut list = v_flex().id("host-folders").h(px(240.)).overflow_y_scroll().rounded(px(theme::R_CARD)).border_1().border_color(p.separator).bg(p.window).py_1();
+        let mut list = v_flex().id("host-folders").h(px(28. * 8. + 10.)).overflow_y_scroll().rounded(px(theme::R_CARD)).border_1().border_color(p.separator).bg(p.window).py_1();
         match &self.host_folders {
             None => list = list.child(div().p_3().set(Type::Callout).text_color(p.tertiary).child("Looking…")),
             Some(Err(e)) => list = list.child(div().p_3().set(Type::Callout).text_color(p.failed).child(e.clone())),

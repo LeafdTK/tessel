@@ -502,14 +502,11 @@ impl Shell {
                     // clicks inside the sheet stay inside it.
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
-                        h_flex()
-                            .h(px(52.))
-                            .flex_shrink_0()
-                            .px_4()
-                            .border_b_1()
-                            .border_color(p.separator)
-                            .child(div().flex_1().set(Type::Title).child("Settings"))
-                            .child(Button::new("settings-close").ghost().small().icon(Icon::empty().path("icons/x.svg")).tooltip("Close").on_click(cx.listener(|this, _, _, cx| this.close_settings(cx)))),
+                        super::cards::dialog_head(
+                            &p,
+                            "Settings",
+                            Some(Button::new("settings-close").ghost().small().icon(Icon::empty().path("icons/x.svg")).tooltip("Close").on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))).into_any_element()),
+                        ),
                     )
                     .child(
                         h_flex().flex_1().min_h_0().items_start().child(rail.h_full()).child(

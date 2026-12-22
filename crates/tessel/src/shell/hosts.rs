@@ -130,6 +130,15 @@ pub(crate) struct HostForm {
 }
 
 impl HostForm {
+    pub(crate) fn filled(&self, cx: &App) -> bool {
+        use super::profile::filled;
+        if self.vercel {
+            filled(&self.name, cx) && (self.has_token || filled(&self.token, cx)) && filled(&self.team, cx) && filled(&self.project, cx)
+        } else {
+            filled(&self.ssh, cx)
+        }
+    }
+
     pub(crate) fn changing_token(&self) -> bool {
         self.changing_token
     }
@@ -751,7 +760,7 @@ impl Shell {
                                     .child(div().truncate().set(Type::Body).font_weight(FontWeight::SEMIBOLD).text_color(p.label).child(label))
                                     .child(div().truncate().set(Type::Subheadline).text_color(if down && remote { p.blocked } else { p.tertiary }).child(about)),
                             )
-                            .child(Icon::empty().path("icons/chevrons-up-down.svg").size(z(14.)).text_color(p.tertiary)),
+                            .child(Icon::empty().path("icons/chevron-down.svg").size(z(14.)).text_color(p.tertiary)),
                     ),
             )
             .content(move |_, _, cx| {
@@ -1175,33 +1184,36 @@ impl Shell {
 
     pub(crate) fn steps_el(&self, run: &SetupRun) -> Div {
         let p = self.palette.get();
-        let glyph = |name: &str, ink: Hsla| Icon::empty().path(format!("icons/{name}.svg")).size(z(14.)).text_color(ink).into_any_element();
-        let row = |mark: AnyElement, words: String| h_flex().gap(z(10.)).items_start().child(h_flex().size(z(18.)).flex_shrink_0().justify_center().child(mark)).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(words));
-        let going = || super::live_dot(theme::working(&p), &p).into_any_element();
+        use super::frame::{Mark, mark};
+        let row = |kind: Mark, words: String| h_flex().gap(z(10.)).items_start().child(mark(kind, true, &p).mt(z(1.))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(words));
         let mut list = v_flex().w_full().gap(z(12.));
         if run.steps.is_empty() && run.done.is_none() {
-            list = list.child(row(going(), "Starting…".into()));
+            list = list.child(row(Mark::Working, "Starting…".into()));
         }
         for (i, (step, notes)) in run.steps.iter().enumerate() {
             let state = run.state(i);
-            let mark = match state {
-                StepState::Going => going(),
-                StepState::Failed => glyph("x", p.failed),
-                StepState::Skipped => glyph("circle-alert", p.blocked),
-                StepState::Done => glyph("check", p.finished),
+            let kind = match state {
+                StepState::Going => Mark::Working,
+                StepState::Failed => Mark::Failed,
+                StepState::Skipped => Mark::Needs,
+                StepState::Done => Mark::Done,
             };
             let bar = run.progress.filter(|_| state == StepState::Going);
             list = list.child(
                 v_flex()
                     .w_full()
                     .gap(z(2.))
-                    .child(row(mark, step_words(step, state)))
-                    .children(notes.iter().map(|n| div().pl(z(28.)).set(Type::Subheadline).text_color(p.secondary).child(note_words(n))))
-                    .children(bar.map(|(done, of)| div().w_full().pl(z(28.)).pt(z(6.)).child(progress_bar(done, of, theme::working(&p), p.fill, p.secondary)))),
+                    .child(row(kind, step_words(step, state)))
+                    .children(notes.iter().enumerate().map(|(n, note)| {
+                        let copying = bar.is_some() && n + 1 == notes.len();
+                        let note = if copying { note.split(", ").next().unwrap_or(note) } else { note };
+                        div().pl(z(24.)).set(Type::Subheadline).text_color(p.secondary).child(note_words(note))
+                    }))
+                    .children(bar.map(|(done, of)| div().w_full().pl(z(24.)).pt(z(6.)).child(progress_bar(done, of, theme::working(&p), p.fill, p.secondary)))),
             );
         }
         if let Some(Err(e)) = &run.done {
-            list = list.child(div().pl(z(28.)).set(Type::Callout).text_color(p.failed).child(e.clone()));
+            list = list.child(div().pl(z(24.)).set(Type::Callout).text_color(p.failed).child(e.clone()));
         }
         list
     }

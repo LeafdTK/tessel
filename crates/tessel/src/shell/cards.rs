@@ -79,7 +79,7 @@ pub(crate) fn field(p: &Palette, label: &'static str, input: impl IntoElement) -
 }
 
 pub(crate) fn input(p: &Palette, state: &Entity<InputState>, id: impl Into<SharedString>) -> Input {
-    Input::new(state).id(id.into()).small().h(theme::z(CONTROL_H)).rounded(theme::z(R_CONTROL)).bg(p.window).border_color(p.separator).set(Type::Body)
+    Input::new(state).id(id.into()).small().min_h(theme::z(CONTROL_H)).rounded(theme::z(R_CONTROL)).bg(p.window).border_color(p.separator).set(Type::Body)
 }
 
 pub(crate) fn badge(p: &Palette, text: &'static str) -> Div {
@@ -96,4 +96,51 @@ pub(crate) fn add_button(p: &Palette, id: &'static str, label: &'static str) -> 
 
 pub(crate) fn row_icon(p: &Palette, icon: &'static str) -> Icon {
     Icon::empty().path(icon).size(theme::z(16.)).text_color(p.secondary)
+}
+
+pub(crate) const DIALOG_PAD: f32 = 20.;
+
+pub(crate) fn dialog_head(p: &Palette, title: impl Into<SharedString>, end: Option<AnyElement>) -> Div {
+    h_flex()
+        .h(theme::z(52.))
+        .flex_shrink_0()
+        .px(theme::z(DIALOG_PAD))
+        .gap(theme::z(12.))
+        .border_b_1()
+        .border_color(p.separator)
+        .child(div().flex_1().min_w_0().truncate().set(Type::Title).text_color(p.label).child(title.into()))
+        .children(end)
+}
+
+pub(crate) fn dialog_body(id: &'static str, body: impl IntoElement) -> Stateful<Div> {
+    v_flex().id(id).flex_shrink(1.).min_h_0().overflow_y_scroll().p(theme::z(DIALOG_PAD)).child(body)
+}
+
+pub(crate) fn dialog_foot() -> Div {
+    h_flex().flex_shrink_0().justify_end().gap(theme::z(8.)).px(theme::z(DIALOG_PAD)).pb(theme::z(DIALOG_PAD))
+}
+
+pub(crate) fn pick_card(p: &Palette, id: SharedString, icon: &str, name: &'static str, about: &'static str, on: bool) -> Observed<Stateful<Div>> {
+    h_flex()
+        .id(id)
+        .test_support()
+        .flex_1()
+        .min_w_0()
+        .items_start()
+        .p(theme::z(12.))
+        .gap(theme::z(8.))
+        .rounded(theme::z(R_CARD))
+        .border_1()
+        .border_color(if on { p.accent } else { p.separator })
+        .when(on, |d| d.bg(p.accent.opacity(0.06)))
+        .when(!on, |d| d.hover(|d| d.bg(p.hover)))
+        .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(16.)).flex_shrink_0().text_color(p.secondary))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(theme::z(2.))
+                .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name))
+                .child(div().set(Type::Subheadline).text_color(p.secondary).child(about)),
+        )
 }

@@ -346,6 +346,7 @@ impl Shell {
                 .when(i.optional, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Optional")));
             let control: AnyElement = match i.kind {
                 InputKind::Text | InputKind::Long | InputKind::Date => match f.texts.get(&i.id) {
+                    Some(state) if i.kind != InputKind::Long => super::cards::input(&p, state, format!("wf-field-{}", i.id)).into_any_element(),
                     Some(state) => div().id(SharedString::from(format!("wf-field-{}", i.id))).test_support().child(Input::new(state)).into_any_element(),
                     None => div().into_any_element(),
                 },
@@ -399,43 +400,21 @@ impl Shell {
                     .when(!crate::glass::liquid(), |d| d.bg(p.raised).shadow_lg())
                     .when(crate::glass::liquid(), |d| d.relative().child(super::glass_float(theme::R_PANEL)).child(super::glass_veil(theme::R_PANEL, &p)))
                     .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(super::cards::dialog_head(
+                        &p,
+                        w.name.clone(),
+                        (!self.on_host()).then(|| {
+                            let path = w.path.clone();
+                            super::cards::icon_button(&p, "workflow-edit".into(), "pencil")
+                                .aria_label("Edit its file")
+                                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Edit its file").build(w, cx))
+                                .on_click(cx.listener(move |this, _, _, _| this.edit_workflow_file(&path)))
+                                .into_any_element()
+                        }),
+                    ))
+                    .child(super::cards::dialog_body("workflow-fields", v_flex().gap_4().children(w.description.clone().map(|d| div().set(Type::Callout).text_color(p.secondary).child(d))).child(fields)))
                     .child(
-                        h_flex()
-                            .gap_3()
-                            .px_5()
-                            .pt_5()
-                            .pb_3()
-                            .child(
-                                div()
-                                    .size(px(36.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(10.))
-                                    .bg(p.accent.opacity(0.14))
-                                    .child(Icon::empty().path(format!("icons/{}.svg", w.icon.as_deref().unwrap_or("workflow"))).size(theme::z(18.)).text_color(p.accent)),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().set(Type::Title).text_color(p.label).child(w.name.clone()))
-                                    .children(w.description.clone().map(|d| div().set(Type::Callout).text_color(p.secondary).child(d))),
-                            )
-                            .when(!self.on_host(), |d| {
-                                let path = w.path.clone();
-                                d.child(Button::new("workflow-edit").small().ghost().icon(Icon::empty().path("icons/pencil.svg")).tooltip("Edit its file").on_click(cx.listener(move |this, _, _, _| this.edit_workflow_file(&path))))
-                            }),
-                    )
-                    .child(div().id("workflow-fields").flex_1().min_h_0().overflow_y_scroll().px_5().py_3().child(fields))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .px_5()
-                            .py_4()
-                            .border_t_1()
-                            .border_color(p.separator)
+                        super::cards::dialog_foot()
                             .child(
                                 div()
                                     .flex_1()
@@ -536,7 +515,7 @@ impl Shell {
                                     .w_full()
                                     .gap_2()
                                     .child(div().flex_1().min_w_0().truncate().text_color(if chosen.is_some() { p.label } else { p.tertiary }).child(trigger_label))
-                                    .child(Icon::empty().path("icons/chevrons-up-down.svg").size(theme::z(13.)).text_color(p.tertiary)),
+                                    .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(13.)).text_color(p.tertiary)),
                             ),
                     )
                     .content(move |_, _, cx| {

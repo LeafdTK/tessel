@@ -9,7 +9,7 @@
 use super::*;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::switch::Switch;
 use tessel_remote::carry::{Carry, Inventory};
 use tessel_remote::claude_login::{Heard, Login};
@@ -366,21 +366,20 @@ impl Shell {
         let name = f.pending.as_ref().map(|(h, _)| h.name.clone()).or_else(|| f.host.as_ref().and_then(|id| self.hosts.list.get(id)).map(|h| h.name.clone())).unwrap_or_default();
         let running = step == Step::Setup && self.flow_run().is_none_or(|r| r.done.is_none());
         let failed = self.flow_run().and_then(|r| r.done.as_ref()).is_some_and(Result::is_err);
-        let title = match step {
-            Step::Where => "Add a host".to_owned(),
-            Step::Bring => "Bring your Claude".to_owned(),
-            Step::Setup if failed => format!("{name} isn't set up"),
-            Step::Setup => format!("Setting up {name}"),
-            Step::Ready => format!("{name} is ready"),
-        };
+        let title = if f.existing.is_some() { format!("Bring your Claude to {name}") } else { "Add a host".to_owned() };
 
-        let mut steps = h_flex().gap(px(14.)).set(Type::Callout);
-        for (i, n) in ["Where", "Bring", "Set up", "Ready"].iter().enumerate() {
-            if f.existing.is_some() && i == 0 {
-                continue;
-            }
+        let mut steps = h_flex().flex_shrink_0().gap(theme::z(14.)).set(Type::Callout);
+        let first = usize::from(f.existing.is_some());
+        for (i, n) in ["Where", "Bring", "Set up", "Ready"].iter().enumerate().skip(first) {
             let on = i == step.number();
-            steps = steps.child(div().text_color(if on { p.label } else { p.secondary }).when(on, |d| d.font_weight(FontWeight(600.))).child(*n));
+            steps = steps.child(
+                h_flex()
+                    .gap(theme::z(4.))
+                    .text_color(if on { p.label } else { p.tertiary })
+                    .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child((i + 1 - first).to_string())
+                    .child(*n),
+            );
         }
 
         let body: AnyElement = match step {
@@ -397,10 +396,9 @@ impl Shell {
             Step::Ready => "Done",
         };
         let took = self.flow_run().and_then(|r| r.took).filter(|_| step == Step::Ready);
-        let aside = if running { Some("Closing this doesn't stop it.".to_owned()) } else { took.map(|t| format!("Took {}s", t.as_secs())) };
-        let footer = h_flex()
-            .gap_2()
-            .justify_end()
+        let aside = if running { Some("Closing this doesn't stop it.".to_owned()) } else { took.map(|t| format!("{name} is ready, in {}s", t.as_secs())) };
+        let can_go = !running && (step != Step::Where || self.hosts.form.as_ref().is_some_and(|f| f.filled(cx)));
+        let footer = super::cards::dialog_foot()
             .children(aside.map(|t| div().flex_1().min_w_0().set(Type::Subheadline).text_color(p.secondary).child(t)))
             .when(matches!(step, Step::Where | Step::Bring), |d| {
                 d.child(theme::button(&p, "flow-close", "Cancel", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.flow_close(cx))))
@@ -416,7 +414,7 @@ impl Shell {
                     this.switch_host(id, cx);
                 })))
             })
-            .child(theme::button(&p, "flow-next", next_label, None, if running || (step == Step::Bring && f.wants_sign_in()) { theme::ButtonKind::Secondary } else { theme::ButtonKind::Primary }).test_support().on_click(cx.listener(
+            .child(theme::button(&p, "flow-next", next_label, None, if running || (step == Step::Bring && f.wants_sign_in()) { theme::ButtonKind::Secondary } else { theme::when(can_go, theme::ButtonKind::Primary) }).test_support().on_click(cx.listener(
                 move |this, _, window, cx| {
                     if running || failed {
                         this.flow_close(cx);
@@ -449,18 +447,16 @@ impl Shell {
                     .w(px(600.))
                     .max_w(relative(0.92))
                     .max_h(relative(0.92))
-                    .p_6()
-                    .gap_5()
                     .rounded(px(theme::R_PANEL))
                     .border_1()
                     .border_color(p.separator)
                     .bg(p.raised)
                     .shadow_lg()
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(h_flex().flex_shrink_0().gap_4().child(div().flex_1().min_w_0().truncate().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight(650.)).child(title)).child(steps))
-                    .child(v_flex().id("flow-body").mx(px(-8.)).px(px(8.)).pb(px(4.)).min_h_0().overflow_y_scroll().child(body))
-                    .children(f.error.clone().map(|e| div().flex_shrink_0().set(Type::Callout).text_color(p.failed).child(e)))
-                    .child(footer.flex_shrink_0()),
+                    .child(super::cards::dialog_head(&p, title, Some(steps.into_any_element())))
+                    .child(super::cards::dialog_body("flow-body", body))
+                    .children(f.error.clone().map(|e| div().flex_shrink_0().px(theme::z(super::cards::DIALOG_PAD)).pb(theme::z(12.)).set(Type::Callout).text_color(p.failed).child(e)))
+                    .child(footer),
             )
             .into_any_element()
     }
@@ -469,28 +465,12 @@ impl Shell {
         let Some(form) = self.hosts.form.as_ref() else { return div().into_any_element() };
         let p = self.palette.get();
         let card = |id: &'static str, icon: &'static str, name: &'static str, about: &'static str, on: bool, vercel: bool, cx: &mut Context<Self>| {
-            h_flex()
-                .id(id)
-                .test_support()
-                .aria_label(SharedString::from(format!("{name}{}", if on { ", chosen" } else { "" })))
-                .flex_1()
-                .min_w_0()
-                .items_start()
-                .p(px(14.))
-                .gap(px(10.))
-                .rounded(px(theme::R_CARD))
-                .border_1()
-                .border_color(if on { p.accent } else { p.separator })
-                .when(on, |d| d.bg(p.accent.opacity(0.06)))
-                .when(!on, |d| d.hover(|d| d.bg(p.hover)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(f) = this.hosts.form.as_mut() {
-                        f.set_vercel(vercel);
-                    }
-                    cx.notify();
-                }))
-                .child(div().flex_shrink_0().pt(px(2.)).child(Icon::empty().path(format!("icons/{icon}.svg")).size(px(16.)).text_color(p.label)))
-                .child(v_flex().flex_1().min_w_0().gap(px(2.)).child(div().set(Type::Body).font_weight(FontWeight(550.)).child(name)).child(div().set(Type::Subheadline).text_color(p.secondary).child(about)))
+            super::cards::pick_card(&p, id.into(), icon, name, about, on).aria_label(SharedString::from(format!("{name}{}", if on { ", chosen" } else { "" }))).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(f) = this.hosts.form.as_mut() {
+                    f.set_vercel(vercel);
+                }
+                cx.notify();
+            }))
         };
         let vercel = form.is_vercel();
         v_flex()
@@ -512,7 +492,7 @@ impl Shell {
         let label = |text: &'static str| div().set(Type::Callout).font_weight(FontWeight(550.)).child(text);
         let hint = |text: &'static str| div().set(Type::Subheadline).text_color(p.secondary).child(text);
         let field = |name: &'static str, about: &'static str, input: &Entity<InputState>, id: &'static str| {
-            v_flex().gap_2().child(label(name)).child(div().id(id).test_support().child(Input::new(input))).when(!about.is_empty(), |d| d.child(hint(about)))
+            v_flex().gap_2().child(label(name)).child(super::cards::input(&p, input, id)).when(!about.is_empty(), |d| d.child(hint(about)))
         };
         if f.is_vercel() {
             let vcpus = f.vcpus();
@@ -556,9 +536,9 @@ impl Shell {
                     h_flex()
                         .gap_3()
                         .child(v_flex().flex_1().gap(px(2.)).child(label("Vercel account")).child(hint(if typing { "Paste a token from vercel.com › Account Settings › Tokens." } else { "Token saved in this Mac's keychain" })))
-                        .when(f.has_token(), |d| d.child(if typing { button("flow-token-keep", "Cancel", false, cx) } else { button("flow-token-change", "Change", true, cx) })),
+                        .when(f.has_token(), |d| d.child(if typing { button("flow-token-keep", "Keep current token", false, cx) } else { button("flow-token-change", "Change", true, cx) })),
                 )
-                .when(typing, |d| d.child(div().id("host-form-token").test_support().child(Input::new(f.token_input()))));
+                .when(typing, |d| d.child(super::cards::input(&p, f.token_input(), "host-form-token")));
             v_flex()
                 .gap_4()
                 .child(field("Name", "", &f.name, "host-form-name"))
@@ -604,29 +584,24 @@ impl Shell {
             n => format!("{n} {one}s"),
         };
         let c = &f.carry;
-        let skip = |cx: &mut Context<Self>| act("flow-skip-sign-in", "Skip for now", theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| this.flow_skip_sign_in(cx)));
+        let skip = |cx: &mut Context<Self>| act("flow-skip-sign-in", "Skip", if matches!(f.sign_in, SignIn::Needed) { theme::ButtonKind::Ghost } else { theme::ButtonKind::Secondary }).on_click(cx.listener(|this, _, _, cx| this.flow_skip_sign_in(cx)));
         let sign_in: AnyElement = match &f.sign_in {
-            SignIn::Needed => v_flex()
-                .gap_3()
-                .child(words("Sign in to Claude", if inv.claude { "The host needs its own sign-in. Sharing this Mac's would sign you out here.".into() } else { "Claude Code isn't on this Mac, so paste a token from one that has it.".into() }))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .when(inv.claude, |d| d.child(act("flow-sign-in", "Sign in", theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
-                        .child(act("flow-paste-token", "Paste a token", if inv.claude { theme::ButtonKind::Secondary } else { theme::ButtonKind::Primary }).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
-                        .child(div().flex_1())
-                        .child(skip(cx)),
-                )
-                .into_any_element(),
-            SignIn::Later => h_flex()
-                .gap_2()
-                .child(words(
-                    "Claude sign-in",
-                    if f.existing.is_some() { "The host needs its own. Sharing this Mac's would sign you out here.".into() } else { "Skipped. Sign in there later from Settings › Hosts.".into() },
-                ))
-                .child(act("flow-paste-token", "Paste a token", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
-                .when(inv.claude, |d| d.child(act("flow-sign-in", "Sign in", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
-                .into_any_element(),
+            SignIn::Needed | SignIn::Later => {
+                let needed = matches!(f.sign_in, SignIn::Needed);
+                let about = match (inv.claude, needed || f.existing.is_some()) {
+                    (_, false) => "Skipped. Sign in there later from Settings › Hosts.",
+                    (true, true) => "Sharing this Mac's would sign you out here.",
+                    (false, true) => "Claude Code isn't on this Mac, so paste a token from one that has it.",
+                };
+                let main = if needed { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary };
+                h_flex()
+                    .gap_2()
+                    .child(words("Claude sign-in", about.into()))
+                    .when(needed, |d| d.child(skip(cx)))
+                    .child(act("flow-paste-token", "Paste a token", if inv.claude { theme::ButtonKind::Secondary } else { main }).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
+                    .when(inv.claude, |d| d.child(act("flow-sign-in", "Sign in", main).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
+                    .into_any_element()
+            }
             SignIn::Waiting { wants_code, .. } => v_flex()
                 .gap_2()
                 .child(h_flex().gap_2().child(div().flex_1().min_w_0().set(Type::Body).child(if *wants_code { "Approve it in your browser, then paste the code it shows." } else { "Opening your browser…" })).child(skip(cx)))
@@ -634,7 +609,7 @@ impl Shell {
                     d.child(
                         h_flex()
                             .gap_2()
-                            .child(div().id("flow-code").test_support().flex_1().child(Input::new(&f.code)))
+                            .child(div().flex_1().child(super::cards::input(&p, &f.code, "flow-code")))
                             .child(act("flow-code-go", "Continue", theme::when(typed(&f.code, cx), theme::ButtonKind::Primary)).when(typed(&f.code, cx), |b| b.on_click(cx.listener(|this, _, _, cx| this.flow_send_code(cx))))),
                     )
                 })
@@ -646,8 +621,8 @@ impl Shell {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(div().id("flow-token").test_support().flex_1().child(Input::new(&f.token)))
-                        .child(act("flow-token-back", "Cancel", theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| {
+                        .child(div().flex_1().child(super::cards::input(&p, &f.token, "flow-token")))
+                        .child(act("flow-token-back", "Back", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| {
                             if let Some(f) = this.hosts.flow.as_mut() {
                                 f.sign_in = if f.existing.is_some() { SignIn::Later } else { SignIn::Needed };
                             }
@@ -657,22 +632,21 @@ impl Shell {
                 )
                 .into_any_element(),
             SignIn::Pasted => said("Using the token you pasted"),
-            SignIn::Failed(why) => v_flex()
-                .gap_3()
-                .child(div().set(Type::Callout).text_color(p.failed).child(format!("Didn't sign in: {why}")))
-                .child(h_flex().gap_2()
+            SignIn::Failed(why) => h_flex()
+                .gap_2()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(div().set(Type::Body).font_weight(FontWeight(550.)).child("Didn't sign in"))
+                        .child(div().set(Type::Subheadline).text_color(p.failed).child(why.clone())),
+                )
                 .child(act("flow-paste-token", "Paste a token", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx))))
-                .child(act("flow-sign-in", "Try again", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx))))
-                .child(div().flex_1())
-                .child(skip(cx)))
+                .when(inv.claude, |d| d.child(act("flow-sign-in", "Try again", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
                 .into_any_element(),
         };
-        let sign_in = div()
-            .id("flow-sign-in-card")
-            .test_support()
-            .mb(px(12.))
-            .when(f.wants_sign_in(), |d| d.p(px(14.)).rounded(px(theme::R_CARD)).border_1().border_color(p.blocked.opacity(0.45)).bg(p.blocked.opacity(0.08)))
-            .child(sign_in);
+        let sign_in = div().id("flow-sign-in-card").test_support().pb(px(12.)).child(sign_in);
         v_flex()
             .child(sign_in)
             .child(row("flow-claude-md", "CLAUDE.md", inv.claude_md.map_or_else(|| "None on this Mac".into(), kb), c.claude_md, inv.claude_md.is_some(), |c, on| c.claude_md = on, cx))
