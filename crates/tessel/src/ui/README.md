@@ -115,7 +115,7 @@ Modules:
 | `info`         | the session: model, cost, tool servers, linked folders                |
 | `terminal`     | a shell in the session's folder, run by the daemon on Ghostty's core: it outlives the window, and scripts can read and drive it (`tesselctl term`) |
 | `browser`      | the open chat's page, in a browser the daemon runs: the agent drives it with its tools while you watch, you can click, scroll and type in it too, and Pick puts a part of the page in your next message |
-| `processes`    | what agents started that is still running, by chat: dev servers, watchers, headless browsers (a browser and its helpers are one row), with their cpu, memory, ports and age. the ones whose agent has gone are marked left behind; stop one, or all of them at once. asks again every few seconds while it is on screen |
+| `processes`    | what agents started that is still running, by chat: dev servers, watchers, headless browsers (a browser and its helpers are one row), with their cpu, memory, ports and age. the ones whose agent has gone are marked leftover; stop one, or all of them at once. asks again every few seconds while it is on screen |
 | `git`          | every branch's history as a graph; stage and unstage files (or lines, from a diff), commit with a message you write or one written for you, undo what tessel did |
 | `surfaces`     | live views the agent drew for a pane (`tessel_surface`, region `pane`). while one is open those leave the chat |
 

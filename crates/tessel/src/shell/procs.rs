@@ -118,7 +118,7 @@ impl Shell {
             .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(summary.join(" · ")))
             .when(left > 0, |d| {
                 d.child(
-                    theme::button(&p, "procs-stop-left", if sure { format!("Stop {left} now") } else { format!("Stop {left} left behind") }, Some("octagon-x"), if sure { ButtonKind::Primary } else { ButtonKind::Ghost })
+                    theme::button(&p, "procs-stop-left", if sure { format!("Stop {left} now") } else { format!("Stop {left} {}", if left == 1 { "leftover" } else { "leftovers" }) }, Some("octagon-x"), if sure { ButtonKind::Primary } else { ButtonKind::Ghost })
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.procs.confirm == Some(-1) {
@@ -193,7 +193,7 @@ impl Shell {
             what.push(format!("{} processes", r.children + 1));
         }
         if r.left_behind {
-            what.push("left behind".to_owned());
+            what.push("leftover".to_owned());
         }
         what.push(format!("{:.0}%", r.cpu));
         what.push(bytes(r.rss_bytes));
