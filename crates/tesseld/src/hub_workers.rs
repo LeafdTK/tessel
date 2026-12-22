@@ -158,6 +158,10 @@ impl Hub {
                 self.warming.remove(&repo);
                 self.warmed_at.insert(repo, std::time::Instant::now());
             }
+            Heard::Usage { windows } => {
+                let newer = super::newer_usage(&self.usage, &windows);
+                self.usage_heard(&newer);
+            }
             Heard::ActFailed { task, why } => {
                 if let Some(id) = self.placed.iter().find(|(_, at)| at.remote == task).map(|(id, _)| id.clone()) {
                     self.note(&id, "tessel", format!("couldn't pass that on: {why}"));

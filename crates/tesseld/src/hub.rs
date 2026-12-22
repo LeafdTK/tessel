@@ -293,6 +293,7 @@ pub struct Hub {
     warming: HashSet<String>,
     kept_current: Option<std::time::Instant>,
     kicked: HashMap<String, std::time::Instant>,
+    resting: bool,
     warmed_at: HashMap<String, std::time::Instant>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
@@ -457,6 +458,7 @@ impl Hub {
             warming: Default::default(),
             kept_current: None,
             kicked: Default::default(),
+            resting: false,
             warmed_at: Default::default(),
             queued: Default::default(),
             snoozed: Default::default(),
@@ -2142,7 +2144,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     return Some(Err(RpcError::new(ErrorCode::Invalid, "settings change with an object, like {\"agent_tools\": false}")));
                 };
                 let mut all = serde_json::to_value(&self.settings).unwrap_or_default();
-                let every = serde_json::to_value(tessel_proto::DaemonSettings { bother: " ".into(), parallel: Some(1), projects: Some(Vec::new()), groups: vec![tessel_proto::Group::default()], ..Default::default() }).unwrap_or_default();
+                let every = serde_json::to_value(tessel_proto::DaemonSettings { bother: " ".into(), parallel: Some(1), week_cap: Some(1), projects: Some(Vec::new()), groups: vec![tessel_proto::Group::default()], ..Default::default() }).unwrap_or_default();
                 for (k, v) in patch {
                     if every.get(k).is_none() {
                         let known: Vec<String> = every.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
@@ -2170,6 +2172,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 if let Some(bad) = next.lean_roles.values().filter_map(|r| r.effort.as_deref()).find(|e| *e != "default" && !tessel_proto::EFFORTS.contains(e)) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, format!("\"{bad}\" isn't an effort: default, {}", tessel_proto::EFFORTS.join(", ")))));
                 }
+                if next.week_cap.is_some_and(|c| !(1..=100).contains(&c)) {
+                    return Some(Err(RpcError::new(ErrorCode::Invalid, "week_cap is a percent of the weekly limit, 1 to 100")));
+                }
                 if next != self.settings {
                     if let Err(e) = save_settings(&self.cfg.paths.settings(), &next) {
                         return Some(Err(RpcError::new(ErrorCode::Internal, format!("couldn't save the settings: {e}"))));
@@ -2180,6 +2185,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     if let Some(paused) = pausing {
                         self.factory_paused(paused);
                     }
+                    self.rest_tick();
                 }
                 Ok(Response::Settings { settings: self.settings.clone() })
             }
@@ -2786,17 +2792,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 }).collect();
                 for ev in events {
                     // the account's limits, as any of its agents last heard them: everyone's.
-                    if let AgentEvent::RateLimit { windows, .. } = &ev
-                        && !windows.is_empty()
-                        && let merged = merge_usage(&self.usage, windows)
-                        && merged != self.usage
-                    {
-                        self.usage = merged;
-                        if let Ok(text) = serde_json::to_string(&self.usage) {
-                            let _ = std::fs::write(self.cfg.paths.home.join("usage.json"), text);
-                        }
-                        self.tell_everyone(Event::Usage { windows: self.usage.clone(), account: self.account.clone() });
-                        self.meter_week();
+                    if let AgentEvent::RateLimit { windows, .. } = &ev {
+                        self.usage_heard(windows);
                     }
                     // its tool servers are still connecting as it starts: ask again in a bit.
                     if let AgentEvent::Init { mcp_servers, .. } = &ev
@@ -4000,6 +3997,17 @@ pub(crate) fn account_from(json: &str) -> Option<tessel_proto::Account> {
         _ => String::new(),
     };
     Some(tessel_proto::Account { email: s("email"), plan, org: s("orgName") })
+}
+
+pub(crate) fn newer_usage(known: &[tessel_proto::UsageWindow], heard: &[tessel_proto::UsageWindow]) -> Vec<tessel_proto::UsageWindow> {
+    heard
+        .iter()
+        .filter(|w| match known.iter().find(|k| k.name == w.name) {
+            Some(k) => w.resets_at > k.resets_at || (w.resets_at == k.resets_at && w.used > k.used),
+            None => true,
+        })
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn merge_usage(known: &[tessel_proto::UsageWindow], heard: &[tessel_proto::UsageWindow]) -> Vec<tessel_proto::UsageWindow> {

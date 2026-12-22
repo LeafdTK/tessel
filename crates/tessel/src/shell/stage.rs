@@ -276,7 +276,10 @@ impl Shell {
         let now = (super::now_ms() / 1000) as i64;
         let w = self.usage.iter().find(|w| w.name == "seven_day")?;
         let used = if w.resets_at.is_some_and(|r| r <= now) { 0.0 } else { w.used.clamp(0.0, 1.0) };
-        let tone = if used >= 0.9 { p.failed } else if used >= 0.75 { p.blocked } else { p.secondary };
+        let cap = self.week_cap();
+        let rests = cap.is_some_and(|c| used >= c);
+        let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.blocked } else { p.secondary };
+        let title = if rests { w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))) } else { "This week".to_owned() };
         Some(
             v_flex()
                 .id("usage-line")
@@ -285,8 +288,17 @@ impl Shell {
                 .px(theme::z(theme::SIDE_PAD))
                 .py(theme::z(12.))
                 .gap(theme::z(6.))
-                .child(h_flex().set(Type::Subheadline).text_color(p.secondary).child(div().flex_1().child("This week")).child(div().font_features(theme::tabular()).text_color(tone).child(format!("{:.0}%", used * 100.0))))
-                .child(div().h(theme::z(3.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(tone).w(relative(used as f32))))
+                .child(h_flex().set(Type::Subheadline).text_color(p.secondary).child(div().flex_1().min_w_0().truncate().child(title)).child(div().font_features(theme::tabular()).text_color(tone).child(format!("{:.0}%", used * 100.0))))
+                .child(
+                    div()
+                        .relative()
+                        .h(theme::z(3.))
+                        .w_full()
+                        .rounded_full()
+                        .bg(p.fill)
+                        .child(div().h_full().rounded_full().bg(tone).w(relative(used as f32)))
+                        .children(cap.map(|c| div().absolute().top(theme::z(-2.)).left(relative(c as f32)).w(theme::z(1.5)).h(theme::z(7.)).rounded_full().bg(p.secondary))),
+                )
                 .into_any_element(),
         )
     }
@@ -1364,7 +1376,7 @@ impl Shell {
                 .gap(theme::z(8.))
                 .items_center()
                 .child(div().flex_1().set(Type::Headline).text_color(p.label).child("Limits"))
-                .child(theme::badge(if paused { "Paused" } else { "Running" }, if paused { p.blocked } else { p.finished })),
+                .child(theme::badge(if paused { "Paused" } else if self.week_rests() { "Resting" } else { "Running" }, if paused || self.week_rests() { p.blocked } else { p.finished })),
         );
         let mut any = false;
         for (name, word) in [("five_hour", "5 hours"), ("seven_day", "This week")] {

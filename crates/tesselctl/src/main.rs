@@ -80,6 +80,8 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl metrics [--json]                what the factory has landed, what it cost, what was reverted
   tesselctl factory pause|resume|status     stop the factory spending: agents at work are interrupted, nothing
                                             new starts, nothing lands; resume carries on where it was
+  tesselctl factory cap PERCENT|off         start nothing new once this much of the weekly limit is spent;
+                                            it carries on by itself when the week resets
   tesselctl factory bother me|agent|ui|full|RULE…   when finished work comes to you: all of it, critical
                                             decisions, only how things look, never, or when your own rule says
   tesselctl checkup [REPO] [--nightly | --every CRON]   run every check, scenario and screenshot on main
@@ -971,13 +973,14 @@ async fn run() -> anyhow::Result<()> {
             }
         }
         "factory" => {
-            let what = args.next("pause, resume, bother or status")?;
+            let what = args.next("pause, resume, cap, bother or status")?;
             let patch = match what.as_str() {
                 "pause" => Some(serde_json::json!({"paused": true})),
                 "resume" => Some(serde_json::json!({"paused": false})),
+                "cap" => Some(serde_json::json!({"week_cap": cap_of(&args.next("a percent of the weekly limit, or off")?)?})),
                 "bother" => Some(bother_patch(&std::mem::take(&mut args.rest))?),
                 "status" => None,
-                other => bail!("factory {other}? pause, resume, bother or status"),
+                other => bail!("factory {other}? pause, resume, cap, bother or status"),
             };
             let settings = match patch {
                 Some(patch) => match client.request(Request::SetSettings { patch }).await? {
@@ -990,6 +993,9 @@ async fn run() -> anyhow::Result<()> {
                 },
             };
             println!("{}", if settings.paused { "paused: nothing new starts, nothing lands, triggers wait" } else { "running" });
+            if let Some(cap) = settings.week_cap {
+                println!("nothing new starts past {cap}% of the week");
+            }
             println!("{}", bother_line(&settings));
         }
         "checkup" => {
@@ -1812,6 +1818,17 @@ fn slack_summary(read: u32, skipped: u32, filed: usize, channel: &str) -> String
         n(filed as u64, "task", "tasks"),
         if filed == 0 { "." } else { ":" }
     )
+}
+
+fn cap_of(word: &str) -> anyhow::Result<Option<u32>> {
+    if matches!(word, "off" | "none") {
+        return Ok(None);
+    }
+    let n: u32 = word.trim_end_matches('%').parse().with_context(|| format!("{word} isn't a percent"))?;
+    if !(1..=100).contains(&n) {
+        bail!("{n} is out of range: 1 to 100, or off");
+    }
+    Ok(Some(n))
 }
 
 fn bother_patch(words: &[String]) -> anyhow::Result<serde_json::Value> {

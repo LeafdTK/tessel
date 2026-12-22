@@ -379,6 +379,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-resting", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-empty", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
@@ -427,7 +428,7 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
             .map_err(|e| format!("opening a window: {e:#}"))?;
         let _ = window.update(&mut cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
         let shot = saved.first().map(PathBuf::as_path);
-        let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), ..DaemonSettings::default() };
+        let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), ..DaemonSettings::default() };
         for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(sessions(shot)), snapshot(shot)] {
             let _ = events.send(ev);
         }

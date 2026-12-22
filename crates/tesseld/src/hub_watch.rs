@@ -54,7 +54,7 @@ pub(super) fn brief(repo: &str, tasks: &[&Task], minutes: u64) -> String {
 
 impl Hub {
     pub(super) fn watch_goals(&mut self) {
-        if self.settings.paused || crate::workers::is_worker(&self.cfg.paths.home) {
+        if self.rests() || crate::workers::is_worker(&self.cfg.paths.home) {
             return;
         }
         let now = now_ms();

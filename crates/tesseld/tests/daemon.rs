@@ -3759,3 +3759,25 @@ async fn what_you_turn_down_reaches_the_next_agent_and_what_an_agent_says_doesnt
     assert!(told.contains("Dropped “List the pods”: too many columns"), "{told}");
     assert!(!told.contains("it repeats another task"), "{told}");
 }
+
+#[tokio::test]
+async fn past_the_weekly_cap_nothing_new_starts_until_theres_room() {
+    use tessel_proto::task::TaskState;
+    let mut d = Daemon::start(&["plain+"]).await;
+    let resets = (now_ms() / 1000) as i64 + 86_400;
+    std::fs::write(d.cfg.paths.home.join("usage.json"), format!(r#"[{{"name":"seven_day","used":0.61,"resets_at":{resets},"status":"allowed"}}]"#)).unwrap();
+    d.stop().await;
+    d.boot(&["plain+"]).await;
+    let repo = auto_repo(&d);
+    let (c, _) = d.client().await;
+    let set = |cap: u32| Request::SetSettings { patch: serde_json::json!({"week_cap": cap}) };
+    assert!(c.request(set(140)).await.is_err(), "a percent");
+    c.request(set(60)).await.unwrap();
+    let make = Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Count higher".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let Response::Task { task } = c.request(make).await.unwrap() else { panic!() };
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let waits = task_until(&c, &task.id, "waits", |t| t.state == TaskState::Ready).await;
+    assert!(waits.session.is_none());
+    c.request(set(80)).await.unwrap();
+    task_until(&c, &task.id, "starts once there's room", |t| t.session.is_some()).await;
+}

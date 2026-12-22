@@ -716,6 +716,15 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn week_cap(&self) -> Option<f64> {
+        self.daemon_settings.as_ref()?.week_cap.map(|c| f64::from(c) / 100.0)
+    }
+
+    pub(crate) fn week_rests(&self) -> bool {
+        let now = (super::now_ms() / 1000) as i64;
+        self.week_cap().is_some_and(|cap| self.usage.iter().any(|w| w.name == "seven_day" && w.used >= cap && w.resets_at.is_none_or(|r| r > now)))
+    }
+
     pub(crate) fn factory_paused(&self) -> bool {
         self.daemon_settings.as_ref().is_some_and(|d| d.paused)
     }

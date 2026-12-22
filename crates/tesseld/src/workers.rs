@@ -137,6 +137,7 @@ pub enum Heard {
     Mirrored { task: String, remote: Box<Task> },
     ActFailed { task: String, why: String },
     Gone { task: String },
+    Usage { windows: Vec<tessel_proto::UsageWindow> },
     Kept { task: String, at: String },
     Warmed { repo: String, image: String, secs: u64, said: String },
     Filed { task: String, remote: Box<Task> },
@@ -264,6 +265,9 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                 links.lock().unwrap().insert(at.worker.clone(), client.clone());
                 let kept = kept_dir(home, task);
                 let mut adopted: std::collections::HashSet<String> = std::collections::HashSet::new();
+                if let Ok(Ok(Response::Usage { windows, .. })) = tokio::time::timeout(ANSWER, client.request(Request::Usage)).await {
+                    let _ = hub.send(HubMsg::Fleet(Heard::Usage { windows }));
+                }
                 if let Ok(Ok(Response::Tasks { tasks })) = tokio::time::timeout(ANSWER, client.request(Request::TaskList)).await {
                     misses = 0;
                     for t in adopt(&tasks, &at.remote, &mut adopted) {
@@ -284,7 +288,14 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                             break;
                         }
                     };
-                    let Event::TaskUpdated { task: mut t } = ev else { continue };
+                    let mut t = match ev {
+                        Event::TaskUpdated { task } => task,
+                        Event::Usage { windows, .. } => {
+                            let _ = hub.send(HubMsg::Fleet(Heard::Usage { windows }));
+                            continue;
+                        }
+                        _ => continue,
+                    };
                     if t.id == at.remote {
                         bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
                         let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));

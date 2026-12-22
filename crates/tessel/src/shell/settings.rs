@@ -663,6 +663,13 @@ impl Shell {
         col = col.child(self.setting_row("When a task is done", "", choice("land".into(), d.land.clone(), &[("main", "Land on main".to_owned()), ("pr", "Open a PR".to_owned()), ("keep", "Keep the branch".to_owned())], std::rc::Rc::new(|v: &str| json!({"land": v})), cx)));
         let parallel = d.parallel.unwrap_or(3).to_string();
         col = col.child(self.setting_row("Tasks at once", "", choice("parallel".into(), parallel, &[("1", "1".to_owned()), ("2", "2".to_owned()), ("3", "3".to_owned()), ("4", "4".to_owned()), ("6", "6".to_owned()), ("8", "8".to_owned())], std::rc::Rc::new(|v: &str| json!({"parallel": v.parse::<u32>().unwrap_or(3)})), cx)));
+        let cap = d.week_cap.map_or_else(|| "off".to_owned(), |c| c.to_string());
+        let mut caps: Vec<(&'static str, String)> = vec![("40", "40%".to_owned()), ("60", "60%".to_owned()), ("80", "80%".to_owned()), ("off", "All of it".to_owned())];
+        if !caps.iter().any(|(v, _)| *v == cap) {
+            caps.insert(0, ("own", format!("{cap}%")));
+        }
+        let current = if caps[0].0 == "own" { "own".to_owned() } else { cap };
+        col = col.child(self.setting_row("Weekly limit to use", "", choice("week-cap".into(), current, &caps, std::rc::Rc::new(move |v: &str| if v == "own" { json!({}) } else { json!({"week_cap": v.parse::<u32>().ok()}) }), cx)));
         col
     }
 

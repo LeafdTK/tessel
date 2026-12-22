@@ -160,7 +160,7 @@ impl Hub {
     }
 
     fn fire(&mut self, w: &Workflow, cwd: Option<String>, key: &str, event: serde_json::Value) {
-        if self.settings.paused {
+        if self.rests() {
             return;
         }
         let path = self.fired_path();

@@ -616,7 +616,7 @@ impl Hub {
     }
 
     pub(super) fn dispatch(&mut self) {
-        if self.settings.paused {
+        if self.rests() {
             return;
         }
         let pooled = crate::workers::config(&self.cfg.paths.home).is_some() && !crate::workers::is_worker(&self.cfg.paths.home);
@@ -2290,6 +2290,7 @@ Then stop."
         self.poll_pr_feedback();
         self.poll_issues();
         self.poll_mentions();
+        self.rest_tick();
         self.factory_tick();
         let over: Vec<(String, SessionId)> = self
             .tasks
