@@ -587,6 +587,8 @@ impl Shell {
         };
         let models: Vec<(&'static str, String)> = vec![named("haiku", "Haiku"), named("sonnet", "Sonnet"), named("opus", "Opus"), named("claude-fable-5-2", "Fable")];
         let mut col = v_flex();
+        col = col.child(self.setting_row("Bother me", "", choice("autonomy".into(), d.autonomy.clone(), &[("me", "For anything".to_owned()), ("agent", "Critical decisions".to_owned()), ("ui", "UI choices".to_owned()), ("full", "Never".to_owned())], std::rc::Rc::new(|v: &str| json!({"autonomy": v})), cx)));
+        col = col.child(self.setting_row("When a task is done", "", choice("land".into(), d.land.clone(), &[("main", "Land on main".to_owned()), ("pr", "Open a PR".to_owned()), ("keep", "Keep the branch".to_owned())], std::rc::Rc::new(|v: &str| json!({"land": v})), cx)));
         for (job, name, _) in tessel_proto::ROLES {
             let current = d.role(job);
             let mut options: Vec<(&'static str, String)> = Vec::new();
@@ -611,10 +613,8 @@ impl Shell {
             });
             col = col.child(self.setting_row(name, "", choice(format!("role-{job}"), chosen.to_owned(), &options, set, cx)));
         }
-        col = col.child(self.setting_row("Bother me", "", choice("autonomy".into(), d.autonomy.clone(), &[("me", "For anything".to_owned()), ("agent", "Critical decisions".to_owned()), ("ui", "UI choices".to_owned()), ("full", "Never".to_owned())], std::rc::Rc::new(|v: &str| json!({"autonomy": v})), cx)));
-        col = col.child(self.setting_row("When a task is done", "", choice("land".into(), d.land.clone(), &[("main", "Land on main".to_owned()), ("pr", "Open a PR".to_owned()), ("keep", "Keep the branch".to_owned())], std::rc::Rc::new(|v: &str| json!({"land": v})), cx)));
-        let parallel = d.parallel.unwrap_or(3).to_string();
-        col = col.child(self.setting_row("Tasks at once", "", choice("parallel".into(), parallel, &[("1", "1".to_owned()), ("2", "2".to_owned()), ("3", "3".to_owned()), ("4", "4".to_owned()), ("6", "6".to_owned()), ("8", "8".to_owned())], std::rc::Rc::new(|v: &str| json!({"parallel": v.parse::<u32>().unwrap_or(3)})), cx)));
+        let parallel = d.parallel.map_or_else(|| "auto".to_owned(), |n| n.to_string());
+        col = col.child(self.setting_row("Tasks at once", "", choice("parallel".into(), parallel, &[("auto", "Auto".to_owned()), ("1", "1".to_owned()), ("2", "2".to_owned()), ("3", "3".to_owned()), ("4", "4".to_owned()), ("6", "6".to_owned()), ("8", "8".to_owned())], std::rc::Rc::new(|v: &str| json!({"parallel": v.parse::<u32>().ok()})), cx)));
         let cap = d.week_cap.map_or_else(|| "off".to_owned(), |c| c.to_string());
         let mut caps: Vec<(&'static str, String)> = vec![("40", "40%".to_owned()), ("60", "60%".to_owned()), ("80", "80%".to_owned()), ("off", "All of it".to_owned())];
         if !caps.iter().any(|(v, _)| *v == cap) {
