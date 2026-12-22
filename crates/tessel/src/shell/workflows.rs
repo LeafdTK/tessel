@@ -27,6 +27,10 @@ impl WfForm {
         self.workflow.inputs.iter().find(|i| i.id == input).and_then(|i| i.options.as_ref()).map(|o| o.needs()).unwrap_or_default()
     }
 
+    fn loading(&self) -> bool {
+        self.choices.values().any(|c| matches!(c, Loaded::Loading))
+    }
+
     fn ready(&self, input: &str) -> bool {
         self.needs(input).iter().all(|n| self.picked.contains_key(n))
     }
@@ -221,7 +225,7 @@ impl Shell {
 
     pub(crate) fn run_workflow_form(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.wf_form.as_mut() else { return };
-        if f.running {
+        if f.running || f.loading() {
             return;
         }
         for (id, state) in &f.texts {
@@ -364,7 +368,7 @@ impl Shell {
             };
             fields = fields.child(v_flex().gap_1p5().child(label).child(control));
         }
-        let can_run = !f.running;
+        let can_run = !f.running && !f.loading();
         div()
             .id("workflow-layer")
             .absolute()
@@ -439,7 +443,7 @@ impl Shell {
                             .child(
                                 theme::button(&p, "workflow-run", if f.running { "Starting…" } else { "Run" }, Some(if f.running { "loader-circle" } else { "play" }), theme::ButtonKind::Primary)
                                     .test_support()
-                                    .when(!can_run, |b| b.opacity(0.7))
+                                    .when(!can_run, |b| b.opacity(0.45))
                                     .on_click(cx.listener(|this, _, _, cx| this.run_workflow_form(cx))),
                             ),
                     ),
