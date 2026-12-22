@@ -28,7 +28,7 @@ fn hour(ms: u64) -> String {
 
 pub fn lines(calendar: &Calendar, today: &[&CalendarEvent], now: u64) -> String {
     if !calendar.connected {
-        return "no calendar connected: add its private link in Settings › Keys\n".into();
+        return "no calendar connected: add its private link in Settings › You\n".into();
     }
     if today.is_empty() && calendar.error.is_none() {
         return "nothing today\n".into();
