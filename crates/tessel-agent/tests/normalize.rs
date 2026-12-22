@@ -429,3 +429,17 @@ fn the_clis_own_note_about_a_model_switch_is_not_something_the_user_said() {
     let answer = r#"{"type":"control_response","response":{"subtype":"success","request_id":"m1","response":{"model":"claude-sonnet-5-5"}}}"#;
     assert_eq!(n.push_line(answer), vec![AgentEvent::ModelChanged { model: "claude-sonnet-5-5".into() }]);
 }
+
+#[test]
+fn paying_past_a_limit_is_not_being_stopped_by_it() {
+    let mut n = ClaudeNormalizer::new();
+    let mut heard = |over: bool| {
+        let line = serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_800_000_000, "isUsingOverage": over}});
+        match n.push_line(&line.to_string()).remove(0) {
+            AgentEvent::RateLimit { status, .. } => status,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(heard(false), "rejected");
+    assert_eq!(heard(true), "overage");
+}

@@ -1,7 +1,7 @@
 //! the daemon end to end: a real socket, real clients, real storage, and a
 //! stand-in agent replaying recorded claude sessions.
 
-use tessel_agent::recording::{self, RecLine};
+use tessel_agent::recording::{self, Dir, RecLine};
 use tessel_agent::replay::ReplayBackend;
 use tessel_client::{Client, Events};
 use tessel_proto::*;
@@ -14,6 +14,42 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 fn fixture(name: &str) -> Vec<RecLine> {
+    if name.contains('>') {
+        return name
+            .split('>')
+            .enumerate()
+            .flat_map(|(n, part)| {
+                let mut recs: Vec<RecLine> = fixture(part).into_iter().filter(|r| r.dir != Dir::Meta).collect();
+                if !recs.iter().any(|r| r.dir == Dir::In) {
+                    recs.insert(0, RecLine { dir: Dir::In, t: 0, line: "".into() });
+                }
+                for r in recs.iter_mut() {
+                    if let Some(l) = r.line.as_str() {
+                        r.line = l.replace("msg_", &format!("msg_p{n}_")).replace("toolu_", &format!("toolu_p{n}_")).into();
+                    }
+                }
+                recs
+            })
+            .collect();
+    }
+    if let Some((secs, base)) = name.strip_prefix("limit:").and_then(|n| n.split_once(':')) {
+        let reset = (now_ms() / 1000) as i64 + secs.parse::<i64>().unwrap();
+        return fixture(base)
+            .into_iter()
+            .map(|mut r| {
+                let Some(mut v) = r.line.as_str().filter(|_| r.dir == Dir::Out).and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok()) else { return r };
+                if v["type"] == "rate_limit_event" {
+                    v["rate_limit_info"]["status"] = "rejected".into();
+                    v["rate_limit_info"]["resetsAt"] = reset.into();
+                } else if v["type"] == "result" {
+                    v["is_error"] = true.into();
+                    v["result"] = "You've hit your limit".into();
+                }
+                r.line = v.to_string().into();
+                r
+            })
+            .collect();
+    }
     if let Some(text) = name.strip_prefix("say:") {
         let quoted = |t: &str| serde_json::to_string(t).unwrap().trim_matches('"').to_owned();
         return fixture("plain")
@@ -3350,6 +3386,64 @@ async fn what_you_send_while_it_works_waits_its_turn_and_can_be_taken_back() {
 
     until(&c, s.id, "the queue drained", |s| s.queued.is_empty()).await;
     assert_eq!(users(&snapshot(&c, s.id).await), ["please write the file", "keep it short", "then say done"], "each goes when the turn before it ends, in order");
+}
+
+fn said(snap: &SessionSnapshot) -> Vec<String> {
+    snap.items.iter().filter_map(|i| match &i.body { ItemBody::User { text, .. } => Some(text.clone()), _ => None }).collect()
+}
+
+async fn say(c: &Client, session: SessionId, text: &str, queue: bool) {
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session, text: text.into(), attachments: vec![], queue }).await.unwrap();
+}
+
+async fn allow_first(c: &Client, session: SessionId) {
+    let request_id = snapshot(c, session).await.pending[0].request_id.clone();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_messages_are_not_sent_into_a_usage_limit() {
+    let mut d = Daemon::start(&["limit:3600:perm_allow>plain>plain"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("please write the file")).await;
+    until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
+    say(&c, s.id, "then the tests", true).await;
+    say(&c, s.id, "then the docs", true).await;
+    allow_first(&c, s.id).await;
+    until(&c, s.id, "over the limit", |s| matches!(s.run_state, RunState::Limited { .. })).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let held = until(&c, s.id, "still there", |_| true).await;
+    assert_eq!(held.queued, ["then the tests", "then the docs"], "nothing goes into the limit");
+    assert_eq!(said(&snapshot(&c, s.id).await), ["please write the file"]);
+
+    say(&c, s.id, "and a changelog", true).await;
+    let held = until(&c, s.id, "one more waits", |s| s.queued.len() == 3).await;
+    assert!(matches!(held.run_state, RunState::Limited { .. }));
+
+    d.stop().await;
+    d.boot(&["plain"]).await;
+    let (c, _) = d.client().await;
+    say(&c, s.id, "one from after the restart", true).await;
+    let held = until(&c, s.id, "the wait outlives a restart", |s| s.queued.len() == 4).await;
+    assert!(!held.warm, "no agent was started for it");
+}
+
+#[tokio::test]
+async fn queued_messages_go_in_order_once_the_limit_resets() {
+    let d = Daemon::start_with(&["limit:3:perm_allow>plain>plain>plain"], |c| c.limit_margin = Duration::ZERO).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("please write the file")).await;
+    until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
+    say(&c, s.id, "then the tests", true).await;
+    say(&c, s.id, "then the docs", true).await;
+    allow_first(&c, s.id).await;
+    let limited = until(&c, s.id, "over the limit", |s| matches!(s.run_state, RunState::Limited { .. })).await;
+    let RunState::Limited { reset_at: Some(reset_at) } = limited.run_state else { panic!() };
+    until(&c, s.id, "the queue drained", |s| s.queued.is_empty() && s.run_state == RunState::Idle).await;
+    assert!(now_ms() >= reset_at as u64 * 1000, "not a moment before the reset");
+    let all = said(&snapshot(&c, s.id).await);
+    assert_eq!(all[0], "please write the file");
+    assert_eq!(all[all.len() - 2..], ["then the tests", "then the docs"], "in order, one turn each");
 }
 
 #[tokio::test]

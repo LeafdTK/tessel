@@ -42,6 +42,7 @@ pub struct Config {
     /// how long an interrupt gets before we stop the process outright.
     pub interrupt_grace: Duration,
     pub place_retry: Duration,
+    pub limit_margin: Duration,
     pub tick: Duration,
     pub watch_every: Duration,
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
@@ -68,6 +69,7 @@ impl Config {
             idle_reap: Duration::from_secs(15 * 60),
             interrupt_grace: Duration::from_secs(8),
             place_retry: Duration::from_secs(20),
+            limit_margin: Duration::from_secs(60),
             tick: Duration::from_millis(500),
             watch_every: Duration::from_secs(5),
             tools_bin: None,
@@ -305,6 +307,7 @@ pub struct Hub {
     resting: bool,
     warmed_at: HashMap<String, std::time::Instant>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
+    limits: HashMap<SessionId, limit_state::Held>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
@@ -474,6 +477,7 @@ impl Hub {
             resting: false,
             warmed_at: Default::default(),
             queued: Default::default(),
+            limits: Default::default(),
             snoozed: Default::default(),
             pr_polled: Default::default(),
             auto_decided: Default::default(),
@@ -614,6 +618,7 @@ impl Hub {
         }
         hub.pr_followed = crate::prwatch::load(&hub.cfg.paths.home);
         hub.queued = queue_state::load(&hub.cfg.paths.home);
+        hub.limits = limit_state::load(&hub.cfg.paths.home);
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
         hub.calendar = calendar_state::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
@@ -1207,7 +1212,7 @@ impl Hub {
                 if self.done.contains_key(&cmd_id) {
                     return Some(Ok(Response::Ack));
                 }
-                if queue && self.sessions.get(&session).is_some_and(|l| l.state.turn_open()) {
+                if queue && (self.held_at_limit(session) || self.sessions.get(&session).is_some_and(|l| l.state.turn_open())) {
                     self.enqueue(session, text, attachments);
                     self.remember(cmd_id, Response::Ack);
                     return Some(Ok(Response::Ack));
@@ -2963,9 +2968,14 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if self.asked_by.contains_key(&session) {
             self.support_progress(session, was_open && ended);
             self.support_permits(session);
-        } else if was_open && ended && self.deliver_queued(session) {
-        } else if was_open && ended && !self.task_turn_ended(session) {
-            self.maybe_auto_prove(session);
+        } else if was_open && ended {
+            let held = self.turn_met_limit(session);
+            if !held && self.deliver_queued(session) {
+                return Ok(());
+            }
+            if !self.task_turn_ended(session) && !held {
+                self.maybe_auto_prove(session);
+            }
         }
         Ok(())
     }
@@ -3547,6 +3557,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         self.watch_goals();
         self.calendar_tick();
         self.triggers_tick();
+        self.limits_tick();
         let now = now_ms();
         // every half a minute, while agents run, a look at what's under them:
         // so what they start is known even if it outlives them between looks.
@@ -3795,6 +3806,8 @@ mod goals_state;
 
 #[path = "hub_queue.rs"]
 mod queue_state;
+#[path = "hub_limit.rs"]
+mod limit_state;
 #[path = "hub_snooze.rs"]
 mod snooze;
 #[path = "hub_watch.rs"]

@@ -408,7 +408,7 @@ impl ClaudeNormalizer {
             .collect();
         windows.sort_by(|a, b| a.name.cmp(&b.name));
         vec![AgentEvent::RateLimit {
-            status: str_at(info, "status").unwrap_or("unknown").to_owned(),
+            status: if info.get("isUsingOverage").and_then(Value::as_bool) == Some(true) { "overage" } else { str_at(info, "status").unwrap_or("unknown") }.to_owned(),
             resets_at: info.get("resetsAt").and_then(Value::as_i64),
             utilization,
             windows,

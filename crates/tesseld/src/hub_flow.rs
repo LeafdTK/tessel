@@ -204,6 +204,10 @@ impl Hub {
         self.record(id, Kind::Paused, said);
     }
 
+    pub(super) fn task_will_tell(&self, session: SessionId) -> bool {
+        self.tasks.values().filter(|t| t.session == Some(session) && !t.state.finished()).any(|t| self.retries.get(&t.id).is_some_and(|r| r.due.is_some()))
+    }
+
     pub(super) fn wait_to_prove(&mut self, id: &str, session: SessionId) {
         let now = (now_ms() / 1000) as i64;
         let reset_at = self.usage.iter().filter(|w| w.used >= 0.95).filter_map(|w| w.resets_at).filter(|r| *r > now).max();
