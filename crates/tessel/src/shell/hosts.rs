@@ -46,6 +46,7 @@ pub(crate) struct HostsView {
     pub(crate) relay_input: Option<Entity<InputState>>,
     /// "your own" was picked with no address yet: the field shows, waiting for one.
     pub(crate) relay_own_next: bool,
+    pub(crate) net_open: bool,
     /// the setup flow, when it's open.
     pub(crate) flow: Option<super::setup_flow::Flow>,
     /// open the flow at the next frame (asked for where there was no window): for a new box, or this one.
@@ -137,6 +138,14 @@ impl HostForm {
 enum Progress {
     Said(Said),
     Done(Box<Host>, Result<(), String>),
+}
+
+fn via_words(via: &str) -> &str {
+    match via.split_once(", ") {
+        Some((_, delay)) => delay,
+        None if via == "ssh" => "over SSH",
+        None => via,
+    }
 }
 
 /// what a machine's tile shows: this mac, a server, or a sandbox in the cloud.
@@ -661,7 +670,7 @@ impl Shell {
             about.push(format!("{working} working"));
         }
         if remote {
-            about.push(self.hosts.via.clone());
+            about.push(via_words(&self.hosts.via).to_owned());
         }
         let about = if let Some(d) = self.hosts.doing.clone().filter(|_| remote) {
             d
@@ -738,14 +747,14 @@ impl Shell {
                 );
                 for h in &this.hosts.list.hosts {
                     let note = if !h.ready() {
-                        "not set up yet".to_owned()
+                        "Not set up yet".to_owned()
                     } else {
-                        let how = match h.transport {
-                            Transport::Quic => "quic",
-                            Transport::Ssh => "through ssh",
-                            Transport::Vercel => "vercel sandbox",
-                        };
-                        format!("{} · {how}", h.arch.as_deref().map_or_else(|| "linux".to_owned(), |a| format!("linux {a}")))
+                        let arch = h.arch.as_deref().map_or_else(|| "Linux".to_owned(), |a| format!("Linux {a}"));
+                        match h.transport {
+                            Transport::Quic => arch,
+                            Transport::Ssh => format!("{arch} · over SSH"),
+                            Transport::Vercel => format!("{arch} · Vercel sandbox"),
+                        }
                     };
                     let on = current.as_deref() == Some(h.id.as_str());
                     list = list.child(machine(SharedString::from(format!("host-{}", h.id)), machine_icon(Some(h)), h.name.clone(), note, on).on_click(go(Some(h.id.clone()))));
@@ -853,12 +862,12 @@ impl Shell {
             } else {
                 match (&h.vercel, h.transport) {
                     (Some(v), _) => format!("Vercel sandbox · {} CPUs", v.vcpus),
-                    (None, Transport::Ssh) => format!("{} · through ssh", h.ssh),
-                    (None, _) => format!("{} · QUIC", h.ssh),
+                    (None, Transport::Ssh) => format!("{} · over SSH", h.ssh),
+                    (None, _) => h.ssh.clone(),
                 }
             };
             if showing && connected(&h.id) {
-                about = format!("{about} · {}", self.hosts.via);
+                about = format!("{about} · {}", via_words(&self.hosts.via));
             }
             let icon = if h.vercel.is_some() { "cloud" } else { "server" };
             machines = machines.child(self.machine_row(&h.id, icon, h.name.clone(), about, showing, Some(h), cx));
@@ -884,8 +893,26 @@ impl Shell {
             .gap_3()
             .child(machines)
             .children(self.hosts.said.clone().map(|t| div().px_1().set(Type::Callout).text_color(p.secondary).child(t)))
-            .child(div().pt_2().px_1().set(Type::Headline).child("Connections"))
-            .child(card().child(div().mt(px(-1.)).child(self.net_settings(cx))))
+            .child(
+                card()
+                    .child(
+                        h_flex()
+                            .id("net-advanced")
+                            .test_support()
+                            .aria_label(if self.hosts.net_open { "Advanced, open" } else { "Advanced, closed" })
+                            .h(theme::z(44.))
+                            .px_4()
+                            .gap(theme::z(8.))
+                            .hover(|d| d.bg(p.hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.hosts.net_open = !this.hosts.net_open;
+                                cx.notify();
+                            }))
+                            .child(div().flex_1().set(Type::Body).child("Advanced"))
+                            .child(Icon::empty().path(if self.hosts.net_open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(z(14.)).text_color(p.secondary)),
+                    )
+                    .when(self.hosts.net_open, |d| d.child(self.net_settings(cx))),
+            )
     }
 
     /// one machine in Settings › Hosts: its tile, name and state; clicking shows it.
@@ -1014,9 +1041,9 @@ impl Shell {
             Via::Ws => "ws",
         };
         let via_about = match net.via {
-            Via::Auto => "QUIC straight to the sandbox, WebSockets if that can't get through.",
-            Via::Quic => "QUIC only: it fails rather than going slow.",
-            Via::Ws => "Through Vercel's HTTPS address. No UDP or relay, about a third slower.",
+            Via::Auto => "Directly, or over the web when a network blocks that.",
+            Via::Quic => "Fails on networks that block it, instead of going slower.",
+            Via::Ws => "Works on every network, about a third slower.",
         };
         let relay = match &net.relay {
             Relay::N0 => "n0",
@@ -1024,28 +1051,29 @@ impl Shell {
             Relay::None => "none",
         };
         let relay_about = match &net.relay {
-            Relay::N0 => "iroh's public relays carry the first moment of a connection. They never see what's said.",
-            Relay::Own(_) => "Your own relay: nothing goes through anyone else's servers.",
-            Relay::None => "Direct only: slower to connect, and fails behind strict networks.",
+            Relay::N0 => "Helps this Mac and a sandbox find each other. It can't read what's sent.",
+            Relay::Own(_) => "Nothing goes through anyone else's servers.",
+            Relay::None => "Slower to connect, and fails on strict networks.",
         };
         let quic = net.via != Via::Ws;
         let mut block = v_flex()
+            .when(self.on_host(), |d| d.child(self.setting_row("This connection", "", div().set(Type::Callout).text_color(p.secondary).child(self.hosts.via.clone()))))
             .child(self.setting_row(
-                "Connect by",
+                "Connect to sandboxes",
                 via_about,
-                self.segmented("net-via", &[("auto", "Auto"), ("quic", "QUIC"), ("ws", "WebSockets")], via, cx, |this, v, w, cx| {
+                self.segmented("net-via", &[("auto", "Auto"), ("quic", "Directly"), ("ws", "Over the web")], via, cx, |this, v, w, cx| {
                     this.set_net(|n| n.via = match v { "quic" => Via::Quic, "ws" => Via::Ws, _ => Via::Auto }, w, cx)
                 }),
             ));
         if quic {
             block = block.child(self.setting_row(
-                "Relay",
+                "Helper server",
                 relay_about,
-                self.segmented("net-relay", &[("n0", "iroh's"), ("own", "Your own"), ("none", "None")], relay, cx, |this, v, w, cx| {
+                self.segmented("net-relay", &[("n0", "Public"), ("own", "Your own"), ("none", "None")], relay, cx, |this, v, w, cx| {
                     let typed = this.hosts.relay_input.as_ref().map(|i| i.read(cx).value().trim().to_owned()).unwrap_or_default();
                     match v {
                         "own" if typed.is_empty() => {
-                            this.hosts.said = Some("Write your relay's address below, then Use it.".into());
+                            this.hosts.said = Some("Type your server's address below, then press Use it.".into());
                             this.hosts.relay_own_next = true;
                             cx.notify();
                         }
@@ -1081,8 +1109,8 @@ impl Shell {
             let own = matches!(net.relay, Relay::Own(_));
             let lookup = net.lookup;
             block = block.child(self.setting_row(
-                "Public lookup",
-                if own { "Finds a sandbox by its key at dns.iroh.link. Off, it's found at your relay." } else { "Finds a sandbox by its key at dns.iroh.link. Turning it off needs your own relay." },
+                "Public directory",
+                if own { "Finds a sandbox by its key. Off, your own server does it." } else { "Finds a sandbox by its key. Turning it off needs your own server." },
                 Switch::new("net-lookup").checked(lookup).disabled(!own).on_click(cx.listener(|this, on: &bool, window, cx| {
                     let on = *on;
                     this.set_net(|n| n.lookup = on, window, cx);

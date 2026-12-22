@@ -2639,6 +2639,8 @@ fn how_sandboxes_are_reached_is_set_in_settings(cx: &mut TestAppContext) {
         s.open_settings(cx);
     });
     rig.settle(cx);
+    assert!(!rig.exists(cx, "net-via-auto"), "out of the way until asked for");
+    rig.click(cx, "net-advanced");
     assert!(rig.exists(cx, "net-via-auto") && rig.exists(cx, "net-relay-n0"), "auto, by iroh's relays, unless asked otherwise");
     // what picking WebSockets does (the segments are below the fold in a test window).
     let ws = rig.shell.update(cx, |s, _| {

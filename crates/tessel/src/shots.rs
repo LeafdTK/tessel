@@ -513,6 +513,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-agents-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
     Screen { name: "settings-scripts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.settings", r#"{"section": "scripts"}"#)] },
     Screen { name: "settings-hosts", launch: Launch::default, calls: &[("app.settings", r#"{"section": "hosts"}"#)] },
+    Screen { name: "settings-hosts-many", launch: Launch::default, calls: &[("app.settings", r#"{"section": "hosts"}"#)] },
     Screen { name: "settings-customize", launch: Launch::default, calls: &[("app.settings", r#"{"section": "customize"}"#)] },
     Screen { name: "chat-working", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-permission", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
@@ -933,6 +934,18 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             }
         });
     }
+    if screen.name == "settings-hosts-many" {
+        let _ = window.update(cx, |s, _, _| {
+            let hosts = [
+                serde_json::json!({"id": "devbox", "name": "devbox", "ssh": "sam@devbox.example.com", "transport": "quic", "address": "devbox.example.com:7731", "fingerprint": "SHA256:abc"}),
+                serde_json::json!({"id": "review", "name": "review", "ssh": "", "transport": "vercel", "address": "https://review.vercel.run", "vercel": {"name": "review", "vcpus": 4}}),
+                serde_json::json!({"id": "builder", "name": "builder", "ssh": "sam@builder.example.com"}),
+            ];
+            s.hosts.list.hosts = hosts.into_iter().filter_map(|h| serde_json::from_value(h).ok()).collect();
+            s.hosts.run = Some(setup_run("builder".into(), false));
+            s.hosts.net_open = true;
+        });
+    }
     if let Some(step) = screen.name.strip_prefix("host-").filter(|s| *s != "new") {
         let _ = window.update(cx, |s, _, _| set_up_box(s, step));
     }
@@ -1044,15 +1057,24 @@ fn set_up_box(s: &mut Shell, step: &str) {
     }
     f.step = Step::Setup;
     f.host = Some(host.clone());
-    let ready = step == "ready";
-    s.hosts.run = Some(crate::shell::hosts::SetupRun {
+    s.hosts.run = Some(setup_run(host, step == "ready"));
+}
+
+fn setup_run(host: String, ready: bool) -> crate::shell::hosts::SetupRun {
+    let step = |name: &str, notes: &[&str]| (name.to_owned(), notes.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+    let mut steps = vec![step("Reaching sam@devbox.example.com over ssh", &[]), step("Copying tessel to devbox (linux x86_64)", &["tesseld, 12.3 MB"])];
+    if ready {
+        steps[1].1.push("tesselctl, 4.1 MB".into());
+        steps.extend([step("Letting this Mac in", &[]), step("Starting tessel's service", &[]), step("Installing Claude Code", &[]), step("Bringing your Claude", &["1.4 MB"]), step("Connecting over QUIC", &[])]);
+    }
+    crate::shell::hosts::SetupRun {
         host,
-        steps: vec![("Connected as sam".into(), vec!["Ubuntu 24.04, 8 cores, 16 GB".into()]), ("Copying tessel".into(), vec![])],
+        steps,
         progress: (!ready).then_some((4_300_000, 12_900_000)),
         done: ready.then_some(Ok(())),
         switch_after: false,
         started: std::time::Instant::now() - Duration::from_secs(38),
-    });
+    }
 }
 
 fn demo_diff(path: &str) -> String {
