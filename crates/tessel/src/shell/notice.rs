@@ -97,7 +97,7 @@ impl Shell {
     pub(crate) fn notice_over(&self, cx: &mut Context<Self>) -> Option<Div> {
         (self.notice_home() == Home::Window).then(|| self.notices(cx)).flatten().map(|n| {
             h_flex().absolute().top(theme::z(BELOW_BAR)).left_0().right_0().px(theme::z(super::frame::GUTTER)).justify_center().child(
-                div().relative().w_full().max_w(px(theme::READING_W)).child(n).child(canvas(|b, _, _| super::browser::floating_at(b), |_, _, _, _| {}).absolute().inset_0()),
+                div().relative().w_full().max_w(px(theme::COLUMN_W)).child(n).child(canvas(|b, _, _| super::browser::floating_at(b), |_, _, _, _| {}).absolute().inset_0()),
             )
         })
     }

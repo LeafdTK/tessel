@@ -2215,12 +2215,14 @@ impl Shell {
                     }
                 }),
             );
-        v_flex().size_full().items_center().justify_center().px_4().pb(px(48.)).child(
+        let t = self.transcript_opts;
+        v_flex().size_full().items_center().justify_center().pb(px(48.)).child(
             v_flex()
                 .w_full()
-                .max_w(px(680.))
+                .max_w(px(t.width))
+                .px(px(t.gutter))
                 .gap_5()
-                .child(card.children(from.or_else(|| plain.then(|| "Not a git repository, so it works in place.".to_owned())).map(|t| div().px(theme::z(8.)).set(Type::Subheadline).text_color(p.secondary).child(t))))
+                .child(card.children(from.or_else(|| plain.then(|| "Not a git repository, so it works in place.".to_owned())).map(|t| div().px(px(24.)).set(Type::Subheadline).text_color(p.secondary).child(t))))
                 .children(workflow_cards),
         )
     }
@@ -2748,7 +2750,7 @@ impl Shell {
         match result {
             Ok((image, w, h)) => {
                 // never wider than the column it sits in; never scaled up.
-                let scale = ((theme::READING_W - 48.0) / *w).min(1.0);
+                let scale = (theme::COLUMN_W / *w).min(1.0);
                 h_flex().when(!diagram, |d| d.justify_center()).py_1().child(img(image.clone()).w(px(*w * scale)).h(px(*h * scale))).into_any_element()
             }
             Err(why) => v_flex()

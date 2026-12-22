@@ -301,7 +301,7 @@ impl Shell {
                 .child(div().set(Type::Callout).text_color(p.secondary).child("New workflow"))
                 .on_click(cx.listener(|this, _, window, cx| this.author_workflow(window, cx))),
         );
-        Some(v_flex().gap_2().child(div().px_1().set(Type::Subheadline).text_color(p.tertiary).child("Workflows")).child(row).into_any_element())
+        Some(v_flex().gap_2().child(div().set(Type::Subheadline).text_color(p.secondary).child("Workflows")).child(row).into_any_element())
     }
 
     pub(crate) fn workflow_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

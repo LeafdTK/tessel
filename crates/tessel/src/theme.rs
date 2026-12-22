@@ -924,7 +924,9 @@ pub const SIDEBAR_MAX: f32 = 380.0;
 pub const PANEL_W: f32 = 460.0;
 pub const PANEL_MIN: f32 = 340.0;
 /// text is set in a column this wide, not edge to edge.
-pub const READING_W: f32 = 720.0;
+pub const READING_W: f32 = COLUMN_W + 2.0 * COLUMN_GUTTER;
+pub const COLUMN_W: f32 = 712.0;
+pub const COLUMN_GUTTER: f32 = 24.0;
 /// the narrowest the transcript may get before panels give way.
 pub const CONTENT_MIN: f32 = 420.0;
 
