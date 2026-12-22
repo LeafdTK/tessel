@@ -48,6 +48,8 @@ pub enum Request {
         /// unused on a local socket. the slot exists so remote doesn't change the handshake.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auth: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        packs: bool,
     },
     SessionList,
     SessionCreate {

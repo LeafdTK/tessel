@@ -10,6 +10,9 @@
 
 pub const KIND_JSON: u8 = 0;
 pub const KIND_BINARY: u8 = 1;
+pub const KIND_PACKED: u8 = 2;
+
+pub const WORTH_PACKING: usize = 8 * 1024;
 
 /// refuse anything bigger. a corrupt length must not make us allocate gigabytes.
 pub const MAX_PAYLOAD: usize = 32 * 1024 * 1024;
@@ -37,6 +40,25 @@ pub fn encode(kind: u8, payload: &[u8]) -> Result<Vec<u8>, FrameError> {
     out.push(kind);
     out.extend_from_slice(payload);
     Ok(out)
+}
+
+pub fn pack(json: &[u8]) -> Result<Vec<u8>, FrameError> {
+    use std::io::Write as _;
+    if json.len() > MAX_PAYLOAD {
+        return Err(FrameError::TooLarge(json.len()));
+    }
+    let mut z = flate2::write::DeflateEncoder::new(Vec::with_capacity(json.len() / 4), flate2::Compression::fast());
+    match z.write_all(json).and_then(|()| z.finish()) {
+        Ok(small) if small.len() < json.len() => encode(KIND_PACKED, &small),
+        _ => encode(KIND_JSON, json),
+    }
+}
+
+pub fn unpack(payload: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut out = Vec::new();
+    flate2::read::DeflateDecoder::new(payload).take(MAX_PAYLOAD as u64 + 1).read_to_end(&mut out).ok()?;
+    (out.len() <= MAX_PAYLOAD).then_some(out)
 }
 
 /// incremental decoder: feed it whatever bytes arrived, take frames out.
@@ -85,6 +107,22 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_packed_frame_comes_back_as_it_was_and_a_bomb_doesnt() {
+        let json = "{\"text\": \"set aside for you\"}".repeat(4000).into_bytes();
+        let framed = pack(&json).unwrap();
+        assert!(framed.len() * 10 < json.len(), "{} of {}", framed.len(), json.len());
+        let mut d = Decoder::new();
+        d.push(&framed);
+        let f = d.next_frame().unwrap().unwrap();
+        assert_eq!((f.kind, unpack(&f.payload).as_deref()), (KIND_PACKED, Some(json.as_slice())));
+        assert_eq!(unpack(b"not deflate at all"), None);
+        use std::io::Write as _;
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(&vec![0u8; MAX_PAYLOAD + 10]).unwrap();
+        assert_eq!(unpack(&z.finish().unwrap()), None, "it unpacks to more than we'd take");
+    }
 
     #[test]
     fn round_trip() {

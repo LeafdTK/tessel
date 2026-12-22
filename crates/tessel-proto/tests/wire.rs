@@ -53,7 +53,7 @@ fn summary() -> SessionSummary {
 fn hello_shape() {
     let env = Envelope::Req {
         id: 1,
-        req: Request::Hello { proto_major: 0, proto_minor: 1, build: "dev".into(), client: "test".into(), auth: None },
+        req: Request::Hello { proto_major: 0, proto_minor: 1, build: "dev".into(), client: "test".into(), auth: None, packs: false },
     };
     assert_eq!(
         round_trip(&env),

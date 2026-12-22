@@ -3,7 +3,7 @@
 //! one connection, any number of concurrent requests, and a stream of events.
 //! used by the cli and the app; nothing in here knows about either.
 
-use tessel_proto::frame::{self, Decoder, KIND_BINARY, KIND_JSON};
+use tessel_proto::frame::{self, Decoder, KIND_BINARY, KIND_JSON, KIND_PACKED};
 use tessel_proto::{Envelope, ErrorCode, Event, PROTO_MAJOR, PROTO_MINOR, Request, Response, RpcError};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -63,13 +63,20 @@ impl Client {
         let stream = UnixStream::connect(socket)
             .await
             .map_err(|source| ClientError::Connect { path: socket.to_owned(), source })?;
-        Self::over(stream, name).await
+        Self::greet(stream, name, false).await
     }
 
     /// shake hands over any byte stream. the protocol doesn't care what carries
     /// it: a unix socket today, a quic stream or a websocket for a daemon on
     /// another machine, each just another `connect` that ends here.
     pub async fn over<S>(stream: S, name: &str) -> Result<(Self, Events, Welcome), ClientError>
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        Self::greet(stream, name, true).await
+    }
+
+    async fn greet<S>(stream: S, name: &str, packs: bool) -> Result<(Self, Events, Welcome), ClientError>
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
@@ -118,9 +125,14 @@ impl Client {
                         }
                         continue;
                     }
-                    if frame.kind != KIND_JSON {
-                        continue;
-                    }
+                    let frame = match frame.kind {
+                        KIND_JSON => frame,
+                        KIND_PACKED => match tessel_proto::frame::unpack(&frame.payload) {
+                            Some(payload) => tessel_proto::frame::Frame { kind: KIND_JSON, payload },
+                            None => break 'read,
+                        },
+                        _ => continue,
+                    };
                     let envelope = serde_json::from_slice::<Envelope>(&frame.payload);
                     // an answer we can't read still answers its request, with why:
                     // a caller is never left waiting on something that already came.
@@ -165,7 +177,7 @@ impl Client {
             proto_minor: PROTO_MINOR,
             build: env!("CARGO_PKG_VERSION").to_owned(),
             client: name.to_owned(),
-            auth: None,
+            auth: None, packs,
         };
         match client.request(hello).await? {
             Response::Welcome { proto_major, proto_minor, build, daemon_pid, capabilities, min_client_minor } => {

@@ -10,3 +10,4 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 libc = "0.2"
+flate2 = "1"

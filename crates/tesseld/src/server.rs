@@ -63,8 +63,9 @@ where
     let (read, write) = tokio::io::split(stream);
     let hub = hub.clone();
     tokio::spawn(async move {
-        let writer = tokio::spawn(write_loop(write, rx));
-        read_loop(read, client, &hub).await;
+        let packs = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = tokio::spawn(write_loop(write, rx, packs.clone()));
+        read_loop(read, client, &hub, &packs).await;
         let _ = hub.send(HubMsg::Disconnected { client });
         // the hub drops this client's sender on disconnect, which ends the writer.
         let _ = writer.await;
@@ -72,7 +73,7 @@ where
     true
 }
 
-async fn read_loop(mut read: impl AsyncRead + Unpin, client: ClientId, hub: &mpsc::UnboundedSender<HubMsg>) {
+async fn read_loop(mut read: impl AsyncRead + Unpin, client: ClientId, hub: &mpsc::UnboundedSender<HubMsg>, packs: &std::sync::atomic::AtomicBool) {
     let mut decoder = Decoder::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -98,6 +99,9 @@ async fn read_loop(mut read: impl AsyncRead + Unpin, client: ClientId, hub: &mps
                     }
                     match serde_json::from_slice::<Envelope>(&f.payload) {
                         Ok(Envelope::Req { id, req }) => {
+                            if matches!(req, tessel_proto::Request::Hello { packs: true, .. }) {
+                                packs.store(true, Ordering::Relaxed);
+                            }
                             if hub.send(HubMsg::Request { client, id, req }).is_err() {
                                 return;
                             }
@@ -125,7 +129,7 @@ async fn read_loop(mut read: impl AsyncRead + Unpin, client: ClientId, hub: &mps
     }
 }
 
-async fn write_loop(mut write: impl AsyncWrite + Unpin, mut rx: mpsc::Receiver<Out>) {
+async fn write_loop(mut write: impl AsyncWrite + Unpin, mut rx: mpsc::Receiver<Out>, packs: std::sync::Arc<std::sync::atomic::AtomicBool>) {
     let mut batch = Vec::with_capacity(256);
     let mut bytes = Vec::with_capacity(64 * 1024);
     loop {
@@ -138,7 +142,7 @@ async fn write_loop(mut write: impl AsyncWrite + Unpin, mut rx: mpsc::Receiver<O
             let framed = match out {
                 Out::Env(env) => {
                     let Ok(json) = serde_json::to_vec(&env) else { continue };
-                    frame::encode(KIND_JSON, &json)
+                    if json.len() >= frame::WORTH_PACKING && packs.load(Ordering::Relaxed) { frame::pack(&json) } else { frame::encode(KIND_JSON, &json) }
                 }
                 Out::Term(term, b) => frame::encode(KIND_BINARY, &tessel_proto::term::encode(term, &b)),
             };

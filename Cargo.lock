@@ -9156,6 +9156,7 @@ version = "0.3.0"
 name = "tessel-proto"
 version = "0.3.0"
 dependencies = [
+ "flate2",
  "libc",
  "serde",
  "serde_json",

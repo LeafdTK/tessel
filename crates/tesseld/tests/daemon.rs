@@ -197,7 +197,7 @@ async fn nothing_works_before_hello_and_a_wrong_version_is_refused_with_a_reason
     let r = ask(&mut stream, &mut decoder, 1, Request::SessionList).await;
     assert!(matches!(r, Envelope::Res { id: 1, err: Some(RpcError { code: ErrorCode::NotReady, .. }), .. }), "{r:?}");
 
-    let hello = |major| Request::Hello { proto_major: major, proto_minor: 0, build: "x".into(), client: "raw".into(), auth: None };
+    let hello = |major| Request::Hello { proto_major: major, proto_minor: 0, build: "x".into(), client: "raw".into(), auth: None, packs: false };
     let r = ask(&mut stream, &mut decoder, 2, hello(PROTO_MAJOR + 1)).await;
     let Envelope::Res { err: Some(e), .. } = r else { panic!("{r:?}") };
     assert_eq!(e.code, ErrorCode::VersionMismatch);
@@ -649,7 +649,7 @@ async fn a_client_that_cannot_keep_up_is_told_and_not_left_with_a_silently_stale
     let (tx, mut rx) = mpsc::channel::<tesseld::server::Out>(4);
     let me = 9_000_001;
     hub.send(HubMsg::Connected { client: me, tx }).unwrap();
-    let hello = Request::Hello { proto_major: PROTO_MAJOR, proto_minor: PROTO_MINOR, build: "t".into(), client: "slow".into(), auth: None };
+    let hello = Request::Hello { proto_major: PROTO_MAJOR, proto_minor: PROTO_MINOR, build: "t".into(), client: "slow".into(), auth: None, packs: false };
     hub.send(HubMsg::Request { client: me, id: 1, req: hello }).unwrap();
     assert!(matches!(recv_env(&mut rx).await, Some(Envelope::Res { id: 1, ok: Some(Response::Welcome { .. }), .. })));
 
@@ -3780,4 +3780,34 @@ async fn past_the_weekly_cap_nothing_new_starts_until_theres_room() {
     assert!(waits.session.is_none());
     c.request(set(80)).await.unwrap();
     task_until(&c, &task.id, "starts once there's room", |t| t.session.is_some()).await;
+}
+
+#[tokio::test]
+async fn a_far_client_gets_big_answers_packed_and_reads_them_the_same() {
+    use tessel_proto::frame::KIND_JSON;
+    use tokio::{io::AsyncWriteExt, net::UnixStream};
+    let d = Daemon::start(&["plain"]).await;
+    let (near, _) = d.client().await;
+    let spec = "What the person asked for, in full. ".repeat(6000);
+    near.request(Request::TaskCreate { repo: d.cwd(), title: "Long".into(), spec: spec.clone(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap();
+    let (far, _ev, _) = Client::over(UnixStream::connect(d.cfg.paths.socket()).await.unwrap(), "far").await.unwrap();
+    let Response::Tasks { tasks } = far.request(Request::TaskList).await.unwrap() else { panic!() };
+    assert_eq!(tasks[0].spec.trim(), spec.trim());
+
+    let mut raw = UnixStream::connect(d.cfg.paths.socket()).await.unwrap();
+    for (id, req) in [(1, Request::Hello { proto_major: PROTO_MAJOR, proto_minor: PROTO_MINOR, build: "t".into(), client: "raw".into(), auth: None, packs: true }), (2, Request::TaskList)] {
+        let json = serde_json::to_vec(&Envelope::Req { id, req }).unwrap();
+        raw.write_all(&frame::encode(KIND_JSON, &json).unwrap()).await.unwrap();
+    }
+    let mut dec = frame::Decoder::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut kinds = Vec::new();
+    while !kinds.iter().any(|(k, _)| *k == frame::KIND_PACKED) {
+        let n = tokio::time::timeout(Duration::from_secs(5), tokio::io::AsyncReadExt::read(&mut raw, &mut buf)).await.unwrap().unwrap();
+        dec.push(&buf[..n]);
+        while let Some(f) = dec.next_frame().unwrap() {
+            kinds.push((f.kind, f.payload.len()));
+        }
+    }
+    assert!(kinds.last().unwrap().1 * 10 < spec.len(), "{kinds:?}");
 }
