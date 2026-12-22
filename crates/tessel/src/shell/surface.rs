@@ -527,7 +527,7 @@ impl Shell {
                         h_flex()
                             .gap(z(8.))
                             .set(Type::Callout)
-                            .when(running, |d| d.child(live_dot(pal.blocked, &pal)))
+                            .when(running, |d| d.child(live_dot(theme::working(&pal), &pal)))
                             .child(div().flex_1().min_w_0().truncate().text_color(pal.label).child(s(&p, "label").unwrap_or("").to_owned()))
                             .children(value.map(|v| div().set(Type::Code).text_color(pal.secondary).child(format!("{:.0}%", v * 100.0)))),
                     )
@@ -542,7 +542,7 @@ impl Shell {
             "shimmer" => h_flex()
                 .gap(z(8.))
                 .items_start()
-                .child(h_flex().w(z(18.)).h(z(20.)).flex_shrink_0().justify_center().items_center().child(live_dot(pal.blocked, &pal)))
+                .child(h_flex().w(z(18.)).h(z(20.)).flex_shrink_0().justify_center().items_center().child(live_dot(theme::working(&pal), &pal)))
                 .child(div().flex_1().min_w_0().set(Type::Callout).text_color(pal.label).child(s(&p, "text").unwrap_or("Working").to_owned()))
                 .into_any_element(),
             "checkbox" => {

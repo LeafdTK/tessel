@@ -182,13 +182,7 @@ impl Shell {
     fn proc_row(&self, r: &AgentProcess, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let pid = r.pid;
-        let dot = if r.left_behind {
-            p.blocked
-        } else if r.kind == ProcessKind::Terminal {
-            p.tertiary
-        } else {
-            p.finished
-        };
+        let dot = if r.left_behind || r.kind == ProcessKind::Terminal { p.tertiary } else { theme::working(&p) };
         let sure = self.procs.confirm == Some(pid);
         let group = SharedString::from(format!("proc-{pid}"));
         let mut what = vec![];
@@ -236,7 +230,7 @@ impl Shell {
                             .children(r.ports.iter().take(2).map(|port| div().flex_shrink_0().px(z(5.)).rounded(z(4.)).bg(p.fill).set(Type::Code).text_color(p.secondary).child(format!(":{port}"))))
                             .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child(age(r.age_secs))),
                     )
-                    .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(if r.left_behind { p.blocked } else { p.tertiary }).child(what.join(" · "))),
+                    .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(if r.left_behind { p.secondary } else { p.tertiary }).child(what.join(" · "))),
             )
             .child(
                 // over the row's end on hover, so it never takes width from the name.
