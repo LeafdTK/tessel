@@ -103,9 +103,9 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "The board's tasks, ids by prefix. add (title, spec, repo, after, ready, plan, accept), accept (items: a goal's list; or id, accept: what a step finishes), note (text, after), tell, decide, remember, outcome (text), choose (index), settings (patch), repo (title, owner), notify (kind, text).",
+            "description": "The board's tasks, ids by prefix. add (title, spec, repo, after, ready, plan, accept), accept (items: a goal's list; or id, accept: what a step finishes), note (text, after), tell, decide, remember, outcome (text), choose (index), due (text), settings (patch), repo (title, owner), notify (kind, text).",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "kind": {"type": "string"},
@@ -403,7 +403,7 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    op @ ("show" | "start" | "land" | "drop" | "clear" | "tell" | "choose" | "walk") => {
+                    op @ ("show" | "start" | "land" | "drop" | "clear" | "tell" | "choose" | "walk" | "due") => {
                         let want = s("id").trim_start_matches('@').to_lowercase();
                         let tasks = match self.ask(Request::TaskList).await? {
                             Response::Tasks { tasks } => tasks,
@@ -428,6 +428,10 @@ impl Server {
                                 "drop" => TaskAct::Drop { why: s("text") },
                                 "clear" => TaskAct::Clear,
                                 "walk" => TaskAct::Walk,
+                                "due" => {
+                                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default();
+                                    TaskAct::Due { due_ms: crate::due_ms(&s("text"), now)? }
+                                }
                                 "tell" => TaskAct::Change { text: s("text") },
                                 _ => TaskAct::Choose { index: args.get("index").and_then(Value::as_u64).unwrap_or(0) as usize },
                             };
@@ -663,6 +667,9 @@ fn show_task(t: &tessel_proto::task::Task) -> String {
     }
     if let Some(a) = &t.ask {
         out.push(format!("asks: {a}"));
+    }
+    if let Some(d) = t.due_ms {
+        out.push(format!("due: {}", crate::due_word(d)));
     }
     for a in t.accept.iter().filter(|a| !a.hidden) {
         out.push(format!("accept {}: {}; expect {}", a.id, a.title, a.expect));

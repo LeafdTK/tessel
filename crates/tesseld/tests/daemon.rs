@@ -3381,6 +3381,29 @@ async fn a_snoozed_ask_waits_until_its_time_and_comes_back_early_when_the_agent_
     assert_eq!(moved.snoozed, None, "a task that moved on isn't snoozed any more");
 }
 
+#[tokio::test]
+async fn a_due_date_is_set_moved_and_taken_off_even_while_a_worker_has_the_task() {
+    use tessel_proto::task::{TaskAct, TaskEventKind};
+    let mut d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(Path::new(&d.cwd()), "Ship it", vec![], None)).await.unwrap() else { panic!() };
+    let due = async |c: &Client, due_ms: Option<u64>| {
+        let Response::Task { task } = c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Due { due_ms } }).await.unwrap() else { panic!() };
+        task.due_ms
+    };
+    let friday = now_ms() + 3 * 86_400_000;
+    assert_eq!(due(&c, Some(friday)).await, Some(friday));
+    due(&c, Some(friday)).await;
+    let set = task_log(&c, Some(&task.id), None).await.into_iter().filter(|e| e.kind == TaskEventKind::Edited).count();
+    assert_eq!(set, 1, "setting the same date again isn't news");
+    d.stop().await;
+    std::fs::write(d.cfg.paths.home.join("placed.json"), serde_json::json!({ task.id.as_str(): {"worker": "w-test", "remote": "t1"} }).to_string()).unwrap();
+    d.boot(&["plain"]).await;
+    let (c, _) = d.client().await;
+    assert_eq!(all_tasks(&c).await[0].due_ms, Some(friday), "it outlives a restart");
+    assert_eq!(due(&c, None).await, None, "the date is the hub's, not the worker's");
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }

@@ -65,6 +65,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl slack channels                  the Slack channels the bot is in
   tesselctl task ls|ready|draft|land|drop|decide ID | pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
+  tesselctl task due ID DATE                when it should be done: 2026-12-24, friday, 3d, or none
   tesselctl task clear [ID…]                take finished work off the board (or just these) (it stays in your history)
   tesselctl task events [ID] [--since N] [--limit N] [--follow] [--json]
   tesselctl task time ID [--json]
@@ -670,7 +671,8 @@ async fn run() -> anyhow::Result<()> {
                 let cost = if t.proof_cost_usd > 0.0 { format!("  ${:.2} proving", t.proof_cost_usd) } else { String::new() };
                 let after = if t.deps.is_empty() { String::new() } else { format!("  after {}", t.deps.join(", ")) };
                 let spent = spent_word(t).map(|w| format!("  {w}")).unwrap_or_default();
-                format!("{}  {:<8} {}{after}{cost}{spent}", t.id, format!("{:?}", t.state).to_lowercase(), t.title)
+                let due = t.due_ms.filter(|_| !t.state.finished()).map(|d| format!("  due {}", due_word(d))).unwrap_or_default();
+                format!("{}  {:<8} {}{after}{cost}{spent}{due}", t.id, format!("{:?}", t.state).to_lowercase(), t.title)
             };
             let sub = if cmd == "tasks" { "ls".to_owned() } else { args.next("ls, add, events, ready, draft, land, walk, change, choose or drop")? };
             let one = |r: Response| match r {
@@ -849,6 +851,14 @@ async fn run() -> anyhow::Result<()> {
                     }
                     println!("cleared {n} finished task(s) from the board");
                 }
+                "due" => {
+                    let id = args.next("a task")?;
+                    let when = args.rest.join(" ");
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+                    let due_ms = due_ms(&when, now)?;
+                    let t = one(client.request(Request::TaskAct { id, act: TaskAct::Due { due_ms } }).await?)?;
+                    println!("{}", line(&t));
+                }
                 "choose" => {
                     let id = args.next("a task")?;
                     let n: usize = args.next("an option's number")?.parse().map_err(|_| anyhow::anyhow!("an option is picked by its number, like 1"))?;
@@ -880,7 +890,7 @@ async fn run() -> anyhow::Result<()> {
                     let t = one(client.request(Request::TaskAct { id, act }).await?)?;
                     println!("{}", line(&t));
                 }
-                other => bail!("task {other}? ls, show, add, events, slack, ready, draft, land, change, choose or drop"),
+                other => bail!("task {other}? ls, show, add, events, slack, due, ready, draft, land, change, choose or drop"),
             }
         }
         "slack" => {
@@ -1779,16 +1789,76 @@ pub(crate) fn since_secs(s: &str, now: i64) -> anyhow::Result<i64> {
     if y < 1970 || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return Err(bad());
     }
+    local_secs(y, m, d, 0, 0, 0).ok_or_else(bad)
+}
+
+fn local_secs(y: i32, m: i32, d: i32, hour: i32, min: i32, sec: i32) -> Option<i64> {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    tm.tm_year = y - 1900;
-    tm.tm_mon = m - 1;
-    tm.tm_mday = d;
+    (tm.tm_year, tm.tm_mon, tm.tm_mday) = (y - 1900, m - 1, d);
+    (tm.tm_hour, tm.tm_min, tm.tm_sec) = (hour, min, sec);
     tm.tm_isdst = -1;
     let t = unsafe { libc::mktime(&mut tm) };
-    if t == -1 {
+    (t != -1).then_some(t as i64)
+}
+
+pub(crate) fn due_ms(s: &str, now: i64) -> anyhow::Result<Option<u64>> {
+    let s = s.trim().to_lowercase();
+    let bad = || anyhow::anyhow!("a due date is 2026-12-24, 2026-12-24 17:00, today, tomorrow, a weekday, 3d or 5h, or none to take it off");
+    let at = |secs: i64| u64::try_from(secs).ok().filter(|s| *s > 0).map(|s| Some(s * 1000));
+    if matches!(s.as_str(), "none" | "never" | "off") {
+        return Ok(None);
+    }
+    let mut today: libc::tm = unsafe { std::mem::zeroed() };
+    let clock = now as libc::time_t;
+    if unsafe { libc::localtime_r(&clock, &mut today) }.is_null() {
         return Err(bad());
     }
-    Ok(t as i64)
+    let end_of = |days: i32| local_secs(today.tm_year + 1900, today.tm_mon + 1, today.tm_mday + days, 23, 59, 59).and_then(at).ok_or_else(bad);
+    let week = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+    match s.as_str() {
+        "today" => return end_of(0),
+        "tomorrow" => return end_of(1),
+        day if day.len() >= 3 => {
+            if let Some(i) = week.iter().position(|w| w.starts_with(day)) {
+                return end_of((i as i32 - today.tm_wday).rem_euclid(7));
+            }
+        }
+        _ => {}
+    }
+    if let Some((n, unit)) = s.char_indices().last().map(|(i, c)| (&s[..i], c))
+        && let Ok(n) = n.parse::<u16>()
+    {
+        match unit {
+            'h' => return at(now + i64::from(n) * 3_600).ok_or_else(bad),
+            'd' => return end_of(i32::from(n)),
+            'w' => return end_of(i32::from(n) * 7),
+            _ => {}
+        }
+    }
+    let (date, time) = s.split_once([' ', 't']).map_or((s.as_str(), None), |(d, t)| (d, Some(t)));
+    let nums = |s: &str, by: char| s.split(by).map(|p| p.parse::<i32>()).collect::<Result<Vec<_>, _>>().map_err(|_| bad());
+    let [y, m, d] = nums(date, '-')?[..] else { return Err(bad()) };
+    let longest = match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let (h, min, sec) = match time {
+        None => (23, 59, 59),
+        Some(t) => match nums(t, ':')?[..] {
+            [h, min] | [h, min, _] => (h, min, 0),
+            _ => return Err(bad()),
+        },
+    };
+    if y < 1970 || !(1..=12).contains(&m) || !(1..=longest).contains(&d) || !(0..24).contains(&h) || !(0..60).contains(&min) {
+        return Err(bad());
+    }
+    local_secs(y, m, d, h, min, sec).and_then(at).ok_or_else(bad)
+}
+
+pub(crate) fn due_word(ms: u64) -> String {
+    clock(ms).rsplit_once(':').map_or_else(|| ms.to_string(), |(minute, _)| minute.to_owned())
 }
 
 fn clock(ms: u64) -> String {
@@ -1923,6 +1993,9 @@ fn task_detail(t: &tessel_proto::task::Task) -> Vec<String> {
     if !t.spec.trim().is_empty() {
         out.push(format!("spec     {}", t.spec.trim().replace('\n', "\n         ")));
     }
+    if let Some(d) = t.due_ms {
+        out.push(format!("due      {}", due_word(d)));
+    }
     if let Some(u) = t.tokens {
         out.push(format!("tokens   {} in  {} out  {} cache read  {} cache write  ({} total)", count(u.input), count(u.output), count(u.cache_read), count(u.cache_write), count(u.total())));
     }
@@ -2011,6 +2084,24 @@ mod tests {
         assert!(line.contains("t7#3") && line.contains("held") && line.contains("proving → review") && line.contains("its checks failed  $0.50  [verify_failed]"), "{line}");
         let made = TaskEvent { from: None, kind: TaskEventKind::Created, to: TaskState::Draft, cost_usd: None, failure: None, ..e };
         assert!(super::event_line(&made).contains("→ draft"));
+    }
+
+    #[test]
+    fn a_due_date_is_the_end_of_its_day_unless_it_names_a_time() {
+        let now = super::since_secs("2026-12-21", 0).unwrap() + 10 * 3_600;
+        let at = |s: &str| super::due_ms(s, now).unwrap().map(super::due_word);
+        assert_eq!(at("2026-12-24").as_deref(), Some("12-24 23:59"));
+        assert_eq!(at("2026-12-24 17:30").as_deref(), Some("12-24 17:30"));
+        assert_eq!(at("today").as_deref(), Some("12-21 23:59"));
+        assert_eq!(at("tomorrow").as_deref(), Some("12-22 23:59"));
+        assert_eq!(at("Friday").as_deref(), Some("12-25 23:59"));
+        assert_eq!(at("mon").as_deref(), Some("12-21 23:59"), "its own weekday is today");
+        assert_eq!(at("2w").as_deref(), Some("01-04 23:59"));
+        assert_eq!(at("5h").as_deref(), Some("12-21 15:00"));
+        assert_eq!(at("none"), None);
+        for bad in ["", "soon", "2026-02-30", "2026-12-24 25:00", "24-12", "x"] {
+            assert!(super::due_ms(bad, now).is_err(), "{bad}");
+        }
     }
 
     #[test]

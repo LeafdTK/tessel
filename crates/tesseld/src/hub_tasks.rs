@@ -215,7 +215,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(),
+            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -521,6 +521,13 @@ impl Hub {
             }
             TaskAct::Walk => self.walk_asked(id)?,
             TaskAct::Snooze { until_ms } => return self.snooze_task(id, until_ms),
+            TaskAct::Due { due_ms } => {
+                if t.due_ms != due_ms {
+                    self.tasks.get_mut(id).unwrap().due_ms = due_ms;
+                    self.record(id, Kind::Edited, if due_ms.is_some() { "its due date was set" } else { "its due date was taken off" });
+                }
+                return Ok(Response::Task { task: self.tasks[id].clone() });
+            }
             TaskAct::Unknown => return Err(RpcError::new(ErrorCode::Invalid, "tessel doesn't know that")),
         }
         if let Some(t) = self.tasks.get_mut(id)

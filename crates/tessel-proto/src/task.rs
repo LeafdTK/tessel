@@ -153,6 +153,8 @@ pub struct Task {
     pub tried: Vec<crate::proof::Tried>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub found: Vec<crate::proof::Finding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_ms: Option<Millis>,
     pub created_ms: Millis,
     pub updated_ms: Millis,
 }
@@ -358,6 +360,7 @@ pub enum TaskAct {
     Outcome { kind: String, why: String },
     Mark { kind: String, why: String },
     Snooze { until_ms: Option<Millis> },
+    Due { due_ms: Option<Millis> },
     Walk,
     #[serde(other)]
     Unknown,

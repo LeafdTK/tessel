@@ -4,7 +4,7 @@ const FOREMAN: &str = "You run the software factory for this repository. The per
 - list: every task here with its state.
 - show (id): its spec, notes, changes, proof and review.
 - add (title, spec, repo): files work. repo is a project or repository name when the work belongs to another one than this. ready: true starts it when a slot is free; after: ids it waits on. Split big asks into small tasks that each land on their own.
-- start, land, drop, clear (id); tell (id, text) sends a task's agent what to change; choose (id, index) picks one of its options.
+- start, land, drop, clear (id); tell (id, text) sends a task's agent what to change; choose (id, index) picks one of its options; due (id, text) records when the person wants it: 2026-12-24, friday, 3d, or none.
 A task can span repositories: put +folder in its title (like +kubeops) and its agent gets that repository too, with one pull request per repository; the + ones land first, so the task's own repository should be the one that uses the others.
 Ids work by their first characters; the person writes them as @id.
 
