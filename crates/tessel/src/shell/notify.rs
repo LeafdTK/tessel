@@ -1,7 +1,7 @@
 use super::cards::*;
 use super::*;
 use chrono::Timelike as _;
-use gpui_kit::component::{Disableable as _, Icon, popover::Popover, switch::Switch};
+use gpui_kit::component::{Disableable as _, popover::Popover, switch::Switch};
 use serde_json::{Value, json};
 use tessel_proto::Notify;
 
@@ -193,7 +193,7 @@ impl Shell {
                     .child(Switch::new(SharedString::from(format!("notify-{key}"))).checked(on(&n)).on_click(cx.listener(move |this, on: &bool, window, cx| this.set_notify(json!({ key: on }), window, cx)))),
             );
         }
-        let events = card(&p, "notify-events", "When a chat", vec![]).child(events);
+        let events = card(&p, "notify-events", "Chats", vec![]).child(events);
 
         let sound = card(&p, "notify-sound-card", "Sound", vec![toggle("notify-sound".into(), n.sound, any, |on| json!({ "sound": on }), cx).into_any_element()]);
 
@@ -208,12 +208,7 @@ impl Shell {
 
     fn time_picker(&self, id: &'static str, now: u16, able: bool, patch: fn(u16) -> Value, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity().downgrade();
-        let trigger = Button::new(SharedString::from(format!("{id}-open")))
-            .outline()
-            .small()
-            .w(theme::z(96.))
-            .disabled(!able)
-            .child(h_flex().w_full().gap_2().child(div().flex_1().min_w_0().font_features(theme::tabular()).child(clock(now))).child(Icon::empty().path("icons/chevrons-up-down.svg").size(px(12.))));
+        let trigger = super::select::face(&self.palette.get(), SharedString::from(format!("{id}-open")), clock(now), theme::CONTROL_H).w(theme::z(96.)).disabled(!able).when(!able, |b| b.opacity(0.5));
         if !able {
             return trigger.into_any_element();
         }
@@ -226,7 +221,7 @@ impl Shell {
         Popover::new(id)
             .rounded(theme::z(theme::R_FLOAT))
             .p_0()
-            .anchor(Anchor::TopRight)
+            .anchor(Anchor::BottomRight)
             .on_open_change(move |open, _, _| {
                 if *open {
                     opened.scroll_to_top_of_item(chosen.saturating_sub(2));
@@ -237,7 +232,7 @@ impl Shell {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
                 let p = shell.read(cx).palette.get();
-                let mut list = theme::float_list(&p).id(SharedString::from(format!("{id}-list"))).w(theme::z(120.)).max_h(theme::z(260.)).overflow_y_scroll().track_scroll(&scroll);
+                let mut list = theme::float_list(&p).id(SharedString::from(format!("{id}-list"))).w(theme::z(120.)).max_h(theme::z(7. * theme::FLOAT_ITEM_H + 2. * theme::FLOAT_PAD) + px(6.)).overflow_y_scroll().track_scroll(&scroll);
                 for minute in times.iter().copied() {
                     let (me, popover) = (me.clone(), popover.clone());
                     list = list.child(theme::float_item(&p, SharedString::from(format!("{id}-{minute}")), None, clock(minute), None, minute == now).test_support().on_click(move |_, window, cx| {

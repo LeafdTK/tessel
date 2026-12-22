@@ -923,18 +923,16 @@ impl Shell {
             h_flex()
                 .id("host-add-open")
                 .test_support()
-                .h(px(56.))
-                .px_4()
-                .gap_3()
-                .border_t_1()
-                .border_color(p.separator)
+                .h(theme::z(48.))
+                .px(theme::z(16.))
                 .hover(|d| d.bg(p.hover))
                 .on_click(cx.listener(|this, _, window, cx| this.setup_flow_new(window, cx)))
-                .child(div().size(px(30.)).flex_shrink_0().flex().items_center().justify_center().rounded(px(8.)).bg(p.fill).child(Icon::empty().path("icons/plus.svg").size(z(15.)).text_color(p.label)))
-                .child(v_flex().child(div().set(Type::Body).child("Add a host")).child(div().set(Type::Subheadline).text_color(p.secondary).child("Over SSH, or a Vercel sandbox"))),
+                .child(h_flex().flex_1().min_w_0().h_full().gap(theme::z(12.)).border_t_1().border_color(p.separator)
+                .child(div().size(theme::z(28.)).flex_shrink_0().flex().items_center().justify_center().rounded(theme::z(8.)).bg(p.fill).child(Icon::empty().path("icons/plus.svg").size(z(15.)).text_color(p.label)))
+                .child(div().set(Type::Body).child("Add a host"))),
         );
         v_flex()
-            .gap_3()
+            .gap(theme::z(12.))
             .child(machines)
             .children(self.hosts.said.clone().map(|t| div().px_1().set(Type::Callout).text_color(p.secondary).child(t)))
             .child(
@@ -945,7 +943,7 @@ impl Shell {
                             .test_support()
                             .aria_label(if self.hosts.net_open { "Advanced, open" } else { "Advanced, closed" })
                             .h(theme::z(44.))
-                            .px_4()
+                            .px(theme::z(16.))
                             .gap(theme::z(8.))
                             .hover(|d| d.bg(p.hover))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -970,18 +968,17 @@ impl Shell {
             .id(group.clone())
             .test_support()
             .group(group.clone())
-            .h(px(56.))
-            .px_4()
-            .gap_3()
-            .when(host.is_some(), |d| d.border_t_1().border_color(p.separator))
+            .h(theme::z(52.))
+            .px(theme::z(16.))
             .when(!showing && ready, |d| {
                 let to = to.clone();
                 d.hover(|d| d.bg(p.hover)).on_click(cx.listener(move |this, _, _, cx| this.switch_host(to.clone(), cx)))
             })
-            .child(super::avatar::machine(icon, 30., 8., &p))
+            .child(h_flex().flex_1().min_w_0().h_full().gap(theme::z(12.)).when(host.is_some(), |d| d.border_t_1().border_color(p.separator))
+            .child(super::avatar::machine(icon, 28., 8., &p))
             .child(v_flex().flex_1().min_w_0().child(div().set(Type::Body).truncate().child(name)).when(!about.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(about))))
             .when(showing, |d| d.child(h_flex().gap_1().child(Icon::empty().path("icons/check.svg").size(z(13.)).text_color(p.accent)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Showing"))))
-            .children(host.map(|h| self.host_menu(h, showing, cx)))
+            .children(host.map(|h| self.host_menu(h, showing, cx))))
             .into_any_element()
     }
 

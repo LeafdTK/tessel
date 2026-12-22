@@ -395,7 +395,7 @@ pub fn apply(force_dark: Option<bool>, spec: &ThemeSpec, window: &mut Window, cx
         t.radius_lg = px(R_FLOAT);
         t.colors.background = palette.window;
         t.colors.foreground = palette.label;
-        t.colors.muted_foreground = palette.secondary;
+        t.colors.muted_foreground = palette.tertiary;
         t.colors.border = palette.separator;
         t.colors.popover = floating(&palette);
         t.colors.secondary = palette.fill;

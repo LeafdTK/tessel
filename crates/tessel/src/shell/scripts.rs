@@ -224,6 +224,7 @@ pub(crate) struct ScriptsForm {
     pub(crate) copy: Entity<gpui_kit::component::input::InputState>,
     pub(crate) rows: Vec<ScriptRow>,
     pub(crate) concurrent: bool,
+    pub(crate) team: bool,
     /// what saving last said.
     pub(crate) said: Option<String>,
 }
@@ -270,9 +271,10 @@ impl Shell {
             session,
             setup: Self::field(s.setup.as_deref().unwrap_or(""), "pnpm install", window, cx),
             archive: Self::field(s.archive.as_deref().unwrap_or(""), "docker compose down", window, cx),
-            copy: Self::field(&s.copy.join(", "), ".env*", window, cx),
+            copy: Self::field(&s.copy.join(", "), ".env*, config/local.json", window, cx),
             rows,
             concurrent: s.concurrent,
+            team: false,
             said: None,
         });
     }
@@ -375,24 +377,23 @@ impl Shell {
         }))));
         let mode = if f.concurrent { "together" } else { "alone" };
         v_flex()
-            .child(note(format!("{} · ports {port} to {}, as $TESSEL_PORT", crate::model::project_name(summary), port + 9)))
-            .child(self.setting_row("Setup", "Runs once in each new workspace.", div().w(px(300.)).child(input(&p, &f.setup, "scripts-setup"))))
+            .child(self.setting_row("Setup", "", div().w(theme::z(300.)).child(input(&p, &f.setup, "scripts-setup"))))
             .child(
                 v_flex()
-                    .px_4()
-                    .py_3()
-                    .gap(px(8.))
+                    .mx(theme::z(16.))
+                    .py(theme::z(12.))
+                    .gap(theme::z(8.))
                     .border_t_1()
                     .border_color(p.separator)
-                    .child(div().set(Type::Body).child("Run scripts"))
+                    .child(h_flex().gap(theme::z(8.)).child(div().flex_1().set(Type::Body).child("Run")).child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("Ports {port} to {}, as $TESSEL_PORT", port + 9))))
                     .child(rows),
             )
-            .child(self.setting_row("Archive", "Runs when a workspace is removed.", div().w(px(300.)).child(input(&p, &f.archive, "scripts-archive"))))
-            .child(self.setting_row("Files to copy", "Ignored files to bring along, separated by commas.", div().w(px(300.)).child(input(&p, &f.copy, "scripts-copy"))))
+            .child(self.setting_row("Clean up when removed", "", div().w(theme::z(300.)).child(input(&p, &f.archive, "scripts-archive"))))
+            .child(self.setting_row("Files to copy", "", div().w(theme::z(300.)).child(input(&p, &f.copy, "scripts-copy"))))
             .child(self.setting_row(
-                "Run mode",
-                "Alone stops it in the other workspaces first.",
-                self.segmented("scripts-mode", &[("together", "Together"), ("alone", "Alone")], mode, cx, |this, v, _, cx| {
+                "In several workspaces",
+                "",
+                self.segmented("scripts-mode", &[("together", "Together"), ("alone", "One at a time")], mode, cx, |this, v, _, cx| {
                     if let Some(f) = this.scripts_form.as_mut() {
                         f.concurrent = v == "together";
                     }
@@ -401,18 +402,26 @@ impl Shell {
             ))
             .child(
                 h_flex()
-                    .px_4()
-                    .py_3()
-                    .gap(px(8.))
+                    .mx(theme::z(16.))
+                    .py(theme::z(12.))
+                    .gap(theme::z(8.))
                     .border_t_1()
                     .border_color(p.separator)
                     .items_center()
-                    .child(theme::button(&p, "scripts-save-local", "Save for this Mac", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(true, cx))))
-                    .child(theme::button(&p, "scripts-save-team", "Save for the team", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.save_scripts(false, cx))))
-                    .child(div().flex_1())
-                    .child(theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
+                    .child(theme::button(&p, "scripts-ai", "Set up with an agent", Some("sparkles"), theme::ButtonKind::Ghost).ml(theme::z(-12.)).test_support().on_click(cx.listener(|this, _, _, cx| {
                         this.settings_open = false;
                         this.setup_scripts_with_ai(cx);
+                    })))
+                    .child(div().flex_1())
+                    .child(self.segmented("scripts-for", &[("mac", "This Mac"), ("team", "Team")], if f.team { "team" } else { "mac" }, cx, |this, v, _, cx| {
+                        if let Some(f) = this.scripts_form.as_mut() {
+                            f.team = v == "team";
+                        }
+                        cx.notify();
+                    }))
+                    .child(theme::button(&p, "scripts-save", "Save", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(|this, _, _, cx| {
+                        let local = this.scripts_form.as_ref().is_some_and(|f| !f.team);
+                        this.save_scripts(local, cx)
                     }))),
             )
             .children(f.said.clone().map(note))

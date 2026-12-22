@@ -415,13 +415,14 @@ impl Shell {
         }));
 
         let current = self.settings_section;
+        let scripts_title = self.model.open_summary().map_or_else(|| "Scripts".to_owned(), |s| format!("Scripts for {}", crate::model::project_name(s)));
         let (title, rows) = match current {
             "conversation" => ("Chat", conversation_rows),
             "agents" => (
                 "Agents",
                 v_flex()
                     .gap(theme::z(12.))
-                    .child(super::cards::frame(&p).overflow_hidden().child(div().mt(px(-1.)).child(agents_rows)))
+                    .child(super::cards::frame(&p).child(super::cards::rows(agents_rows)))
                     .child(self.agents_profile(cx))
                     .child(self.allowed_card(cx)),
             ),
@@ -429,7 +430,7 @@ impl Shell {
             "shortcuts" => ("Shortcuts", self.shortcuts_page(cx)),
             "models" => ("Models", v_flex().child(self.models_settings(cx))),
             "terminal" => ("Terminal", self.terminal_settings(cx)),
-            "scripts" => ("Scripts", self.scripts_settings(cx)),
+            "scripts" => (scripts_title.as_str(), self.scripts_settings(cx)),
             "hosts" => ("Hosts", self.hosts_settings(cx)),
             "keys" => ("Credentials", self.keys_settings(cx)),
             "you" => ("You", self.profile_settings(cx)),
@@ -523,12 +524,12 @@ impl Shell {
                                 .gap_2()
                                 // a scrolling column: what's in it keeps its height, or it would
                                 // squeeze into the window and clip instead of scrolling.
-                                .child(div().flex_shrink_0().px_1().set(Type::Headline).child(title))
+                                .child(div().flex_shrink_0().px(theme::z(17.)).set(Type::Headline).child(title.to_owned()))
                                 // a page that lays out cards of its own (hosts) gets no card around it.
                                 .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "agents" | "notifications" | "shortcuts") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
-                                    super::cards::frame(&p).overflow_hidden().child(div().mt(px(-1.)).child(rows)).into_any_element()
+                                    super::cards::frame(&p).child(super::cards::rows(rows)).into_any_element()
                                 }),
                         ),
                     ),
@@ -611,18 +612,18 @@ impl Shell {
             levels.push(("custom", "Your rule".to_owned()));
         }
         let interrupt = v_flex()
-            .px_4()
-            .py_3()
+            .mx(theme::z(16.))
+            .py(theme::z(12.))
             .gap(theme::z(10.))
             .border_t_1()
             .border_color(p.separator)
             .child(v_flex().gap(px(2.)).child(div().set(Type::Body).child("Interrupt me for")).child(div().set(Type::Subheadline).text_color(p.secondary).child(about)))
             .child(choice("autonomy", level, &levels, true, std::rc::Rc::new(|v: &str| if v == "custom" { json!({}) } else { json!({"autonomy": v}) }), cx));
-        let decisions = card(&p, "factory-decisions", "Decisions", vec![]).child(interrupt).child(self.setting_row(
+        let decisions = card(&p, "factory-decisions", "Decisions", vec![]).child(rows(v_flex().child(interrupt).child(self.setting_row(
             "When a task is done",
             "",
             choice("land", &d.land, &words(&[("main", "Land on main"), ("pr", "Open a PR"), ("keep", "Keep the branch")]), false, std::rc::Rc::new(|v: &str| json!({"land": v})), cx),
-        ));
+        ))));
 
         let named = |value: &str, fallback: &str| {
             let label = match self.models.iter().find(|m| m.value == value || m.id == value) {
@@ -634,7 +635,7 @@ impl Shell {
             (value.to_owned(), label)
         };
         let known = [named("haiku", "Haiku"), named("sonnet", "Sonnet"), named("opus", "Opus"), named("claude-fable-5-2", "Fable")];
-        let mut models = card(&p, "factory-models", "Models", vec![]);
+        let mut models = v_flex();
         for ((job, name, _), id) in tessel_proto::ROLES.into_iter().zip(role_menus()) {
             let current = d.role(job);
             let mut options: Vec<(String, String)> = Vec::new();
@@ -661,7 +662,7 @@ impl Shell {
                 }),
                 cx,
             );
-            models = models.child(self.setting_row(role_label(name), "", menu));
+            models = models.child(self.setting_row(name, "", menu));
         }
 
         let parallel = d.parallel.map_or_else(|| "auto".to_owned(), |n| n.to_string());
@@ -672,7 +673,8 @@ impl Shell {
             caps.insert(0, ("own", format!("{cap}%")));
             chosen = "own";
         }
-        let limits = card(&p, "factory-limits", "Limits", vec![])
+        let models = card(&p, "factory-models", "Models", vec![]).child(rows(models));
+        let limits = v_flex()
             .child(self.setting_row(
                 "Tasks at once",
                 "",
@@ -683,17 +685,17 @@ impl Shell {
                 "",
                 choice("week-cap", chosen, &caps, false, std::rc::Rc::new(|v: &str| if v == "own" { json!({}) } else { json!({"week_cap": v.parse::<u32>().ok()}) }), cx),
             ));
-        page.child(decisions).child(models).child(limits)
+        page.child(decisions).child(models).child(card(&p, "factory-limits", "Limits", vec![]).child(rows(limits)))
     }
 
     pub(crate) fn setting_row(&self, label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Div {
         let p = self.palette.get();
         let (label, hint) = (label.into(), hint.into());
         h_flex()
-            .min_h(px(52.))
-            .px_4()
-            .py_2()
-            .gap_4()
+            .min_h(theme::z(48.))
+            .mx(theme::z(16.))
+            .py(theme::z(8.))
+            .gap(theme::z(16.))
             .border_t_1()
             .border_color(p.separator)
             .child(
@@ -712,9 +714,9 @@ impl Shell {
     fn picture_row(&self, label: &'static str, hint: &'static str, pictures: impl IntoElement) -> Div {
         let p = self.palette.get();
         v_flex()
-            .px_4()
-            .py_3()
-            .gap_3()
+            .mx(theme::z(16.))
+            .py(theme::z(12.))
+            .gap(theme::z(12.))
             .border_t_1()
             .border_color(p.separator)
             .child(
@@ -943,11 +945,7 @@ impl Shell {
             .p_0()
             .anchor(Anchor::TopRight)
             .trigger(
-                Button::new(SharedString::from(format!("{id}-open")))
-                    .outline()
-                    .small()
-                    .w(px(170.))
-                    .child(h_flex().w_full().gap_2().child(div().flex_1().min_w_0().truncate().child(current.clone())).child(Icon::empty().path("icons/chevrons-up-down.svg").size(px(12.)))),
+                super::select::face(&self.palette.get(), SharedString::from(format!("{id}-open")), current.clone(), theme::CONTROL_H).w(theme::z(180.)),
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();
@@ -985,7 +983,7 @@ impl Shell {
                         })
                         .collect()
                 })
-                .h(px(360.));
+                .h(theme::z(12. * theme::FLOAT_ITEM_H));
                 theme::float_list(&p).w(px(240.)).child(rows).into_any_element()
             })
     }
@@ -1008,12 +1006,6 @@ fn role_menus() -> impl Iterator<Item = &'static str> {
     IDS.iter().map(String::as_str)
 }
 
-fn role_label(name: &str) -> String {
-    let mut chars = name.chars();
-    let first = chars.next().map(|c| c.to_lowercase().to_string()).unwrap_or_default();
-    format!("Model for {first}{}", chars.as_str())
-}
-
 fn model_name(id: &str) -> String {
     let mut parts = id.trim_start_matches("claude-").split('-');
     let family = parts.next().unwrap_or_default();
@@ -1029,9 +1021,7 @@ fn model_name(id: &str) -> String {
 #[cfg(test)]
 mod model_names {
     #[test]
-    fn a_role_says_it_picks_a_model() {
-        assert_eq!(super::role_label("Building"), "Model for building");
-        assert_eq!(super::role_label("Answering in Slack"), "Model for answering in Slack");
+    fn every_role_has_a_menu() {
         assert_eq!(super::role_menus().count(), tessel_proto::ROLES.len());
     }
 

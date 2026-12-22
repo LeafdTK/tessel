@@ -99,6 +99,9 @@ impl Shell {
         let Some((keys, uses)) = &self.keys else { return page.child(empty(&p, "Loading…")) };
         let f = &self.key_inputs;
         let adding = self.settings_adding == Some("key");
+        let typed = |i: &Entity<InputState>| super::profile::filled(i, cx);
+        let able = typed(&f.name) && typed(&f.host) && typed(&f.secret);
+        let fillable = typed(&f.secret);
 
         let mut body = card_body();
         if adding {
@@ -114,7 +117,7 @@ impl Shell {
                                 this.settings_adding = None;
                                 cx.notify();
                             })))
-                            .child(button(&p, "key-add", "Add key", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_key(window, cx)))),
+                            .child(button(&p, "key-add", "Add key", None, theme::when(able, theme::ButtonKind::Primary)).on_click(cx.listener(|this, _, window, cx| this.add_key(window, cx)))),
                     ),
             );
         }
@@ -148,7 +151,7 @@ impl Shell {
                             .justify_end()
                             .gap(theme::z(8.))
                             .child(button(&p, "key-fill-cancel", "Cancel", None, theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, window, cx| this.close_key_form(window, cx))))
-                            .child(button(&p, "key-fill-save", "Add key", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.fill_key(window, cx)))),
+                            .child(button(&p, "key-fill-save", "Add key", None, theme::when(fillable, theme::ButtonKind::Primary)).on_click(cx.listener(|this, _, window, cx| this.fill_key(window, cx)))),
                     ),
                 );
             }

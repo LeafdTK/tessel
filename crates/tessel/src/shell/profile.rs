@@ -229,13 +229,13 @@ impl Shell {
             .gap(theme::z(8.))
             .py(theme::z(8.))
             .when(slack, |d| d.border_t_1().border_color(p.separator))
-            .child(h_flex().gap(theme::z(12.)).child(div().w(theme::z(64.)).flex_shrink_0().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(if slack { "Slack" } else { "GitHub" })).child(chips))
+            .child(h_flex().gap(theme::z(12.)).child(div().w(theme::z(64.)).flex_shrink_0().set(Type::Body).text_color(p.label).child(if slack { "Slack" } else { "GitHub" })).child(chips))
             .child(
                 h_flex()
                     .gap(theme::z(8.))
                     .pl(theme::z(76.))
                     .child(div().flex_1().child(input(&p, state, format!("asker-{tag}"))))
-                    .child(button(&p, SharedString::from(format!("asker-{tag}-add")), "Add", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.add_asker(slack, window, cx)))),
+                    .child(button(&p, SharedString::from(format!("asker-{tag}-add")), "Add", None, theme::when(filled(state, cx), theme::ButtonKind::Secondary)).on_click(cx.listener(move |this, _, window, cx| this.add_asker(slack, window, cx)))),
             )
     }
 
@@ -270,7 +270,7 @@ impl Shell {
 
         let save = button(&p, "profile-about-save", "Save", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.save_profile(|p| p, cx)));
         let about = card(&p, "profile-about", "About you", if changed { vec![save.into_any_element()] } else { vec![] })
-            .child(card_body().child(edge(&p).px(theme::z(2.)).child(Textarea::new(&f.about).appearance(false))));
+            .child(card_body().pb(theme::z(16.)).child(edge(&p).px(theme::z(2.)).child(Textarea::new(&f.about).appearance(false))));
 
         let mut docs = card_body();
         if adding == Some("link") {
@@ -278,7 +278,7 @@ impl Shell {
                 inset(&p, "link-form")
                     .child(h_flex().gap(theme::z(8.)).child(field(&p, "Name", input(&p, &f.link_name, "link-name"))).child(field(&p, "URL", input(&p, &f.link_url, "link-url"))))
                     .child(field(&p, "When to read it", input(&p, &f.link_note, "link-note")))
-                    .child(h_flex().justify_end().gap(theme::z(8.)).child(self.adding_cancel("link-cancel", cx)).child(button(&p, "link-add", "Add link", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx))))),
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(self.adding_cancel("link-cancel", cx)).child(button(&p, "link-add", "Add link", None, theme::when(filled(&f.link_name, cx) && filled(&f.link_url, cx), theme::ButtonKind::Primary)).on_click(cx.listener(|this, _, window, cx| this.add_link(window, cx))))),
             );
         }
         if profile.links.is_empty() && adding != Some("link") {
@@ -323,7 +323,7 @@ impl Shell {
                 inset(&p, "mcp-form")
                     .child(h_flex().gap(theme::z(8.)).child(div().w(theme::z(180.)).child(field(&p, "Name", input(&p, &f.mcp_name, "mcp-name")))).child(field(&p, "URL or command", input(&p, &f.mcp_target, "mcp-target"))))
                     .child(field(&p, "Authorization header", input(&p, &f.mcp_auth, "mcp-auth")))
-                    .child(h_flex().justify_end().gap(theme::z(8.)).child(self.adding_cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add server", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
+                    .child(h_flex().justify_end().gap(theme::z(8.)).child(self.adding_cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add server", None, theme::when(filled(&f.mcp_name, cx) && filled(&f.mcp_target, cx), theme::ButtonKind::Primary)).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
             );
         }
         if profile.mcp.is_empty() && adding != Some("mcp") {
@@ -376,7 +376,7 @@ impl Shell {
                         "disabled" => badge(&p, "Off"),
                         _ => badge(&p, "Connected"),
                     };
-                    claude = claude.child(line(&p, format!("claude-server-{i}"), i == 0).when(!on, |d| d.opacity(0.5)).child(row_icon(&p, "icons/plug.svg")).child(line_text(&p, server_name(&server.name), server_from_where(&server.name).to_owned())).child(mark));
+                    claude = claude.child(line(&p, format!("claude-server-{i}"), i == 0).when(!on, |d| d.opacity(0.6)).child(row_icon(&p, "icons/plug.svg")).child(line_text(&p, server_name(&server.name), server_from_where(&server.name).to_owned())).child(mark));
                 }
             }
         }
@@ -404,6 +404,10 @@ impl Shell {
             _ => {}
         }
     }
+}
+
+pub(crate) fn filled(input: &Entity<InputState>, cx: &App) -> bool {
+    !input.read(cx).value().trim().is_empty()
 }
 
 fn worst_first(found: &[FoundServer]) -> Vec<&FoundServer> {

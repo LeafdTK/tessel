@@ -146,7 +146,7 @@ impl Shell {
                             .justify_end()
                             .gap(theme::z(8.))
                             .child(button(&p, "calendar-cancel", "Cancel", None, theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, window, cx| this.close_calendar_form(window, cx))))
-                            .child(button(&p, "calendar-connect", "Connect", None, theme::ButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.connect_calendar(window, cx)))),
+                            .child(button(&p, "calendar-connect", "Connect", None, theme::when(super::profile::filled(&f.link, cx), theme::ButtonKind::Primary)).on_click(cx.listener(|this, _, window, cx| this.connect_calendar(window, cx)))),
                     ),
             );
         }

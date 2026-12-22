@@ -21,7 +21,7 @@ pub(crate) fn card(p: &Palette, id: &'static str, title: &'static str, actions: 
         .test_support()
         .child(
             h_flex()
-                .min_h(theme::z(52.))
+                .min_h(theme::z(48.))
                 .px(theme::z(16.))
                 .gap(theme::z(8.))
                 .child(div().flex_1().min_w_0().set(Type::Headline).text_color(p.label).child(title))
@@ -30,7 +30,11 @@ pub(crate) fn card(p: &Palette, id: &'static str, title: &'static str, actions: 
 }
 
 pub(crate) fn card_body() -> Div {
-    v_flex().px(theme::z(16.)).pb(theme::z(12.))
+    v_flex().px(theme::z(16.)).pb(theme::z(4.))
+}
+
+pub(crate) fn rows(all: Div) -> Div {
+    v_flex().overflow_hidden().child(div().mt(px(-1.)).child(all))
 }
 
 pub(crate) fn line(p: &Palette, id: String, first: bool) -> Observed<Stateful<Div>> {
@@ -42,7 +46,7 @@ pub(crate) fn line_text(p: &Palette, title: String, detail: String) -> Div {
         .flex_1()
         .min_w_0()
         .gap(theme::z(2.))
-        .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title))
+        .child(div().set(Type::Body).text_color(p.label).truncate().child(title))
         .when(!detail.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(detail)))
 }
 
@@ -55,7 +59,7 @@ pub(crate) fn icon_button(p: &Palette, id: String, icon: &str) -> Observed<State
 }
 
 pub(crate) fn empty(p: &Palette, text: &'static str) -> Div {
-    div().pb(theme::z(4.)).set(Type::Subheadline).text_color(p.secondary).child(text)
+    div().pb(theme::z(12.)).set(Type::Subheadline).text_color(p.secondary).child(text)
 }
 
 pub(crate) fn inset(p: &Palette, id: &'static str) -> Observed<Stateful<Div>> {
@@ -63,7 +67,7 @@ pub(crate) fn inset(p: &Palette, id: &'static str) -> Observed<Stateful<Div>> {
         .id(id)
         .test_support()
         .flex_shrink_0()
-        .mb(theme::z(8.))
+        .mb(theme::z(12.))
         .p(theme::z(12.))
         .gap(theme::z(10.))
         .rounded(theme::z(theme::nested(R_CARD, 4.)))

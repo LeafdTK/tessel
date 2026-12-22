@@ -16,6 +16,23 @@ pub(crate) struct Select {
     pub up: bool,
 }
 
+pub(crate) fn face(p: &Palette, id: impl Into<ElementId>, label: impl Into<SharedString>, height: f32) -> Button {
+    super::composer::tool_button(id)
+        .h(theme::z(height))
+        .px(theme::z(theme::SIDE_PAD + 2.))
+        .rounded(theme::z(theme::by_height(height)))
+        .border_1()
+        .border_color(p.separator)
+        .child(
+            h_flex()
+                .w_full()
+                .gap(theme::z(8.))
+                .items_center()
+                .child(div().flex_1().min_w_0().truncate().text_left().font_features(theme::tabular()).set(Type::Callout).text_color(p.label).child(label.into()))
+                .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(12.)).text_color(p.secondary)),
+        )
+}
+
 impl Shell {
     fn select_cell(&self, id: &'static str) -> Rc<Cell<f32>> {
         self.select_w.borrow_mut().entry(id).or_default().clone()
@@ -32,21 +49,7 @@ impl Shell {
             .p_0()
             .anchor(if up { gpui_kit::Anchor::BottomLeft } else { gpui_kit::Anchor::TopLeft })
             .trigger(
-                super::composer::tool_button(id)
-                    .w_full()
-                    .h(theme::z(height))
-                    .px(theme::z(theme::SIDE_PAD + 2.))
-                    .rounded(theme::z(theme::by_height(height)))
-                    .border_1()
-                    .border_color(p.separator)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap(theme::z(8.))
-                            .items_center()
-                            .child(div().flex_1().min_w_0().truncate().text_left().set(Type::Callout).text_color(p.label).child(label))
-                            .child(Icon::empty().path("icons/chevron-down.svg").size(theme::z(13.)).text_color(p.secondary)),
-                    ),
+                face(&p, id, label, height).w_full(),
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();

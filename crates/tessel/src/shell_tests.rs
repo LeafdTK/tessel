@@ -2453,7 +2453,7 @@ fn scripts_can_be_written_by_hand_for_the_team_or_this_mac(cx: &mut TestAppConte
     assert!(rig.exists(cx, "scripts-setup") && rig.exists(cx, "script-0-command"), "the page, filled in");
     rig.asked();
     rig.click(cx, "scripts-mode-alone");
-    rig.click(cx, "scripts-save-local");
+    rig.click(cx, "scripts-save");
     match rig.asked().as_slice() {
         [Cmd::Ask { req: tessel_proto::Request::ScriptsSave { session, scripts, local: true }, .. }] => {
             assert_eq!(*session, a.id);
