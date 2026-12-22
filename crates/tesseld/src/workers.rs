@@ -112,7 +112,7 @@ pub fn worker_name(task: &str) -> String {
     format!("w-{}", task.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())
 }
 
-const UNANSWERED: u32 = 6;
+const UNANSWERED: u32 = 10;
 const KEEP_WITHIN: Duration = Duration::from_secs(120);
 const HEARTBEAT: Duration = Duration::from_secs(60);
 const ANSWER: Duration = Duration::from_secs(30);
@@ -671,6 +671,11 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     };
     let (taste, steer) = (carry(crate::board::TASTE), carry("steering.md"));
     let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim()), ("TASTE", taste.as_str()), ("STEER", steer.as_str())];
+    match acct.run(&session.id, "sh", &["-c", SWAP], &[]).await {
+        Ok((0, _)) => {}
+        Ok((_, out)) => eprintln!("tesseld: {name} runs without swap: {}", out.trim().lines().last().unwrap_or("it didn't say why")),
+        Err(e) => eprintln!("tesseld: {name} runs without swap: {e:#}"),
+    }
     let (code, out) = acct.run(&session.id, "sh", &["-c", &script(MAKE_WORKER)], &env).await?;
     anyhow::ensure!(code == 0, "getting {name} ready: {}", out.trim().lines().last().unwrap_or("it failed"));
     let create = Request::TaskCreate {
@@ -813,6 +818,10 @@ pub fn warm_said(sum: &str, log_tail: &str) -> Result<String, String> {
     }
     Ok(said)
 }
+
+const SWAP: &str = r#"grep -q '^/' /proc/swaps && exit 0
+sudo -n sh -c 'rm -f /swapfile && fallocate -l 12G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile' 2>&1
+"#;
 
 const MAKE_WORKER: &str = r#"set -e
 umask 077
