@@ -334,7 +334,7 @@ impl Model {
     }
 
     pub fn working(&self) -> usize {
-        self.sessions.iter().filter(|s| s.run_state.is_busy() && !waits(s)).count()
+        self.sessions.iter().filter(|s| s.run_state.is_busy() && s.waiting.is_none() && !waits(s)).count()
     }
 
     /// the next session that wants you after the current one, wrapping around.

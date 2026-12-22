@@ -799,8 +799,12 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 2 * 3_600_000, carries_on: true });
         }
         if let Some(s) = all.get_mut(1) {
-            s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 70 * 3_600_000, carries_on: true });
+            s.run_state = RunState::Idle;
+            s.attention = None;
+            s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 2 * 3_600_000, carries_on: true });
         }
+        let window = |name: &str, used: f64, hours: i64, status: &str| UsageWindow { name: name.into(), used, resets_at: Some((now() / 1000) as i64 + hours * 3600), status: status.into() };
+        let _ = events.send(UiEvent::Usage(vec![window("five_hour", 1.0, 2, "rejected"), window("seven_day", 0.76, 72, "allowed_warning")], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })));
         let _ = events.send(UiEvent::Sessions(all));
     }
     if screen.name == "chat-queued" {

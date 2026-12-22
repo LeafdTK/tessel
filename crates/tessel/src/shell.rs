@@ -3439,6 +3439,7 @@ pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
     match (&s.run_state, s.attention.as_ref().map(|a| a.reason)) {
         (RunState::NeedsPermission | RunState::NeedsInput, _) => Mark::Diamond(theme::needs(p)),
         (RunState::Errored, _) | (_, Some(AttentionReason::Errored)) => Mark::Cross(p.failed),
+        _ if s.waiting.is_some() => Mark::Dot(p.tertiary),
         _ if s.asking.is_some() => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Blocked)) => Mark::Diamond(theme::needs(p)),
         _ if working_below(s) => Mark::Working(theme::working(p)),

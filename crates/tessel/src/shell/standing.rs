@@ -9,13 +9,19 @@ pub(crate) fn when(ms: u64, now: u64) -> String {
     at.format(if ms.saturating_sub(now) > 20 * 3_600_000 { "%a %H:%M" } else { "%H:%M" }).to_string()
 }
 
-pub(crate) fn wait_words(wait: &LimitWait, queued: usize, now: u64) -> String {
+pub(crate) fn limit_hit<'a>(wait: &LimitWait, usage: &'a [tessel_proto::UsageWindow]) -> Option<&'a tessel_proto::UsageWindow> {
+    let off = |w: &tessel_proto::UsageWindow| w.resets_at.map_or(u64::MAX, |t| (t.max(0) as u64 * 1000).abs_diff(wait.until_ms));
+    let near = usage.iter().filter(|w| off(w) < 10 * 60_000).min_by_key(|w| off(w));
+    near.or_else(|| usage.iter().find(|w| w.status == "rejected"))
+}
+
+pub(crate) fn wait_words(limit: &str, wait: &LimitWait, queued: usize, now: u64) -> String {
     let at = when(wait.until_ms, now);
     match (queued, wait.carries_on) {
-        (0, true) => format!("Usage limit reached. Carries on at {at}"),
-        (0, false) => format!("Usage limit reached. Resets at {at}"),
-        (1, _) => format!("Usage limit reached. Your message goes at {at}"),
-        (n, _) => format!("Usage limit reached. Your {n} messages go at {at}"),
+        (0, true) => format!("{limit} reached. Resumes at {at}"),
+        (0, false) => format!("{limit} reached. Resets at {at}"),
+        (1, _) => format!("{limit} reached. Your message goes at {at}"),
+        (n, _) => format!("{limit} reached. Your {n} messages go at {at}"),
     }
 }
 
@@ -52,6 +58,7 @@ impl Shell {
         let wait = s.waiting.as_ref()?;
         let p = self.palette.get();
         let (session, on) = (s.id, !s.carry_on_off);
+        let limit = limit_hit(wait, &self.usage).map_or_else(|| "Usage limit".to_owned(), |w| super::composer::usage_name(&w.name));
         Some(
             h_flex()
                 .id("limit-wait")
@@ -61,9 +68,9 @@ impl Shell {
                 .px(theme::z(4.))
                 .gap(theme::z(8.))
                 .child(Icon::empty().path("icons/gauge.svg").size(theme::z(13.)).text_color(p.blocked))
-                .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(wait_words(wait, s.queued.len(), now_ms())))
+                .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(wait_words(&limit, wait, s.queued.len(), now_ms())))
                 .children(s.queued.is_empty().then(|| {
-                    theme::button(&p, "limit-carry-on", if on { "Don't carry on" } else { "Carry on then" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| {
+                    theme::button(&p, "limit-carry-on", if on { "Cancel resume" } else { "Resume then" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| {
                         this.cmd(Cmd::Ask { tag: "standing", req: Request::SessionCarryOn { cmd_id: Uuid::new_v4(), session, on: !on } });
                         cx.notify();
                     }))
@@ -125,10 +132,14 @@ mod tests {
     #[test]
     fn a_wait_says_what_goes_and_when() {
         let wait = |carries_on| LimitWait { until_ms: 3_600_000, carries_on };
-        let said = |carries_on, queued| wait_words(&wait(carries_on), queued, 0);
-        assert!(said(true, 0).starts_with("Usage limit reached. Carries on at "));
+        let said = |carries_on, queued| wait_words("5-hour limit", &wait(carries_on), queued, 0);
+        assert!(said(true, 0).starts_with("5-hour limit reached. Resumes at "));
         assert!(said(false, 0).contains("Resets at"));
         assert!(said(true, 1).contains("Your message goes at") && said(true, 3).contains("Your 3 messages go at"));
+        let window = |name: &str, resets_at, status: &str| tessel_proto::UsageWindow { name: name.into(), used: 0.5, resets_at: Some(resets_at), status: status.into() };
+        let usage = [window("five_hour", 3_590, "rejected"), window("seven_day", 90_000, "allowed_warning")];
+        assert_eq!(limit_hit(&wait(true), &usage).unwrap().name, "five_hour", "the one that lets it go on is the one it hit");
+        assert_eq!(limit_hit(&LimitWait { until_ms: 90_000_000, carries_on: true }, &usage).unwrap().name, "seven_day");
         assert!(when(3 * 86_400_000, 0).len() > when(3_600_000, 0).len(), "a day is named when it isn't today");
     }
 }

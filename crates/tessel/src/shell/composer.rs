@@ -549,9 +549,10 @@ impl Shell {
     /// the account's usage limits: a ring for the tightest, the rest on hover.
     pub(crate) fn usage_meter_el(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
-        let top = self.usage.iter().max_by(|a, b| a.used.total_cmp(&b.used))?.clone();
-        let blocked = self.usage.iter().any(|w| w.status == "rejected");
-        let pct = (top.used * 100.0).round().clamp(0.0, 100.0) as u32;
+        let hit = self.model.open_summary().and_then(|s| s.waiting.as_ref()).and_then(|w| super::standing::limit_hit(w, &self.usage));
+        let top = hit.or_else(|| self.usage.iter().max_by(|a, b| (a.status == "rejected").cmp(&(b.status == "rejected")).then(a.used.total_cmp(&b.used))))?.clone();
+        let blocked = hit.is_some() || top.status == "rejected";
+        let pct = if blocked { 100 } else { (top.used * 100.0).round().clamp(0.0, 100.0) as u32 };
         let color = if blocked || pct >= 95 { p.failed } else if pct >= 70 { p.label } else { p.secondary };
         let label: SharedString = format!("{} {pct}% used{}", usage_name(&top.name), top.resets_at.map(|t| format!(", resets {}", resets(t))).unwrap_or_default()).into();
         let trigger = tool_button("usage")
