@@ -986,7 +986,7 @@ fn checks_show_the_pull_request_and_refresh_on_request(cx: &mut TestAppContext) 
         base: "main".into(), head: "tessel/fix-login".into(), checks: vec![check("build", CheckState::Passing), check("test", CheckState::Failing)],
     };
     rig.feed(cx, vec![UiEvent::Git { session: idle.id, summary: git(vec![]) }, UiEvent::Pr { session: idle.id, status: PrStatus { pr: Some(pr), note: None } }]);
-    assert!(rig.exists(cx, "pr-link") && rig.exists(cx, ("check", 0usize)) && rig.exists(cx, ("check", 1usize)));
+    assert!(rig.exists(cx, "pr-link") && rig.exists(cx, ("check", 0usize)) && rig.exists(cx, "fix-check-test"));
     rig.click(cx, "checks-refresh");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Pr(_))));
 
@@ -3873,6 +3873,27 @@ fn what_a_pull_request_needs_goes_to_its_chat_without_what_was_unticked(cx: &mut
         }
         other => panic!("one press, one message: {other:?}"),
     }
+}
+
+#[gpui_kit::test]
+fn every_failing_check_is_something_to_fix_and_the_chat_is_not_done(cx: &mut TestAppContext) {
+    let mut chat = session(1, "Coupons", RunState::Idle, Some(AttentionReason::Finished));
+    let p = crate::theme::Palette::dark();
+    assert!(matches!(crate::shell::state_mark(&chat, &p), crate::shell::Mark::Check(_)));
+    chat.pr = Some(tessel_proto::PrWatch { url: "https://example.com/pr/42".into(), number: 42, standing: tessel_proto::PrStanding::Failed, failed: vec!["lint".into()], merge: false });
+    assert!(matches!(crate::shell::state_mark(&chat, &p), crate::shell::Mark::Diamond(_)));
+    assert_eq!(crate::model::wants(&chat), Some(crate::model::Want::Failing));
+    let mut rig = Rig::with_sessions(cx, chat, vec![]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.fix_count(sid(1))), 1);
+    rig.press(cx, "alt-cmd-i");
+    rig.click(cx, "tab-checks");
+    let checks = ["lint", "unit"].map(|name| tessel_proto::Check { name: name.into(), state: tessel_proto::CheckState::Failing, url: None }).to_vec();
+    let pr = PrSummary { number: 42, title: "Coupons".into(), url: "https://example.com/pr/42".into(), state: "OPEN".into(), draft: false, base: "main".into(), head: "coupons".into(), checks };
+    rig.feed(cx, vec![UiEvent::Git { session: sid(1), summary: git(vec![]) }, UiEvent::Pr { session: sid(1), status: PrStatus { pr: Some(pr), note: None } }]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.fix_count(sid(1))), 2);
+    rig.asked();
+    rig.click(cx, "fix-send");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Send { text, .. }] if text.contains("- lint") && text.contains("- unit")));
 }
 
 #[gpui_kit::test]

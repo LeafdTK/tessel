@@ -229,6 +229,7 @@ pub enum Want {
     Plan,
     Question,
     Blocked,
+    Failing,
     Stuck,
 }
 
@@ -247,11 +248,18 @@ pub fn wants(s: &SessionSummary) -> Option<Want> {
     if reason == Some(AttentionReason::Blocked) {
         return Some(Want::Blocked);
     }
+    if reason == Some(AttentionReason::Finished) && !crate::shell::working_below(s) && failing(s) {
+        return Some(Want::Failing);
+    }
     (s.run_state == RunState::Stalled).then_some(Want::Stuck)
 }
 
+pub fn failing(s: &SessionSummary) -> bool {
+    s.proof.as_ref().is_some_and(|p| p.verdict == tessel_proto::proof::Verdict::Failed) || s.pr.as_ref().is_some_and(|w| matches!(w.standing, tessel_proto::PrStanding::Failed | tessel_proto::PrStanding::Conflicts))
+}
+
 pub fn wants_since(s: &SessionSummary) -> Option<Millis> {
-    s.attention.as_ref().filter(|a| matches!(a.reason, AttentionReason::NeedsPermission | AttentionReason::NeedsInput | AttentionReason::Blocked)).map(|a| a.since_ms).or(s.activity_since_ms)
+    s.attention.as_ref().filter(|a| matches!(a.reason, AttentionReason::NeedsPermission | AttentionReason::NeedsInput | AttentionReason::Blocked) || wants(s) == Some(Want::Failing)).map(|a| a.since_ms).or(s.activity_since_ms)
 }
 
 fn waits(s: &SessionSummary) -> bool {

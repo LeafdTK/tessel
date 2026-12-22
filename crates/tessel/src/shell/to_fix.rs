@@ -34,6 +34,7 @@ impl ToFix {
 #[derive(Clone, Copy, PartialEq)]
 enum Source {
     Pr,
+    Check,
     Verify(usize),
     Tried(usize),
     Finding(usize),
@@ -53,6 +54,7 @@ struct Fix {
 
 const CONFLICT: &str = "conflict";
 const SUGGESTION: u8 = 9;
+const CHECKS_ASK: &str = "These checks are failing on the pull request. Read their logs, find out why, and fix them:";
 const PROVE_ASK: &str = "Proving your change found the problems below. Fix the ones that are real, say which you think aren't and why, then prove it again with tessel_prove.";
 
 fn place(path: Option<&str>, line: Option<u32>) -> String {
@@ -150,13 +152,22 @@ impl Shell {
         }
     }
 
-    pub(crate) fn known_failing(&self, session: SessionId) -> HashSet<String> {
-        self.to_fix.found.as_ref().filter(|_| self.to_fix.of == Some(session)).map(|f| f.checks.iter().map(|c| c.name.clone()).collect()).unwrap_or_default()
+    fn other_failing(&self, session: SessionId) -> Vec<(String, Option<String>)> {
+        match self.ws.pr.as_ref().filter(|_| self.ws_session == Some(session)) {
+            Some(status) => status.pr.iter().flat_map(|p| &p.checks).filter(|c| c.state == tessel_proto::CheckState::Failing).map(|c| (c.name.clone(), c.url.clone())).collect(),
+            None => self.model.summary(session).and_then(|s| s.pr.as_ref()).filter(|w| w.standing == tessel_proto::PrStanding::Failed).map(|w| w.failed.iter().map(|n| (n.clone(), None)).collect()).unwrap_or_default(),
+        }
     }
 
     fn fixes(&self, session: SessionId) -> Vec<Fix> {
         let on_pr = self.ws.pr.as_ref().is_none_or(|s| s.pr.is_some()) && self.to_fix.of == Some(session);
         let mut all = self.to_fix.found.as_ref().filter(|_| on_pr).map(from_pr).unwrap_or_default();
+        let mut known: HashSet<String> = all.iter().map(|f| f.title.clone()).collect();
+        for (name, url) in self.other_failing(session) {
+            if known.insert(name.clone()) {
+                all.push(Fix { id: format!("check-{name}"), key: format!("check {name}"), rank: 1, source: Source::Check, title: name, detail: "Failed check".into(), body: String::new(), log: true, url });
+            }
+        }
         all.extend(self.model.summary(session).and_then(|s| s.proof.as_ref()).map(from_proof).unwrap_or_default());
         all.sort_by_key(|f| f.rank);
         all
@@ -176,8 +187,11 @@ impl Shell {
         }
         let Some(s) = self.model.summary(session) else { return };
         let queue = s.run_state.is_busy();
-        let proved: Vec<Source> = picked.iter().map(|f| f.source).filter(|s| *s != Source::Pr).collect();
-        let text = s.proof.as_ref().filter(|_| !proved.is_empty()).map(|p| format!("{PROVE_ASK}\n\n{}", only(p, &proved).report())).unwrap_or_default();
+        let proved: Vec<Source> = picked.iter().map(|f| f.source).filter(|s| !matches!(s, Source::Pr | Source::Check)).collect();
+        let proof = s.proof.as_ref().filter(|_| !proved.is_empty()).map(|p| format!("{PROVE_ASK}\n\n{}", only(p, &proved).report())).unwrap_or_default();
+        let checks: String = picked.iter().filter(|f| f.source == Source::Check).map(|f| format!("\n- {}{}", f.title, f.url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default())).collect();
+        let checks = if checks.is_empty() { checks } else { format!("{CHECKS_ASK}\n{checks}") };
+        let text = [checks, proof].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
         let ids: Vec<String> = picked.iter().filter(|f| f.source == Source::Pr).map(|f| f.id.clone()).collect();
         let keys: Vec<String> = picked.into_iter().map(|f| f.key).collect();
         if ids.is_empty() {

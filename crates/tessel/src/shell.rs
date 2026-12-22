@@ -1797,7 +1797,7 @@ impl Shell {
             Want::Permission => ("Review", theme::ButtonKind::Secondary),
             Want::Plan => ("Review plan", theme::ButtonKind::Secondary),
             Want::Question | Want::Blocked => ("Answer", theme::ButtonKind::Secondary),
-            Want::Stuck => ("Open", theme::ButtonKind::Secondary),
+            Want::Failing | Want::Stuck => ("Open", theme::ButtonKind::Secondary),
         };
         Some(
             row.child(small("answer", label, kind).on_click(cx.listener(move |this, _, _, cx| {
@@ -3156,9 +3156,10 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option
         let what = match want {
             Want::Plan => "Plan ready",
             Want::Question => "Asked you a question",
-            Want::Blocked => match s.pr.as_ref().map(|w| w.standing) {
+            Want::Blocked | Want::Failing => match s.pr.as_ref().map(|w| w.standing) {
                 Some(tessel_proto::PrStanding::Failed) => "Checks failed",
                 Some(tessel_proto::PrStanding::Conflicts) => "Pull request conflicts",
+                _ if want == Want::Failing => "Checks failed",
                 _ => "Needs you",
             },
             _ => "Needs permission",
@@ -3313,6 +3314,7 @@ pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
         _ if s.asking.is_some() => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Blocked)) => Mark::Diamond(theme::needs(p)),
         _ if working_below(s) => Mark::Working(theme::working(p)),
+        (_, Some(AttentionReason::Finished)) if crate::model::failing(s) => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Finished)) => Mark::Check(p.finished),
         (RunState::Working | RunState::Starting, _) => Mark::Working(theme::working(p)),
         (RunState::Stalled, _) => Mark::Diamond(theme::needs(p)),

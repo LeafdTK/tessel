@@ -1239,7 +1239,6 @@ impl Shell {
             )
             .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)).pb(px(5.)));
 
-        let known = self.ws_session.map(|s| self.known_failing(s)).unwrap_or_default();
         let failing = pr.checks.iter().filter(|c| c.state == CheckState::Failing).count();
         let pending = pr.checks.iter().filter(|c| c.state == CheckState::Pending).count();
         let verdict = match (pr.checks.len(), failing, pending) {
@@ -1249,7 +1248,7 @@ impl Shell {
             (_, f, _) => format!("{f} failing"),
         };
         col = col.child(self.head_row("Checks", Some(div().set(Type::Subheadline).text_color(if failing > 0 { p.failed } else { p.secondary }).child(verdict).into_any_element())));
-        for (ix, c) in pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing || !known.contains(&c.name)) {
+        for (ix, c) in pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing) {
             use super::frame::Mark;
             let (kind, word) = match c.state {
                 CheckState::Passing => (Mark::Done, "Passing"),

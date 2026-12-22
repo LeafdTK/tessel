@@ -915,6 +915,14 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let allowed = vec![rule("a1", "/work/shop", "cargo test *"), rule("a2", "/work/shop", "kubectl get pods *"), rule("a3", "/work/billing", "pnpm run lint")];
         let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
     }
+    if matches!(screen.name, "chat-checks" | "chat-grip" | "pane-checks") {
+        let mut all = sessions(shot);
+        if let Some(s) = all.first_mut() {
+            s.pr = Some(tessel_proto::PrWatch { url: "https://github.com/acme/shop/pull/42".into(), number: 42, standing: tessel_proto::PrStanding::Failed, failed: vec!["lint".into()], merge: false });
+        }
+        let _ = events.send(UiEvent::Sessions(all));
+        settle(cx, &window);
+    }
     if screen.name.starts_with("chat-pr-") {
         let failed = screen.name == "chat-pr-failed";
         let mut all = sessions(shot);
