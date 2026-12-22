@@ -203,7 +203,10 @@ impl Hub {
         let (pr, landed, parent, walk) = (t.pr.clone(), t.landed.clone(), t.parent.clone(), t.walk);
         if to != from {
             self.state_since.insert(id.to_owned(), now_ms());
-            self.record(id, mirrored_kind(to), format!("in its sandbox: {}", to.word()));
+            match self.tasks.get(id).and_then(|t| sent_back(t, from)) {
+                Some(why) => self.record(id, Kind::SentBack, why),
+                None => self.record(id, mirrored_kind(to), format!("in its sandbox: {}", to.word())),
+            }
         } else {
             self.task_saved(id);
         }
@@ -274,6 +277,14 @@ pub(super) fn broken_box(t: &Task, was: TaskState) -> Option<String> {
 
 pub(super) fn with_goal(spec: &str, goal: &str) -> String {
     format!("{}\n\nThis task is one step of a larger goal. The whole goal, as the person gave it:\n\n{goal}", spec.trim())
+}
+
+fn sent_back(t: &Task, from: TaskState) -> Option<String> {
+    if t.state != TaskState::Running || !matches!(from, TaskState::Proving | TaskState::Review | TaskState::Landing | TaskState::Checking) {
+        return None;
+    }
+    let last = t.notes.iter().rev().find(|n| n.by == "tessel")?;
+    (last.text.contains(": sent back to fix") || last.text.starts_with(crate::board::SENT_BACK)).then(|| last.text.clone())
 }
 
 fn mirrored_kind(to: TaskState) -> Kind {
@@ -374,6 +385,19 @@ mod tests {
         let got: Vec<String> = crate::workers::adopt(&listed, "placed", &mut seen).into_iter().map(|t| t.id).collect();
         assert_eq!(got, ["rerun"], "the task it runs and finished ones stay where they are");
         assert!(crate::workers::adopt(&listed, "placed", &mut seen).is_empty(), "and nothing is brought twice");
+    }
+
+    #[test]
+    fn work_sent_back_in_a_sandbox_is_logged_with_its_reason() {
+        let mut t = task(TaskState::Running);
+        let why = "failed: sent back to fix (1 of 3): Export an empty table doesn't work";
+        said(&mut t, "tessel", why);
+        assert_eq!(sent_back(&t, TaskState::Proving).as_deref(), Some(why));
+        assert_eq!(sent_back(&t, TaskState::Ready), None, "an agent that starts wasn't sent back");
+        said(&mut t, "tessel", &format!("{}the export breaks on empty rows", crate::board::SENT_BACK));
+        assert!(sent_back(&t, TaskState::Proving).is_some_and(|w| w.ends_with("the export breaks on empty rows")));
+        said(&mut t, "tessel", "asked again after a restart");
+        assert_eq!(sent_back(&t, TaskState::Proving), None);
     }
 
     #[test]

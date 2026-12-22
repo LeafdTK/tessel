@@ -1017,7 +1017,7 @@ impl Hub {
             Next::Fix(_) if unchanged && !self.tie_broken(&id) && self.tiebreak(&id, &format!("Its agent changed nothing and says the findings are wrong: {}", first_problem(proof).unwrap_or_else(|| word.clone()))) => {}
             Next::Fix(text) => {
                 self.tasks.get_mut(&id).unwrap().attempts += 1;
-                let said = format!("{word}: sent back to fix ({} of {})", t.attempts + 1, f.fix_rounds);
+                let said = format!("{word}: sent back to fix ({} of {}){problem}", t.attempts + 1, f.fix_rounds);
                 self.note(&id, "tessel", said.clone());
                 if self.tell_agent(session, text.clone()) {
                     let _ = self.advance(&id, TaskState::Running, Kind::SentBack, said);
