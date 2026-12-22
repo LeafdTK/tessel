@@ -303,7 +303,7 @@ impl Shell {
         let failed = proof.verify.iter().any(|v| !v.ok);
         let send = (!standing.is_empty() || failed).then(|| {
             let kind = if (problems > 0 || failed) && !self.fixes_waiting(session) { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary };
-            act(&p, "proof-send", "Send to the agent", kind).test_support().on_click(cx.listener(|this, _, _, cx| this.send_findings(cx)))
+            act(&p, "proof-send", if problems > 0 || failed { "Fix these" } else { "Send suggestions" }, kind).test_support().on_click(cx.listener(|this, _, _, cx| this.send_findings(cx)))
         });
         col = col
             .child(
