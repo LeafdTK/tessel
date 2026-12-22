@@ -525,6 +525,23 @@ fn parts_of(window: &gpui_kit::Window) -> Vec<layout::Part> {
         .collect()
 }
 
+fn read(seen: &gpui_apple::seen::Seen, scale: f32) -> Vec<layout::Said> {
+    let letters: Vec<(String, f32, layout::Rect)> = seen
+        .letters
+        .iter()
+        .map(|l| {
+            let m = &seen.glyphs[l.mark].at;
+            (l.said.clone(), l.size, layout::Rect { x: m.x / scale, y: m.y / scale, w: m.w / scale, h: m.h / scale })
+        })
+        .collect();
+    layout::read(&letters, &gpui_apple::seen::lines())
+}
+
+fn from_the_demo(text: &str) -> bool {
+    let text = text.trim_end_matches('…').trim_end();
+    [include_str!("shots.rs"), include_str!("shots/demo.rs")].iter().any(|f| f.contains(text))
+}
+
 fn problems(seen: &gpui_apple::seen::Seen, parts: &[layout::Part], scale: f32) -> Vec<layout::Problem> {
     let rect = |r: &gpui_apple::seen::Rect| layout::Rect { x: r.x / scale, y: r.y / scale, w: r.w / scale, h: r.h / scale };
     let marks = |all: &[gpui_apple::seen::Mark]| all.iter().map(|m| layout::Mark { order: m.order, at: rect(&m.at), clip: rect(&m.clip), alpha: m.alpha }).collect::<Vec<_>>();
@@ -533,7 +550,8 @@ fn problems(seen: &gpui_apple::seen::Seen, parts: &[layout::Part], scale: f32) -
     let window = layout::Rect { x: 0.0, y: 0.0, w: size.width.into(), h: size.height.into() };
     let mut all = layout::cut(&glyphs, &boxes, parts, &window);
     all.extend(layout::overlaps(&glyphs, &boxes, parts, &window));
-    all.extend(layout::uneven(parts));
+    all.extend(layout::uneven(parts, &boxes));
+    all.extend(layout::wording(&read(seen, scale), parts, &from_the_demo));
     all
 }
 
@@ -542,6 +560,7 @@ fn save(frame: image::RgbaImage, path: &Path) -> Result<(), String> {
 }
 
 pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
+    gpui_apple::seen::read();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let platform = gpui_kit::platform::current_platform(false);
     let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(gpui_kit::assets::AllAssets));

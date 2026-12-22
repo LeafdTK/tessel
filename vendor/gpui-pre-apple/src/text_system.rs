@@ -210,7 +210,9 @@ impl PlatformTextSystem for AppleTextSystem {
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
-        self.0.write().layout_line(text, font_size, font_runs)
+        let line = self.0.write().layout_line(text, font_size, font_runs);
+        crate::seen::laid(text, &line);
+        line
     }
 
     fn recommended_rendering_mode(

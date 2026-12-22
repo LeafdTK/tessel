@@ -52,7 +52,15 @@ impl PlatformAtlas for MetalAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
-        self.0.lock().get_or_insert_with(key, build)
+        let glyph = match &key {
+            AtlasKey::Glyph(params) => Some(params.clone()),
+            _ => None,
+        };
+        let tile = self.0.lock().get_or_insert_with(key, build)?;
+        if let (Some(params), Some(tile)) = (glyph, &tile) {
+            crate::seen::drawn(&params, tile);
+        }
+        Ok(tile)
     }
 
     fn remove(&self, key: &AtlasKey) {
