@@ -1,5 +1,6 @@
 use super::*;
 use chrono::{DateTime, Days, NaiveTime, TimeZone};
+use gpui_kit::component::Icon;
 use tessel_proto::calendar::{Calendar, KEY};
 use tessel_proto::keys::KeyInfo;
 use tessel_proto::{Request, Response};
@@ -49,6 +50,20 @@ where
             until: e.on_now(at).then(|| clock(e.end_ms)),
         })
         .collect()
+}
+
+fn trouble(why: &str, hosts: &[String]) -> (String, bool) {
+    if why.contains("doesn't know this link") {
+        return ("This link stopped working.".into(), true);
+    }
+    if why.contains("doesn't lead to a calendar") {
+        return ("This link doesn't lead to a calendar.".into(), true);
+    }
+    let said = hosts.iter().fold(why.to_owned(), |said, host| match said.strip_prefix(host.as_str()) {
+        Some(rest) => format!("The calendar{rest}"),
+        None => said.replace(host.as_str(), "the calendar"),
+    });
+    (format!("{}.", said.trim_end_matches('.')), false)
 }
 
 impl Shell {
@@ -108,6 +123,14 @@ impl Shell {
         cx.notify();
     }
 
+    fn open_calendar_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let email = self.keys.as_ref().and_then(|(keys, _)| keys.iter().find(|k| k.name == KEY)).and_then(|k| k.email.clone()).unwrap_or_default();
+        self.calendar_inputs.email.update(cx, |s, cx| s.set_value(email, window, cx));
+        self.calendar_inputs.link.update(cx, |s, cx| s.focus(window, cx));
+        self.settings_adding = Some("calendar");
+        cx.notify();
+    }
+
     pub(crate) fn calendar_card(&self, key: Option<&KeyInfo>, cx: &mut Context<Self>) -> AnyElement {
         use super::cards::*;
         let p = self.palette.get();
@@ -127,31 +150,38 @@ impl Shell {
                     ),
             );
         }
+        let trouble = key.and_then(|k| if k.stored { self.calendar.error.as_deref().map(|why| trouble(why, &k.hosts)) } else { Some(("The link is missing here.".to_owned(), true)) });
         match key {
             Some(k) => {
                 body = body.child(
                     line(&p, "calendar-row".into(), true)
                         .child(row_icon(&p, "icons/calendar.svg"))
                         .child(line_text(&p, k.hosts.join(", "), k.email.clone().unwrap_or_default()))
-                        .when(!k.stored, |d| d.child(badge(&p, "No secret here")))
                         .child(icon_button(&p, "calendar-rm".into(), "trash").on_click(cx.listener(|this, _, _, cx| {
                             this.cmd(Cmd::Ask { tag: "keys", req: Request::KeyRemove { name: KEY.into() } });
                             cx.notify();
                         }))),
                 );
-                if let Some(why) = &self.calendar.error {
-                    body = body.child(div().id("calendar-error").test_support().pl(theme::z(28.)).pb(theme::z(4.)).set(Type::Subheadline).text_color(p.failed).child(why.clone()));
+                if let Some((why, needs_link)) = &trouble {
+                    body = body.child(
+                        line(&p, "calendar-error".into(), false)
+                            .child(Icon::empty().path("icons/circle-alert.svg").size(theme::z(16.)).text_color(if *needs_link { p.blocked } else { p.failed }))
+                            .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).child(why.clone()))
+                            .when(*needs_link && !adding, |d| {
+                                d.child(button(&p, "calendar-relink", "Paste new link", None, theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.open_calendar_form(window, cx))))
+                            }),
+                    );
                 }
             }
             None if !adding => body = body.child(empty(&p, "Not connected.")),
             None => {}
         }
-        let label = if key.is_some() { "Replace" } else { "Add" };
-        let act = button(&p, "calendar-new", label, key.is_none().then_some("plus"), theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| {
-            this.settings_adding = if this.settings_adding == Some("calendar") { None } else { Some("calendar") };
-            cx.notify();
-        }));
-        card(&p, "calendar-card", "Calendar", vec![act.into_any_element()]).child(body).into_any_element()
+        let act = (!adding && !trouble.is_some_and(|(_, needs_link)| needs_link)).then(|| {
+            button(&p, "calendar-new", if key.is_some() { "Replace" } else { "Add" }, key.is_none().then_some("plus"), theme::ButtonKind::Secondary)
+                .on_click(cx.listener(|this, _, window, cx| this.open_calendar_form(window, cx)))
+                .into_any_element()
+        });
+        card(&p, "calendar-card", "Calendar", act.into_iter().collect()).child(body).into_any_element()
     }
 }
 
@@ -160,6 +190,15 @@ mod tests {
     use super::*;
     use core::prelude::v1::test;
     use tessel_proto::calendar::{CalendarEvent, Days as Span};
+
+    #[test]
+    fn a_dead_link_asks_for_a_new_one_and_nothing_repeats_the_address() {
+        let hosts = ["calendar.example.com".to_owned()];
+        let said = |why: &str| trouble(why, &hosts);
+        assert_eq!(said("calendar.example.com doesn't know this link anymore: copy a new one from your calendar's settings"), ("This link stopped working.".to_owned(), true));
+        assert_eq!(said("Couldn't reach calendar.example.com"), ("Couldn't reach the calendar.".to_owned(), false));
+        assert_eq!(said("calendar.example.com took too long to answer"), ("The calendar took too long to answer.".to_owned(), false));
+    }
 
     #[test]
     fn today_lists_what_is_left_with_the_current_one_marked() {
