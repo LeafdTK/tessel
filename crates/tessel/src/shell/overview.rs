@@ -139,6 +139,7 @@ impl Shell {
             .bg(p.window)
             .opacity(fade)
             .child(head)
+            .children(self.notice_at(super::notice::Home::Overview, cx))
             .child(list)
     }
 

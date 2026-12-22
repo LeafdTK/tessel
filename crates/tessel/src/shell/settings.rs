@@ -509,6 +509,7 @@ impl Shell {
                             Some(Button::new("settings-close").ghost().small().icon(Icon::empty().path("icons/x.svg")).tooltip("Close").on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))).into_any_element()),
                         ),
                     )
+                    .children(self.notice_at(super::notice::Home::Settings, cx).map(|d| d.pb(theme::z(12.)).border_b_1().border_color(p.separator)))
                     .child(
                         h_flex().flex_1().min_h_0().items_start().child(rail.h_full()).child(
                             v_flex()

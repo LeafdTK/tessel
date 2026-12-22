@@ -496,7 +496,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-resting", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-notice", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
-    Screen { name: "chat-notice", launch: Launch::default, calls: &[] },
+    Screen { name: "chat-notice", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "pane-notice", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "changes"}"#)] },
+    Screen { name: "overview-notice", launch: Launch::default, calls: &[("app.overview", "{}")] },
+    Screen { name: "settings-notice", launch: Launch::default, calls: &[("app.settings", r#"{"section": "appearance"}"#)] },
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-empty", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
@@ -1069,7 +1072,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = window.update(cx, |s, _, _| s.ui_error = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).err());
     }
     if screen.name.ends_with("-notice") {
-        let _ = window.update(cx, |s, _, _| s.failed_in(screen.name.starts_with("chat").then(|| sid(1)), "Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
+        let _ = window.update(cx, |s, _, _| s.failed_in((!screen.name.starts_with("board")).then(|| sid(1)), "Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.".into()));
     }
     if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
         settle(cx, &window);

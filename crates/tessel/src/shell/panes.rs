@@ -487,6 +487,19 @@ impl Shell {
         self.aim_panes(&tree, rect, settle);
     }
 
+    pub(crate) fn notice_pane(&self) -> Option<String> {
+        let about = self.notice_about();
+        self.pane_fx
+            .iter()
+            .filter(|(_, fx)| fx.module == Some(Module::Conversation) && fx.alpha.target() > 0.5)
+            .map(|(id, _)| id)
+            .min_by_key(|id| {
+                let view = self.views.get(id.as_str());
+                (view.is_none_or(|v| Some(v.session) != about), view.is_some(), (*id).clone())
+            })
+            .cloned()
+    }
+
     fn pane_el(&self, pane: Option<&Pane>, module: Option<Module>, id: &str, under_buttons: f32, now: Millis, cx: &mut Context<Self>) -> AnyElement {
         let under_window_buttons = under_buttons > 0.5;
         let p = self.palette.get();
@@ -609,6 +622,7 @@ impl Shell {
             .bg(p.window)
             .overflow_hidden()
             .child(header)
+            .children(self.notice_at(super::notice::Home::Pane(id.to_owned()), cx))
             .child(div().flex_1().min_h_0().overflow_hidden().child(body))
             .into_any_element()
     }

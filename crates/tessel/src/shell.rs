@@ -3118,7 +3118,7 @@ impl Shell {
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))
             .when(self.wf_form.is_some(), |d| d.child(self.workflow_layer(cx)))
-            .children(self.notice_floats().then(|| self.notices(cx)).flatten().map(|n| div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(n)))
+            .children(self.notice_over(cx))
             .child(div().absolute().size_0().child(AnyView::from(self.tick.clone())))
             // painted last: the liquid glass under the surfaces painted this frame.
             .child(canvas(|_, _, _| {}, |_, _, window, _| crate::glass::sync(view_of(window).unwrap_or(0))).absolute().size_0())

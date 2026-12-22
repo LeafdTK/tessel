@@ -3,7 +3,17 @@ use gpui_kit::component::Icon;
 
 const LEAST: Duration = Duration::from_secs(8);
 const PER_CHAR: Duration = Duration::from_millis(70);
-const BELOW_BAR: f32 = 52.;
+const BELOW_BAR: f32 = 61.;
+const TEXT_LEAST: f32 = 220.;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Home {
+    Window,
+    Settings,
+    Overview,
+    Stage,
+    Pane(String),
+}
 
 #[derive(Default)]
 pub(crate) struct Notice {
@@ -50,25 +60,46 @@ impl Shell {
     }
 
     pub(crate) fn notice_chat(&self) -> Option<String> {
-        let (said, id) = self.notice.about.as_ref()?;
-        self.model.summary(*id).filter(|_| self.error.as_ref() == Some(said)).map(|s| s.goal.clone())
+        self.model.summary(self.notice_about()?).map(|s| s.goal.clone())
     }
 
-    pub(crate) fn notice_floats(&self) -> bool {
-        self.overview || self.settings_open || self.sheet.is_some() || self.flow_open() || self.wf_form.is_some() || self.ui.find(crate::ui::Kind::Panes).is_none()
+    pub(crate) fn notice_home(&self) -> Home {
+        if self.sheet.is_some() || self.flow_open() || self.wf_form.is_some() {
+            Home::Window
+        } else if self.settings_open {
+            Home::Settings
+        } else if self.overview {
+            Home::Overview
+        } else if self.ui.find(crate::ui::Kind::Panes).is_none() {
+            Home::Window
+        } else if self.factory_view && self.factory_on() {
+            Home::Stage
+        } else {
+            self.notice_pane().map_or(Home::Window, Home::Pane)
+        }
     }
 
-    pub(crate) fn with_notices(&self, body: impl IntoElement, cx: &mut Context<Self>) -> Div {
-        div()
-            .relative()
-            .size_full()
-            .child(body)
-            .children((!self.notice_floats()).then(|| self.notices(cx)).flatten().map(|n| {
-                let low = self.factory_view && self.factory_on() && !matches!(self.stage_focus(), super::stage::Focus::Talk);
-                h_flex().absolute().map(|d| if low { d.bottom(theme::z(super::frame::GUTTER)) } else { d.top(theme::z(BELOW_BAR)) }).left_0().right_0().px(theme::z(12.)).justify_center().child(
-                    div().relative().min_w_0().child(n).child(canvas(|b, _, _| super::browser::floating_at(b), |_, _, _, _| {}).absolute().inset_0()),
-                )
-            }))
+    pub(crate) fn notice_about(&self) -> Option<SessionId> {
+        self.notice.about.as_ref().filter(|(said, _)| self.error.as_ref() == Some(said)).map(|(_, id)| *id)
+    }
+
+    fn notice_at_its_chat(&self) -> bool {
+        match self.notice_home() {
+            Home::Pane(id) => self.views.get(&id).map(|v| v.session).or(self.model.open.as_ref().filter(|_| !self.show_new).map(|o| o.id)) == self.notice_about(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn notice_at(&self, home: Home, cx: &mut Context<Self>) -> Option<Div> {
+        (self.notice_home() == home).then(|| self.notices(cx)).flatten().map(|n| div().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(12.)).child(n))
+    }
+
+    pub(crate) fn notice_over(&self, cx: &mut Context<Self>) -> Option<Div> {
+        (self.notice_home() == Home::Window).then(|| self.notices(cx)).flatten().map(|n| {
+            h_flex().absolute().top(theme::z(BELOW_BAR)).left_0().right_0().px(theme::z(super::frame::GUTTER)).justify_center().child(
+                div().relative().w_full().max_w(px(theme::READING_W)).child(n).child(canvas(|b, _, _| super::browser::floating_at(b), |_, _, _, _| {}).absolute().inset_0()),
+            )
+        })
     }
 
     pub(crate) fn notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -77,22 +108,25 @@ impl Shell {
         let failed = said != self.notice.told;
         let notice = said.map(|said| {
             let ask = said.clone();
-            notice_card(&p, "notice", self.notice_chat(), said, failed)
-                .on_hover(cx.listener(|this, on: &bool, _, _| this.notice_hovered = *on))
-                .when(failed, |d| {
-                    d.child(theme::button(&p, "notice-ask", "Ask the agent", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(move |this, _, window, cx| this.ask_about(&ask, window, cx))))
-                })
-                .child(close(&p, "notice-close").on_click(cx.listener(|this, _, _, cx| this.close_notice(cx))))
+            let said = match self.notice_chat().filter(|_| !self.notice_at_its_chat()) {
+                Some(chat) => format!("{chat}: {said}"),
+                None => said,
+            };
+            let act = failed.then(|| theme::button(&p, "notice-ask", "Ask the agent", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(move |this, _, window, cx| this.ask_about(&ask, window, cx))).into_any_element());
+            let shut = close(&p, "notice-close").on_click(cx.listener(|this, _, _, cx| this.close_notice(cx))).into_any_element();
+            notice_card(&p, "notice", said, failed, act, shut).on_hover(cx.listener(|this, on: &bool, _, _| this.notice_hovered = *on))
         });
         let layout = self.ui_error.as_deref().filter(|_| !self.notice.layout_closed).map(|e| {
-            notice_card(&p, "ui-error", Some("Layout file has a mistake".into()), plainly(e), true)
-                .child(theme::button(&p, "ui-error-open", "Open ui.json", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))))
-                .child(close(&p, "ui-error-close").on_click(cx.listener(|this, _, _, cx| {
+            let act = theme::button(&p, "ui-error-open", "Open ui.json", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))).into_any_element();
+            let shut = close(&p, "ui-error-close")
+                .on_click(cx.listener(|this, _, _, cx| {
                     this.notice.layout_closed = true;
                     cx.notify();
-                })))
+                }))
+                .into_any_element();
+            notice_card(&p, "ui-error", format!("Layout file has a mistake: {}", plainly(e)), true, Some(act), shut)
         });
-        (notice.is_some() || layout.is_some()).then(|| v_flex().min_w_0().items_center().gap(px(6.)).children(layout).children(notice).into_any_element())
+        (notice.is_some() || layout.is_some()).then(|| v_flex().w_full().min_w_0().gap(px(6.)).children(layout).children(notice).into_any_element())
     }
 
     fn close_notice(&mut self, cx: &mut Context<Self>) {
@@ -142,16 +176,16 @@ fn plainly(mistake: &str) -> String {
     format!("{}.", super::sentence(first.trim_end_matches('.')))
 }
 
-fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<String>, said: String, failed: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+fn notice_card(p: &theme::Palette, id: &'static str, said: String, failed: bool, act: Option<AnyElement>, shut: AnyElement) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
     h_flex()
         .id(id)
         .test_support()
         .aria_label(SharedString::from(said.clone()))
         .occlude()
+        .w_full()
+        .min_w_0()
         .items_start()
         .gap(px(10.))
-        .max_w(px(900.))
-        .min_w_0()
         .pl(px(12.))
         .pr(px(6.))
         .py(px(6.))
@@ -159,14 +193,11 @@ fn notice_card(p: &theme::Palette, id: &'static str, lead: Option<String>, said:
         .border_1()
         .border_color(if failed { p.failed.opacity(0.45) } else { p.separator })
         .bg(p.raised)
-        .shadow_lg()
         .set(Type::Callout)
         .text_color(p.label)
-        .when(failed, |d| d.child(h_flex().h(px(24.)).flex_shrink_0().child(Icon::empty().path("icons/circle-alert.svg").size(px(14.)).text_color(p.failed))))
-        .child({
-            let ink = if lead.is_some() { p.secondary } else { p.label };
-            v_flex().flex_1().min_w_0().py(px(3.)).gap(px(2.)).children(lead.map(|l| div().w_full().truncate().font_weight(FontWeight::MEDIUM).child(l))).child(div().text_color(ink).child(said))
-        })
+        .child(h_flex().h(px(24.)).flex_shrink_0().child(Icon::empty().path(if failed { "icons/circle-alert.svg" } else { "icons/info.svg" }).size(px(14.)).text_color(if failed { p.failed } else { p.secondary })))
+        .child(h_flex().flex_1().min_w_0().flex_wrap().items_start().gap_x(px(10.)).gap_y(px(4.)).child(div().flex_1().min_w(px(TEXT_LEAST)).pt(px(4.)).pb(px(3.)).child(said)).children(act))
+        .child(shut)
 }
 
 #[cfg(test)]
