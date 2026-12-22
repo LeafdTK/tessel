@@ -871,16 +871,15 @@ impl Shell {
 
     fn module_menu_grid(&self, trail: Vec<usize>, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
-        // a list, not a grid: it reads the same in a narrow pane as in a wide one.
-        let mut list = theme::float_list(&p).w_full().max_w(px(360.)).rounded(px(theme::R_PANEL)).border_1().border_color(p.separator).child(theme::float_label(&p, "Show in this pane"));
-        for (_, m, title, icon, about) in MODULES {
+        let mut list = v_flex().gap(px(1.));
+        for (_, m, title, icon, _) in MODULES {
             // one conversation, one session list, one workspace.
             if self.shown_elsewhere(m, None) {
                 continue;
             }
             let t = trail.clone();
             list = list.child(
-                theme::float_item(&p, SharedString::from(format!("add-{}", m.name())), Some(icon), title, Some(about), false)
+                theme::float_item(&p, SharedString::from(format!("add-{}", m.name())), Some(icon), title, None, false)
                     .test_support()
                     .aria_label(SharedString::from(format!("Show {title} here")))
                     .on_click(cx.listener(move |this, _, window, cx| this.set_pane_module(t.clone(), m, window, cx))),
@@ -891,14 +890,12 @@ impl Shell {
         v_flex()
             .id("module-list")
             .size_full()
-            .items_center()
-            .justify_center()
             .gap_3()
-            .p_3()
+            .p(px(6.))
             .overflow_y_scroll()
             .child(list)
             .when(alone, |d| {
-                d.child(theme::button(&p, "empty-reset-layout", "Reset to the default layout", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, window, cx| {
+                d.child(h_flex().child(theme::button(&p, "empty-reset-layout", "Reset to the default layout", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, window, cx| {
                     this.edit_ui(
                         |f| {
                             f.remove("root");
@@ -907,7 +904,7 @@ impl Shell {
                         window,
                         cx,
                     )
-                })))
+                }))))
             })
     }
 
