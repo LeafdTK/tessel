@@ -21,6 +21,7 @@ struct Run<'a> {
     title: String,
     sub: String,
     needs: bool,
+    stuck: bool,
     live: bool,
     origin: Hop,
     group: String,
@@ -57,8 +58,9 @@ impl Shell {
             runs.push(Run {
                 key: format!("task:{}", t.id),
                 title: t.title.clone(),
-                sub: if t.state == TaskState::Review { super::stage::needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0 } else { self.stage_doing(t) },
+                sub: if t.state == TaskState::Review { super::stage::needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0.replace('`', "") } else { self.stage_doing(t) },
                 needs: t.state == TaskState::Review,
+                stuck: super::stage::stuck(t),
                 live: self.task_live(t),
                 origin: origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop),
                 group: group_of(origin.as_ref()),
@@ -82,6 +84,7 @@ impl Shell {
                 title: s.goal.clone(),
                 sub: s.activity.clone().unwrap_or_else(|| if live { "Working".into() } else { "Done".into() }),
                 needs: s.asking.is_some(),
+                stuck: false,
                 live: s.run_state == tessel_proto::RunState::Working,
                 origin: s.origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop),
                 group: group_of(s.origin.as_ref()),
@@ -175,7 +178,7 @@ impl Shell {
         .left_0()
         .size_full();
 
-        let node = |id: String, (x, w): (f32, f32), y: f32, on: bool, needs: bool, body: Div| {
+        let node = |id: String, (x, w): (f32, f32), y: f32, on: bool, edge: Option<Hsla>, body: Div| {
             div()
                 .id(SharedString::from(id))
                 .test_support()
@@ -192,7 +195,7 @@ impl Shell {
                 .rounded(theme::z(theme::R_CONTROL + 1.))
                 .bg(p.raised)
                 .border_1()
-                .border_color(if needs { p.blocked } else if on { p.label } else { p.separator })
+                .border_color(edge.unwrap_or(if on { p.label } else { p.separator }))
                 .child(body)
         };
         let line = |icon: Option<&'static str>, text: String, strong: bool, on: bool| {
@@ -227,17 +230,18 @@ impl Shell {
             let y = row_y(i);
             if first_of[&r.group] == i {
                 let group_on = chosen.is_some_and(|c| c.group == r.group);
-                field = field.child(node(format!("map-origin-{i}"), cols[0], y, group_on, false, v_flex().child(line(Some(r.origin.icon), r.origin.label.clone(), true, group_on))));
+                field = field.child(node(format!("map-origin-{i}"), cols[0], y, group_on, None, v_flex().child(line(Some(r.origin.icon), r.origin.label.clone(), true, group_on))));
             }
             let key = r.key.clone();
-            let dot = if r.needs { theme::needs(&p) } else if r.live { theme::working(&p) } else { p.tertiary };
+            let edge = r.needs.then(|| if r.stuck { p.failed } else { theme::needs(&p) });
+            let dot = if let Some(c) = edge { c } else if r.live { theme::working(&p) } else { p.tertiary };
             field = field.child(
                 node(
                     format!("map-run-{}", r.key.replace(':', "-")),
                     if r.filed_by.is_some() { (cols[1].0 + INDENT, task_w - INDENT) } else { cols[1] },
                     y,
                     on,
-                    r.needs,
+                    edge,
                     v_flex()
                         .child(h_flex().gap(theme::z(8.)).items_center().child(h_flex().w(theme::z(16.)).flex_shrink_0().justify_center().child(super::status_dot(dot, r.live, &p))).child(div().min_w_0().flex_1().child(line(None, r.title.clone(), true, on))))
                         .when(!r.sub.is_empty(), |d| d.child(div().pl(theme::z(24.)).child(line(None, r.sub.clone(), false, on)))),
@@ -248,9 +252,9 @@ impl Shell {
                     cx.notify();
                 })),
             );
-            field = field.child(node(format!("map-where-{i}"), cols[2], y, on, false, v_flex().child(line(None, r.place.clone(), true, on))));
+            field = field.child(node(format!("map-where-{i}"), cols[2], y, on, None, v_flex().child(line(None, r.place.clone(), true, on))));
             if let Some(res) = &r.result {
-                field = field.child(node(format!("map-result-{i}"), cols[3], y, on, false, v_flex().child(line(Some(res.icon), res.label.clone(), true, on))));
+                field = field.child(node(format!("map-result-{i}"), cols[3], y, on, None, v_flex().child(line(Some(res.icon), res.label.clone(), true, on))));
             }
         }
         if runs.is_empty() {
