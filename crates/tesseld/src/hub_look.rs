@@ -120,6 +120,16 @@ impl Hub {
         });
         None
     }
+
+    pub(super) fn lessons_of(&self, task: &str) -> Vec<tessel_proto::task::Lesson> {
+        let family: Vec<_> = self.tasks.values().filter(|t| t.id == task || t.parent.as_deref() == Some(task)).collect();
+        let repos: std::collections::BTreeSet<&str> = family.iter().map(|t| t.repo.as_str()).collect();
+        let ids: HashSet<&str> = family.iter().map(|t| t.id.as_str()).collect();
+        let mut all: Vec<_> = repos.into_iter().flat_map(|r| crate::lessons::load(&self.cfg.paths.home, r)).filter(|l| ids.contains(l.task.as_str())).collect();
+        all.sort_by_key(|l| l.at_ms);
+        all.dedup();
+        all
+    }
 }
 
 #[cfg(test)]

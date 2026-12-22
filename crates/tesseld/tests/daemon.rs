@@ -3904,6 +3904,21 @@ async fn what_you_turn_down_reaches_the_next_agent_and_what_an_agent_says_doesnt
 }
 
 #[tokio::test]
+async fn a_goal_s_lessons_are_its_own_steps_and_no_other_task_s() {
+    use tessel_proto::task::TaskAct;
+    let d = Daemon::start(&["plain"]).await;
+    let (you, _) = d.client().await;
+    let make = |title: &str, parent: Option<String>| Request::TaskCreate { repo: d.cwd(), title: title.into(), spec: String::new(), deps: vec![], parent, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let Response::Task { task: goal } = you.request(make("An app for logs", None)).await.unwrap() else { panic!() };
+    for (title, parent, why) in [("List the pods", Some(goal.id.clone()), "too many columns"), ("Something else", None, "not now")] {
+        let Response::Task { task } = you.request(make(title, parent)).await.unwrap() else { panic!() };
+        you.request(Request::TaskAct { id: task.id, act: TaskAct::Drop { why: why.into() } }).await.unwrap();
+    }
+    let Response::Lessons { lessons } = you.request(Request::Lessons { task: goal.id }).await.unwrap() else { panic!() };
+    assert_eq!(lessons.iter().map(|l| (l.title.as_str(), l.why.as_str(), l.dropped)).collect::<Vec<_>>(), [("List the pods", "too many columns", true)]);
+}
+
+#[tokio::test]
 async fn past_the_weekly_cap_nothing_new_starts_until_theres_room() {
     use tessel_proto::task::TaskState;
     let mut d = Daemon::start(&["plain+"]).await;

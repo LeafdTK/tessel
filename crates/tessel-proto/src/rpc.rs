@@ -352,6 +352,9 @@ pub enum Request {
         #[serde(default)]
         frame: bool,
     },
+    Lessons {
+        task: String,
+    },
     IssueList {
         repo: String,
     },
@@ -1088,6 +1091,9 @@ pub enum Response {
     },
     TaskLook {
         look: crate::task::TaskLook,
+    },
+    Lessons {
+        lessons: Vec<crate::task::Lesson>,
     },
     Foreman {
         #[serde(default, skip_serializing_if = "Option::is_none")]

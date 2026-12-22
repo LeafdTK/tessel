@@ -1827,6 +1827,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return None;
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
+            Request::Lessons { task } => Ok(Response::Lessons { lessons: self.lessons_of(&task) }),
             Request::RulesFor { repo } => {
                 let root = crate::board::repo_root(Path::new(&repo));
                 Ok(Response::Rules { rulebook: crate::rules::load_with(&root, &root, Some(&crate::rules::holdouts(&self.cfg.paths.home, &root))) })
