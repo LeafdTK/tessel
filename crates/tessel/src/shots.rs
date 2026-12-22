@@ -539,6 +539,7 @@ fn read(seen: &gpui_apple::seen::Seen, scale: f32) -> Vec<layout::Said> {
 
 fn from_the_demo(text: &str) -> bool {
     let text = text.trim_end_matches('…').trim_end();
+    let text = text.char_indices().nth(1).map_or(text, |(i, _)| &text[i..]);
     [include_str!("shots.rs"), include_str!("shots/demo.rs")].iter().any(|f| f.contains(text))
 }
 
