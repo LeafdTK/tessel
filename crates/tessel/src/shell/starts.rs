@@ -52,7 +52,7 @@ impl Origin {
         match self {
             Origin::Branch(name) => format!("Works on {name}, in a folder of its own."),
             Origin::Pull(pr) if pr.edits_off => format!("Works on #{}, from a fork that doesn't allow edits: GitHub refuses pushes unless the fork is yours.", pr.number),
-            Origin::Pull(pr) => format!("Works on {}. What it pushes goes to #{}.", pr.branch, pr.number),
+            Origin::Pull(pr) => format!("Works on #{}, and pushes to it.", pr.number),
             Origin::Issue(issue) => format!("A new branch. The chat starts with the issue, and merging closes #{}.", issue.number),
         }
     }
@@ -187,7 +187,7 @@ impl Shell {
                 }
             })
             .trigger(
-                super::composer::tool_button("start-from").tooltip("Branch, pull request or issue to start from").max_w(theme::z(240.)).child(
+                super::composer::tool_button("start-from").tooltip("Branch, pull request or issue to start from").max_w(theme::z(150.)).child(
                     h_flex()
                         .min_w_0()
                         .gap(theme::z(6.))
