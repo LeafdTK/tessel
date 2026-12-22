@@ -316,9 +316,9 @@ impl Shell {
                 done
             }
             "theme.material" => {
-                let m = arg(args, "material").ok_or("material: solid, glass, felt or field")?;
+                let m = arg(args, "material").ok_or("material: solid, glass or felt")?;
                 if !matches!(m, "solid" | "glass" | "felt") {
-                    return Err(format!("\"{m}\" isn't a material. use solid, glass, felt or field"));
+                    return Err(format!("\"{m}\" isn't a material. use solid, glass or felt"));
                 }
                 let v = (m != "solid").then(|| json!(m));
                 self.edit_ui(|f| Self::set_in(f, "theme", "material", v), window, cx);
@@ -660,7 +660,7 @@ impl Shell {
             "theme.set" => {
                 let base = need(args, "base", cmd)?;
                 if !["tessel", "orchard"].contains(&base) {
-                    return Err(format!("\"{base}\" isn't a theme. themes: tessel, orchard, field"));
+                    return Err(format!("\"{base}\" isn't a theme. themes: tessel, orchard"));
                 }
                 let b = base.to_owned();
                 self.edit_ui(|f| Self::set_in(f, "theme", "base", Some(json!(b))), window, cx);

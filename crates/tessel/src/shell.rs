@@ -354,8 +354,6 @@ pub struct Shell {
     pub(crate) map_pick: Option<String>,
     pub(crate) keys: Option<(Vec<tessel_proto::keys::KeyInfo>, Vec<tessel_proto::keys::KeyUse>)>,
     pub(crate) task_change: Entity<InputState>,
-    pub(crate) bother_input: Entity<InputState>,
-    pub(crate) editing_bother: bool,
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
     pub(crate) account: Option<tessel_proto::Account>,
     pub(crate) talk_input: Entity<InputState>,
@@ -543,7 +541,6 @@ impl Shell {
         let calendar_inputs = calendar::CalendarForm::new(window, cx);
         let profile_inputs = profile::ProfileForm::new(window, cx);
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
-        let bother_input = cx.new(|cx| InputState::new(window, cx).placeholder("Anything that touches payments"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask tessel to build, fix or find something"));
         let runs_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
@@ -583,11 +580,6 @@ impl Shell {
             cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.talk_send(window, cx);
-                }
-            }),
-            cx.subscribe_in(&bother_input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.save_bother(window, cx);
                 }
             }),
             cx.subscribe_in(&task_change, window, |this, _, ev: &InputEvent, window, cx| {
@@ -874,8 +866,6 @@ impl Shell {
             map_pick: None,
             keys: None,
             task_change,
-            bother_input,
-            editing_bother: false,
             checkup: None,
             account: None,
             talk_input,

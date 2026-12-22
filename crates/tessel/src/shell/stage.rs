@@ -9,8 +9,6 @@ const RAIL: f32 = 300.;
 const MAT: f32 = 34.;
 const MAT_PAD: f32 = 14.;
 
-const BOTHER: [(&str, &str); 5] = [("me", "Bother me for anything"), ("agent", "Only critical decisions"), ("ui", "Only UI choices"), ("full", "Never bother me"), ("custom", "My own rule…")];
-
 pub(crate) enum Focus<'a> {
     Now,
     Map,
@@ -315,124 +313,6 @@ impl Shell {
                 )
                 .into_any_element(),
         )
-    }
-
-    #[allow(dead_code)]
-    fn usage_block(&self) -> Option<AnyElement> {
-        let p = self.palette.get();
-        let now = (super::now_ms() / 1000) as i64;
-        let mut windows: Vec<&tessel_proto::UsageWindow> = self.usage.iter().collect();
-        if windows.is_empty() && self.account.is_none() {
-            return None;
-        }
-        windows.sort_by_key(|w| (w.name != "five_hour", w.name.clone()));
-        let mut col = v_flex().id("usage-limits").test_support().flex_shrink_0().mx(theme::z(theme::SIDE_INSET)).px(theme::z(theme::SIDE_PAD)).pt(theme::z(12.)).pb(theme::z(10.)).gap(theme::z(10.)).border_t_1().border_color(p.separator);
-        if let Some(a) = &self.account {
-            col = col.child(
-                v_flex()
-                    .id("usage-account")
-                    .child(h_flex().gap(theme::z(6.)).items_baseline().child(div().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(p.label).child(if a.plan.is_empty() { "Claude".to_owned() } else { format!("Claude {}", a.plan) })))
-                    .child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(a.email.clone())),
-            );
-        }
-        for w in windows {
-            let over = w.resets_at.is_some_and(|r| r <= now);
-            let pct = if over { 0 } else { (w.used * 100.0).round().clamp(0.0, 100.0) as u32 };
-            let tone = if (!over && w.status == "rejected") || pct >= 95 { p.failed } else if pct >= 70 { p.blocked } else { p.label };
-            col = col.child(
-                v_flex()
-                    .gap(theme::z(5.))
-                    .child(
-                        h_flex()
-                            .items_baseline()
-                            .gap(theme::z(8.))
-                            .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.label).child(super::composer::usage_name(&w.name)))
-                            .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(if pct >= 70 { tone } else { p.secondary }).child(format!("{pct}%"))),
-                    )
-                    .child(div().h(theme::z(5.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(tone).w(relative(pct as f32 / 100.0))))
-                    .children(w.resets_at.filter(|_| !over).map(|t| div().set(Type::Subheadline).text_color(p.tertiary).child(format!("Resets {}", super::composer::resets(t))))),
-            );
-        }
-        Some(col.into_any_element())
-    }
-
-    #[allow(dead_code)]
-    fn bother_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let (mode, rule) = self.daemon_settings.as_ref().map_or_else(|| ("agent".to_owned(), String::new()), |d| (d.autonomy.clone(), d.bother.clone()));
-        let label = match mode.as_str() {
-            "custom" if !rule.trim().is_empty() => rule.clone(),
-            other => BOTHER.iter().find(|(v, _)| *v == other).map_or("Only critical decisions", |(_, l)| l).to_owned(),
-        };
-        let picker = self.select(
-            super::select::Select {
-                id: "bother",
-                label,
-                options: BOTHER.iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect(),
-                current: mode,
-                width: None,
-                height: theme::SIDE_ROW_H,
-                up: false,
-            },
-            std::rc::Rc::new(|this: &mut Shell, value: &str, window: &mut Window, cx: &mut Context<Shell>| {
-                if value == "custom" {
-                    this.editing_bother = true;
-                    let rule = this.daemon_settings.as_ref().map(|d| d.bother.clone()).unwrap_or_default();
-                    this.bother_input.update(cx, |s, cx| {
-                        s.set_value(rule, window, cx);
-                        s.focus(window, cx);
-                    });
-                } else {
-                    this.editing_bother = false;
-                    if let Err(e) = this.exec("daemon.set", &serde_json::json!({"autonomy": value}), window, cx) {
-                        this.error = Some(e);
-                    }
-                }
-            }),
-            cx,
-        );
-        v_flex()
-            .w_full()
-            .gap(theme::z(8.))
-            .child(picker)
-            .when(self.editing_bother, |d| {
-                d.child(
-                    h_flex()
-                        .w_full()
-                        .h(theme::z(theme::SIDE_ROW_H))
-                        .pl(theme::z(theme::SIDE_PAD))
-                        .pr(theme::z(4.))
-                        .gap(theme::z(6.))
-                        .items_center()
-                        .rounded(theme::z(theme::by_height(theme::SIDE_ROW_H)))
-                        .border_1()
-                        .border_color(p.separator)
-                        .bg(p.window)
-                        .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.bother_input).id("bother-rule").appearance(false)))
-                        .child(
-                            theme::button(&p, "bother-save", "Save", None, theme::ButtonKind::Primary)
-                                .h(theme::z(26.))
-                                .px(theme::z(10.))
-                                .text_size(theme::z(13.))
-                                .rounded(theme::z(theme::nested(theme::by_height(theme::SIDE_ROW_H), 4.)))
-                                .on_click(cx.listener(|this, _, window, cx| this.save_bother(window, cx)))
-                                .test_support(),
-                        ),
-                )
-            })
-            .into_any_element()
-    }
-
-    pub(crate) fn save_bother(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rule = self.bother_input.read(cx).value().trim().to_owned();
-        if rule.is_empty() {
-            return;
-        }
-        if let Err(e) = self.exec("daemon.set", &serde_json::json!({"autonomy": "custom", "bother": rule}), window, cx) {
-            self.error = Some(e);
-        }
-        self.editing_bother = false;
-        cx.notify();
     }
 
     pub(crate) fn stage_doing(&self, t: &Task) -> String {
@@ -1130,14 +1010,6 @@ fn card(p: &Palette) -> Div {
     v_flex().min_w_0().p(theme::z(18.)).gap(theme::z(10.)).rounded(theme::z(theme::R_PANEL)).border_1().border_color(p.separator).bg(p.raised)
 }
 
-fn card_head(p: &Palette, title: &str, count: Option<usize>, hot: bool) -> Div {
-    h_flex()
-        .gap(theme::z(8.))
-        .items_center()
-        .child(div().set(Type::Headline).text_color(p.label).child(title.to_owned()))
-        .children(count.map(|n| theme::count_pill(p, n.to_string(), hot)))
-}
-
 pub(crate) fn foreman_plain(text: &str) -> String {
     let text = if text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
     let text = text.split("\n\nTasks mentioned:").next().unwrap_or(text);
@@ -1382,100 +1254,6 @@ impl Shell {
             .filter(|t| query.is_empty() || t.title.to_lowercase().contains(&query) || t.id.to_lowercase().starts_with(&query) || super::projects::folder_name(&t.repo).to_lowercase().contains(&query))
             .collect();
         group_runs(&kept)
-    }
-
-    #[allow(dead_code)]
-    fn board_status(&self, tasks: &[&Task], now: u64, cx: &mut Context<Self>) -> Div {
-        let p = self.palette.get();
-        let need: Vec<&Task> = tasks.iter().copied().filter(|t| t.state == TaskState::Review && !stuck(t)).collect();
-        let stuck_ones: Vec<&Task> = tasks.iter().copied().filter(|t| stuck(t)).collect();
-        let entry = |prefix: &str, t: &Task, tone: Hsla, cx: &mut Context<Self>| {
-            let id = t.id.clone();
-            v_flex()
-                .id(SharedString::from(format!("{prefix}-{}", t.id)))
-                .test_support()
-                .w_full()
-                .px(theme::z(10.))
-                .py(theme::z(8.))
-                .gap(theme::z(2.))
-                .rounded(theme::z(theme::R_CONTROL))
-                .cursor_pointer()
-                .hover(|d| d.bg(p.hover))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.stage_pick_now(Some(id.clone()));
-                    cx.notify();
-                }))
-                .child(
-                    h_flex()
-                        .gap(theme::z(8.))
-                        .items_center()
-                        .child(div().size(theme::z(7.)).flex_shrink_0().rounded_full().bg(tone))
-                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(t.title.clone()))
-                        .child(div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(short_id(&t.id))),
-                )
-                .child(div().pl(theme::z(15.)).set(Type::Subheadline).text_color(p.secondary).truncate().child(needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0))
-        };
-        let mut needs = card(&p).flex_1().child(card_head(&p, "Needs you", Some(need.len()), !need.is_empty()));
-        if need.is_empty() {
-            needs = needs.child(div().set(Type::Subheadline).text_color(p.secondary).child("Nothing waits on you right now."));
-        }
-        for t in need.iter().take(5) {
-            needs = needs.child(entry("board-need", t, p.blocked, cx));
-        }
-        if need.len() > 5 {
-            needs = needs.child(div().px(theme::z(10.)).set(Type::Subheadline).text_color(p.tertiary).child(format!("and {} more below", need.len() - 5)));
-        }
-        let mut stuck_card = card(&p).flex_1().child(card_head(&p, "Stuck or blocked", Some(stuck_ones.len()), false));
-        if stuck_ones.is_empty() {
-            stuck_card = stuck_card.child(div().set(Type::Subheadline).text_color(p.secondary).child("Nothing is stuck."));
-        }
-        for t in stuck_ones.iter().take(5) {
-            stuck_card = stuck_card.child(entry("board-stuck", t, p.failed, cx));
-        }
-        h_flex().w_full().gap(theme::z(16.)).items_start().child(needs).child(stuck_card).child(self.limits_card(now))
-    }
-
-    fn limits_card(&self, now: u64) -> Div {
-        let p = self.palette.get();
-        let paused = self.factory_paused();
-        let mut c = card(&p).w(theme::z(300.)).flex_shrink_0().child(
-            h_flex()
-                .gap(theme::z(8.))
-                .items_center()
-                .child(div().flex_1().set(Type::Headline).text_color(p.label).child("Limits"))
-                .child(theme::badge(if paused { "Paused" } else if self.week_rests() { "Resting" } else { "Running" }, if paused || self.week_rests() { p.blocked } else { p.finished })),
-        );
-        let mut any = false;
-        for (name, word) in [("five_hour", "5 hours"), ("seven_day", "This week")] {
-            let Some(w) = self.usage.iter().find(|w| w.name == name) else { continue };
-            any = true;
-            let over = w.resets_at.is_some_and(|r| (r as u64) * 1000 <= now);
-            let used = if over { 0.0 } else { w.used.clamp(0.0, 1.0) };
-            let tone = if used >= 0.9 { p.failed } else if used >= 0.7 { p.blocked } else { p.finished };
-            let resets = w.resets_at.filter(|_| !over).map(|r| format!("resets in {}", age(now, (r as u64) * 1000))).unwrap_or_default();
-            c = c.child(
-                v_flex()
-                    .gap(theme::z(5.))
-                    .child(
-                        h_flex()
-                            .gap(theme::z(8.))
-                            .items_baseline()
-                            .child(div().flex_1().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.label).child(word))
-                            .child(div().set(Type::Subheadline).text_color(p.tertiary).child(resets))
-                            .child(div().w(theme::z(36.)).flex_shrink_0().flex().justify_end().set(Type::Subheadline).font_features(theme::tabular()).text_color(tone).child(format!("{:.0}%", used * 100.0))),
-                    )
-                    .child(div().h(theme::z(5.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(tone).w(relative(used as f32)))),
-            );
-        }
-        if !any {
-            c = c.child(div().set(Type::Subheadline).text_color(p.secondary).child("No usage known yet."));
-        }
-        if let Some(m) = &self.metrics {
-            let n = m.tokens_today.input + m.tokens_today.output + m.tokens_today.cache_write;
-            let week = m.week_today.map_or_else(String::new, |w| format!(", {:.1}% of the week", w * 100.0));
-            c = c.child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("Today: {} tokens of factory work{week}", tokens(n))));
-        }
-        c
     }
 
     fn runs_columns(&self) -> ([bool; 8], bool) {
