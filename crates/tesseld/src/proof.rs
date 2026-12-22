@@ -59,7 +59,14 @@ impl Change {
 #[derive(Clone, Debug, Default)]
 pub struct Ask {
     pub goal: String,
+    pub task: Option<String>,
     pub said: Vec<String>,
+}
+
+impl Ask {
+    fn whole(&self) -> &str {
+        self.task.as_deref().unwrap_or(&self.goal)
+    }
 }
 
 pub async fn base_of(ws: &Path, main: &str) -> Option<String> {
@@ -720,15 +727,24 @@ fn sev_word(s: &Severity) -> &'static str {
 
 const LOOKS_AT_ONCE: usize = 4;
 
+fn png_size(p: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut head = [0u8; 24];
+    std::fs::File::open(p).ok()?.read_exact(&mut head).ok()?;
+    let of = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    head.starts_with(b"\x89PNG").then(|| (of(16), of(20)))
+}
+
 pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule], taste: Option<&str>) -> String {
     let mut p = String::from("You are looking at screenshots of a product after a change, to judge how it looks. Open each picture below with Read: it shows you the image. You can't change anything.\n");
-    p.push_str(&format!("\n## What was asked\n{}\n", ask.goal));
+    p.push_str(&format!("\n## What was asked\n{}\n", ask.whole()));
     if !change.paths.is_empty() {
         p.push_str(&format!("\n## What changed\n{}\n", change.paths.iter().take(30).cloned().collect::<Vec<_>>().join("\n")));
     }
     p.push_str("\n## The screens\n");
     for s in shots {
-        p.push_str(&format!("- {}: {}\n", s.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), s.display()));
+        let size = png_size(s).map(|(w, h)| format!(", {w}x{h}")).unwrap_or_default();
+        p.push_str(&format!("- {}{size}: {}\n", s.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), s.display()));
     }
     p.push_str(
         "\n## Look for\n\
@@ -742,7 +758,8 @@ pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule
 - things that disagree with each other: a count that doesn't match its list, a status that contradicts another\n\
 - shortcuts and words of another system than the one it runs on\n\
 - whether a person could find what they came for on this screen without being told. If the main thing to do here isn't obvious, that's a problem\n\
-When there are two sizes of the screen, compare them: nothing may be lost, squeezed or cut at the smaller one.\n",
+When there are two sizes of the screen, compare them: nothing may be lost, squeezed or cut at the smaller one. The pictures were taken for you: how many there are, their sizes and their names aren't part of the change.\n\
+Judge only what this task was asked for. A part another task builds may be missing or do nothing yet: that's a `note` at most. Made-up data or a pretend success is still a `block`.\n",
     );
     if let Some(t) = taste {
         p.push_str(&format!("\n## How the person it's for wants things to look\nThey have said this before and shouldn't have to again. Breaking one of these is at least a `warn`:\n{t}\n"));
@@ -765,7 +782,7 @@ pub fn tester_prompt(sc: &Scenario, ask: &Ask, change: &Change) -> String {
     format!(
         "Check that this still works, the way someone using it would, on the code in this folder as it is now.\n\n\
 ## The scenario: {}\n{}\n\n\
-## The change being checked\n{}\nFiles: {}\n\n\
+## The change being checked\n{}\nA part another task builds may be missing yet: that isn't this change failing.\nFiles: {}\n\n\
 ## How\n\
 Build and run what you need with Bash, and do what the scenario says. Don't edit, commit or delete the project's files: put anything you make in $TMPDIR. \
 Stop servers you start. If something can't be run here (a missing tool, no network to a service), say so: that isn't the change failing.\n\n\
@@ -773,7 +790,7 @@ Stop servers you start. If something can't be run here (a missing tool, no netwo
 null means you couldn't tell.\n",
         sc.title,
         sc.body.chars().take(6000).collect::<String>(),
-        ask.goal,
+        ask.whole(),
         change.paths.iter().take(30).cloned().collect::<Vec<_>>().join(", ")
     )
 }
@@ -1116,7 +1133,7 @@ pub async fn look_over(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, place
     let cfg = crate::rules::config(root);
     let book = crate::rules::load_with(ws, root, None);
     let rules: Vec<&Rule> = book.rules.iter().filter(|r| r.check == Check::Look).collect();
-    let (ask, change) = (Ask { goal, said: Vec::new() }, Change::default());
+    let (ask, change) = (Ask { goal, ..Default::default() }, Change::default());
     let work = Work { backend, ws, root, places, ask: &ask, change: &change, cfg: &cfg, room: Room::default() };
     let mut out = Part::default();
     look_at(&work, shots, &rules, &mut out).await;
@@ -1173,7 +1190,7 @@ async fn try_items(w: &Work<'_>, items: &[tessel_proto::task::Accept], shots: &P
     let mut env = crate::worktree::shared_build(w.ws, w.root);
     env.push(("TESSEL_SHOTS".into(), shots.to_string_lossy().into_owned()));
     let job = tessel_agent::backend::Job {
-        prompt: crate::tryout::prompt(items, w.places.screen, &shots.to_string_lossy()),
+        prompt: crate::tryout::prompt(items, w.places.screen, &shots.to_string_lossy(), w.ask.task.as_deref()),
         cwd: w.ws.to_path_buf(),
         model: model.to_owned(),
         tools: "Bash,Read,Grep,Glob".into(),
@@ -1323,6 +1340,19 @@ mod tests {
     use super::*;
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,3 +10,4 @@ fn x()\n context\n-old\n+let key = \"AKIAABCDEFGHIJKLMNOP\";\n+    it.only(\"x\")\n context\n";
+
+    #[test]
+    fn the_eyes_are_told_the_task_and_each_pictures_real_size() {
+        let shot = std::env::temp_dir().join(format!("tessel-size-{}@1440.png", uuid::Uuid::new_v4()));
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend(960u32.to_be_bytes());
+        png.extend(700u32.to_be_bytes());
+        std::fs::write(&shot, png).unwrap();
+        let ask = Ask { goal: "Shell".into(), task: Some("Shell\n\nA calm window.\n- Command palette".into()), said: vec![] };
+        let p = look_prompt(&ask, &Change::default(), std::slice::from_ref(&shot), &[], None);
+        assert!(p.contains("A calm window.") && p.contains("Command palette") && p.contains("@1440.png, 960x700: "), "{p}");
+        let _ = std::fs::remove_file(&shot);
+    }
 
     #[test]
     fn added_lines_keep_their_line_in_the_new_file() {
@@ -1602,7 +1632,7 @@ mod tests {
         assert!(!unsure.ok && unsure.broken);
         let p = Proof { tried: vec![unsure], reviewers: vec![Reviewer { lens: "correctness".into(), error: None, cost_usd: 0.0, ms: 1 }], ..Default::default() };
         assert_eq!(verdict(&p), Verdict::Concerns, "couldn't tell isn't a failure, but it isn't proven either");
-        assert!(tester_prompt(&sc, &Ask { goal: "add coupons".into(), said: vec![] }, &Change::default()).contains("Don't edit, commit or delete"));
+        assert!(tester_prompt(&sc, &Ask { goal: "add coupons".into(), ..Default::default() }, &Change::default()).contains("Don't edit, commit or delete"));
     }
 
     #[test]

@@ -43,7 +43,7 @@ pub async fn run(backend: Arc<dyn Backend>, root: PathBuf, places: Places, room:
     cfg.scenarios = crate::rules::Scenarios::Always;
     let book = crate::rules::load_with(&scratch, &scratch, places.holdouts.as_deref());
     let change = Change { head: p.head.clone(), paths: Vec::new(), ..Default::default() };
-    let ask = Ask { goal: format!("The nightly checkup of {main}: everything should work and look right, as it is now."), said: Vec::new() };
+    let ask = Ask { goal: format!("The nightly checkup of {main}: everything should work and look right, as it is now."), ..Default::default() };
     let lab = match &cfg.lab {
         Some(name) => match crate::lab::Lab::open(&places.tessel_home, name, &scratch, &cfg.lab_setup).await {
             Ok(l) => {

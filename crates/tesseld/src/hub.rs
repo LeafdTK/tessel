@@ -2867,7 +2867,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             })
             .collect();
         let said = said.into_iter().rev().take(4).rev().collect();
-        let ask = crate::proof::Ask { goal: live.state.meta.goal.clone(), said };
+        let task = self.tasks.values().find(|t| t.session == Some(session)).map(crate::board::own_part);
+        let ask = crate::proof::Ask { goal: live.state.meta.goal.clone(), task, said };
         let last = live.state.proof.as_ref().map(|p| p.fingerprint.clone());
         let focus = live.state.proof.as_ref().filter(|_| self.tasks.values().any(|t| t.session == Some(session) && t.attempts > 0)).and_then(crate::proof::focus_after);
         self.proving.insert(session);

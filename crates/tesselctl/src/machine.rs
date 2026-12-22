@@ -13,6 +13,8 @@ on a Linux worker:
   tesselctl screen run -- COMMAND [ARGS]    start an app on it, and wait for its window
   tesselctl screen shot [PATH] [--all]      a picture of the app (--all: the whole screen), as a PNG:
                                             a point in it is the point to click
+  tesselctl screen shot PATH.png --at 1440x900,1100x800
+                                            one at each size, as PATH@WIDTH.png
   tesselctl screen windows                  its windows: id, place, size and title
   tesselctl screen click X Y [--right] [--double]
   tesselctl screen move X Y | drag X Y X2 Y2 | scroll X Y LINES
@@ -164,11 +166,39 @@ impl Screen {
         bail!("no window after a minute:\n{}", tail(&log))
     }
 
+    fn front(&self) -> Option<Window> {
+        self.windows().into_iter().filter(|w| w.x <= 2 && w.y <= 2).max_by_key(|w| w.w * w.h)
+    }
+
+    fn size(&self, id: &str, w: i32, h: i32) -> anyhow::Result<()> {
+        self.x(&["windowsize", id, &w.to_string(), &h.to_string()])?;
+        std::thread::sleep(Duration::from_millis(900));
+        Ok(())
+    }
+
+    fn at_sizes(&self, to: &Path, sizes: &str) -> anyhow::Result<()> {
+        let sizes = sizes.split(',').map(sized).collect::<anyhow::Result<Vec<_>>>()?;
+        let was = self.front().context("no app on the screen yet: tesselctl screen run -- COMMAND")?;
+        let mut taken = Vec::new();
+        for (w, h) in sizes {
+            self.size(&was.id, w, h)?;
+            let now = self.front().context("the app's window went away")?;
+            if (now.w, now.h) != (w, h) {
+                println!("asked for {w}x{h}, but the window stayed at {}x{}", now.w, now.h);
+            }
+            if !taken.contains(&now.w) {
+                self.shot(&named(to, now.w), false, None)?;
+                taken.push(now.w);
+            }
+        }
+        self.size(&was.id, was.w, was.h)
+    }
+
     fn shot(&self, to: &Path, all: bool, width: Option<u32>) -> anyhow::Result<()> {
         if let Some(d) = to.parent() {
             std::fs::create_dir_all(d)?;
         }
-        let front = self.windows().into_iter().filter(|w| w.x <= 2 && w.y <= 2).max_by_key(|w| w.w * w.h);
+        let front = self.front();
         let crop: Vec<String> = match front {
             Some(w) if !all => vec!["-crop".into(), format!("{}x{}+0+0", w.w + w.x, w.h + w.y), "+repage".into()],
             _ => Vec::new(),
@@ -194,6 +224,17 @@ impl std::fmt::Display for Window {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}  at {},{}  {}x{}  {}", self.id, self.x, self.y, self.w, self.h, self.title)
     }
+}
+
+fn sized(size: &str) -> anyhow::Result<(i32, i32)> {
+    let (w, h) = size.trim().split_once('x').context("a size is WIDTHxHEIGHT")?;
+    let n = |s: &str| s.parse::<i32>().ok().filter(|n| *n > 0).with_context(|| format!("{size} isn't a size"));
+    Ok((n(w)?, n(h)?))
+}
+
+fn named(to: &Path, width: i32) -> PathBuf {
+    let stem = to.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "shot".into());
+    to.with_file_name(format!("{}@{width}.png", stem.split('@').next().unwrap_or_default()))
 }
 
 fn tail(p: &Path) -> String {
@@ -230,8 +271,13 @@ pub fn screen(args: &mut Args) -> anyhow::Result<()> {
                 "shot" => {
                     let all = args.flag("--all");
                     let width = args.opt("--width")?.map(|w| w.parse::<u32>().context("--width is a number")).transpose()?;
+                    let sizes = args.opt("--at")?;
                     let to = args.rest.first().map_or_else(|| s.dir.join("shot.png"), PathBuf::from);
-                    s.shot(&std::path::absolute(to)?, all, width)?;
+                    let to = std::path::absolute(to)?;
+                    match sizes {
+                        Some(sizes) => s.at_sizes(&to, &sizes)?,
+                        None => s.shot(&to, all, width)?,
+                    }
                 }
                 "click" => {
                     let (x, y) = (n()?, n()?);
@@ -290,6 +336,14 @@ pub fn screen(args: &mut Args) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_named_by_the_width_it_really_has() {
+        assert_eq!(sized("1100x800").unwrap(), (1100, 800));
+        assert!(sized("1100").is_err() && sized("0x3").is_err());
+        assert_eq!(named(Path::new("/s/list.png"), 960), Path::new("/s/list@960.png"));
+        assert_eq!(named(Path::new("/s/list@1440.png"), 1100), Path::new("/s/list@1100.png"));
+    }
 
     #[test]
     fn two_workspaces_get_two_screens_and_one_keeps_its_own() {

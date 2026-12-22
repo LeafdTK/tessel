@@ -16,7 +16,7 @@ pub struct Walked {
 }
 
 pub(super) fn walk_prompt(t: &Task) -> String {
-    format!("{}\n\n{}", t.spec.trim(), crate::tryout::prompt(&t.accept, cfg!(target_os = "linux"), "$TESSEL_SHOTS"))
+    format!("{}\n\n{}", t.spec.trim(), crate::tryout::prompt(&t.accept, cfg!(target_os = "linux"), "$TESSEL_SHOTS", None))
 }
 
 impl Hub {

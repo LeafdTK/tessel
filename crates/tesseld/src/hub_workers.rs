@@ -79,8 +79,9 @@ impl Hub {
         let Some(t) = self.tasks.get(id).cloned() else { return };
         self.task_saved(id);
         let mut sent = t.clone();
-        if let Some(goal) = t.parent.as_ref().and_then(|p| self.tasks.get(p)).map(|p| p.spec.trim().to_owned()).filter(|g| !g.is_empty()) {
-            sent.spec = with_goal(&t.spec, &goal);
+        if let Some(goal) = t.parent.as_ref().and_then(|p| self.tasks.get(p)) {
+            let others: Vec<String> = self.tasks.values().filter(|o| !t.walk && o.parent == t.parent && o.id != t.id && !o.walk && !o.state.finished()).map(|o| o.title.clone()).collect();
+            sent.spec = crate::board::as_a_step(&t.spec, &goal.spec, &others);
         }
         if !t.walk {
             sent.spec.push_str(&crate::lessons::brief(&self.cfg.paths.home, &t.repo));
@@ -275,10 +276,6 @@ pub(super) fn broken_box(t: &Task, was: TaskState) -> Option<String> {
     None
 }
 
-pub(super) fn with_goal(spec: &str, goal: &str) -> String {
-    format!("{}\n\nThis task is one step of a larger goal. The whole goal, as the person gave it:\n\n{goal}", spec.trim())
-}
-
 fn sent_back(t: &Task, from: TaskState) -> Option<String> {
     if t.state != TaskState::Running || !matches!(from, TaskState::Proving | TaskState::Review | TaskState::Landing | TaskState::Checking) {
         return None;
@@ -313,13 +310,6 @@ fn act_word(act: &TaskAct) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_step_of_a_plan_carries_the_whole_goal() {
-        let s = with_goal("Write the spec file.", "What: a countdown page.\nAcceptance: it ticks.");
-        assert!(s.starts_with("Write the spec file."));
-        assert!(s.contains("Acceptance: it ticks."));
-    }
 
     fn task(state: TaskState) -> Task {
         serde_json::from_value(serde_json::json!({"id": "t1", "title": "Shell", "repo": "/r", "created_ms": 1, "updated_ms": 1, "parent": "plan", "branch": "tessel/t1-shell"})).map(|mut t: Task| {

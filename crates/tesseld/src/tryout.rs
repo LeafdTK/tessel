@@ -8,7 +8,7 @@ const EYES: &str = "look-at-it";
 
 pub fn how_to_run(screen: bool) -> &'static str {
     if screen {
-        "A native app runs on a screen of its own here: `tesselctl screen start --size 1440x900`, then `tesselctl screen run -- COMMAND`. `tesselctl screen shot PATH` saves a picture of it: open the picture with Read, and a point in it is the point to click. Then `tesselctl screen click X Y`, `type TEXT`, `key ctrl+f`, `scroll X Y LINES`, `drag X Y X2 Y2`, `resize 1100x800`, and `log` for what the app printed. \
+        "A native app runs on a screen of its own here: `tesselctl screen start --size 1440x900`, then `tesselctl screen run -- COMMAND`. `tesselctl screen shot PATH` saves a picture of it: open the picture with Read, and a point in it is the point to click. Then `tesselctl screen click X Y`, `type TEXT`, `key ctrl+f`, `scroll X Y LINES`, `drag X Y X2 Y2`, and `log` for what the app printed. \
 A website goes on the same screen: `tesselctl screen run -- chromium --no-sandbox --no-first-run URL`. \
 For Docker run `tesselctl docker up`; for a real Kubernetes cluster, `tesselctl cluster up` (kubectl is pointed at it). When you're done: `tesselctl screen stop`, and stop what else you started."
     } else {
@@ -27,10 +27,14 @@ pub fn eyes() -> Accept {
     }
 }
 
-pub fn prompt(items: &[Accept], screen: bool, shots: &str) -> String {
+pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -> String {
     let mut p = String::from(
-        "Use what's in this folder the way the person it's for would, and report exactly what happened, item by item. You didn't build it, and nobody's word about it counts, its README's included: only what you do and see.\n\n## What to try\n",
+        "Use what's in this folder the way the person it's for would, and report exactly what happened, item by item. You didn't build it, and nobody's word about it counts, its README's included: only what you do and see.\n",
     );
+    if let Some(t) = task {
+        p.push_str(&format!("\n## What this change was asked to do\n{t}\n\nJudge only this part. What another task builds may be missing or do nothing yet: don't fail an item for it, and leave it out of \"rough\". Something here that pretends to do it, with made-up data or a fake success, still counts.\n"));
+    }
+    p.push_str("\n## What to try\n");
     for a in items {
         p.push_str(&format!("\n### `{}`: {}\n", a.id, a.title));
         if !a.steps.is_empty() {
@@ -46,14 +50,19 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str) -> String {
 - Build it and start it as its README says. Read the code only to learn how to start it, or to find out whether something you saw is real.\n\
 - {}\n\
 - Check each item against the world outside the app. Change something outside with another tool and see that the app follows; do something in the app and see outside that it happened. Use values nobody could have prepared: an odd name, an unusual port, a line you just wrote to a log.\n\
-- Save a PNG of every screen you use into {shots}, at two sizes: `NAME@1440.png` at 1440x900 and `NAME@1100.png` at 1100x800, with the same NAME for the same screen.\n\
+- Save a PNG of every screen you use into {shots}, at two sizes. {}\n\
 - Don't edit, commit or delete the project's files: put what you make in $TMPDIR. If an item doesn't work, try it once more from the start, then move on to the next.\n\n\
 ## What counts\n\
 - \"how\": \"real\": the app itself did it, to the real thing, and you confirmed it from outside.\n\
 - \"how\": \"stand_in\": it only looked that way: sample or hard-coded data, a fake log or shell, a pretend success, a test double. This is never a pass.\n\
 - \"result\": \"not_run\": it can't be tried here at all. Say exactly what's missing. Something you could start or install yourself isn't missing.\n\
 - \"rough\": what a person would trip over even though it works: they can't find how to do it, two things look the same, a name is cut so it can't be told from another, a wall of text, a control that does nothing. Say which screen. Leave out matters of taste.\n",
-        how_to_run(screen)
+        how_to_run(screen),
+        if screen {
+            format!("`tesselctl screen shot {shots}/NAME.png --at 1440x900,1100x800` resizes the app, takes both, names each by the width the window really had, and puts the window back.")
+        } else {
+            "Name them `NAME@1440.png` at 1440x900 and `NAME@1100.png` at 1100x800, with the same NAME for the same screen.".to_owned()
+        }
     ));
     p.push_str(&format!(
         "\n## Answer\nEnd with one ```json block and nothing after it, with every item in it: \
@@ -183,9 +192,9 @@ mod tests {
 
     #[test]
     fn a_tester_never_opens_windows_on_a_persons_own_computer() {
-        let here = prompt(&[eyes()], false, "/tmp/s");
+        let here = prompt(&[eyes()], false, "/tmp/s", None);
         assert!(here.contains("never open a window") && !here.contains("tesselctl screen"));
-        let there = prompt(&[eyes()], true, "/tmp/s");
-        assert!(there.contains("tesselctl screen start") && there.contains("NAME@1100.png"));
+        let there = prompt(&[eyes()], true, "/tmp/s", Some("The shell\n\n## Built by other tasks of the same goal\n- Command palette"));
+        assert!(there.contains("tesselctl screen start") && there.contains("shot /tmp/s/NAME.png --at 1440x900,1100x800") && there.contains("- Command palette") && there.contains("Judge only this part"));
     }
 }

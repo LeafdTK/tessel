@@ -291,6 +291,36 @@ Only ask the person when the task itself is unclear or it's a product choice.\n\
     )
 }
 
+const GOAL: &str = "\n\nThis task is one step of a larger goal. The whole goal, as the person gave it:\n\n";
+const OTHERS: &str = "\n\n## Built by other tasks of the same goal\n";
+
+pub fn as_a_step(spec: &str, goal: &str, others: &[String]) -> String {
+    let mut s = spec.trim().to_owned();
+    if !others.is_empty() {
+        s.push_str(OTHERS);
+        s.push_str(&others.iter().map(|o| format!("- {}", o.trim())).collect::<Vec<_>>().join("\n"));
+        s.push_str("\nLeave their work to them. What they add can be missing or do nothing yet, as long as nothing here pretends to do it.");
+    }
+    if !goal.trim().is_empty() {
+        s.push_str(GOAL);
+        s.push_str(goal.trim());
+    }
+    s
+}
+
+pub fn own_part(t: &Task) -> String {
+    let own = t.spec.split(GOAL).next().unwrap_or_default().trim();
+    let mut s = t.title.clone();
+    if !own.is_empty() {
+        s.push_str("\n\n");
+        s.extend(own.chars().take(6000));
+    }
+    for n in t.notes.iter().filter(|n| n.by == "you") {
+        s.push_str(&format!("\n\nAlso asked: {}", n.text));
+    }
+    s
+}
+
 pub fn final_review_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, bother: &str, bar: &Bar) -> String {
     let mode = mode(autonomy, bother);
     let full = mode == "full";
@@ -724,6 +754,19 @@ mod tests {
             created_ms: at,
             updated_ms: at,
         }
+    }
+
+    #[test]
+    fn a_step_says_what_other_tasks_build_and_carries_the_whole_goal() {
+        let others = ["Command palette".to_owned(), "Detail panel".to_owned()];
+        let spec = as_a_step("Build the shell.", "What: a port list.\nAcceptance: it stops one.", &others);
+        assert!(spec.starts_with("Build the shell.") && spec.contains("- Command palette\n- Detail panel") && spec.contains("Acceptance: it stops one."));
+        let mut t: Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Shell", "repo": "/r", "created_ms": 1, "updated_ms": 1})).unwrap();
+        t.spec = spec;
+        t.notes.push(tessel_proto::task::TaskNote { at_ms: 1, by: "you".into(), text: "make it calmer".into() });
+        let own = own_part(&t);
+        assert!(own.contains("Command palette") && own.contains("make it calmer") && !own.contains("Acceptance: it stops one."), "{own}");
+        assert_eq!(as_a_step("Alone.", "", &[]), "Alone.");
     }
 
     #[test]
