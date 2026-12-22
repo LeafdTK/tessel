@@ -606,7 +606,7 @@ impl Shell {
                 )
                 .child(div().flex_1().min_h_0().overflow_hidden().children(self.git.diff.as_ref().map(|d| {
                     let me = me.clone();
-                    Diff::new(d).soft_wrap(true).size_full().border_0().on_add_annotation(move |range, _, cx| {
+                    Diff::new(d).size_full().border_0().on_add_annotation(move |range, _, cx| {
                         let _ = me.update(cx, |this, cx| this.git_stage_range(range, cx));
                     })
                 })))
@@ -660,7 +660,7 @@ impl Shell {
                         .child(div().flex_1().min_w_0().truncate().set(Type::Callout).font_weight(FontWeight::MEDIUM).child(commit.subject.clone())),
                 )
                 .child(files)
-                .child(div().flex_1().min_h_0().border_t_1().border_color(p.separator).overflow_hidden().children(self.git.diff.as_ref().map(|d| Diff::new(d).soft_wrap(true).size_full().border_0())))
+                .child(div().flex_1().min_h_0().border_t_1().border_color(p.separator).overflow_hidden().children(self.git.diff.as_ref().map(|d| Diff::new(d).size_full().border_0())))
                 .into_any_element(),
         )
     }

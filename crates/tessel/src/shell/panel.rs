@@ -593,7 +593,7 @@ impl Shell {
         } else {
             let language = language_of(&f.path);
             let value = text.clone();
-            let editor = cx.new(|cx| EditorState::new(window, cx).language(language).line_number(true).soft_wrap(true).default_value(value));
+            let editor = cx.new(|cx| EditorState::new(window, cx).language(language).line_number(true).default_value(value));
             let watch = cx.subscribe(&editor, |this, editor, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change)
                     && let Some(file) = this.ws.file.as_mut()
@@ -955,7 +955,7 @@ impl Shell {
         let diff: AnyElement = match (&self.ws.diff, &self.ws.diff_note) {
             (Some(state), _) => match about.clone() {
                 Some(about) => self.remarked_diff(state, about, cx).header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
-                None => Diff::new(state).soft_wrap(true).size_full().border_0().header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
+                None => Diff::new(state).size_full().border_0().header_visible(false).bg(gpui_kit::transparent_black()).into_any_element(),
             },
             (None, Some(note)) => self.quiet(note.clone()).into_any_element(),
             (None, None) => self.quiet("Loading the diff…").into_any_element(),

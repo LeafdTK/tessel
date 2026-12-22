@@ -193,7 +193,6 @@ impl Shell {
         let seen = self.remarks.seen.clone();
         let (adds, about_add) = (me.clone(), about.clone());
         Diff::new(state)
-            .soft_wrap(true)
             .size_full()
             .border_0()
             .annotations(notes)
