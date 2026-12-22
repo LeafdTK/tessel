@@ -67,13 +67,6 @@ Not planned for now, by the owner's decision:
 - **Codex or other model providers.** tessel runs Claude only.
 - **A phone or web app.**
 
-Smaller problems seen in the code, which don't change a mark:
-
-- Worktrees stay on disk after a chat is archived or deleted in the window, so archive scripts don't run from there either. `tesselctl` can remove them (`tesselctl/src/main.rs:1411`).
-- Clicking a notification doesn't open its chat.
-- Line comments that haven't been sent are lost when you quit tessel.
-- "Create a pull request" in the palette uses the chat's name as the title (`tessel/src/shell/exec.rs:43`). The Ship menu writes one from the work.
-
 ## Starting work
 
 | Flow | tessel | Conductor | T3 Code | Agently |
