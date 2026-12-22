@@ -2438,6 +2438,30 @@ async fn in_its_own_repo_a_deadlock_lands_and_what_is_left_becomes_its_own_task(
 }
 
 #[tokio::test]
+async fn finished_work_its_agent_calls_already_done_is_landed_not_dropped() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[factory]\ndecide = \"self\"\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 2\"\n");
+    let (c, _) = d.client().await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"autonomy": "full"}) }).await.unwrap();
+    d.backend.reviews.lock().unwrap().extend([
+        ("reports: ALREADY DONE".to_owned(), "```json\n{\"true\": true, \"why\": \"It does what was asked.\", \"next\": \"\"}\n```".to_owned()),
+        ("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()),
+    ]);
+    let Response::Task { task } = c.request(new_task(&repo, "Count lower", vec![], Some("keep"))).await.unwrap() else { panic!() };
+    let first = task_until(&c, &task.id, "gets a session", |t| t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|x| Some(x.id) == first.session).unwrap().cwd);
+    std::fs::write(ws.join("lower.txt"), "one less\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: count lower"]);
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Outcome { kind: "already_done".into(), why: "It's all there.".into() } }).await.unwrap();
+    let done = task_until(&c, &task.id, "finishes", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    assert!(done.outcome.is_none(), "{:?}", done.outcome);
+    assert!(done.notes.iter().any(|n| n.text.starts_with("it's done, and its own work")), "{:?}", done.notes);
+}
+
+#[tokio::test]
 async fn a_question_without_pictures_offers_its_options_and_choosing_one_tells_the_agent() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;

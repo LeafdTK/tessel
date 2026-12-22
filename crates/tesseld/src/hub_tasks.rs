@@ -319,13 +319,14 @@ impl Hub {
         let moved = |r: Result<(), super::flow::Illegal>| r.map_err(|e| RpcError::new(ErrorCode::Conflict, format!("{id} can't go from {} to {}", e.from.word(), e.to.word())));
         match act {
             TaskAct::Ready => {
-                if !matches!(t.state, TaskState::Draft | TaskState::Dropped) {
+                let never_started = t.state == TaskState::Review && t.session.is_none() && t.failure == Some(FailureClass::Infra) && !self.placed.contains_key(id);
+                if !never_started && !matches!(t.state, TaskState::Draft | TaskState::Dropped) {
                     return refuse("only a draft can be made ready");
                 }
                 if t.state == TaskState::Dropped && t.session.is_some_and(|s| self.sessions.contains_key(&s)) {
                     moved(self.advance(id, TaskState::Review, Kind::Ready, "brought back by you, with its work"))?;
                 } else {
-                    let said = if t.state == TaskState::Dropped { "started again by you" } else { "started by you" };
+                    let said = if t.state != TaskState::Draft { "started again by you" } else { "started by you" };
                     moved(self.advance(id, TaskState::Ready, Kind::Ready, said))?;
                 }
             }
@@ -1208,6 +1209,15 @@ Then stop."
             if !checked.changes.is_empty() {
                 task.changes = checked.changes.clone();
             }
+        }
+        if let Some(s) = session.filter(|_| o.kind == "already_done" && !self.tasks[&id].changes.is_empty()) {
+            if let Some(task) = self.tasks.get_mut(&id) {
+                task.outcome = None;
+            }
+            self.note(&id, "tessel", "it's done, and its own work isn't on main yet: proving it to land it");
+            self.start_proof(s, false, false);
+            self.task_saved(&id);
+            return;
         }
         let said = format!("checked: it is {}. {}", word.to_lowercase(), if checked.why.is_empty() { o.why.clone() } else { checked.why.clone() });
         self.note(&id, "tessel", said.clone());
