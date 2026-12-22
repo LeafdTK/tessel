@@ -729,7 +729,7 @@ impl Shell {
     /// the workspace's tabs, as a row of pills.
     pub(crate) fn panel_tabs_el(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
-        let mut tabs = h_flex().gap_1();
+        let mut tabs = h_flex().gap_0p5();
         for tab in self.panel_tabs.clone() {
             let selected = self.ws.tab == tab;
             let count = match tab {
@@ -750,7 +750,7 @@ impl Shell {
                     .test_support()
                     .aria_label(tab.title())
                     .h(px(28.))
-                    .px(px(if selected { 10. } else { 8. }))
+                    .px(px(if selected { 10. } else { 6. }))
                     .gap_1p5()
                     .flex_shrink_0()
                     .rounded(px(theme::R_TILE))
@@ -855,6 +855,7 @@ impl Shell {
             .px_3()
             .py(px(6.))
             .gap_2()
+            .flex_wrap()
             .flex_shrink_0()
             .border_b_1()
             .border_color(p.separator)
@@ -862,7 +863,7 @@ impl Shell {
             .child(
                 h_flex()
                     .flex_1()
-                    .min_w(px(80.))
+                    .min_w(px(140.))
                     .h(theme::z(theme::CONTROL_H))
                     .px_2()
                     .gap_1()
