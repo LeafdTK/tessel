@@ -763,7 +763,16 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
                 "folder" => Sheet::Folder,
                 _ => Sheet::Create,
             };
-            let _ = window.update(&mut cx, |s, _, cx| s.open_sheet(sheet, cx));
+            let _ = window.update(&mut cx, |s, _, cx| {
+                s.open_sheet(sheet, cx);
+                if which == "folder" {
+                    s.browse_host("/Users/you/code".into());
+                }
+            });
+        }
+        if screen.name == "deleted" {
+            settle(&mut cx, &window);
+            let _ = cx.update_window(window.into(), |_, window, cx| window.click("nav-deleted", cx));
         }
         if screen.name == "layout-broken" {
             let _ = window.update(&mut cx, |s, _, _| s.ui_error = Some("root.children[1]: \"pannes\" isn't a type. Close to it: panes".into()));

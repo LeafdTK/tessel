@@ -39,6 +39,7 @@ fn answer(req: &Request) -> Option<Response> {
                 c("445566", &[], &[], "Sam", 4000, "feat: start")
             ]}})
         }
+        Request::GitWorkTree { .. } => json!({"kind": "work_tree", "tree": {"is_repo": true, "staged": [changes()[0]], "unstaged": [changes()[1], changes()[2], changes()[3]]}}),
         Request::Processes => json!({"kind": "processes", "procs": [
             {"pid": 4021, "ppid": 1, "session": super::sid(2), "name": "vite", "command": "node node_modules/.bin/vite --port 5173", "kind": "command", "age_secs": 5400, "rss_bytes": 183_000_000u64, "cpu": 1.4, "ports": [5173], "children": 2, "left_behind": true},
             {"pid": 4090, "ppid": 800, "session": super::sid(1), "name": "cargo", "command": "cargo test -q checkout::coupon --workspace --all-features", "kind": "command", "age_secs": 42, "rss_bytes": 912_000_000u64, "cpu": 312.0, "children": 9},
@@ -49,7 +50,7 @@ fn answer(req: &Request) -> Option<Response> {
         Request::FsIndex { .. } => json!({"kind": "paths", "paths": ["src/cart/coupon.rs", "src/cart/view.rs", "src/money.rs", "README.md"], "more": false}),
         Request::FsRead { path, .. } => json!({"kind": "file", "file": {"path": path, "text": CODE, "binary": false, "truncated": false, "size": CODE.len()}}),
         Request::GitDiff { path, .. } => json!({"kind": "diff", "diff": {"path": path, "unified": super::demo_diff(path)}}),
-        Request::Scripts { .. } | Request::ScriptsSave { .. } => json!({"kind": "scripts", "port": 5170, "scripts": {"setup": "npm ci", "run": [{"id": "dev", "command": "npm run dev -- --port $PORT", "icon": "globe", "default": true}, {"id": "test", "command": "cargo test --workspace", "icon": "flask-conical"}]}}),
+        Request::Scripts { .. } | Request::ScriptsSave { .. } => json!({"kind": "scripts", "port": 5170, "scripts": {"setup": "npm ci", "actions": [{"id": "dev", "command": "npm run dev -- --port $PORT", "icon": "globe", "default": true}, {"id": "test", "command": "cargo test --workspace", "icon": "flask-conical"}]}}),
         Request::DeletedSessions => json!({"kind": "deleted", "sessions": [
             {"id": super::sid(41), "goal": "Try a two-column checkout", "cwd": "/Users/you/tessel/workspaces/shop/two-column", "created_ms": t - 90_000_000, "deleted_ms": t - 7_200_000, "workspace_removed": true, "kept_work": true}
         ]}),
@@ -62,7 +63,7 @@ fn answer(req: &Request) -> Option<Response> {
         Request::Rules { .. } | Request::RulesFor { .. } => json!({"kind": "rules", "rulebook": {
             "rules": [
                 {"id": "money", "title": "Money is never a float", "path": ".tessel/rules/money.md", "paths": ["src/**/*.rs"], "check": {"kind": "match", "pattern": "f64", "within": "added", "must": false}, "severity": "block", "body": "Use Money, in cents."},
-                {"id": "copy", "title": "Buttons say what they do", "path": ".tessel/rules/copy.md", "paths": [], "check": {"kind": "look"}, "severity": "warn", "body": "Save Changes, not Submit."},
+                {"id": "copy", "title": "Buttons say what they do", "path": ".tessel/rules/copy.md", "paths": [], "check": {"kind": "look"}, "severity": "warn", "body": "Save changes, not Submit."},
                 {"id": "scope", "title": "Only what was asked", "path": "", "paths": [], "check": {"kind": "judge"}, "severity": "block", "body": "Nothing else changes.", "builtin": true}
             ],
             "knowledge": [{"id": "stock", "title": "How stock counts are cached", "path": ".tessel/knowledge/stock.md", "paths": [], "body": "The cache is refreshed every minute."}],
@@ -90,7 +91,10 @@ pub fn workflow() -> Value {
             {"id": "tone", "label": "Tone", "kind": "text", "placeholder": "Plain and short", "optional": true},
             {"id": "breaking", "label": "Include breaking changes", "kind": "toggle", "default": true}
         ],
-        "steps": [], "on": [], "problems": []})
+        "steps": [
+            {"id": "read", "name": "Read the changes", "does": {"kind": "shell", "text": "git log --oneline v1.4.0..HEAD"}},
+            {"id": "write", "name": "Write the notes", "does": {"kind": "prompt", "text": "Write release notes from these commits."}, "doc": true}
+        ], "on": [], "problems": []})
 }
 
 pub fn reply(cmd: &Cmd) -> Vec<UiEvent> {
@@ -109,6 +113,10 @@ pub fn reply(cmd: &Cmd) -> Vec<UiEvent> {
         }
         Cmd::Read { session, path } => one(made("file", json!({"path": path, "text": CODE, "binary": false, "truncated": false, "size": CODE.len()})).map(|file| UiEvent::File { session: *session, file })),
         Cmd::Pr(session) => one(made("pull request", json!({"pr": {"number": 42, "title": "Coupons at checkout", "url": "https://github.com/you/shop/pull/42", "state": "OPEN", "base": "main", "head": "coupons", "checks": [{"name": "test (ubuntu-latest, stable)", "state": "passing"}, {"name": "lint", "state": "failing"}, {"name": "preview", "state": "pending"}]}})).map(|status| UiEvent::Pr { session: *session, status })),
+        Cmd::WorkflowOptions { workflow, input, .. } => {
+            let choice = |v: &str| tessel_proto::Choice { value: v.into(), label: v.into(), note: None };
+            vec![UiEvent::Choices { workflow: workflow.clone(), input: input.clone(), result: Ok(vec![choice("v1.4.0"), choice("v1.3.0")]) }]
+        }
         Cmd::Models => vec![UiEvent::Models(models(), Vec::new())],
         Cmd::TermOpen { pane, session, .. } => {
             let Some(info) = made::<TermInfo>("terminal", json!({"id": 77, "title": "zsh", "cwd": "/Users/you/code/shop", "cols": 80, "rows": 24, "session": session, "command": []})) else { return Vec::new() };
@@ -200,6 +208,7 @@ mod tests {
         let s = tessel_proto::SessionId(uuid::Uuid::nil());
         let missing: Vec<Request> = [
             Request::GitLog { session: s, skip: 0, limit: 10 },
+            Request::GitWorkTree { session: s },
             Request::Processes,
             Request::FolderInfo { path: "/x".into() },
             Request::Folders { path: String::new() },
