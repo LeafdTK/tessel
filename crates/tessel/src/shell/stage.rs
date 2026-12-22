@@ -669,7 +669,7 @@ impl Shell {
                                 this.stage_shot = 0;
                                 cx.notify();
                             }))
-                            .child(div().w_full().h(theme::z(128.)).overflow_hidden().bg(p.fill).when_some(thumb, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover))))
+                            .child(div().w_full().h(theme::z(128.)).rounded_t(theme::z(theme::R_CARD - 1.)).overflow_hidden().bg(p.fill).when_some(thumb, |d, src| d.child(img(src).size_full().rounded_t(theme::z(theme::R_CARD - 1.)).object_fit(ObjectFit::Cover))))
                             .child(
                                 div()
                                     .w_full()
@@ -993,7 +993,7 @@ pub(crate) fn blocked(t: &Task) -> bool {
 }
 
 pub(crate) fn lacks(t: &Task) -> bool {
-    let ask = t.ask.as_deref().unwrap_or_default().trim_start().to_lowercase();
+    let ask = needs_split(t.ask.as_deref().unwrap_or_default()).0.to_lowercase();
     ["needs a ", "needs an ", "needs the ", "needs your ", "blocked"].iter().any(|k| ask.starts_with(k))
 }
 
