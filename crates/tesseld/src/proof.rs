@@ -719,7 +719,7 @@ pub async fn shoot(tessel_home: &Path, ws: &Path, root: &Path, dir: &Path) -> Re
 pub fn collect_shots(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))).collect();
-    out.sort();
+    out.sort_by_cached_key(|p| (std::fs::metadata(p).and_then(|m| m.modified()).ok(), p.clone()));
     out.truncate(crate::tryout::MOST_SCREENS * 2);
     out
 }

@@ -112,10 +112,12 @@ pub fn next(goal: &Task, kids: &[&Task]) -> Next {
     let works = last.tried.iter().filter(|t| t.ok).count();
     let all = last.tried.len();
     let mut left = Vec::new();
-    for (what, them) in [(format!("Still not working after {FIX_ROUNDS} rounds of fixes"), &stuck), ("Not working yet".to_owned(), &bad)] {
-        if !them.is_empty() {
-            left.push(format!("{what}: {}.", them.iter().map(|t| format!("“{}” ({}{})", t.title, if t.how == Some(How::StandIn) { "made up: " } else { "" }, cut(&t.said, 200))).collect::<Vec<_>>().join("; ")));
-        }
+    let named = |them: &[&Tried]| quoted(them.iter().map(|t| t.title.as_str()));
+    if !stuck.is_empty() {
+        left.push(format!("{} still {} after {FIX_ROUNDS} rounds of fixes.", named(&stuck), if stuck.len() == 1 { "doesn't" } else { "don't" }));
+    }
+    if !bad.is_empty() {
+        left.push(format!("{} {} yet.", named(&bad), if bad.len() == 1 { "doesn't" } else { "don't" }));
     }
     if !rough.is_empty() {
         left.push(format!("Still hard to use: {}.", rough.iter().map(|f| f.title.as_str()).collect::<Vec<_>>().join("; ")));
@@ -123,7 +125,12 @@ pub fn next(goal: &Task, kids: &[&Task]) -> Next {
     for t in last.tried.iter().filter(|t| t.broken) {
         left.push(format!("“{}” couldn't be tried: {}", t.title, cut(&t.said, 300)));
     }
-    if left.is_empty() { Next::Done(format!("all {all} things on its list work for real")) } else { Next::Ask(format!("{works} of {all} things on its list work for real.\n{}", left.join("\n"))) }
+    if left.is_empty() {
+        return Next::Done(format!("all {all} things on its list work for real"));
+    }
+    let more: Vec<String> = stuck.iter().chain(&bad).map(|t| format!("**{}**: {}", t.title, what_happened(t))).collect();
+    let more = if more.is_empty() { String::new() } else { format!("\n\n{}", more.join("\n\n")) };
+    Next::Ask(format!("{works} of {all} things on its list work for real. {}{more}", left.join(" ")))
 }
 
 #[cfg(test)]
@@ -179,7 +186,7 @@ mod tests {
         let all = [step(2), fake(3), step(4), fake(5), step(6), fake(7), step(8), fake(9)];
         let refs: Vec<&Task> = all.iter().collect();
         let Next::Ask(why) = next(&g, &refs) else { panic!() };
-        assert!(why.starts_with("1 of 2 things") && why.contains("Still not working after 3 rounds") && why.contains("made up"), "{why}");
+        assert!(why.starts_with("1 of 2 things") && why.contains("“Read a log” still doesn't after 3 rounds of fixes.\n\n**Read a log**") && why.contains("made up"), "{why}");
         let mut told = g.clone();
         told.notes.push(tessel_proto::task::TaskNote { at_ms: 8, by: "you".into(), text: "use the real cluster".into() });
         assert!(matches!(next(&told, &refs), Next::Fix(_)), "what the person says starts the count again");
@@ -199,7 +206,7 @@ mod tests {
         assert_eq!(f.iter().map(|f| f.title.as_str()).collect::<Vec<_>>(), ["Make it work: Odd names"]);
         let more = [step(2), flip(3, "pass"), step(4), flip(5, "pass"), step(6), flip(7, "pass"), step(8), flip(9, "pass"), step(10), flip(11, "fail"), step(12), flip(13, "fail")];
         let Next::Ask(why) = next(&g, &more.iter().collect::<Vec<_>>()) else { panic!("six walks are enough") };
-        assert!(why.contains("Not working yet: “Odd names”") && !why.contains("3 rounds"), "{why}");
+        assert!(why.contains("“Odd names” doesn't yet.") && !why.contains("3 rounds"), "{why}");
     }
 
     #[test]
@@ -216,7 +223,7 @@ mod tests {
     #[test]
     fn what_couldnt_be_tried_goes_to_the_person_with_whats_missing() {
         let Next::Ask(why) = next(&goal(), &[&step(2), &walk(3, "not_run", "", serde_json::json!([]))]) else { panic!() };
-        assert_eq!(why, "1 of 2 things on its list work for real.\n“Read a log” couldn't be tried: five lines");
+        assert_eq!(why, "1 of 2 things on its list work for real. “Read a log” couldn't be tried: five lines");
         let lost = |at| task(serde_json::json!({"walk": true, "state": "dropped", "created_ms": at}));
         assert_eq!(next(&goal(), &[&step(2), &lost(3)]), Next::Walk);
         assert!(matches!(next(&goal(), &[&step(2), &lost(3), &lost(4)]), Next::Ask(_)));
