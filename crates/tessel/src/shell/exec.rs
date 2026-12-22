@@ -186,7 +186,7 @@ impl Shell {
             "session.delete" => {
                 let id = self.find_session(need(args, "session", cmd)?)?;
                 // scripted deletes are deliberate: no second press.
-                self.cmd(Cmd::Delete { session: id, remove_worktree: false });
+                self.cmd(Cmd::Delete { session: id, remove_worktree: true });
                 done
             }
             "session.archive" => {

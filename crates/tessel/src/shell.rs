@@ -1763,7 +1763,7 @@ impl Shell {
     pub(crate) fn delete(&mut self, id: SessionId, cx: &mut Context<Self>) {
         if self.confirm_delete == Some(id) {
             self.confirm_delete = None;
-            self.cmd(Cmd::Delete { session: id, remove_worktree: false });
+            self.cmd(Cmd::Delete { session: id, remove_worktree: true });
         } else {
             self.confirm_delete = Some(id);
         }

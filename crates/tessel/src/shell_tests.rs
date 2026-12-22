@@ -427,7 +427,7 @@ fn deleting_takes_two_presses(cx: &mut TestAppContext) {
     rig.click(cx, "delete-session");
     assert!(rig.asked().iter().all(|c| !matches!(c, Cmd::Delete { .. })), "one press only arms it");
     rig.click(cx, "delete-session");
-    assert!(matches!(rig.asked().as_slice(), [Cmd::Delete { session, remove_worktree: false }] if *session == idle.id));
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Delete { session, remove_worktree: true }] if *session == idle.id));
 }
 
 #[gpui_kit::test]
