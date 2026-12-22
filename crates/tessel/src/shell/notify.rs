@@ -26,7 +26,7 @@ fn words(reason: AttentionReason, note: Option<&str>) -> Option<String> {
     let plain = match reason {
         AttentionReason::NeedsPermission => "Needs your permission",
         AttentionReason::NeedsInput => "Asked you a question",
-        AttentionReason::Finished => "Finished",
+        AttentionReason::Finished => "Done",
         AttentionReason::Errored => "Stopped with an error",
         AttentionReason::Blocked => "Is blocked on you",
         AttentionReason::Unknown => return None,
@@ -258,9 +258,9 @@ mod tests {
 
     #[test]
     fn a_notification_says_the_note_or_what_happened() {
-        assert_eq!(words(AttentionReason::Finished, None).as_deref(), Some("Finished"));
+        assert_eq!(words(AttentionReason::Finished, None).as_deref(), Some("Done"));
         assert_eq!(words(AttentionReason::Blocked, Some("Which bucket is production?")).as_deref(), Some("Which bucket is production?"));
-        assert_eq!(words(AttentionReason::Finished, Some("  ")).as_deref(), Some("Finished"));
+        assert_eq!(words(AttentionReason::Finished, Some("  ")).as_deref(), Some("Done"));
         assert_eq!(words(AttentionReason::Unknown, Some("x")), None);
     }
 

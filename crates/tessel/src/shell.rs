@@ -1987,7 +1987,7 @@ impl Shell {
                     // a line held in place under the pointer may outlive what it described.
                     let running = s.tasks.iter().find(|t| &t.id == task);
                     // one line, however much it was asked: a command's whole script stays in the chat.
-                    let text = running.map_or_else(|| "Finished".to_owned(), |t| sentence(&one_line(&t.description)));
+                    let text = running.map_or_else(|| "Done".to_owned(), |t| sentence(&one_line(&t.description)));
                     let kind = if running.is_some_and(|t| t.background) { "In the background" } else { "Subagent" };
                     let sid = *id;
                     let dy = self.row_fx.value(id);
@@ -3167,7 +3167,7 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option
     } else if in_queue {
         let a = s.attention.as_ref();
         let why = match a.map(|a| a.reason) {
-            Some(AttentionReason::Finished) => "Finished".into(),
+            Some(AttentionReason::Finished) => "Done".into(),
             Some(AttentionReason::Errored) => "Stopped with an error".into(),
             _ => "Needs you".into(),
         };

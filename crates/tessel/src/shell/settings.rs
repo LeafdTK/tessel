@@ -31,7 +31,7 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 13] = [
     ("shortcuts", "Shortcuts", "icons/keyboard.svg"),
     ("models", "Models", "icons/box.svg"),
     ("agents", "Agents", "icons/bot.svg"),
-    ("factory", "Software factory", "icons/factory.svg"),
+    ("factory", "Factory", "icons/factory.svg"),
     ("scripts", "Scripts", "icons/play.svg"),
     ("terminal", "Terminal", "icons/square-terminal.svg"),
     ("hosts", "Hosts", "icons/server.svg"),
@@ -402,7 +402,7 @@ impl Shell {
             },
         ));
 
-        let agents_rows = agents_rows.child(self.setting_row("Software factory", "Tasks and goals, built and proven on their own.", {
+        let agents_rows = agents_rows.child(self.setting_row("Factory", "Tasks and goals, built and proven on their own.", {
             let me = cx.entity().downgrade();
             Switch::new("factory").checked(self.factory_on()).on_click(move |on, window, cx| {
                 let on = *on;
@@ -434,7 +434,7 @@ impl Shell {
             "hosts" => ("Hosts", self.hosts_settings(cx)),
             "keys" => ("Credentials", self.keys_settings(cx)),
             "you" => ("You", self.profile_settings(cx)),
-            "factory" => ("Software factory", self.factory_settings(cx)),
+            "factory" => ("Factory", self.factory_settings(cx)),
             "customize" => ("Customize", customize_rows),
             _ => ("Appearance", appearance_rows),
         };

@@ -180,7 +180,7 @@ impl Shell {
             item("Factory: New task".into(), None, "square-pen", "factory.show", json!({"view": "new"})),
             item("Factory: Talk to the factory agent".into(), None, "message-square", "factory.show", json!({"view": "talk"})),
             item("Factory: Issues".into(), None, "circle-dot", "factory.show", json!({"view": "issues"})),
-            item("Factory: House rules".into(), None, "book-open", "factory.show", json!({"view": "rules"})),
+            item("Factory: Rules".into(), None, "book-open", "factory.show", json!({"view": "rules"})),
         ];
         let tasks = self.board_tasks();
         if tasks.iter().any(|t| t.state == tessel_proto::task::TaskState::Review) {

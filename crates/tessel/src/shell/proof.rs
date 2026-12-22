@@ -140,7 +140,7 @@ impl Shell {
         let p = self.palette.get();
         let book = self.rulebook.as_ref().filter(|(id, _)| *id == s.id).map(|(_, b)| b);
         let mut col = v_flex().flex_shrink_0().child(
-            self.head_row("House rules", Some(theme::button(&p, "rules-teach", "Add rule", None, theme::ButtonKind::Ghost).mr(px(-EDGE)).text_color(p.secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.teach(window, cx))).into_any_element())),
+            self.head_row("Rules", Some(theme::button(&p, "rules-teach", "Add rule", None, theme::ButtonKind::Ghost).mr(px(-EDGE)).text_color(p.secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.teach(window, cx))).into_any_element())),
         );
         let Some(book) = book else { return Some(col) };
         let own: Vec<_> = book.rules.iter().filter(|r| !r.builtin).collect();
@@ -168,7 +168,7 @@ impl Shell {
                 .when(!tag.is_empty(), |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(tag)))
         };
         for r in own {
-            col = col.child(row(format!("rule-{}", r.id), r.title.clone(), if r.holdout { "Hidden from the agent" } else { "" }, r.path.clone(), cx));
+            col = col.child(row(format!("rule-{}", r.id), r.title.clone(), if r.holdout { "Hidden from agents" } else { "" }, r.path.clone(), cx));
         }
         for k in &book.knowledge {
             col = col.child(row(format!("knowledge-{}", k.id), k.title.clone(), "", k.path.clone(), cx));
@@ -444,7 +444,7 @@ impl Shell {
                 .child(
                     check_row(("proof-tried", ix), frame::mark(kind, false, &p))
                         .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(t.title.clone()))
-                        .when(t.holdout, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Hidden from the agent"))),
+                        .when(t.holdout, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Hidden from agents"))),
                 )
                 .when(!t.ok && !t.said.is_empty(), |d| d.child(div().pl(px(INDENT)).pr(px(EDGE)).pb(px(6.)).set(Type::Subheadline).text_color(p.secondary).child(t.said.chars().take(600).collect::<String>())));
         }
