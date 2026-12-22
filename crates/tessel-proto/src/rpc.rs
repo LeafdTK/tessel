@@ -102,6 +102,20 @@ pub enum Request {
         session: SessionId,
         on: bool,
     },
+    PermissionAlways {
+        cmd_id: Uuid,
+        session: SessionId,
+        request_id: RequestId,
+        rules: Vec<crate::AllowRule>,
+    },
+    AllowedList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+    },
+    AllowedRemove {
+        cmd_id: Uuid,
+        id: String,
+    },
     /// switch the model for the rest of the session (an alias like `sonnet`, or a full id).
     SessionSetModel {
         cmd_id: Uuid,
@@ -1166,6 +1180,9 @@ pub enum Response {
     },
     Found {
         messages: Vec<crate::item::Said>,
+    },
+    Allowed {
+        allowed: Vec<crate::Allowed>,
     },
     /// the daemon handed over to a new one: its pid, and what carried on.
     Restarted {

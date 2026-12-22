@@ -93,6 +93,10 @@ impl Agent for ClaudeAgent {
         self.write(wire::apply_flag_settings(&format!("tessel-flags-{n}"), settings));
     }
 
+    fn set_allowed(&self, rules: &[tessel_proto::AllowRule]) {
+        self.apply_settings(&super::always::settings(rules));
+    }
+
     fn mcp_status(&self) {
         let n = self.next_request.fetch_add(1, Ordering::Relaxed);
         self.write(wire::mcp_status(&format!("tessel-mcp-{n}")));

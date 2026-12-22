@@ -65,6 +65,8 @@ pub struct Handle {
     pub feeders: HashSet<ClientId>,
     /// closed while still running: forget it as soon as it exits.
     pub closing: bool,
+    pub pid: i32,
+    pub by_person: bool,
     cmds: std::sync::mpsc::Sender<Cmd>,
     wake: OwnedFd,
 }
@@ -176,7 +178,7 @@ fn start(info: TermInfo, master: OwnedFd, child: Option<Child>, pid: i32, screen
     let id = info.id;
     let thread_info = info.clone();
     std::thread::Builder::new().name(format!("term-{id}")).spawn(move || run(thread_info, master, wake_r, child, pid, screen, rx, hub))?;
-    Ok(Handle { info, attached: HashSet::new(), mirror: pid == 0, feeders: HashSet::new(), closing: false, cmds: tx, wake: wake_w })
+    Ok(Handle { info, attached: HashSet::new(), mirror: pid == 0, feeders: HashSet::new(), closing: false, pid, by_person: false, cmds: tx, wake: wake_w })
 }
 
 struct Waiter {

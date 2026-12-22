@@ -367,20 +367,20 @@ impl ClaudeNormalizer {
         let plan = (tool == "ExitPlanMode").then(|| req.get("input").and_then(|i| str_at(i, "plan")).unwrap_or_default().to_owned());
         let is_question = plan.is_none()
             && (req.get("requires_user_interaction").and_then(Value::as_bool).unwrap_or(false) || tool == "AskUserQuestion");
+        let suggestions = req.get("permission_suggestions").and_then(Value::as_array).cloned().unwrap_or_default();
+        let input = req.get("input").cloned().unwrap_or(Value::Null);
+        let always = if is_question || plan.is_some() { Vec::new() } else { super::always::offered(&tool, &input, &suggestions) };
         vec![AgentEvent::PermissionRequested {
             request: PermissionRequest {
                 request_id: RequestId(id.to_owned()),
                 tool_item: str_at(req, "tool_use_id").map(ItemId::from),
                 tool,
-                input: req.get("input").cloned().unwrap_or(Value::Null),
+                input,
                 description: owned(req, "description"),
                 is_question,
                 plan,
-                suggestions: req
-                    .get("permission_suggestions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
+                suggestions,
+                always,
             },
         }]
     }

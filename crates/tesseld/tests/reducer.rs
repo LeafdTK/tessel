@@ -263,7 +263,7 @@ fn blocked_stays_blocked_while_other_work_continues() {
     let mut s = SessionState::new(meta());
     let req = PermissionRequest {
         request_id: RequestId::from("r1"), tool_item: Some(ItemId::from("t1")), tool: "Bash".into(),
-        input: serde_json::json!({"command": "rm -rf build"}), description: None, is_question: false, plan: None, suggestions: vec![],
+        input: serde_json::json!({"command": "rm -rf build"}), description: None, is_question: false, plan: None, suggestions: vec![], always: vec![],
     };
     s.apply(Input::Agent(AgentEvent::Phase { phase: AgentPhase::Running }), T0);
     s.apply(Input::Agent(AgentEvent::ToolCall { item_id: ItemId::from("t1"), parent: None, tool: "Bash".into(), input: req.input.clone() }), T0);
@@ -280,8 +280,8 @@ fn blocked_stays_blocked_while_other_work_continues() {
 #[test]
 fn a_question_is_needs_input_and_a_permission_outranks_it() {
     let mut s = SessionState::new(meta());
-    let q = PermissionRequest { request_id: RequestId::from("q"), tool_item: None, tool: "AskUserQuestion".into(), input: Value::Null, description: None, is_question: true, plan: None, suggestions: vec![] };
-    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![] };
+    let q = PermissionRequest { request_id: RequestId::from("q"), tool_item: None, tool: "AskUserQuestion".into(), input: Value::Null, description: None, is_question: true, plan: None, suggestions: vec![], always: vec![] };
+    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     s.apply(Input::Agent(AgentEvent::PermissionRequested { request: q }), T0);
     assert_eq!(s.run_state(T0), RunState::NeedsInput);
     assert_eq!(s.summary(T0).asking, None, "a question needs the whole card, so it can't be answered from a summary");
@@ -377,7 +377,7 @@ fn finished_stays_flagged_until_you_have_seen_it() {
 #[test]
 fn looking_does_not_dismiss_a_pending_permission() {
     let mut s = SessionState::new(meta());
-    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![] };
+    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     s.apply(Input::Agent(AgentEvent::PermissionRequested { request: p }), T0);
     s.apply(Input::MarkSeen { seq: u64::MAX }, T0 + 1);
     assert_eq!(s.attention.as_ref().unwrap().reason, AttentionReason::NeedsPermission);
@@ -393,7 +393,7 @@ fn sending_a_message_clears_finished_and_answering_is_idempotent() {
     assert_eq!(s.run_state(now + 1), RunState::Working);
 
     let mut s = SessionState::new(meta());
-    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![] };
+    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     s.apply(Input::Agent(AgentEvent::PermissionRequested { request: p.clone() }), T0);
     s.apply(Input::Agent(AgentEvent::PermissionRequested { request: p }), T0);
     assert_eq!(s.pending().len(), 1, "the same request twice is one request");
@@ -527,7 +527,7 @@ fn huge_tool_output_is_capped_on_the_item() {
 #[test]
 fn dying_while_blocked_on_a_prompt_still_flags_the_error() {
     let mut s = SessionState::new(meta());
-    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![] };
+    let p = PermissionRequest { request_id: RequestId::from("p"), tool_item: None, tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     s.apply(Input::UserSent { item_id: ItemId::from("u"), text: "go".into(), attachments: vec![] }, T0);
     s.apply(Input::Agent(AgentEvent::PermissionRequested { request: p }), T0 + 1);
     assert_eq!(s.attention.as_ref().unwrap().reason, AttentionReason::NeedsPermission);
@@ -544,7 +544,7 @@ fn dying_while_blocked_on_a_prompt_still_flags_the_error() {
 fn a_tool_is_timed_from_when_it_started_running_not_when_it_was_requested() {
     let mut s = SessionState::new(meta());
     let t = ItemId::from("t");
-    let req = PermissionRequest { request_id: RequestId::from("p"), tool_item: Some(t.clone()), tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![] };
+    let req = PermissionRequest { request_id: RequestId::from("p"), tool_item: Some(t.clone()), tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     let times = |s: &SessionState| match &s.item(&t).unwrap().body {
         ItemBody::Tool { started_ms, finished_ms, .. } => (*started_ms, *finished_ms),
         _ => unreachable!(),
@@ -570,7 +570,7 @@ fn a_tool_is_timed_from_when_it_started_running_not_when_it_was_requested() {
 
     // a denied call never ran at all.
     let d = ItemId::from("d");
-    let req = PermissionRequest { request_id: RequestId::from("q"), tool_item: Some(d.clone()), tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![] };
+    let req = PermissionRequest { request_id: RequestId::from("q"), tool_item: Some(d.clone()), tool: "Bash".into(), input: Value::Null, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     s.apply(Input::Agent(AgentEvent::ToolCall { item_id: d.clone(), parent: None, tool: "Bash".into(), input: Value::Null }), T0 + 10);
     s.apply(Input::Agent(AgentEvent::PermissionRequested { request: req }), T0 + 11);
     s.apply(Input::Answered { request_id: RequestId::from("q"), decision: PermissionDecision::Deny { message: String::new() } }, T0 + 12);

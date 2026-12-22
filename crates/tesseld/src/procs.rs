@@ -65,7 +65,7 @@ fn etime(s: &str) -> u64 {
 
 /// a process's arguments and environment, as the kernel has them (only one's own processes can be read).
 #[cfg(target_os = "macos")]
-fn args_env(pid: i32) -> Option<(Vec<String>, Vec<String>)> {
+pub(crate) fn args_env(pid: i32) -> Option<(Vec<String>, Vec<String>)> {
     const KERN_PROCARGS2: libc::c_int = 49;
     let mut mib = [libc::CTL_KERN, KERN_PROCARGS2, pid];
     let mut size: libc::size_t = 0;
@@ -88,7 +88,7 @@ fn args_env(pid: i32) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn args_env(pid: i32) -> Option<(Vec<String>, Vec<String>)> {
+pub(crate) fn args_env(pid: i32) -> Option<(Vec<String>, Vec<String>)> {
     let split = |b: Vec<u8>| b.split(|c| *c == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect::<Vec<_>>();
     Some((split(std::fs::read(format!("/proc/{pid}/cmdline")).ok()?), split(std::fs::read(format!("/proc/{pid}/environ")).ok()?)))
 }

@@ -73,7 +73,7 @@ fn permission(id: &str) -> PermissionRequest {
         description: None,
         is_question: false,
         plan: None,
-        suggestions: vec![],
+        suggestions: vec![], always: vec![],
     }
 }
 
@@ -86,7 +86,7 @@ fn question(id: &str) -> PermissionRequest {
         description: None,
         is_question: true,
         plan: None,
-        suggestions: vec![],
+        suggestions: vec![], always: vec![],
     }
 }
 

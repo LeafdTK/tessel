@@ -42,7 +42,8 @@ pub async fn serve(listener: UnixListener, hub: mpsc::UnboundedSender<HubMsg>) {
                 continue;
             }
         };
-        if !serve_stream(stream, &hub) {
+        let peer = stream.peer_cred().ok().and_then(|c| c.pid());
+        if !serve_stream(stream, peer, &hub) {
             return;
         }
     }
@@ -51,13 +52,13 @@ pub async fn serve(listener: UnixListener, hub: mpsc::UnboundedSender<HubMsg>) {
 /// serve one client over any byte stream. every listener (the unix socket
 /// today; quic or websockets for remote clients later) hands its connections
 /// here, so a remote client is the same client. false once the hub is gone.
-pub fn serve_stream<S>(stream: S, hub: &mpsc::UnboundedSender<HubMsg>) -> bool
+pub fn serve_stream<S>(stream: S, peer: Option<i32>, hub: &mpsc::UnboundedSender<HubMsg>) -> bool
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
     let client: ClientId = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel::<Out>(CLIENT_QUEUE);
-    if hub.send(HubMsg::Connected { client, tx }).is_err() {
+    if hub.send(HubMsg::Connected { client, tx, peer }).is_err() {
         return false;
     }
     let (read, write) = tokio::io::split(stream);

@@ -1,0 +1,136 @@
+use super::*;
+use crate::peer::Who;
+use tessel_proto::{AllowRule, Allowed};
+
+fn path(home: &Path) -> std::path::PathBuf {
+    home.join("allowed.json")
+}
+
+pub(super) fn load(home: &Path) -> Vec<Allowed> {
+    std::fs::read(path(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save(home: &Path, allowed: &[Allowed]) -> Result<(), RpcError> {
+    let failed = |e: String| RpcError::new(ErrorCode::Internal, format!("couldn't save what's always allowed: {e}"));
+    let bytes = serde_json::to_vec_pretty(allowed).map_err(|e| failed(e.to_string()))?;
+    let part = home.join("allowed.json.part");
+    std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path(home))).map_err(|e| failed(e.to_string()))
+}
+
+fn root(path: &str) -> String {
+    let root = crate::board::repo_root(&crate::projects::expand(path));
+    root.canonicalize().unwrap_or(root).to_string_lossy().into_owned()
+}
+
+impl Hub {
+    pub(super) fn who_is(&self, peer: Option<i32>) -> Who {
+        let known = crate::peer::Known {
+            daemon: std::process::id() as i32,
+            agents: self.sessions.values().filter_map(|l| l.agent.as_ref()?.pid()).map(|p| p as i32).collect(),
+            terms: self.terms.values().filter(|t| !t.mirror && t.info.exited.is_none()).map(|t| (t.pid, t.by_person)).collect(),
+            seen: self.procs_seen.lock().unwrap().iter().map(|(pid, (_, at))| (*pid, *at)).collect(),
+            claude_started_daemon: std::env::var_os("CLAUDECODE").is_some(),
+        };
+        crate::peer::who(peer, &known, crate::peer::look)
+    }
+
+    pub(super) fn is_person(&self, client: ClientId) -> bool {
+        self.clients.get(&client).is_some_and(|c| c.person)
+    }
+
+    pub(super) fn typed_in(&mut self, client: ClientId, term: TermId) {
+        if !self.is_person(client)
+            && let Some(t) = self.terms.get_mut(&term)
+        {
+            t.by_person = false;
+        }
+    }
+
+    fn only_a_person(&self, client: ClientId) -> Result<(), RpcError> {
+        if self.is_person(client) {
+            return Ok(());
+        }
+        Err(RpcError::new(ErrorCode::Conflict, "only a person can change what's always allowed: use the app, or a terminal no agent has typed in"))
+    }
+
+    fn repo_of(&self, session: SessionId) -> Option<String> {
+        let meta = &self.sessions.get(&session)?.state.meta;
+        Some(root(meta.worktree.as_ref().map_or(&meta.cwd, |w| &w.repo)))
+    }
+
+    fn allowed_in(&self, repo: &str) -> Vec<AllowRule> {
+        self.allowed.iter().filter(|a| a.repo == repo).map(|a| a.rule.clone()).collect()
+    }
+
+    pub(super) fn tell_allowed(&self, session: SessionId) {
+        if self.allowed.is_empty() || self.support_guard(session).is_some() {
+            return;
+        }
+        let rules = self.repo_of(session).map(|r| self.allowed_in(&r)).unwrap_or_default();
+        if !rules.is_empty()
+            && let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref())
+        {
+            agent.set_allowed(&rules);
+        }
+    }
+
+    fn tell_all_allowed(&self, repo: &str) {
+        let rules = self.allowed_in(repo);
+        let mut roots: HashMap<String, String> = HashMap::new();
+        for (id, live) in &self.sessions {
+            let Some(agent) = live.agent.as_ref().filter(|_| self.support_guard(*id).is_none()) else { continue };
+            let folder = live.state.meta.worktree.as_ref().map_or(&live.state.meta.cwd, |w| &w.repo);
+            if roots.entry(folder.clone()).or_insert_with(|| root(folder)) == repo {
+                agent.set_allowed(&rules);
+            }
+        }
+    }
+
+    pub(super) fn always_allow(&mut self, client: ClientId, session: SessionId, request_id: tessel_proto::RequestId, rules: Vec<AllowRule>) -> Result<Response, RpcError> {
+        self.only_a_person(client)?;
+        let live = self.sessions.get(&session).ok_or_else(|| not_found(session))?;
+        let repo = self.repo_of(session).ok_or_else(|| not_found(session))?;
+        let Some(request) = live.state.pending_request(&request_id).cloned() else {
+            let have = self.allowed_in(&repo);
+            return if !rules.is_empty() && rules.iter().all(|r| have.contains(r)) { Ok(Response::Ack) } else { Err(RpcError::new(ErrorCode::NotFound, "that request isn't waiting any more")) };
+        };
+        if live.agent.is_none() {
+            return Err(RpcError::new(ErrorCode::Conflict, "the agent is no longer running"));
+        }
+        if self.support_guard(session).is_some() || request.always.is_empty() {
+            return Err(RpcError::new(ErrorCode::Invalid, "this one can only be allowed once"));
+        }
+        if rules != request.always {
+            return Err(RpcError::new(ErrorCode::Invalid, "that isn't what this request offers to always allow"));
+        }
+        let mut allowed = self.allowed.clone();
+        let have = self.allowed_in(&repo);
+        for rule in rules.into_iter().filter(|r| !have.contains(r)) {
+            allowed.push(Allowed { id: Uuid::new_v4().simple().to_string()[..8].to_owned(), repo: repo.clone(), rule, since_ms: now_ms() });
+        }
+        save(&self.cfg.paths.home, &allowed)?;
+        self.allowed = allowed;
+        self.tell_all_allowed(&repo);
+        let decision = tessel_proto::PermissionDecision::Allow { updated_input: None };
+        if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
+            agent.answer(&request, &decision);
+        }
+        self.apply(session, Input::Answered { request_id, decision }).map(|_| Response::Ack)
+    }
+
+    pub(super) fn list_allowed(&self, repo: Option<&str>) -> Response {
+        let repo = repo.map(root);
+        Response::Allowed { allowed: self.allowed.iter().filter(|a| repo.as_ref().is_none_or(|r| *r == a.repo)).cloned().collect() }
+    }
+
+    pub(super) fn remove_allowed(&mut self, client: ClientId, id: &str) -> Result<Response, RpcError> {
+        self.only_a_person(client)?;
+        if let Some(gone) = self.allowed.iter().find(|a| a.id == id).cloned() {
+            let left: Vec<Allowed> = self.allowed.iter().filter(|a| a.id != id).cloned().collect();
+            save(&self.cfg.paths.home, &left)?;
+            self.allowed = left;
+            self.tell_all_allowed(&gone.repo);
+        }
+        Ok(self.list_allowed(None))
+    }
+}

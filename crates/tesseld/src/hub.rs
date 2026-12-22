@@ -87,7 +87,7 @@ impl Config {
 }
 
 pub enum HubMsg {
-    Connected { client: ClientId, tx: mpsc::Sender<Out> },
+    Connected { client: ClientId, tx: mpsc::Sender<Out>, peer: Option<i32> },
     Account(Option<tessel_proto::Account>),
     Request { client: ClientId, id: u64, req: Request },
     Disconnected { client: ClientId },
@@ -183,6 +183,8 @@ struct Client {
     /// set when this connection is a window: its name, and when it registered.
     window: Option<(String, u64)>,
     agent: bool,
+    who: crate::peer::Who,
+    person: bool,
     /// set when it listens to what windows publish: the kinds it wants (empty: all).
     ui_kinds: Option<Vec<String>>,
     /// a window that shows pages itself: agents' browser acts go to it.
@@ -308,6 +310,7 @@ pub struct Hub {
     warmed_at: HashMap<String, std::time::Instant>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
     limits: HashMap<SessionId, limit_state::Limit>,
+    allowed: Vec<tessel_proto::Allowed>,
     snoozed: HashMap<SessionId, tessel_proto::task::Snoozed>,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
@@ -478,6 +481,7 @@ impl Hub {
             warmed_at: Default::default(),
             queued: Default::default(),
             limits: Default::default(),
+            allowed: Default::default(),
             snoozed: Default::default(),
             pr_polled: Default::default(),
             auto_decided: Default::default(),
@@ -619,6 +623,7 @@ impl Hub {
         hub.pr_followed = crate::prwatch::load(&hub.cfg.paths.home);
         hub.queued = queue_state::load(&hub.cfg.paths.home);
         hub.limits = limit_state::load(&hub.cfg.paths.home);
+        hub.allowed = allowed_state::load(&hub.cfg.paths.home);
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
         hub.calendar = calendar_state::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
@@ -738,11 +743,12 @@ impl Hub {
         let mut fds: Vec<OwnedFd> = Vec::new();
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         for (id, handle) in std::mem::take(&mut self.terms) {
+            let by_person = handle.by_person;
             let (tx, rx) = std::sync::mpsc::channel();
             handle.send(crate::term::Cmd::Handoff(tx));
             match tokio::task::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(5))).await {
                 Ok(Ok(t)) => {
-                    manifest.terms.push(crate::handoff::Term { info: t.info, pid: t.pid, screen: b64(&t.screen) });
+                    manifest.terms.push(crate::handoff::Term { info: t.info, pid: t.pid, screen: b64(&t.screen), by_person });
                     fds.push(t.master);
                 }
                 _ => eprintln!("tesseld: terminal {id} didn't let go; it stops with this daemon"),
@@ -823,7 +829,8 @@ impl Hub {
             let Some(master) = fds.next() else { break };
             let id = t.info.id;
             match crate::term::adopt(crate::term::Released { info: t.info, pid: t.pid, master, screen: unb64(&t.screen) }, self.tx.clone()) {
-                Ok(handle) => {
+                Ok(mut handle) => {
+                    handle.by_person = t.by_person;
                     if handle.mirror
                         && let Some(s) = handle.info.session
                     {
@@ -871,8 +878,9 @@ impl Hub {
     /// returns true when the daemon should stop.
     fn handle(&mut self, msg: HubMsg) -> bool {
         match msg {
-            HubMsg::Connected { client, tx } => {
-                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, ui_kinds: None, hosts_pages: false });
+            HubMsg::Connected { client, tx, peer } => {
+                let who = self.who_is(peer);
+                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, who, person: false, ui_kinds: None, hosts_pages: false });
             }
             HubMsg::Disconnected { client } => {
                 let mine: Vec<SessionId> = self.asks.iter().filter(|(_, (c, _))| *c == client).map(|((s, _), _)| *s).collect();
@@ -1085,11 +1093,13 @@ impl Hub {
             },
             HubMsg::TermInput { client, payload } => {
                 // a mirror shows only what its commands print: keys typed at it go nowhere.
-                if let Some((term, bytes)) = tessel_proto::term::decode(&payload)
-                    && let Some(t) = self.terms.get(&term)
-                    && (!t.mirror || t.feeders.contains(&client))
-                {
-                    t.send(crate::term::Cmd::Input(bytes.to_vec()));
+                if let Some((term, bytes)) = tessel_proto::term::decode(&payload) {
+                    self.typed_in(client, term);
+                    if let Some(t) = self.terms.get(&term)
+                        && (!t.mirror || t.feeders.contains(&client))
+                    {
+                        t.send(crate::term::Cmd::Input(bytes.to_vec()));
+                    }
                 }
             }
             HubMsg::TermOutput { term, bytes } => {
@@ -1169,6 +1179,7 @@ impl Hub {
                     if let Some(c) = self.clients.get_mut(&client) {
                         c.ready = true;
                         c.agent = name.ends_with("-mcp") || name.ends_with("-agent");
+                        c.person = c.who.is_person(&name);
                     }
                     Ok(Response::Welcome {
                         proto_major: PROTO_MAJOR,
@@ -1453,6 +1464,9 @@ impl Hub {
                     }
                 },
             },
+            Request::PermissionAlways { session, request_id, rules, .. } => self.always_allow(client, session, request_id, rules),
+            Request::AllowedList { repo } => Ok(self.list_allowed(repo.as_deref())),
+            Request::AllowedRemove { id, .. } => self.remove_allowed(client, &id),
             Request::MarkSeen { session, seq } => self.apply(session, Input::MarkSeen { seq }).map(|_| Response::Ack),
             Request::Subscribe { summary, detail, tail } => {
                 let now = now_ms();
@@ -1744,7 +1758,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     return Some(Err(not_found(s)));
                 }
                 let cwd = cwd.or(session_cwd).unwrap_or_else(|| std::env::var("HOME").unwrap_or_else(|_| "/".into()));
-                self.open_term(session, cwd, command, cols, rows, agent).map(|info| Response::Term { info })
+                let by_person = !agent && command.is_empty() && self.is_person(client);
+                self.open_term(session, cwd, command, cols, rows, agent).map(|info| {
+                    if let Some(t) = self.terms.get_mut(&info.id) {
+                        t.by_person = by_person;
+                    }
+                    Response::Term { info }
+                })
             }
             Request::Scripts { session } => {
                 let Some(live) = self.sessions.get(&session) else { return Some(Err(not_found(session))) };
@@ -2108,15 +2128,18 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(Response::Ack)
             }
             Request::TermMirror { session, command } => self.mirror_command(client, session, &command).map(|info| Response::Term { info }),
-            Request::TermInput { term, text } => match self.terms.get(&term) {
-                Some(t) if t.mirror => Err(RpcError::new(ErrorCode::Conflict, format!("terminal {term} shows the agent's own commands; nothing can be typed there"))),
-                Some(t) if t.info.exited.is_some() => Err(RpcError::new(ErrorCode::Conflict, format!("terminal {term} has exited"))),
-                Some(t) => {
-                    t.send(crate::term::Cmd::Input(text.into_bytes()));
-                    Ok(Response::Ack)
+            Request::TermInput { term, text } => {
+                self.typed_in(client, term);
+                match self.terms.get(&term) {
+                    Some(t) if t.mirror => Err(RpcError::new(ErrorCode::Conflict, format!("terminal {term} shows the agent's own commands; nothing can be typed there"))),
+                    Some(t) if t.info.exited.is_some() => Err(RpcError::new(ErrorCode::Conflict, format!("terminal {term} has exited"))),
+                    Some(t) => {
+                        t.send(crate::term::Cmd::Input(text.into_bytes()));
+                        Ok(Response::Ack)
+                    }
+                    None => Err(no_term(term)),
                 }
-                None => Err(no_term(term)),
-            },
+            }
             Request::TermResize { term, cols, rows } => match self.terms.get_mut(&term) {
                 Some(t) => {
                     let (cols, rows) = (cols.max(2), rows.max(1));
@@ -2799,6 +2822,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             .spawn(opts)
             .map_err(|e| RpcError::new(ErrorCode::Internal, format!("could not start the agent: {e:#}")))?;
         self.wire_agent(session, spawned);
+        self.tell_allowed(session);
         self.apply(session, Input::Spawning)?;
         Ok(())
     }
@@ -3793,7 +3817,7 @@ pub fn full_claude_sign_in() -> bool {
 fn acted(req: &Request) -> bool {
     matches!(
         req,
-        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
+        Request::SessionSend { .. } | Request::SessionCreate { .. } | Request::TaskCreate { .. } | Request::TaskAct { .. } | Request::TaskActOnce { .. } | Request::SessionSnooze { .. } | Request::SessionCarryOn { .. } | Request::SessionUnqueue { .. } | Request::SessionSendNow { .. } | Request::TaskEdit { .. } | Request::TaskAccept { .. } | Request::Foreman { .. } | Request::AskAnswer { .. } | Request::PermissionRespond { .. } | Request::PermissionAlways { .. } | Request::MarkSeen { .. } | Request::SetSettings { .. }
     )
 }
 
@@ -3824,6 +3848,8 @@ mod goals_state;
 mod queue_state;
 #[path = "hub_limit.rs"]
 mod limit_state;
+#[path = "hub_allowed.rs"]
+mod allowed_state;
 #[path = "hub_snooze.rs"]
 mod snooze;
 #[path = "hub_watch.rs"]

@@ -44,6 +44,8 @@ pub struct Term {
     pub pid: i32,
     /// everything on it, as a program would have written it (base64).
     pub screen: String,
+    #[serde(default)]
+    pub by_person: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

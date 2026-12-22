@@ -27,6 +27,7 @@ pub mod ics;
 pub mod issues;
 pub mod mcp_call;
 pub mod orphans;
+pub mod peer;
 pub mod procs;
 pub mod profile;
 pub mod mentions;

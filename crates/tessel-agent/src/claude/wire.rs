@@ -162,7 +162,7 @@ mod tests {
             description: None,
             is_question: false,
             plan: None,
-            suggestions: vec![],
+            suggestions: vec![], always: vec![],
         }
     }
 

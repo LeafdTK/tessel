@@ -161,6 +161,23 @@ pub struct PermissionRequest {
     /// backend-specific "always allow" style suggestions, passed through.
     #[serde(default)]
     pub suggestions: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub always: Vec<AllowRule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AllowRule {
+    pub tool: String,
+    pub rule: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Allowed {
+    pub id: String,
+    pub repo: String,
+    #[serde(flatten)]
+    pub rule: AllowRule,
+    pub since_ms: crate::Millis,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

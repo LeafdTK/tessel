@@ -694,7 +694,7 @@ async fn a_client_that_cannot_keep_up_is_told_and_not_left_with_a_silently_stale
     // a client with room for only a handful of messages, that we do not read from.
     let (tx, mut rx) = mpsc::channel::<tesseld::server::Out>(4);
     let me = 9_000_001;
-    hub.send(HubMsg::Connected { client: me, tx }).unwrap();
+    hub.send(HubMsg::Connected { client: me, tx, peer: None }).unwrap();
     let hello = Request::Hello { proto_major: PROTO_MAJOR, proto_minor: PROTO_MINOR, build: "t".into(), client: "slow".into(), auth: None, packs: false };
     hub.send(HubMsg::Request { client: me, id: 1, req: hello }).unwrap();
     assert!(matches!(recv_env(&mut rx).await, Some(Envelope::Res { id: 1, ok: Some(Response::Welcome { .. }), .. })));
@@ -1110,7 +1110,7 @@ async fn any_byte_stream_is_a_connection_so_a_remote_transport_only_has_to_carry
     let mut d = Daemon::start(&["plain"]).await;
     // an in-memory pipe stands in for a quic stream or a websocket.
     let (near, far) = tokio::io::duplex(64 * 1024);
-    assert!(tesseld::server::serve_stream(far, &d.running.as_ref().unwrap().hub));
+    assert!(tesseld::server::serve_stream(far, None, &d.running.as_ref().unwrap().hub));
     let (client, _events, welcome) = Client::over(near, "remote").await.unwrap();
     assert_eq!(welcome.proto_major, PROTO_MAJOR);
     let s = create(&client, &d.cwd(), None).await;
@@ -4425,4 +4425,170 @@ async fn free_and_all_day_events_hold_nothing_back() {
     let trip = format!("BEGIN:VEVENT\r\nUID:trip\r\nSUMMARY:Trip\r\nDTSTART;VALUE=DATE:{}\r\nDTEND;VALUE=DATE:{}\r\nEND:VEVENT\r\n", day(now - 86_400), day(now + 2 * 86_400));
     let (_d, _c, sent, _) = stopped_repos(vec![event("Focus", now - 600, now + 600, "TRANSP:TRANSPARENT\r\n"), trip]).await;
     assert_eq!(sent.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_client_in_a_process_of_its_own() {
+    let Ok(ask) = std::env::var("TESSEL_TEST_ASK") else { return };
+    let ask: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(ask).unwrap()).unwrap();
+    let (c, _ev, _) = Client::connect(Path::new(ask["socket"].as_str().unwrap()), "tesselctl-agent").await.unwrap();
+    let said = match c.request(serde_json::from_value(ask["req"].clone()).unwrap()).await {
+        Ok(_) => "yes".to_owned(),
+        Err(e) => e.to_string(),
+    };
+    let out = ask["out"].as_str().unwrap();
+    std::fs::write(format!("{out}.part"), said).unwrap();
+    std::fs::rename(format!("{out}.part"), out).unwrap();
+}
+
+fn asks(d: &Daemon, name: &str, req: &Request) -> (String, PathBuf) {
+    let (ask, out) = (d.cfg.paths.home.join(format!("{name}.ask")), d.cfg.paths.home.join(format!("{name}.out")));
+    let body = serde_json::json!({"socket": d.cfg.paths.socket(), "req": req, "out": out});
+    std::fs::write(&ask, body.to_string()).unwrap();
+    let me = std::env::current_exe().unwrap();
+    (format!("TESSEL_TEST_ASK='{}' '{}' --exact a_client_in_a_process_of_its_own", ask.display(), me.display()), out)
+}
+
+async fn said_in(out: &Path) -> String {
+    for _ in 0..600 {
+        if let Ok(said) = std::fs::read_to_string(out) {
+            return said;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("it never answered in {}", out.display());
+}
+
+async fn asked(c: &Client, s: SessionId) -> PermissionRequest {
+    until(c, s, "asks", |s| wants(s) == Some(AttentionReason::NeedsPermission)).await;
+    snapshot(c, s).await.pending[0].clone()
+}
+
+async fn allowed(c: &Client, repo: Option<String>) -> Vec<Allowed> {
+    match c.request(Request::AllowedList { repo }).await.unwrap() {
+        Response::Allowed { allowed } => allowed,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn told_allowed(d: &Daemon) -> Vec<Vec<String>> {
+    d.written()
+        .iter()
+        .filter_map(|w| w["request"]["settings"]["permissions"]["allow"].as_array().cloned())
+        .map(|a| a.iter().map(|r| r.as_str().unwrap().to_owned()).collect())
+        .collect()
+}
+
+const SLEEPS: &str = "python3 -c 'import time; time.sleep(40)'";
+const SLEEPS_WRITTEN: &str = r"Bash(python3 -c 'import time; time.sleep\(40\)')";
+
+#[tokio::test]
+async fn a_command_can_be_allowed_for_good_in_one_repository_and_asked_about_again() {
+    let mut d = Daemon::start(&["interrupt", "plain", "plain"]).await;
+    let (c, _) = d.client().await;
+    let (repo, inside, other) = (d.cfg.paths.home.join("repo"), d.cfg.paths.home.join("repo/web"), d.cfg.paths.home.join("other"));
+    for dir in [&inside, &other] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for dir in [&repo, &other] {
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(dir).status().unwrap().success());
+    }
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let s = create(&c, &path(&repo), Some("sleep")).await;
+    let request = asked(&c, s.id).await;
+    let rule = AllowRule { tool: "Bash".into(), rule: SLEEPS.into() };
+    assert_eq!(request.always, [rule.clone()]);
+    let always = |rules: Vec<AllowRule>| Request::PermissionAlways { cmd_id: Uuid::new_v4(), session: s.id, request_id: request.request_id.clone(), rules };
+
+    for wrong in [vec![], vec![AllowRule { tool: "Bash".into(), rule: "python3 *".into() }], vec![rule.clone(), AllowRule { tool: "Bash".into(), rule: "*".into() }]] {
+        assert!(c.request(always(wrong)).await.unwrap_err().to_string().contains("isn't what this request offers"));
+    }
+    assert!(allowed(&c, None).await.is_empty() && told_allowed(&d).is_empty());
+
+    assert_eq!(c.request(always(vec![rule.clone()])).await.unwrap(), Response::Ack);
+    assert_eq!(c.request(always(vec![rule.clone()])).await.unwrap(), Response::Ack, "a resend is harmless");
+    assert!(snapshot(&c, s.id).await.pending.is_empty());
+    assert_eq!(told_allowed(&d), [[SLEEPS_WRITTEN]]);
+    let answers = d.written().iter().filter(|w| w["response"]["response"]["behavior"] == "allow").count();
+    assert_eq!(answers, 1);
+    let kept = allowed(&c, None).await;
+    assert_eq!(kept.iter().map(|a| a.rule.clone()).collect::<Vec<_>>(), [rule]);
+    assert_eq!(allowed(&c, Some(path(&inside))).await, kept, "asked from inside the repository");
+    assert!(allowed(&c, Some(path(&other))).await.is_empty());
+
+    d.stop().await;
+    d.boot(&["plain", "plain"]).await;
+    let (c, _) = d.client().await;
+    assert_eq!(allowed(&c, None).await, kept, "kept through a restart");
+    let elsewhere = create(&c, &path(&other), Some("hi")).await;
+    until(&c, elsewhere.id, "done", |s| s.run_state == RunState::Idle && s.cost_usd > 0.0).await;
+    assert!(told_allowed(&d).is_empty(), "another repository's agent isn't told");
+    let again = create(&c, &path(&inside), Some("hi")).await;
+    until(&c, again.id, "done", |s| s.run_state == RunState::Idle && s.cost_usd > 0.0).await;
+    assert_eq!(told_allowed(&d), [[SLEEPS_WRITTEN]], "a new agent in the repository is");
+
+    let left = c.request(Request::AllowedRemove { cmd_id: Uuid::new_v4(), id: kept[0].id.clone() }).await.unwrap();
+    assert_eq!(left, Response::Allowed { allowed: vec![] });
+    assert_eq!(told_allowed(&d), [vec![SLEEPS_WRITTEN.to_owned()], vec![]], "and the running one is told it's gone");
+    d.stop().await;
+}
+
+#[tokio::test]
+async fn a_request_for_more_than_a_command_is_only_allowed_once() {
+    let mut d = Daemon::start(&["perm_allow"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("please write the file")).await;
+    let request = asked(&c, s.id).await;
+    assert!(!request.suggestions.is_empty() && request.always.is_empty());
+    let rules = vec![AllowRule { tool: "Bash".into(), rule: "ls".into() }];
+    let refused = c.request(Request::PermissionAlways { cmd_id: Uuid::new_v4(), session: s.id, request_id: request.request_id, rules }).await.unwrap_err();
+    assert!(refused.to_string().contains("only be allowed once"), "{refused}");
+    d.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_cant_allow_itself_anything_for_good() {
+    let mut d = Daemon::start(&["interrupt"]).await;
+    let (c, _) = d.client().await;
+    let s = create(&c, &d.cwd(), Some("sleep")).await;
+    let request = asked(&c, s.id).await;
+    let always = Request::PermissionAlways { cmd_id: Uuid::new_v4(), session: s.id, request_id: request.request_id.clone(), rules: request.always.clone() };
+    let only = "only a person can change";
+
+    let (tools, _ev, _) = Client::connect(&d.cfg.paths.socket(), "tesselctl-mcp").await.unwrap();
+    assert!(tools.request(always.clone()).await.unwrap_err().to_string().contains(only), "its tools");
+
+    let (named, _ev, _) = Client::connect(&d.cfg.paths.socket(), "tesselctl-agent").await.unwrap();
+    assert!(named.request(always.clone()).await.unwrap_err().to_string().contains(only), "one that says so itself");
+
+    let (near, far) = tokio::io::duplex(64 * 1024);
+    assert!(tesseld::server::serve_stream(far, None, &d.running.as_ref().unwrap().hub));
+    let (nobody, _ev, _) = Client::over(near, "tesselctl").await.unwrap();
+    assert!(nobody.request(always.clone()).await.unwrap_err().to_string().contains(only), "someone who can't be told");
+
+    let (line, out) = asks(&d, "child", &always);
+    assert!(tokio::process::Command::new("/bin/sh").args(["-c", &line]).stdout(std::process::Stdio::null()).status().await.unwrap().success());
+    assert!(said_in(&out).await.contains(only), "a command it runs");
+
+    let open = |command: Vec<String>| Request::TermOpen { session: Some(s.id), cwd: Some(d.cwd()), command, cols: 80, rows: 24, agent: false };
+    let (line, out) = asks(&d, "script", &always);
+    c.request(open(vec![line])).await.unwrap();
+    assert!(said_in(&out).await.contains(only), "a script in a terminal");
+
+    let Response::Term { info } = c.request(open(vec![])).await.unwrap() else { panic!() };
+    let (line, out) = asks(&d, "typed", &always);
+    tools.request(Request::TermInput { term: info.id, text: format!("{line}\r") }).await.unwrap();
+    assert!(said_in(&out).await.contains(only), "typed into the person's own terminal");
+    assert!(allowed(&c, None).await.is_empty() && told_allowed(&d).is_empty());
+    assert_eq!(snapshot(&c, s.id).await.pending.len(), 1);
+
+    let Response::Term { info } = c.request(open(vec![])).await.unwrap() else { panic!() };
+    let (line, out) = asks(&d, "person", &always);
+    c.request(Request::TermInput { term: info.id, text: format!("{line}\r") }).await.unwrap();
+    assert_eq!(said_in(&out).await, "yes", "the person, in a terminal of their own");
+    let kept = allowed(&c, None).await;
+    assert_eq!(kept.len(), 1);
+    let gone = tools.request(Request::AllowedRemove { cmd_id: Uuid::new_v4(), id: kept[0].id.clone() }).await;
+    assert!(gone.unwrap_err().to_string().contains(only));
+    d.stop().await;
 }

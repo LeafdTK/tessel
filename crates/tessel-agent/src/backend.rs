@@ -86,6 +86,7 @@ pub trait Agent: Send {
     /// change settings of the running agent (effort, fast mode), as claude's
     /// `apply_flag_settings` takes them: `{"effortLevel": "high", "fastMode": true}`.
     fn apply_settings(&self, settings: &serde_json::Value);
+    fn set_allowed(&self, rules: &[tessel_proto::AllowRule]);
     /// ask for the state of the agent's tool servers. answered with `AgentEvent::McpServers`.
     fn mcp_status(&self);
     fn answer(&self, request: &PermissionRequest, decision: &PermissionDecision);

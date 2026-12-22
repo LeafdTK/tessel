@@ -37,6 +37,9 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl watch [--json]                  live summary of every session
   tesselctl ask [--repo DIR] text...        talk to the factory agent: it answers, files work, builds goals
   tesselctl approve SESSION [REQUEST]       allow a pending request (default: the oldest)
+      --always         and stop asking for the commands it offers, in this repository
+  tesselctl allowed [--repo DIR] [--json]   what's always allowed, by repository
+  tesselctl allowed rm ID                   ask about it again
   tesselctl deny SESSION [REQUEST] [--message TEXT]
   tesselctl interrupt SESSION
   tesselctl carry-on SESSION on|off         after a usage limit resets, carry on by itself (on unless you turn it off)
@@ -680,6 +683,7 @@ async fn run() -> anyhow::Result<()> {
         "approve" | "deny" => {
             let session = resolve(&client, &args.next("a session")?).await?;
             let message = args.opt("--message")?.unwrap_or_default();
+            let always = cmd == "approve" && args.flag("--always");
             let Response::Subscribed { detail: Some(snap), .. } =
                 client.request(Request::Subscribe { summary: false, detail: Some(session), tail: 0 }).await?
             else {
@@ -689,6 +693,17 @@ async fn run() -> anyhow::Result<()> {
                 Some(id) => snap.pending.iter().find(|p| p.request_id.0.starts_with(id.as_str())).with_context(|| format!("no pending request {id}"))?,
                 None => snap.pending.first().context("nothing is waiting on you in that session")?,
             };
+            if always {
+                not_from_claude_on_a_host()?;
+                if request.always.is_empty() {
+                    bail!("this one can only be allowed once: run it again without --always");
+                }
+                client
+                    .request(Request::PermissionAlways { cmd_id: Uuid::new_v4(), session, request_id: request.request_id.clone(), rules: request.always.clone() })
+                    .await?;
+                println!("always allowed in this repository: {}", rules_line(&request.always));
+                return Ok(());
+            }
             let decision = if cmd == "approve" { PermissionDecision::Allow { updated_input: None } } else { PermissionDecision::Deny { message } };
             client
                 .request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session, request_id: request.request_id.clone(), decision })
@@ -1205,6 +1220,38 @@ async fn run() -> anyhow::Result<()> {
                     eprintln!("problem   {p}");
                 }
             }
+        }
+        "allowed" => {
+            let list = |allowed: Vec<tessel_proto::Allowed>| -> anyhow::Result<()> {
+                if json {
+                    println!("{}", serde_json::to_string(&allowed)?);
+                    return Ok(());
+                }
+                if allowed.is_empty() {
+                    println!("nothing is always allowed");
+                }
+                for a in &allowed {
+                    println!("{}  {}  {}", a.id, a.repo, rules_line(std::slice::from_ref(&a.rule)));
+                }
+                Ok(())
+            };
+            if args.rest.first().is_some_and(|a| a == "rm") {
+                args.rest.remove(0);
+                not_from_claude_on_a_host()?;
+                let id = args.next("an id from tesselctl allowed")?;
+                let Response::Allowed { allowed } = client.request(Request::AllowedList { repo: None }).await? else { bail!("unexpected reply") };
+                if !allowed.iter().any(|a| a.id == id) {
+                    bail!("nothing always allowed has the id {id}");
+                }
+                client.request(Request::AllowedRemove { cmd_id: Uuid::new_v4(), id }).await?;
+                return Ok(());
+            }
+            let repo = match args.opt("--repo")? {
+                Some(d) if !ON_HOST.load(std::sync::atomic::Ordering::Relaxed) => Some(PathBuf::from(&d).canonicalize().with_context(|| format!("no folder {d}"))?.to_string_lossy().into_owned()),
+                d => d,
+            };
+            let Response::Allowed { allowed } = client.request(Request::AllowedList { repo }).await? else { bail!("unexpected reply") };
+            list(allowed)?;
         }
         "interrupt" => {
             let session = resolve(&client, &args.next("a session")?).await?;
@@ -1829,7 +1876,19 @@ fn item_line(item: &Item) -> String {
 
 fn pending_line(p: &PermissionRequest) -> String {
     let what = if p.is_question { "question" } else { "permission" };
-    format!("  ?? {what} {} {} {}", &p.request_id.0[..p.request_id.0.len().min(8)], p.tool, one_line(&p.input.to_string(), 160))
+    let always = if p.always.is_empty() { String::new() } else { format!("  --always allows: {}", rules_line(&p.always)) };
+    format!("  ?? {what} {} {} {}{always}", &p.request_id.0[..p.request_id.0.len().min(8)], p.tool, one_line(&p.input.to_string(), 160))
+}
+
+fn not_from_claude_on_a_host() -> anyhow::Result<()> {
+    if ON_HOST.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("CLAUDECODE").is_some() {
+        bail!("only a person can change what's always allowed: use the app, or a terminal of your own");
+    }
+    Ok(())
+}
+
+fn rules_line(rules: &[tessel_proto::AllowRule]) -> String {
+    rules.iter().map(|r| r.rule.as_str()).collect::<Vec<_>>().join(", ")
 }
 
 fn one_line(s: &str, max: usize) -> String {
