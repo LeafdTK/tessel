@@ -465,6 +465,9 @@ impl Shell {
     }
 
     pub(crate) fn task_live(&self, t: &Task) -> bool {
+        if self.factory_paused() {
+            return false;
+        }
         match t.state {
             TaskState::Running => limit_wait(t).is_none(),
             TaskState::Proving | TaskState::Landing | TaskState::Checking => true,
@@ -618,15 +621,15 @@ impl Shell {
             Some(Ok(book)) => book,
         };
         let how = |c: &tessel_proto::proof::Check| match c {
-            tessel_proto::proof::Check::Judge => "Reviewer",
-            tessel_proto::proof::Check::Run { .. } => "Command",
-            tessel_proto::proof::Check::Match { .. } => "Search",
-            tessel_proto::proof::Check::Look => "Screenshots",
+            tessel_proto::proof::Check::Judge => "Checked by a reviewer",
+            tessel_proto::proof::Check::Run { .. } => "Checked by a command",
+            tessel_proto::proof::Check::Match { .. } => "Checked by a search",
+            tessel_proto::proof::Check::Look => "Checked in screenshots",
             tessel_proto::proof::Check::Unknown => "",
         };
         let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone())).collect();
         let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone())).collect();
-        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Held back".into() } else if s.run.is_some() { "Script".into() } else { "Tester".into() }, s.path.clone())).collect();
+        let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Kept from the agents".into() } else if s.run.is_some() { "Run by a script".into() } else { "Run by a tester".into() }, s.path.clone())).collect();
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() {
             return page.child(quiet("No rules yet".into())).into_any_element();
         }
@@ -641,7 +644,7 @@ impl Shell {
                     super::frame::row(&p, format!("rule-{title}-{i}"))
                         .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
                         .child(div().w(theme::z(180.)).flex_shrink_0().truncate().set(Type::Code).text_color(p.secondary).child(file))
-                        .child(div().w(theme::z(128.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how)),
+                        .child(div().w(theme::z(156.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how)),
                 );
             }
         }

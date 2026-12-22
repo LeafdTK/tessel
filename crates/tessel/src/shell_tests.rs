@@ -3381,7 +3381,7 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
     assert_eq!(rig.shell.read_with(cx, |s, _| s.tasks.iter().filter(|x| x.parent.as_deref() == Some("big")).count()), 2);
     rig.asked();
     rig.click(cx, "stage-all");
-    assert!(rig.exists(cx, "board-row-big") && rig.exists(cx, "board-row-k2") && rig.exists(cx, "board-row-k1"), "Runs has its steps, under it");
+    assert!(rig.exists(cx, "board-row-big") && rig.exists(cx, "board-row-k2") && !rig.exists(cx, "board-row-k1"), "Runs has the steps still going; the landed one is under Done");
     rig.click(cx, "board-row-draft");
     rig.click(cx, "task-plan-draft");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act: TaskAct::Plan } } if id == "draft")));

@@ -199,6 +199,16 @@ fn walked(tried: &[Tried]) -> Option<String> {
     (!tried.is_empty()).then(|| format!("{real} of {} work", tried.len()))
 }
 
+fn what_broke(said: &str) -> String {
+    const SIGNS: [&str; 12] = ["n't ", " not ", " never ", "nothing", " no ", "instead", " empty", "fail", "wrong", "missing", "crash", "error"];
+    let parts: Vec<&str> = said.split_inclusive(". ").collect();
+    let broke = parts.iter().find(|s| {
+        let low = s.to_lowercase();
+        SIGNS.iter().any(|w| low.contains(w)) && !low.starts_with("i did not") && !low.starts_with("i didn't")
+    });
+    broke.or(parts.first()).map(|s| s.trim().to_owned()).unwrap_or_default()
+}
+
 fn proven<'a>(id: &str, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Tried> {
     let latest = kids.iter().filter(|k| k.state != TaskState::Dropped).filter_map(|k| Some((k.updated_ms, k.tried.iter().find(|t| t.id == id)?))).max_by_key(|(at, _)| *at).map(|(_, t)| t);
     latest.or_else(|| goal.tried.iter().find(|t| t.id == id))
@@ -206,7 +216,7 @@ fn proven<'a>(id: &str, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Tried> 
 
 fn proven_word(t: Option<&Tried>, p: &Palette) -> (&'static str, Hsla) {
     match t {
-        Some(t) if t.how == Some(How::StandIn) => ("Partly checked", p.label),
+        Some(t) if t.how == Some(How::StandIn) => ("Partly checked", theme::needs(p)),
         Some(t) if t.how == Some(How::NotRun) || (t.broken && !t.ok) => ("Not run", p.tertiary),
         Some(t) if !t.ok => ("Doesn't work", p.failed),
         Some(t) if t.how == Some(How::Real) => ("Works", p.finished),
@@ -571,7 +581,7 @@ impl Shell {
             _ => {
                 for (name, label, dropping) in [("goal-change", "Change", false), ("goal-drop", "Drop", true)] {
                     let id = goal.id.clone();
-                    out.push(theme::button(&p, name, label, None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&id, dropping, window, cx))).test_support().into_any_element());
+                    out.push(theme::button(&p, name, label, None, if dropping { theme::ButtonKind::Ghost } else { theme::ButtonKind::Secondary }).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&id, dropping, window, cx))).test_support().into_any_element());
                 }
                 if goal.state == TaskState::Draft {
                     out.push(act("start", "Start", theme::ButtonKind::Primary, TaskAct::Ready, cx));
@@ -877,7 +887,7 @@ impl Shell {
             );
         }
         let side = long.then(|| self.goal_side(key, open, "Show all", "Show less", cx));
-        Some(section(&p, "Timeline", side, list).into_any_element())
+        Some(section(&p, "History", side, list).into_any_element())
     }
 
     fn goal_list(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -891,7 +901,7 @@ impl Shell {
             let (word, tone) = proven_word(t, &p);
             let key = format!("goal-item-{}", a.id);
             let open = self.stage_open.contains(&key);
-            let said = t.map(|t| t.said.trim()).filter(|s| !s.is_empty()).map(|s| sentence(&plain(s)));
+            let said = t.map(|t| (t.said.trim(), t.ok)).filter(|(s, _)| !s.is_empty()).map(|(s, ok)| if open || ok { sentence(&plain(s)) } else { sentence(&plain(&what_broke(s))) });
             let expect = sentence(&plain(&a.expect));
             let short = t.is_some_and(|t| !t.ok || t.how == Some(How::StandIn));
             let under = |text: String| div().w_full().set(Type::Subheadline).text_color(p.secondary).child(text);
@@ -1031,6 +1041,13 @@ mod tests {
         assert_eq!(due_text(at(28, 23, 59), now), "Due 28 Jun");
         assert_eq!(due_text(at(9, 23, 59), now), "1 day late");
         assert_eq!(due_text(at(7, 23, 59), now), "3 days late");
+    }
+
+    #[test]
+    fn a_failed_check_leads_with_what_broke() {
+        assert_eq!(what_broke("Opened 8123 with a click. The panel matched `ps`. Clicking Copy left the clipboard empty (`xclip`). I did not try Ctrl+C."), "Clicking Copy left the clipboard empty (`xclip`).");
+        assert_eq!(what_broke("It crashed on start."), "It crashed on start.");
+        assert_eq!(what_broke("Looks odd."), "Looks odd.");
     }
 
     #[test]

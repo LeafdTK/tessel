@@ -173,6 +173,8 @@ pub(crate) fn band(p: &Palette, lead: Option<Div>, title: impl Into<SharedString
         .gap(theme::z(12.))
         .items_center()
         .bg(p.fill.opacity(0.7))
+        .border_b_1()
+        .border_color(p.separator.opacity(0.7))
         .children(lead)
         .child(
             h_flex()
@@ -321,7 +323,7 @@ impl Shell {
     pub(crate) fn mark_for(&self, t: &Task) -> Div {
         let p = self.palette.get();
         let kind = self.mark_of(t);
-        if self.is_goal(t) && kind != Mark::Needs && !t.state.finished() {
+        if self.is_goal(t) && !matches!(kind, Mark::Needs | Mark::Draft) && !t.state.finished() {
             return portion(self.goal_share(t), kind.ink(&p));
         }
         mark(kind, self.task_live(t), &p)
@@ -426,7 +428,7 @@ impl Shell {
                     crumbs[0] = Crumb { id: format!("task-goal-{}", t.id), project: false, long: true, label: goal.title.clone(), go: to(&goal.id) };
                     crumbs.swap(0, 1);
                 }
-                Place { crumbs, lead: Some(self.mark_for(t).into_any_element()), title: t.title.clone(), side: None, acts: self.task_acts(t, cx) }
+                Place { crumbs, lead: None, title: t.title.clone(), side: None, acts: self.task_acts(t, cx) }
             }
         }
     }

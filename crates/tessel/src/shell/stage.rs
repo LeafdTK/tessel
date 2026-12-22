@@ -287,6 +287,13 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn resting(&self) -> Option<String> {
+        let w = self.usage.iter().find(|w| w.name == "seven_day")?;
+        let fresh = w.resets_at.is_some_and(|r| r <= (super::now_ms() / 1000) as i64);
+        let rests = !fresh && self.week_cap().is_some_and(|c| w.used >= c);
+        rests.then(|| w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))))
+    }
+
     fn usage_line(&self) -> Option<AnyElement> {
         let p = self.palette.get();
         let now = (super::now_ms() / 1000) as i64;
@@ -295,7 +302,7 @@ impl Shell {
         let cap = self.week_cap();
         let rests = cap.is_some_and(|c| used >= c);
         let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.label } else { p.secondary };
-        let title = if rests { w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))) } else { "This week".to_owned() };
+        let title = "This week";
         let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage. Tasks rest at {:.0}%", c * 100.0));
         Some(
             v_flex()
@@ -322,6 +329,9 @@ impl Shell {
     }
 
     pub(crate) fn stage_doing(&self, t: &Task) -> String {
+        if self.factory_paused() && !self.is_goal(t) && matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking) {
+            return "Paused".to_owned();
+        }
         if let Some(i) = t.building {
             return format!("Trying option {} of {}", i + 1, t.options.len().max(i + 1));
         }
@@ -366,7 +376,7 @@ impl Shell {
             );
         }
 
-        let over = t.state == TaskState::Landed && t.landed.is_some() && t.pr.is_none();
+        let over = t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t);
         let mut main = v_flex().flex_1().min_w_0().gap(theme::z(28.)).when(!over, |d| d.child(card_el));
         if matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking)
             && let Some(feed) = t.session.and_then(|s| self.feed_el(s, 14))
@@ -420,7 +430,7 @@ impl Shell {
         }
 
         let room = self.stage_w.get();
-        let rail = self.task_rail(t);
+        let rail = self.task_rail(t, cx);
         let beside = rail.is_some() && room >= f32::from(theme::z(SIDE_FROM));
         let column = v_flex().w_full().max_w(theme::z(860.)).mx_auto().px(theme::z(super::frame::GUTTER)).py(theme::z(24.)).gap(theme::z(28.)).child(main);
         div()
@@ -457,7 +467,7 @@ impl Shell {
 
     pub(super) fn stage_pictures(&self, pictures: &[String], at: usize, caption: Option<&str>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let shot = self.shot_src(&pictures[at]);
-        let name = caption.map(str::to_owned).unwrap_or_else(|| std::path::Path::new(&pictures[at]).file_stem().map(|s| s.to_string_lossy().replace(['-', '_'], " ")).unwrap_or_default());
+        let name = caption.map(str::to_owned).unwrap_or_else(|| picture_name(&pictures[at]));
         let mut sec = v_flex().w_full().gap(theme::z(10.)).child(h_flex().items_center().gap(theme::z(10.)).child(label(p, "Screenshots")).child(div().set(Type::Subheadline).text_color(p.tertiary).child(name)));
         sec = sec.child(
             div()
@@ -694,6 +704,9 @@ impl Shell {
                     row = row.child(act("land", "Land anyway", theme::ButtonKind::Secondary, TaskAct::Land, cx));
                 }
             }
+            TaskState::Review if lacks(t) => {
+                row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx));
+            }
             TaskState::Review if t.changes.is_empty() && t.shots.is_empty() => {
                 row = row.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)).child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx));
             }
@@ -805,7 +818,7 @@ impl Shell {
                 cx.notify();
             }))));
         }
-        if t.state == TaskState::Landed && t.landed.is_some() && t.pr.is_none() && !t.cleared {
+        if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) && !t.cleared {
             out.push(small(format!("task-clear-{id}"), "Clear", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
         }
         out
@@ -814,6 +827,17 @@ impl Shell {
 
 fn label(p: &Palette, text: &str) -> Div {
     super::frame::heading(p, text.to_owned())
+}
+
+fn picture_name(path: &str) -> String {
+    let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = stem.split_once('-').filter(|(id, rest)| id.len() >= 8 && !rest.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit())).map_or(stem.as_str(), |(_, rest)| rest).to_owned();
+    let (name, wide) = stem.split_once('@').map_or((stem.as_str(), None), |(n, w)| (n, Some(w)));
+    let name = super::sentence(&name.replace(['-', '_'], " "));
+    match wide {
+        Some(w) => format!("{name}, {w} wide"),
+        None => name,
+    }
 }
 
 pub(crate) fn clip(text: &str, lines: usize, chars: usize) -> String {
@@ -966,6 +990,11 @@ pub(crate) fn asks(t: &Task) -> bool {
 
 pub(crate) fn blocked(t: &Task) -> bool {
     t.outcome.as_ref().is_some_and(|o| o.confirmed && o.kind == "blocked") && !t.state.finished()
+}
+
+pub(crate) fn lacks(t: &Task) -> bool {
+    let ask = t.ask.as_deref().unwrap_or_default().trim_start().to_lowercase();
+    ["needs a ", "needs an ", "needs the ", "needs your ", "blocked"].iter().any(|k| ask.starts_with(k))
 }
 
 pub(crate) fn stuck(t: &Task) -> bool {
@@ -1221,7 +1250,7 @@ impl Shell {
     fn runs_keeps(&self, t: &Task, f: RunsFilter) -> bool {
         use super::frame::Mark;
         match f {
-            RunsFilter::Active => !t.state.finished() || self.wants_you(t) || t.parent.as_ref().is_some_and(|p| self.tasks.iter().any(|x| &x.id == p && !x.state.finished())),
+            RunsFilter::Active => !t.state.finished() || self.wants_you(t),
             RunsFilter::Needs => self.mark_of(t) == Mark::Needs,
             RunsFilter::Done => self.mark_of(t) == Mark::Done,
             RunsFilter::All => true,
@@ -1292,7 +1321,7 @@ impl Shell {
             )
             .when(wide(900.), |d| d.child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary)))
             .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
-            .child(frame::time(&p, age(s.created_ms, now)))
+            .child(frame::time(&p, age(s.attention.as_ref().map(|a| a.since_ms).or(s.activity_since_ms).unwrap_or(s.updated_ms), now)))
             .into_any_element()
     }
 
@@ -1312,7 +1341,7 @@ impl Shell {
         let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
         let title = if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) };
         let goal = t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)).map(|g| g.title.clone());
-        let from = self.task_hops(t).into_iter().next().filter(|h| h.icon != "user");
+        let from = self.task_hops(t).into_iter().next();
         let id = t.id.clone();
         let agent = self.agent_of(t);
         let quiet = |text: String| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(text);
@@ -1347,12 +1376,12 @@ impl Shell {
                     .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text))),
             )
             .when(wide(760.), |d| d.children(link))
-            .when(wide(900.), |d| d.children(goal.map(|g| frame::chip(&p, None, g).max_w(theme::z(180.)).overflow_hidden().text_color(p.secondary))))
+            .when(wide(900.), |d| d.children(goal.map(|g| div().w(theme::z(150.)).flex_shrink_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(g))))
             .when(wide(900.), |d| d.children(from.map(|h| frame::chip(&p, Some(frame::glyph(&p, h.icon)), h.label).text_color(p.secondary))))
             .when(wide(840.), |d| d.child(h_flex().w(theme::z(76.)).flex_shrink_0().justify_end().gap(theme::z(6.)).when(added + removed > 0, |d| d.child(quiet(format!("+{added}"))).child(quiet(format!("−{removed}"))))))
             .when(wide(1000.), |d| d.child(quiet(self.used_text(std::iter::once(t)).unwrap_or_default()).w(theme::z(92.)).flex_shrink_0().text_right()))
             .child(super::face::face(&agent.key, theme::z(20.), agent.mood, &p))
-            .child(frame::time(&p, age(t.created_ms, now)))
+            .child(frame::time(&p, age(self.goal_since(t), now)))
             .into_any_element()
     }
 
@@ -1578,7 +1607,7 @@ impl Shell {
             let short: String = sha.chars().take(7).collect();
             bar = bar.child(chip(&p, Some(glyph(&p, "git-merge")), short));
         }
-        if let Some(from) = self.task_hops(t).into_iter().next().filter(|h| h.icon != "user") {
+        if let Some(from) = self.task_hops(t).into_iter().next() {
             bar = bar.child(chip(&p, Some(glyph(&p, from.icon)), from.label));
         }
         if !t.also.is_empty() {
@@ -1587,17 +1616,30 @@ impl Shell {
         if let Some(used) = self.used_text(std::iter::once(t)) {
             bar = bar.child(chip(&p, Some(glyph(&p, "gauge")), used));
         }
-        bar.child(chip(&p, Some(glyph(&p, "clock")), age(t.created_ms, super::now_ms()))).overflow_hidden().into_any_element()
+        let took = if t.state.finished() { format!("Took {}", age(t.created_ms, self.goal_since(t))) } else { format!("Started {} ago", age(t.created_ms, super::now_ms())) };
+        bar.child(chip(&p, Some(glyph(&p, "clock")), took)).overflow_hidden().into_any_element()
     }
 
-    fn task_rail(&self, t: &Task) -> Option<AnyElement> {
+    fn task_rail(&self, t: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         if t.spec.trim().is_empty() && t.notes.is_empty() {
             return None;
         }
         let mut rail = v_flex().w_full().gap(theme::z(24.));
         if !t.spec.trim().is_empty() {
-            rail = rail.child(v_flex().w_full().gap(theme::z(8.)).child(label(&p, "Asked")).child(div().set(Type::Subheadline).text_color(p.secondary).child(clip(t.spec.trim(), 10, 900))));
+            let key = format!("task-asked-{}", t.id);
+            let open = self.stage_open.contains(&key);
+            let spec = t.spec.trim().replace('`', "");
+            let short = clip(&spec, 6, 320);
+            let long = short.len() < spec.len();
+            rail = rail.child(
+                v_flex()
+                    .w_full()
+                    .gap(theme::z(8.))
+                    .child(label(&p, "Request"))
+                    .child(div().set(Type::Subheadline).text_color(p.secondary).child(if open { spec } else { short }))
+                    .when(long, |d| d.child(h_flex().ml(theme::z(-8.)).child(self.goal_more(key, open, "Show all", "Show less", cx)))),
+            );
         }
         if !t.notes.is_empty() {
             let mut history = v_flex().w_full().gap(theme::z(8.)).child(label(&p, "History"));
@@ -1629,6 +1671,13 @@ mod tests {
         assert_eq!(check_name("the new tests fail without the change (a.test.ts)", None), "New tests fail first");
         assert_eq!(check_name("pnpm format:check", None), "Format");
         assert_eq!(check_name("make it", Some("no-comments")), "No comments");
+    }
+
+    #[test]
+    fn a_picture_is_named_for_what_it_shows() {
+        assert_eq!(super::picture_name("/kept/t9b6ff/ee330b09bf9a-confirm@1100.png"), "Confirm, 1100 wide");
+        assert_eq!(super::picture_name("/x/cart-empty.png"), "Cart empty");
+        assert_eq!(super::picture_name("option-1.png"), "Option 1");
     }
 
     #[test]

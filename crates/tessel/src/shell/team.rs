@@ -2,7 +2,7 @@ use super::board::limit_wait;
 use super::face::{Mood, face};
 use super::goal::Lane;
 use super::map::{Agent, TEAM, counts};
-use super::stage::{asks, blocked, needs_split, stuck};
+use super::stage::{asks, blocked, lacks, stuck};
 use super::*;
 use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskAct, TaskState};
@@ -10,6 +10,7 @@ use tessel_proto::task::{Task, TaskAct, TaskState};
 pub(crate) const RAIL: f32 = 224.;
 const RAIL_FROM: f32 = 980.;
 const LANES_H: f32 = 240.;
+const LANE_MOST: f32 = 340.;
 const CARDS: usize = 5;
 const DONE: usize = 4;
 const MEMORY: usize = 5;
@@ -87,20 +88,6 @@ impl Shell {
             let mut mine: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped && Lane::of(t) == lane).collect();
             let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_lane(s) == lane).collect();
             if mine.is_empty() && talks.is_empty() {
-                let name = lane.name();
-                row = row.child(
-                    v_flex()
-                        .id(SharedString::from(format!("goal-lane-{}", lane.id())))
-                        .aria_label(name)
-                        .w(theme::z(38.))
-                        .flex_shrink_0()
-                        .pt(theme::z(12.))
-                        .items_center()
-                        .rounded(theme::z(theme::R_CARD))
-                        .bg(p.fill.opacity(0.45))
-                        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx))
-                        .child(super::frame::mark(lane.mark(), false, &p).opacity(0.45)),
-                );
                 continue;
             }
             match lane {
@@ -123,6 +110,7 @@ impl Shell {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .max_w(theme::z(LANE_MOST))
                     .rounded(theme::z(theme::R_CARD))
                     .border_1()
                     .border_color(if hot { ask.opacity(0.45) } else { p.separator.opacity(0.5) })
@@ -177,7 +165,7 @@ impl Shell {
             .border_color(p.separator)
             .cursor_pointer()
             .hover(|d| d.border_color(p.tertiary))
-            .child(div().w_full().line_clamp(3).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
+            .child(div().w_full().line_clamp(4).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
             .child(
                 h_flex()
                     .w_full()
@@ -208,7 +196,7 @@ impl Shell {
                         .pt(theme::z(4.))
                         .gap(theme::z(6.))
                         .child(
-                            small(format!("work-allow-{id}"), "Allow", theme::ButtonKind::Primary)
+                            small(format!("work-allow-{id}"), "Allow", theme::ButtonKind::Secondary)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.now_answer(id, true, cx);
@@ -216,7 +204,7 @@ impl Shell {
                                 .test_support(),
                         )
                         .child(
-                            small(format!("work-deny-{id}"), "Deny", theme::ButtonKind::Secondary)
+                            small(format!("work-deny-{id}"), "Deny", theme::ButtonKind::Ghost)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.now_answer(id, false, cx);
@@ -232,7 +220,7 @@ impl Shell {
         let p = self.palette.get();
         let id = t.id.clone();
         let agent = self.agent_of(t);
-        let ask = (t.state == TaskState::Review).then(|| sentence(&needs_split(t.ask.as_deref().unwrap_or("It waits for you")).0));
+        let ask = (t.state == TaskState::Review).then(|| sentence(&self.need_lead(t, false)));
         let line = match lane {
             Lane::Needs => None,
             _ if limit_wait(t).is_some() => limit_wait(t),
@@ -250,7 +238,7 @@ impl Shell {
     }
 
     fn lane_answers(&self, t: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use theme::ButtonKind::{Primary, Secondary};
+        use theme::ButtonKind::{Ghost, Secondary};
         let p = self.palette.get();
         let say = |label: &'static str| (label.to_owned(), format!("task-change-{}", t.id), None);
         let act = |label: &str, name: &str, a: TaskAct| (label.to_owned(), format!("task-{name}-{}", t.id), Some(a));
@@ -259,16 +247,17 @@ impl Shell {
         } else if stuck(t) || !self.problems(t).is_empty() {
             vec![if asks(t) || blocked(t) || t.changes.is_empty() { say("Answer") } else { say("Ask for changes") }]
         } else if asks(t) || (t.changes.is_empty() && t.shots.is_empty()) {
-            vec![say("Answer"), act("Let it decide", "decide", TaskAct::Decide)]
+            if lacks(t) { vec![say("Answer")] } else { vec![say("Answer"), act("Let it decide", "decide", TaskAct::Decide)] }
         } else {
             vec![act("Land", "land", TaskAct::Land), say("Ask for changes")]
         };
+        let several = !t.options.is_empty();
         let rows: Vec<AnyElement> = picks
             .into_iter()
             .enumerate()
             .map(|(i, (label, id, does))| {
                 let task = t.id.clone();
-                theme::button(&p, SharedString::from(id), label, None, if i == 0 { Primary } else { Secondary })
+                theme::button(&p, SharedString::from(id), label, None, if i == 0 || several { Secondary } else { Ghost })
                     .w_full()
                     .justify_center()
                     .on_click(cx.listener(move |this, _, window, cx| match does.clone() {
@@ -284,8 +273,7 @@ impl Shell {
 
     pub(crate) fn rail_agents(&self, agents: &[Agent], cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
-        let mut here: Vec<&Agent> = agents.iter().filter(|a| matches!(a.mood, Mood::Working | Mood::Needs)).collect();
-        here.sort_by_key(|a| a.mood != Mood::Needs);
+        let here: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Working).collect();
         if here.is_empty() {
             return None;
         }
@@ -295,7 +283,6 @@ impl Shell {
             .take(LISTED)
             .map(|a| {
                 let opens = a.opens.clone();
-                let asks = a.mood == Mood::Needs;
                 h_flex()
                     .id(SharedString::from(format!("agent-{}", a.key)))
                     .test_support()
@@ -311,7 +298,7 @@ impl Shell {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if asks { theme::needs(&p) } else { p.label }).child(if a.role == "Chat" { a.on.clone() } else { a.role.clone() }))
+                            .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(a.role.clone()))
                             .child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(a.doing.clone())),
                     )
                     .into_any_element()

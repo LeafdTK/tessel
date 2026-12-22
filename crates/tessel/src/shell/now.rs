@@ -23,10 +23,6 @@ pub(crate) fn origin_hop(o: &Origin) -> Hop {
 }
 
 impl Shell {
-    pub(crate) fn here_hop(&self) -> Hop {
-        Hop { icon: if self.on_host() { "server" } else { "laptop" }, label: self.host_label() }
-    }
-
     pub(crate) fn task_hops(&self, t: &Task) -> Vec<Hop> {
         let mut hops = Vec::new();
         let filer = t.filed_by.and_then(|f| self.model.summary(f));
@@ -36,13 +32,11 @@ impl Shell {
             .and_then(|s| s.origin.clone())
             .or_else(|| filer.and_then(|f| f.origin.clone()))
             .or_else(|| t.source.as_deref().or(t.issue.as_deref()).and_then(Origin::of_link));
-        hops.push(origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop));
-        if filer.is_some() {
-            hops.push(Hop { icon: "sparkles", label: "Answer".into() });
-        }
+        hops.extend(origin.as_ref().map(origin_hop));
         let rounds = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with("sent back")).count();
-        hops.push(Hop { icon: "file-text", label: if rounds > 0 { format!("Task · {} rounds", rounds + 1) } else { "Task".into() } });
-        hops.push(self.here_hop());
+        if rounds > 0 {
+            hops.push(Hop { icon: "file-text", label: format!("Round {}", rounds + 1) });
+        }
         match (&t.pr, &t.landed) {
             (Some(pr), _) => hops.push(Hop { icon: "git-pull-request", label: pr.rsplit('/').next().map(|n| format!("PR #{n}")).unwrap_or_else(|| "PR".into()) }),
             (None, Some(sha)) => hops.push(Hop { icon: "git-merge", label: format!("Landed {}", short_id(sha)) }),
@@ -52,10 +46,7 @@ impl Shell {
     }
 
     pub(crate) fn session_hops(&self, s: &SessionSummary) -> Vec<Hop> {
-        let mut hops = vec![s.origin.as_ref().map_or(Hop { icon: "user", label: "You".into() }, origin_hop)];
-        hops.push(Hop { icon: "sparkles", label: if s.origin.as_ref().is_some_and(|o| o.kind == "slack") { "Answer".into() } else { "Chat".into() } });
-        hops.push(self.here_hop());
-        hops
+        s.origin.as_ref().map(origin_hop).into_iter().collect()
     }
 
     pub(crate) fn trail(&self, hops: Vec<Hop>) -> Div {
@@ -192,6 +183,12 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn need_lead(&self, t: &Task, roomy: bool) -> String {
+        let (first, rest) = lead_of(&needs_split(&t.ask.clone().filter(|_| t.state == TaskState::Review).unwrap_or_else(|| self.outcome(t))).0);
+        let lead = if first.is_empty() { rest } else if roomy && !rest.is_empty() { format!("{first} {rest}") } else { first };
+        lead.replace('`', "")
+    }
+
     fn task_need(&self, t: &Task, roomy: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
@@ -204,14 +201,12 @@ impl Shell {
             };
             (self.doing(t), self.act_button(format!("now-plan-start-{}", t.id), "Start", start, cx))
         } else {
-            let (first, rest) = lead_of(&needs_split(&t.ask.clone().filter(|_| t.state == TaskState::Review).unwrap_or_else(|| self.outcome(t))).0);
-            let lead = if first.is_empty() { rest } else if roomy && !rest.is_empty() { format!("{first} {rest}") } else { first };
-            (lead, self.row_answer(t, cx))
+            (self.need_lead(t, roomy), self.row_answer(t, cx))
         };
         self.need_row(format!("stage-task-{}", t.id), &t.id, &t.title, &lead, false, roomy)
             .child(answer)
             .child(self.later_el(Later::Task(t.id.clone()), &t.id, cx))
-            .child(frame::time(&p, super::stage::age_of(t.updated_ms, now)))
+            .child(frame::time(&p, super::stage::age_of(self.goal_since(t), now)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
             .into_any_element()
     }
@@ -228,6 +223,7 @@ impl Shell {
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
         };
         let row = self.need_row(format!("now-open-{id}"), &id.to_string(), &s.goal, &lead, asking, roomy);
+        let quiet = |id: String, label: &'static str, on: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Ghost).on_click(on).test_support();
         let row = if asking && lead.chars().count() > ALLOW_IN_A_ROW {
             row.child(self.act_button(format!("now-read-{id}"), "Read it all", open, cx))
         } else if asking {
@@ -235,14 +231,17 @@ impl Shell {
                 h_flex()
                     .flex_shrink_0()
                     .gap(theme::z(8.))
-                    .child(self.act_button(format!("now-deny-{id}"), "Deny", move |this, _, cx| this.now_answer(id, false, cx), cx))
+                    .child(quiet(format!("now-deny-{id}"), "Deny", Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.now_answer(id, false, cx);
+                    }))))
                     .child(self.act_button(format!("now-allow-{id}"), "Allow", move |this, _, cx| this.now_answer(id, true, cx), cx)),
             )
         } else {
             let last = s.last_seq;
             row.child(self.act_button(
                 format!("now-done-{id}"),
-                "Done",
+                if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) { "I've done it" } else { "Got it" },
                 move |this, _, cx| {
                     this.cmd(Cmd::MarkSeen { session: id, seq: last });
                     cx.notify();
@@ -262,7 +261,14 @@ impl Shell {
         frame::row(&p, id)
             .cursor_pointer()
             .child(face(who, theme::z(22.), if live { Mood::Working } else { Mood::Waiting }, &p))
-            .child(v_flex().flex_1().min_w_0().gap(theme::z(2.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title.to_owned())).child(self.trail(hops)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(theme::z(1.))
+                    .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title.to_owned()))
+                    .when(!hops.is_empty(), |d| d.child(self.trail(hops))),
+            )
             .child(
                 h_flex()
                     .w(theme::z(260.))
@@ -311,21 +317,24 @@ impl Shell {
         }
         asleep.sort_by_key(|(.., until)| *until);
 
-        let mut open_decisions: Vec<(&Task, &tessel_proto::task::TaskNote)> = tasks
+        let recent = now.saturating_sub(DECIDED_FOR_MS);
+        let mut decisions: Vec<(&Task, Vec<&tessel_proto::task::TaskNote>)> = tasks
             .iter()
-            .flat_map(|t| t.notes.iter().filter(|n| n.by == "decided").map(move |n| (*t, n)))
-            .filter(|(t, n)| !self.decisions_kept.contains(&decision_key(&t.id, n.at_ms)))
+            .filter(|t| t.state != TaskState::Dropped)
+            .map(|t| (*t, t.notes.iter().filter(|n| n.by == "decided" && n.at_ms >= recent && !self.decisions_kept.contains(&decision_key(&t.id, n.at_ms))).collect::<Vec<_>>()))
+            .filter(|(_, notes)| !notes.is_empty())
             .collect();
-        open_decisions.sort_by_key(|(_, n)| std::cmp::Reverse(n.at_ms));
-        let decided_total = open_decisions.len();
-        let all_keys: Vec<String> = open_decisions.iter().map(|(t, n)| decision_key(&t.id, n.at_ms)).collect();
+        decisions.sort_by_key(|(_, notes)| std::cmp::Reverse(notes.iter().map(|n| n.at_ms).max()));
+        let decided_total = decisions.len();
+        let all_keys: Vec<String> = decisions.iter().flat_map(|(t, notes)| notes.iter().map(|n| decision_key(&t.id, n.at_ms))).collect();
         let all_decided = self.stage_open.contains("decided");
         let mut decided_card = v_flex().id("now-decided").test_support().w_full();
-        for (t, n) in open_decisions.iter().take(if all_decided { usize::MAX } else { DECIDED_SHOWN }) {
-            let key = decision_key(&t.id, n.at_ms);
-            let (keep, change, open) = (key.clone(), t.id.clone(), t.id.clone());
+        for (t, notes) in decisions.iter().take(if all_decided { usize::MAX } else { DECIDED_SHOWN }) {
+            let Some(last) = notes.iter().max_by_key(|n| n.at_ms) else { continue };
+            let keys: Vec<String> = notes.iter().map(|n| decision_key(&t.id, n.at_ms)).collect();
+            let (change, open) = (t.id.clone(), t.id.clone());
             decided_card = decided_card.child(
-                frame::row(&p, format!("now-decided-{key}"))
+                frame::row(&p, format!("now-decided-{}", t.id))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(open.clone(), cx)))
                     .child(face(&t.id, theme::z(22.), self.agent_of(t).mood, &p))
@@ -333,22 +342,30 @@ impl Shell {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(theme::z(2.))
-                            .child(div().set(Type::Body).text_color(p.label).line_clamp(3).text_ellipsis().child(inline(&n.text, &p)))
-                            .child(div().set(Type::Subheadline).text_color(p.tertiary).truncate().child(t.title.clone())),
+                            .gap(theme::z(1.))
+                            .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(theme::z(8.))
+                                    .set(Type::Subheadline)
+                                    .text_color(p.secondary)
+                                    .child(div().min_w_0().truncate().child(decision_line(&last.text)))
+                                    .when(notes.len() > 1, |d| d.child(div().flex_shrink_0().text_color(p.tertiary).child(format!("and {} more", notes.len() - 1)))),
+                            ),
                     )
-                    .child(self.act_button(format!("now-change-{key}"), "Change", move |this, window, cx| this.answer_task(&change, false, window, cx), cx))
+                    .child(self.act_button(format!("now-change-{}", t.id), "Change", move |this, window, cx| this.answer_task(&change, false, window, cx), cx))
                     .child(self.act_button(
-                        format!("now-keep-{key}"),
+                        format!("now-keep-{}", t.id),
                         "Keep",
                         move |this, _, cx| {
-                            this.keep_decisions([keep.clone()]);
+                            this.keep_decisions(keys.clone());
                             cx.notify();
                         },
                         cx,
                     ))
                     .child(div().w(theme::z(theme::CONTROL_H)).flex_shrink_0())
-                    .child(frame::time(&p, super::stage::age_of(n.at_ms, now))),
+                    .child(frame::time(&p, super::stage::age_of(last.at_ms, now))),
             );
         }
         if decided_total > DECIDED_SHOWN {
@@ -360,8 +377,8 @@ impl Shell {
             })));
         }
 
-        let day = now.saturating_sub(now % 86_400_000);
-        let landed = tasks.iter().filter(|t| self.mark_of(t) == Mark::Done && t.updated_ms >= day).count();
+        let day = today_from(now);
+        let landed = tasks.iter().filter(|t| self.mark_of(t) == Mark::Done && !self.is_goal(t) && self.goal_since(t) >= day).count();
         let used = self.used_text(tasks.iter().copied().filter(|t| t.updated_ms >= day));
         let foot = h_flex()
             .w_full()
@@ -373,7 +390,7 @@ impl Shell {
             .when(landed > 0, |d| d.child(format!("{landed} done today")))
             .children(used.map(|u| format!("{u} today")))
             .child(div().flex_1())
-            .child(
+            .when(!tasks.is_empty(), |d| d.child(
                 div()
                     .id("now-all")
                     .test_support()
@@ -384,10 +401,14 @@ impl Shell {
                         cx.notify();
                     }))
                     .child("All runs"),
-            );
+            ));
 
         let mut col = v_flex().id("now").test_support().w_full().pb(theme::z(32.)).child(div().w_full().p(theme::z(frame::GUTTER)).child(self.ask_el(cx))).children(self.today_el());
-        if self.factory_paused() {
+        let ending = tasks.iter().filter(|t| self.task_live(t) && !self.is_goal(t)).count();
+        let ending = (ending > 0).then(|| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("{ending} finishing")));
+        if let Some(until) = self.resting().filter(|_| !self.factory_paused()) {
+            col = col.child(frame::band(&p, Some(lead(Icon::empty().path("icons/moon.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), until, None).id("now-resting").test_support().children(ending));
+        } else if self.factory_paused() {
             col = col.child(
                 frame::band(&p, Some(lead(Icon::empty().path("icons/pause.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), "Paused", None)
                     .id("now-paused")
@@ -434,7 +455,7 @@ impl Shell {
             let mut rows: Vec<AnyElement> = Vec::new();
             for t in mine.into_iter().take(RUNNING_SHOWN) {
                 let id = t.id.clone();
-                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), self.stage_doing(t), t.updated_ms, mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
             }
             for s in talks.into_iter().take(RUNNING_SHOWN - rows.len()) {
                 let open = s.id;
@@ -492,6 +513,22 @@ impl Shell {
     }
 }
 
+pub(crate) fn today_from(now: u64) -> u64 {
+    use chrono::TimeZone as _;
+    let day = chrono::Local.timestamp_millis_opt(now as i64).single().map(|t| t.date_naive());
+    day.and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).map_or(now, |t| t.timestamp_millis() as u64)
+}
+
+pub(crate) fn decision_line(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "").replace('`', "");
+    let own = ["so it decided: “", "decided for itself: “"].iter().find_map(|k| flat.split_once(k)).map(|(_, rest)| rest.split("”. Keep it").next().unwrap_or(rest).to_owned());
+    let said = own.as_deref().unwrap_or(&flat);
+    let said = said.split_once(", so it's yours").map_or(said, |(head, _)| head).trim_start_matches("- ");
+    let end = said.match_indices(". ").map(|(i, _)| i).find(|i| *i > 12).unwrap_or(said.len());
+    let line = super::sentence(said[..end].trim_end_matches('.'));
+    if own.is_some() { format!("Went ahead by itself. {line}") } else { line }
+}
+
 pub(crate) fn lead_of(text: &str) -> (String, String) {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "");
     if flat.chars().count() <= 110 {
@@ -524,6 +561,7 @@ const NEEDS_SHOWN: usize = 6;
 const ROOMY_UNTIL: usize = 3;
 const ALLOW_IN_A_ROW: usize = 90;
 const DECIDED_SHOWN: usize = 5;
+const DECIDED_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
 const RUNNING_SHOWN: usize = 8;
 
 impl Shell {
@@ -549,4 +587,29 @@ pub(crate) fn told_you(s: &SessionSummary) -> bool {
 
 pub(crate) fn decision_key(task: &str, at_ms: u64) -> String {
     format!("{task}:{at_ms}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decision_line, today_from};
+    use crate::shell::now_ms;
+
+    #[test]
+    fn a_decision_reads_as_one_short_line() {
+        let own = "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: The palette works.”. Keep it, or tell it what to change.";
+        assert_eq!(decision_line(own), "Went ahead by itself. It touches risky code (auth, secrets, migrations or infra)");
+        let away = "You were away, so it decided for itself: “couldn't land: `gh` said no”. Keep it, or tell it what to change.";
+        assert_eq!(decision_line(away), "Went ahead by itself. Couldn't land: gh said no");
+        assert_eq!(decision_line("UI in GPUI (Zed's framework): drawn natively. Chose it over iced."), "UI in GPUI (Zed's framework): drawn natively");
+        assert_eq!(decision_line("Decisions:\n- **Proof is local only.** No Mac"), "Decisions: - Proof is local only");
+    }
+
+    #[test]
+    fn today_starts_at_midnight_here() {
+        use chrono::Timelike as _;
+        let at = today_from(now_ms());
+        let start = chrono::DateTime::from_timestamp_millis(at as i64).unwrap().with_timezone(&chrono::Local);
+        assert_eq!((start.hour(), start.minute(), start.second()), (0, 0, 0));
+        assert!(now_ms() - at < 25 * 3600 * 1000);
+    }
 }

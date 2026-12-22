@@ -13,6 +13,7 @@ const CARD_MOST: f32 = 320.;
 const GAP: f32 = 16.;
 const LINK: f32 = 16.;
 const FACES: usize = 7;
+const BUSY: usize = 2;
 const GOALS: usize = 3;
 pub(crate) const TEAM: &str = "team:";
 
@@ -138,7 +139,7 @@ impl Shell {
         let doing = match mood {
             Mood::Needs => "Needs you".to_owned(),
             Mood::Waiting => "Snoozed".to_owned(),
-            Mood::Working => s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence),
+            Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
         };
         Agent { key: s.id.to_string(), role: "Chat".into(), on: s.goal.clone(), doing, mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms }
@@ -329,7 +330,7 @@ impl Shell {
         let key = format!("{TEAM}{}", team.repo);
         let working = agents.iter().filter(|a| a.mood == Mood::Working).count();
         let asking = agents.iter().filter(|a| a.mood == Mood::Needs).count();
-        let done = team.tasks.iter().filter(|t| t.state == TaskState::Landed && days_apart(self.goal_since(t), now_ms()) == 0).count();
+        let done = team.tasks.iter().filter(|t| t.state == TaskState::Landed && self.goal_since(t) >= super::now::today_from(now_ms())).count();
         let mut shown: Vec<&Agent> = agents.iter().collect();
         shown.sort_by_key(|a| match a.mood {
             Mood::Needs => 0,
@@ -338,7 +339,9 @@ impl Shell {
             Mood::Done => 3,
         });
         let over = shown.len().saturating_sub(FACES);
-        let latest = agents.iter().filter(|a| a.mood == Mood::Working).max_by_key(|a| a.at_ms);
+        let mut busy: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Working).collect();
+        busy.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
+        busy.truncate(BUSY);
         let open = key.clone();
         v_flex()
             .id(SharedString::from(format!("map-team-{name}")))
@@ -379,12 +382,12 @@ impl Shell {
                     .when(over > 0, |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("+{over}")))),
             )
             .child(counts(working, asking, &p))
-            .when(latest.is_some() || done > 0, |d| {
+            .when(!busy.is_empty() || done > 0, |d| {
                 d.child(div().h(px(1.)).w_full().bg(p.separator)).child(
                     v_flex()
                         .w_full()
                         .gap(theme::z(4.))
-                        .children(latest.map(|a| h_flex().w_full().gap(theme::z(8.)).items_center().child(face(&a.key, theme::z(16.), a.mood, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(a.on.clone()))))
+                        .children(busy.into_iter().map(|a| h_flex().w_full().gap(theme::z(8.)).items_center().child(face(&a.key, theme::z(16.), a.mood, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(a.on.clone()))))
                         .when(done > 0, |d| d.child(div().pl(theme::z(24.)).set(Type::Subheadline).text_color(p.secondary).child(format!("{done} done today")))),
                 )
             })
