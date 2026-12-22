@@ -143,6 +143,12 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
     }
 }
 
+fn real_tasks() -> Option<Vec<Task>> {
+    let path = std::env::var_os("TESSEL_SHOTS_TASKS")?;
+    let text = std::fs::read(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+    Some(serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{} isn't a list of tasks: {e}", path.display())))
+}
+
 fn tasks(swatches: bool) -> Vec<Task> {
     let mut coupons = task("t1a2b", "Coupons at checkout", TaskState::Review, Some(1), Some("passed its checks, with concerns"), Some(Risk::Medium), None, None);
     coupons.ask = Some("Should a coupon apply on top of a sale price?".into());
@@ -691,7 +697,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
     let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), ..DaemonSettings::default() };
-    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if screen.name == "board-empty" { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
+    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if screen.name == "board-empty" || real_tasks().is_some() { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
         let _ = events.send(ev);
     }
     fill(cx, &window, &mut cmds, &events);
@@ -704,7 +710,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         UiEvent::Answer {
             tag: "tasks",
             result: Ok(Response::Tasks {
-                tasks: if screen.name.ends_with("-empty") {
+                tasks: if let Some(real) = real_tasks() {
+                    real
+                } else if screen.name.ends_with("-empty") {
                     Vec::new()
                 } else if let Some(scene) = goal_scene(screen.name) {
                     tasks(false).into_iter().chain(goal::family(scene)).collect()
@@ -771,7 +779,11 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let id: &'static str = if id == "bother" { "bother" } else { "board-land" };
         let _ = cx.update_window(window.into(), |_, window, cx| window.click(id, cx));
     }
-    if matches!(screen.name, "board-task" | "board-swatches") {
+    if real_tasks().is_some()
+        && let Ok(id) = std::env::var("TESSEL_SHOTS_PICK")
+    {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some(id));
+    } else if matches!(screen.name, "board-task" | "board-swatches") {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
     }
     if screen.name == "board-blocked" {
