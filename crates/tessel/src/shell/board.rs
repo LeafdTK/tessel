@@ -492,16 +492,17 @@ impl Shell {
             TaskState::Checking => "Waiting for CI".into(),
             TaskState::Planned => {
                 let kids: Vec<&Task> = self.plan_steps(t).into_iter().filter(|k| k.state != TaskState::Dropped).collect();
-                let done = kids.iter().filter(|k| k.state == TaskState::Landed).count();
+                let steps = kids.iter().filter(|k| !k.walk).count();
+                let done = kids.iter().filter(|k| !k.walk && k.state == TaskState::Landed).count();
                 let drafts = kids.iter().filter(|k| k.state == TaskState::Draft).count();
                 if let Some(k) = kids.iter().find(|k| k.state == TaskState::Review) {
                     format!("Waiting on you: {}", k.title)
                 } else if let Some(k) = kids.iter().find(|k| self.task_live(k)) {
-                    format!("Step {} of {}: {}", done + 1, kids.len(), self.doing(k))
+                    if k.walk { "Trying it out".to_owned() } else { format!("Step {} of {steps}: {}", (done + 1).min(steps), self.doing(k)) }
                 } else if drafts > 0 && !kids.iter().any(|k| k.state == TaskState::Ready) {
                     format!("{drafts} {} waiting for you to start", if drafts == 1 { "step" } else { "steps" })
                 } else {
-                    format!("{done} of {} done", kids.len())
+                    format!("{done} of {steps} done")
                 }
             }
             TaskState::Ready if !t.deps.is_empty() => "Waiting for another task".into(),

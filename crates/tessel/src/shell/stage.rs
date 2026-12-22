@@ -160,7 +160,7 @@ impl Shell {
             }
             Focus::Task(t) => (Some(self.task_facts(t)), true, self.stage_task(t, cx)),
             Focus::All => (Some(self.runs_view(cx)), true, self.board_table(cx)),
-            Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(theme::z(820.)).mx_auto().gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
+            Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(px(self.transcript_opts.width - 2. * self.transcript_opts.gutter)).mx_auto().gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
             Focus::Issues => (None, false, self.issues_tab(cx)),
             Focus::Rules => (None, false, self.rules_tab(cx)),
         };
@@ -232,7 +232,7 @@ impl Shell {
             Focus::Now => "now".into(),
             Focus::Map => "map".into(),
             Focus::Team(_) => "team".into(),
-            Focus::Task(t) if self.is_goal(t) => "team".into(),
+            Focus::Task(t) if self.in_goal(t) => "team".into(),
             Focus::Task(_) => "all".to_owned(),
             Focus::All => "all".into(),
             Focus::New => "all".into(),
@@ -272,7 +272,7 @@ impl Shell {
             ;
         let on = match self.stage_focus() {
             Focus::Team(repo) => Some(repo.to_owned()),
-            Focus::Task(t) if self.is_goal(t) => Some(t.repo.clone()),
+            Focus::Task(t) if self.in_goal(t) => Some(t.repo.clone()),
             _ => None,
         };
 
@@ -292,6 +292,10 @@ impl Shell {
         let fresh = w.resets_at.is_some_and(|r| r <= (super::now_ms() / 1000) as i64);
         let rests = !fresh && self.week_cap().is_some_and(|c| w.used >= c);
         rests.then(|| w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))))
+    }
+
+    fn in_goal(&self, t: &Task) -> bool {
+        self.is_goal(t) || t.parent.as_ref().is_some_and(|g| self.tasks.iter().any(|x| &x.id == g))
     }
 
     pub(crate) fn usage_line(&self) -> Option<AnyElement> {
@@ -1433,7 +1437,8 @@ impl Shell {
         let p = self.palette.get();
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
         let plain = foreman_plain;
-        let mut log = v_flex().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(40.)).py(theme::z(20.)).gap(theme::z(16.));
+        let t = self.transcript_opts;
+        let mut log = v_flex().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).py(theme::z(20.)).gap(theme::z(16.));
         if items.is_empty() {
             log = log.child(
                 v_flex()
@@ -1441,15 +1446,14 @@ impl Shell {
                     .py(theme::z(40.))
                     .gap(theme::z(6.))
                     .items_center()
-                    .child(div().set(Type::Headline).text_color(p.label).child("Nothing said yet"))
-                    .child(div().max_w(theme::z(480.)).set(Type::Subheadline).text_color(p.secondary).child("Start work, change a task, or find out what happened. Type @ to name a task.")),
+                    .child(div().set(Type::Body).text_color(p.secondary).child("Nothing said yet")),
             );
         }
         let start = items.len().saturating_sub(80);
         for it in &items[start..] {
             match &it.body {
                 ItemBody::User { text, .. } => {
-                    log = log.child(h_flex().w_full().justify_end().child(div().max_w(theme::z(560.)).px(theme::z(14.)).py(theme::z(10.)).rounded(theme::z(theme::R_CARD)).bg(p.selection).set(Type::Prose).text_color(p.label).child(self.by_name(&plain(text)))));
+                    log = log.child(h_flex().w_full().justify_end().child(div().max_w(relative(0.8)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(p.fill).set(Type::Prose).text_color(p.label).child(self.by_name(&plain(text)))));
                 }
                 ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => {
                     let said = gpui_kit::component::text::TextView::markdown(SharedString::from(format!("talk-{}", it.id)), self.by_name(text.trim()));
@@ -1491,7 +1495,7 @@ impl Shell {
             .size_full()
             .min_w_0()
             .child(div().id("talk-log").flex_1().min_h_0().flex().flex_col().justify_end().overflow_y_scroll().child(log))
-            .child(div().flex_shrink_0().w_full().max_w(theme::z(820.)).mx_auto().px(theme::z(40.)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
+            .child(div().flex_shrink_0().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.talk_focus = true;
                 cx.notify();
