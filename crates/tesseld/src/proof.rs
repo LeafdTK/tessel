@@ -604,6 +604,10 @@ pub struct Places {
     pub also: Vec<(String, PathBuf, PathBuf)>,
     pub port: u16,
     pub pages: Vec<String>,
+    pub accept: Vec<tessel_proto::task::Accept>,
+    pub strict: bool,
+    pub screen: bool,
+    pub taste: Option<String>,
 }
 
 impl Places {
@@ -702,7 +706,7 @@ pub fn collect_shots(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))).collect();
     out.sort();
-    out.truncate(12);
+    out.truncate(crate::tryout::MOST_SCREENS * 2);
     out
 }
 
@@ -714,7 +718,9 @@ fn sev_word(s: &Severity) -> &'static str {
     }
 }
 
-pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule]) -> String {
+const LOOKS_AT_ONCE: usize = 4;
+
+pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule], taste: Option<&str>) -> String {
     let mut p = String::from("You are looking at screenshots of a product after a change, to judge how it looks. Open each picture below with Read: it shows you the image. You can't change anything.\n");
     p.push_str(&format!("\n## What was asked\n{}\n", ask.goal));
     p.push_str(&format!("\n## What changed\n{}\n", change.paths.iter().take(30).cloned().collect::<Vec<_>>().join("\n")));
@@ -728,8 +734,17 @@ pub fn look_prompt(ask: &Ask, change: &Change, shots: &[PathBuf], rules: &[&Rule
 - text cut off, overlapping, or running out of its box\n\
 - controls cramped against each other or against their container's edge. Everything needs room to breathe; padding that is too tight is a real problem, not a preference\n\
 - things that should line up and don't, uneven spacing between things of the same kind\n\
-- empty, broken or placeholder states, and text too faint to read\n",
+- empty, broken or placeholder states, and text too faint to read\n\
+- names cut so that two of them read the same; buttons of one group with different heights or wrapped labels\n\
+- the same thing said twice, text that explains what's obvious, a wall of text where a person needs one number or one button\n\
+- things that disagree with each other: a count that doesn't match its list, a status that contradicts another\n\
+- shortcuts and words of another system than the one it runs on\n\
+- whether a person could find what they came for on this screen without being told. If the main thing to do here isn't obvious, that's a problem\n\
+When there are two sizes of the screen, compare them: nothing may be lost, squeezed or cut at the smaller one.\n",
     );
+    if let Some(t) = taste {
+        p.push_str(&format!("\n## How the person it's for wants things to look\nThey have said this before and shouldn't have to again. Breaking one of these is at least a `warn`:\n{t}\n"));
+    }
     if !rules.is_empty() {
         p.push_str("\n## House rules for how it looks\n");
         for r in rules {
@@ -765,7 +780,7 @@ pub fn parse_tried(sc: &Scenario, text: &str, cost_usd: f64, ms: u64) -> Tried {
     let v = json_tail(text);
     let passed = v.as_ref().and_then(|v| v.get("passed")).and_then(serde_json::Value::as_bool);
     let said = v.as_ref().and_then(|v| v.get("said")).and_then(serde_json::Value::as_str).map(str::to_owned).unwrap_or_else(|| text.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect());
-    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: passed == Some(true), said: said.chars().take(2000).collect(), ms, cost_usd, holdout: sc.holdout, broken: passed.is_none() }
+    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: passed == Some(true), said: said.chars().take(2000).collect(), ms, cost_usd, holdout: sc.holdout, broken: passed.is_none(), how: None }
 }
 
 struct Before {
@@ -820,12 +835,12 @@ pub async fn try_scenario(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, pl
     let ms = start.elapsed().as_millis() as u64;
     match got {
         Ok(r) => (parse_tried(sc, &r.text, r.cost_usd, ms), r.usage),
-        Err(e) => (Tried { id: sc.id.clone(), title: sc.title.clone(), ok: false, said: format!("the tester couldn't finish: {e:#}"), ms, cost_usd: 0.0, holdout: sc.holdout, broken: true }, tessel_proto::TurnUsage::default()),
+        Err(e) => (Tried { id: sc.id.clone(), title: sc.title.clone(), ok: false, said: format!("the tester couldn't finish: {e:#}"), ms, cost_usd: 0.0, holdout: sc.holdout, broken: true, how: None }, tessel_proto::TurnUsage::default()),
     }
 }
 
 pub fn scripted(sc: &Scenario, v: Verified) -> Tried {
-    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: v.ok, said: if v.ok { String::new() } else { format!("{}\n{}", v.command, v.output) }, ms: v.ms, cost_usd: 0.0, holdout: sc.holdout, broken: false }
+    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: v.ok, said: if v.ok { String::new() } else { format!("{}\n{}", v.command, v.output) }, ms: v.ms, cost_usd: 0.0, holdout: sc.holdout, broken: false, how: None }
 }
 
 pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places: Places, ask: Ask, room: Room, now: impl Fn() -> u64 + Send + Sync + 'static, tell: impl Fn(&Proof) + Send + Sync + 'static) -> Proof {
@@ -974,13 +989,11 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         p.tried.push(scripted(sc, v));
         tell(&p);
     }
-    let mut shots = Vec::new();
     if look_now && !p.verify.iter().any(|v| !v.ok) {
         let dir = places.shots.clone().unwrap_or_default();
         p.stage = "Taking screenshots".into();
         tell(&p);
-        let failed;
-        (shots, failed) = take_shots(lab.as_ref(), &ws, &cfg.look, &dir, places.port, &places.pages).await;
+        let (shots, failed) = take_shots(lab.as_ref(), &ws, &cfg.look, &dir, places.port, &places.pages).await;
         p.verify.extend(failed);
         p.shots = shots.iter().map(|s| s.to_string_lossy().into_owned()).collect();
         tell(&p);
@@ -996,88 +1009,198 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         return finish(p, Some(&format!("reviewers skipped: your usage limit is at {:.0}%", room.used * 100.0)));
     }
 
-    if !shots.is_empty() {
-        p.stage = format!("Looking at {} screens", shots.len());
-        tell(&p);
-        let look_rules: Vec<&Rule> = applying.iter().filter(|r| r.check == Check::Look).collect();
-        let model = match cfg.model.as_str() {
-            "auto" | "haiku" | "sonnet" | "opus" if room.used >= 0.8 && !room.anyway => "haiku".to_owned(),
-            "auto" | "haiku" if !places.look_model.is_empty() => places.look_model.clone(),
-            "auto" | "haiku" => "sonnet".to_owned(),
-            other => other.to_owned(),
-        };
-        let mut job = tessel_agent::backend::Job::review(look_prompt(&ask, &change, &shots, &look_rules), ws.clone(), &model);
-        job.tools = "Read".into();
-        job.system = "You judge how software looks from screenshots, like a careful designer. Be precise and brief.".into();
-        job.dirs = places.shots.iter().cloned().collect();
-        job.lean = places.look_lean.clone();
-        let names: Vec<String> = shots.iter().filter_map(|s| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-        let ids: Vec<String> = look_rules.iter().map(|r| r.id.clone()).collect();
-        let start = Instant::now();
-        let got = backend.job(job).await;
-        let ms = start.elapsed().as_millis() as u64;
-        match got {
-            Ok(r) => {
-                p.cost_usd += r.cost_usd;
-                p.tokens.add(&r.usage);
-                match parse_findings(&["look".into()], &r.text, &names, &ids) {
-                    Ok(f) => {
-                        p.findings.extend(f.into_iter().map(|mut f| {
-                            f.confirmed = Some(true);
-                            f
-                        }));
-                        p.reviewers.push(Reviewer { lens: "look".into(), error: None, cost_usd: r.cost_usd, ms });
-                    }
-                    Err(e) => p.reviewers.push(Reviewer { lens: "look".into(), error: Some(e), cost_usd: r.cost_usd, ms }),
+    let testing: Vec<Scenario> = picked.into_iter().filter(|s| s.run.is_none()).take(cfg.testers).collect();
+    p.stage = "Using it and reviewing it".into();
+    tell(&p);
+    let work = Work { backend: &backend, ws: &ws, root: &root, places: &places, ask: &ask, change: &change, cfg: &cfg, room };
+    let (used, read) = tokio::join!(use_it(&work, &applying, &testing, p.shots.iter().map(PathBuf::from).collect()), read_it(&work, &applying, &knowledge, &book.guidance));
+    for part in [used, read] {
+        p.cost_usd += part.cost;
+        p.tokens.add(&part.tokens);
+        p.tried.extend(part.tried);
+        p.findings.extend(part.found);
+        p.reviewers.extend(part.reviewers);
+        if !part.shots.is_empty() {
+            p.shots = part.shots.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+        }
+    }
+    if let Some(e) = p.reviewers.iter().find(|r| r.lens == "look").and_then(|r| r.error.clone()) {
+        p.findings.push(Finding { lens: "look".into(), rule: None, file: None, line: None, severity: Severity::Warn, title: "Not every screen was judged".into(), why: e, confirmed: None });
+    }
+    if p.shots.is_empty() && crate::tryout::visible(&ws, &change.paths) {
+        p.findings.push(unseen(places.strict, &p.tried));
+    }
+    p.findings.sort_by_key(|f| (f.confirmed == Some(false), f.severity != Severity::Block, f.severity != Severity::Warn));
+    finish(p, None)
+}
+
+struct Work<'a> {
+    backend: &'a Arc<dyn Backend>,
+    ws: &'a Path,
+    root: &'a Path,
+    places: &'a Places,
+    ask: &'a Ask,
+    change: &'a Change,
+    cfg: &'a crate::rules::Config,
+    room: Room,
+}
+
+#[derive(Default)]
+struct Part {
+    tried: Vec<Tried>,
+    found: Vec<Finding>,
+    reviewers: Vec<Reviewer>,
+    shots: Vec<PathBuf>,
+    cost: f64,
+    tokens: tessel_proto::TurnUsage,
+}
+
+fn unseen(strict: bool, tried: &[Tried]) -> Finding {
+    let missing = tried.iter().find(|t| t.broken && !t.said.is_empty()).map(|t| format!(" The tester said: {}", t.said)).unwrap_or_default();
+    Finding {
+        lens: "look".into(),
+        rule: None,
+        file: None,
+        line: None,
+        severity: if strict { Severity::Block } else { Severity::Note },
+        title: "Nobody could look at this change".into(),
+        why: format!("It changes something people see, but there's no screenshot of it running. Make it start with one command, say which in the README, and set `look` under [proof] in .tessel/settings.toml to a command that saves screenshots into $TESSEL_SHOTS.{missing}"),
+        confirmed: None,
+    }
+}
+
+fn judge(role: &str, cfg: &crate::rules::Config, otherwise: &str) -> String {
+    match cfg.model.as_str() {
+        "auto" | "haiku" if !role.is_empty() => role.to_owned(),
+        "auto" | "haiku" => otherwise.to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+async fn use_it(w: &Work<'_>, applying: &[Rule], testing: &[Scenario], mut shots: Vec<PathBuf>) -> Part {
+    let mut out = Part::default();
+    let places = w.places;
+    let mut items = places.accept.clone();
+    if places.strict && places.screen && shots.is_empty() && !items.iter().any(|a| a.needs.iter().any(|n| n == "screen")) && crate::tryout::visible(w.ws, &w.change.paths) {
+        items.push(crate::tryout::eyes());
+    }
+    let model = judge(&places.test_model, w.cfg, "sonnet");
+    if !items.is_empty() {
+        let dir = places.shots.clone().unwrap_or_else(|| w.ws.join(".tessel/shots"));
+        if shots.is_empty() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        let (tried, rough, tokens, cost) = try_items(w, &items, &dir, &model).await;
+        out.tried.extend(tried);
+        out.found.extend(rough);
+        out.tokens.add(&tokens);
+        out.cost += cost;
+        shots = collect_shots(&dir);
+    }
+    for sc in testing {
+        let (t, tokens) = try_scenario(w.backend, w.ws, w.root, places, sc, w.ask, w.change, &model).await;
+        out.cost += t.cost_usd;
+        out.tokens.add(&tokens);
+        out.tried.push(t);
+    }
+    let rules: Vec<&Rule> = applying.iter().filter(|r| r.check == Check::Look).collect();
+    look_at(w, &shots, &rules, &mut out).await;
+    out.shots = shots;
+    out
+}
+
+async fn look_at(w: &Work<'_>, shots: &[PathBuf], rules: &[&Rule], out: &mut Part) {
+    let model = judge(&w.places.look_model, w.cfg, "opus");
+    let ids: Vec<String> = rules.iter().map(|r| r.id.clone()).collect();
+    for few in crate::tryout::screens(shots).chunks(LOOKS_AT_ONCE) {
+        let mut looking = tokio::task::JoinSet::new();
+        for (_, sizes) in few {
+            let mut job = tessel_agent::backend::Job::review(look_prompt(w.ask, w.change, sizes, rules, w.places.taste.as_deref()), w.ws.to_path_buf(), &model);
+            job.tools = "Read".into();
+            job.system = "You judge how software looks from screenshots, like a careful designer. Be precise and brief.".into();
+            job.dirs = w.places.shots.iter().cloned().collect();
+            job.lean = w.places.look_lean.clone();
+            let names: Vec<String> = sizes.iter().filter_map(|s| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+            let (backend, ids) = (w.backend.clone(), ids.clone());
+            looking.spawn(async move {
+                let start = Instant::now();
+                let got = backend.job(job).await;
+                (got, names, ids, start.elapsed().as_millis() as u64)
+            });
+        }
+        while let Some(done) = looking.join_next().await {
+            let Ok((got, names, ids, ms)) = done else { continue };
+            let (cost_usd, found) = match got {
+                Ok(r) => {
+                    out.tokens.add(&r.usage);
+                    (r.cost_usd, parse_findings(&["look".into()], &r.text, &names, &ids))
                 }
+                Err(e) => (0.0, Err(format!("{e:#}"))),
+            };
+            out.cost += cost_usd;
+            let error = found.as_ref().err().cloned();
+            out.found.extend(found.unwrap_or_default().into_iter().map(|f| Finding { confirmed: Some(true), ..f }));
+            match out.reviewers.iter_mut().find(|r| r.lens == "look") {
+                Some(r) => {
+                    r.cost_usd += cost_usd;
+                    r.ms = r.ms.max(ms);
+                    r.error = r.error.take().or(error);
+                }
+                None => out.reviewers.push(Reviewer { lens: "look".into(), error, cost_usd, ms }),
             }
-            Err(e) => p.reviewers.push(Reviewer { lens: "look".into(), error: Some(format!("{e:#}")), cost_usd: 0.0, ms }),
-        }
-        tell(&p);
-        if p.findings.iter().any(|f| f.lens == "look" && f.severity == Severity::Block) {
-            return finish(p, Some("it looks broken: fix that first, and the reviewers look after"));
         }
     }
+    out.found.sort_by(|a, b| (a.lens != "look", &a.file, &a.title).cmp(&(b.lens != "look", &b.file, &b.title)));
+}
 
-    let testing: Vec<&Scenario> = picked.iter().filter(|s| s.run.is_none()).take(cfg.testers).collect();
-    if !testing.is_empty() {
-        let model = match cfg.model.as_str() {
-            _ if room.used >= 0.8 && !room.anyway => "haiku".to_owned(),
-            "auto" | "haiku" if !places.test_model.is_empty() => places.test_model.clone(),
-            "auto" | "haiku" => "sonnet".to_owned(),
-            other => other.to_owned(),
-        };
-        for sc in testing {
-            p.stage = format!("Trying {}", sc.title);
-            tell(&p);
-            let (t, used) = try_scenario(&backend, &ws, &root, &places, sc, &ask, &change, &model).await;
-            p.cost_usd += t.cost_usd;
-            p.tokens.add(&used);
-            p.tried.push(t);
-            tell(&p);
+async fn try_items(w: &Work<'_>, items: &[tessel_proto::task::Accept], shots: &Path, model: &str) -> (Vec<Tried>, Vec<Finding>, tessel_proto::TurnUsage, f64) {
+    let start = Instant::now();
+    let before = remember(w.ws).await;
+    let mut env = crate::worktree::shared_build(w.ws, w.root);
+    env.push(("TESSEL_SHOTS".into(), shots.to_string_lossy().into_owned()));
+    let job = tessel_agent::backend::Job {
+        prompt: crate::tryout::prompt(items, w.places.screen, &shots.to_string_lossy()),
+        cwd: w.ws.to_path_buf(),
+        model: model.to_owned(),
+        tools: "Bash,Read,Grep,Glob".into(),
+        system: "You test software the way the person using it would, and report exactly what you saw. You never change the project's files.".into(),
+        dirs: vec![shots.to_path_buf()],
+        sandbox: cfg!(target_os = "macos").then(|| crate::sandbox::tester(w.ws, w.root, &w.places.home, &w.places.tessel_home)),
+        act: true,
+        minutes: 30,
+        env,
+        lean: w.places.test_lean.clone(),
+    };
+    let got = w.backend.job(job).await;
+    put_back(w.ws, &before).await;
+    let ms = start.elapsed().as_millis() as u64;
+    match got {
+        Ok(r) => {
+            let (mut tried, rough) = crate::tryout::parse(items, &r.text);
+            if let Some(first) = tried.first_mut() {
+                (first.ms, first.cost_usd) = (ms, r.cost_usd);
+            }
+            (tried, rough, r.usage, r.cost_usd)
         }
-        if p.tried.iter().any(|t| !t.ok && !t.broken) {
-            return finish(p, Some("a scenario failed: fix that first, and the reviewers look after"));
-        }
+        Err(e) => (items.iter().map(|a| crate::tryout::untold(a, &format!("the tester couldn't finish: {e:#}"))).collect(), Vec::new(), tessel_proto::TurnUsage::default(), 0.0),
     }
+}
 
+async fn read_it(w: &Work<'_>, applying: &[Rule], knowledge: &[Knowledge], guidance: &[String]) -> Part {
+    let mut out = Part::default();
+    let (places, cfg, change) = (w.places, w.cfg, w.change);
     let judged = applying.iter().any(|r| r.check == Check::Judge);
     let calls = match places.focus.as_ref().filter(|f| !f.is_empty()) {
         Some(f) => vec![f.clone()],
-        None => panel(&cfg, &change, judged),
+        None => panel(cfg, change, judged),
     };
     let chosen = if cfg.model == "auto" && !places.check_model.is_empty() { places.check_model.clone() } else { cfg.model.clone() };
     let model = match chosen.as_str() {
-        "haiku" | "sonnet" | "opus" | "auto" => model_for(&chosen, room).to_owned(),
+        "haiku" | "sonnet" | "opus" | "auto" => model_for(&chosen, w.room).to_owned(),
         custom => custom.to_owned(),
     };
-    p.stage = match calls.len() {
-        1 => "Reviewing".to_owned(),
-        n => format!("Reviewing with {n} reviewers"),
-    };
-    tell(&p);
-    let order: Vec<&str> = calls.iter().flatten().map(String::as_str).collect();
-    let order: Vec<String> = order.into_iter().map(str::to_owned).collect();
+    let order: Vec<String> = calls.iter().flatten().cloned().collect();
     let rule_ids: Vec<String> = applying.iter().map(|r| r.id.clone()).collect();
     let mut reviewers = tokio::task::JoinSet::new();
     for lenses in calls {
@@ -1086,9 +1209,9 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
             .filter(|r| lenses.iter().any(|l| l == "rules") || (r.check == Check::Judge && r.severity == Severity::Block && lenses.iter().any(|l| l == "security")))
             .collect();
         let know_refs: Vec<&Knowledge> = knowledge.iter().collect();
-        let prompt = review_prompt(&lenses, &ask, &change, &rule_refs, &know_refs, &book.guidance, places.diff_cap());
-        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(prompt, ws.clone(), &model) };
-        let (b, changed, ids) = (backend.clone(), change.paths.clone(), rule_ids.clone());
+        let prompt = review_prompt(&lenses, w.ask, change, &rule_refs, &know_refs, guidance, places.diff_cap());
+        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(prompt, w.ws.to_path_buf(), &model) };
+        let (b, changed, ids) = (w.backend.clone(), change.paths.clone(), rule_ids.clone());
         reviewers.spawn(async move {
             let start = Instant::now();
             let got = b.job(job).await;
@@ -1106,41 +1229,36 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     let mut found = Vec::new();
     while let Some(done) = reviewers.join_next().await {
         if let Ok((r, f, used)) = done {
-            p.cost_usd += r.cost_usd;
-            p.tokens.add(&used);
-            p.reviewers.push(r);
+            out.cost += r.cost_usd;
+            out.tokens.add(&used);
+            out.reviewers.push(r);
             found.extend(f);
-            tell(&p);
         }
     }
     let at = |lens: &str| order.iter().position(|l| lens.starts_with(l.as_str()));
-    p.reviewers.sort_by_key(|r| at(&r.lens));
+    out.reviewers.sort_by_key(|r| at(&r.lens));
     found.sort_by_key(|f| (at(&f.lens), f.file.clone(), f.line));
     let mut found = merged(found);
-
     let weighty: Vec<usize> = found.iter().enumerate().filter(|(_, f)| f.severity != Severity::Note).map(|(i, _)| i).collect();
     if !weighty.is_empty() {
-        p.stage = format!("Checking {} findings", weighty.len());
-        tell(&p);
         let start = Instant::now();
         let mut checking: Vec<Finding> = weighty.iter().map(|&i| found[i].clone()).collect();
-        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(recheck_prompt(&change, &checking, places.diff_cap()), ws.clone(), &model) };
-        match backend.job(job).await {
+        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(recheck_prompt(change, &checking, places.diff_cap()), w.ws.to_path_buf(), &model) };
+        match w.backend.job(job).await {
             Ok(r) => {
-                p.tokens.add(&r.usage);
+                out.tokens.add(&r.usage);
                 apply_recheck(&mut checking, &r.text);
                 for (k, &i) in weighty.iter().enumerate() {
                     found[i].confirmed = checking[k].confirmed;
                 }
-                p.cost_usd += r.cost_usd;
-                p.reviewers.push(Reviewer { lens: "recheck".into(), error: None, cost_usd: r.cost_usd, ms: start.elapsed().as_millis() as u64 });
+                out.cost += r.cost_usd;
+                out.reviewers.push(Reviewer { lens: "recheck".into(), error: None, cost_usd: r.cost_usd, ms: start.elapsed().as_millis() as u64 });
             }
-            Err(e) => p.reviewers.push(Reviewer { lens: "recheck".into(), error: Some(format!("{e:#}")), cost_usd: 0.0, ms: start.elapsed().as_millis() as u64 }),
+            Err(e) => out.reviewers.push(Reviewer { lens: "recheck".into(), error: Some(format!("{e:#}")), cost_usd: 0.0, ms: start.elapsed().as_millis() as u64 }),
         }
     }
-    found.sort_by_key(|f| (f.confirmed == Some(false), f.severity != Severity::Block, f.severity != Severity::Warn));
-    p.findings.extend(found);
-    finish(p, None)
+    out.found = found;
+    out
 }
 
 pub fn focus_after(last: &tessel_proto::proof::Proof) -> Option<Vec<String>> {

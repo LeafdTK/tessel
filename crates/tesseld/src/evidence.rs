@@ -94,7 +94,8 @@ pub fn body(t: &Task, proof: Option<&Proof>, shots: &[(String, String)], rounds:
                 out.push_str(&format!("- {} `{}` ({:.0}s)\n", if v.ok { "✅" } else { "❌" }, v.command, v.ms as f64 / 1000.0));
             }
             for tr in &p.tried {
-                out.push_str(&format!("- {} tried like a user: {}\n", if tr.ok { "✅" } else if tr.broken { "❔" } else { "❌" }, tr.title));
+                let how = if tr.how.is_some() { format!(" ({})", tr.word()) } else { String::new() };
+                out.push_str(&format!("- {} tried like a user: {}{how}\n", if tr.ok { "✅" } else if tr.broken { "❔" } else { "❌" }, tr.title));
             }
             out.push('\n');
         }

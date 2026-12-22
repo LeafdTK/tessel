@@ -78,6 +78,15 @@ pub struct Scenario {
     pub holdout: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    Real,
+    StandIn,
+    #[serde(other)]
+    NotRun,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tried {
     pub id: String,
@@ -92,6 +101,20 @@ pub struct Tried {
     pub holdout: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub broken: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how: Option<How>,
+}
+
+impl Tried {
+    pub fn word(&self) -> &'static str {
+        match self.how {
+            Some(How::StandIn) => "only a stand-in",
+            Some(How::NotRun) => "not run",
+            _ if self.ok => "works",
+            _ if self.broken => "not run",
+            _ => "doesn't work",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,7 +272,8 @@ impl Proof {
         }
         for t in &self.tried {
             let mark = if t.ok { "✓" } else if t.broken { "?" } else { "✗" };
-            out.push_str(&format!("{mark} scenario {}\n", t.title));
+            let how = if t.how.is_some() && !t.ok { format!(" ({})", t.word()) } else { String::new() };
+            out.push_str(&format!("{mark} scenario {}{how}\n", t.title));
             if !t.ok && !t.said.is_empty() {
                 out.push_str(&format!("    {}\n", t.said.replace('\n', "\n    ")));
             }

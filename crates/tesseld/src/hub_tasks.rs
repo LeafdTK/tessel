@@ -53,6 +53,13 @@ fn own_proof_merges(t: &Task, everywhere: bool) -> bool {
     f.decides_itself && board::merges_itself(&f, everywhere, t.risk)
 }
 
+fn checks_itself(t: &Task) -> bool {
+    let repo = std::path::Path::new(&t.repo);
+    let f = board::factory(repo);
+    let workflows = std::fs::read_dir(repo.join(".github/workflows")).is_ok_and(|mut d| d.next().is_some());
+    f.decides_itself && f.required_checks.is_empty() && !workflows
+}
+
 fn drafted(t: &Task) -> Option<String> {
     for n in t.notes.iter().rev() {
         if n.by == "you" {
@@ -927,6 +934,10 @@ impl Hub {
         if t.state != TaskState::Proving {
             return;
         }
+        if proof.skipped {
+            self.wait_to_prove(&id, session);
+            return;
+        }
         let f = board::factory(std::path::Path::new(&t.repo));
         let unchanged = !proof.fingerprint.is_empty() && self.seen_heads.insert(id.clone(), proof.fingerprint.clone()).is_some_and(|h| h == proof.fingerprint);
         let seen = board::problems(proof);
@@ -1508,9 +1519,11 @@ Then stop."
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
             let first = self.approved_now.remove(&id);
             let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| first && !f.is_empty());
+            let checked = proof.as_ref().filter(|p| p.lab.is_none() && !p.fingerprint.is_empty() && !p.verify.is_empty() && p.verify.iter().all(|v| v.ok)).map(|p| p.fingerprint.clone());
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
+                let now = crate::proof::change(ws).await.map(|c| c.fingerprint()).ok();
                 let as_pr = mode == board::Land::PullRequest || (concerns.is_some() && mode != board::Land::Keep);
                 let evidence = match &web {
                     Some(web) if as_pr => {
@@ -1522,7 +1535,7 @@ Then stop."
                 };
                 if since.is_none()
                     && let Some(proved) = proved
-                    && crate::proof::change(ws).await.map(|c| c.fingerprint()).ok().as_deref() != Some(proved.as_str())
+                    && now.as_deref() != Some(proved.as_str())
                 {
                     let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Changed) });
                     return;
@@ -1560,7 +1573,7 @@ Then stop."
                 let already = crate::land::already(ws, &root, &mode, since.unwrap_or(u64::MAX)).await;
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref()).await,
+                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), checked.is_some() && checked == now).await,
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());
@@ -1943,7 +1956,7 @@ Then stop."
                     self.record_fact(&id, Fact::new(Kind::Ci, format!("couldn't ask GitHub about its pull request: {e}")).failed(FailureClass::Infra));
                 }
             }
-            Ok(ci) if crate::ci::wait(&ci, self.checking_ms(&t), self.merge_asked.contains(&id)) => return,
+            Ok(ci) if !(ci == Ci::NoChecks && !self.merge_asked.contains(&id) && checks_itself(&t)) && crate::ci::wait(&ci, self.checking_ms(&t), self.merge_asked.contains(&id)) => return,
             Ok(Ci::Pending) => return,
             Ok(Ci::NoChecks) if own_proof_merges(&t, self.settings.auto_merge) && drafted(&t).is_none() => {
                 self.note(&id, "tessel", OWN_PROOF);
@@ -2048,6 +2061,10 @@ Then stop."
             also: Vec::new(),
             port: 0,
             pages: Vec::new(),
+            accept: Vec::new(),
+            strict: false,
+            screen: cfg!(target_os = "linux"),
+            taste: board::taste(&self.cfg.paths.home),
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

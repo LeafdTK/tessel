@@ -45,6 +45,7 @@ impl Fact {
 pub(super) enum Retry {
     Tell { session: SessionId, text: String, at: TaskState, to: TaskState },
     Review(SessionId),
+    Prove(SessionId),
     Land,
     Start,
 }
@@ -185,6 +186,17 @@ impl Hub {
         self.record(id, Kind::Paused, said);
     }
 
+    pub(super) fn wait_to_prove(&mut self, id: &str, session: SessionId) {
+        let now = (now_ms() / 1000) as i64;
+        let reset_at = self.usage.iter().filter(|w| w.used >= 0.95).filter_map(|w| w.resets_at).filter(|r| *r > now).max();
+        let wait = limit_wait(now_ms(), reset_at);
+        self.retries.entry(id.to_owned()).or_default().due = Some((std::time::Instant::now() + wait, Retry::Prove(session)));
+        let said = format!("its reviewers wait for the usage limit to reset: checked again {}", in_words(wait));
+        self.note(id, "tessel", said.clone());
+        self.record(id, Kind::Paused, said);
+        self.task_saved(id);
+    }
+
     fn retry_tick(&mut self) {
         let now = std::time::Instant::now();
         let due: Vec<String> = self.retries.iter().filter(|(_, r)| r.due.as_ref().is_some_and(|(at, _)| *at <= now)).map(|(id, _)| id.clone()).collect();
@@ -203,6 +215,7 @@ impl Hub {
                     Some(proof) => self.final_review(&id, session, &proof),
                     None => self.escalate(&id, Some(FailureClass::EnvBlocked), "Its proof is gone, so it can't be reviewed again.".into()),
                 },
+                Retry::Prove(session) if state == TaskState::Proving && !self.proving.contains(&session) => self.start_proof(session, false, false),
                 Retry::Land if state == TaskState::Landing => {
                     self.land_queue.push_back(id.clone());
                     self.pump_land();

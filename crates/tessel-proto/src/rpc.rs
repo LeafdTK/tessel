@@ -827,7 +827,8 @@ pub fn lean_default(role: &str) -> LeanSetup {
     match role {
         "build" => LeanSetup { effort: low, web: false, subagents: false },
         "plan" => LeanSetup { effort: None, web: true, subagents: true },
-        "look" | "test" | "triage" => LeanSetup { effort: low, web: false, subagents: false },
+        "look" => LeanSetup { effort: Some("medium".to_owned()), web: false, subagents: false },
+        "test" | "triage" => LeanSetup { effort: low, web: false, subagents: false },
         _ => LeanSetup::default(),
     }
 }
@@ -844,7 +845,7 @@ pub struct Watchdog {
 
 impl Default for Watchdog {
     fn default() -> Self {
-        Self { quiet_secs: 20 * 60, nudge_secs: 10 * 60, proving_secs: 30 * 60, landing_secs: 10 * 60, checking_secs: 90 * 60 }
+        Self { quiet_secs: 20 * 60, nudge_secs: 10 * 60, proving_secs: 75 * 60, landing_secs: 10 * 60, checking_secs: 90 * 60 }
     }
 }
 
@@ -860,7 +861,7 @@ pub const ROLES: [(&str, &str, &str); 8] = [
     ("build", "Building", "sonnet"),
     ("plan", "Planning and research", "opus"),
     ("check", "Checking changes", "auto"),
-    ("look", "Judging screenshots", "sonnet"),
+    ("look", "Judging screenshots", "opus"),
     ("test", "Trying scenarios", "sonnet"),
     ("review", "Final review", "opus"),
     ("triage", "Reading Slack", "sonnet"),

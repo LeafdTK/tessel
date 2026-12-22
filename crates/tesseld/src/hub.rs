@@ -2867,6 +2867,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(crate::proof::pages_said(text)),
                 _ => None,
             }).unwrap_or_default(),
+            accept: self.tasks.values().find(|t| t.session == Some(session)).map(|t| t.accept.clone()).unwrap_or_default(),
+            strict: crate::board::factory(&root).decides_itself,
+            screen: cfg!(target_os = "linux"),
+            taste: crate::board::taste(&self.cfg.paths.home),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         let job = tokio::spawn(async move {

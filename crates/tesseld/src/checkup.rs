@@ -99,10 +99,10 @@ pub async fn run(backend: Arc<dyn Backend>, root: PathBuf, places: Places, room:
     if tight {
         p.skipped = true;
     } else {
-        let model = if room.used >= 0.8 { "haiku".to_owned() } else if matches!(cfg.model.as_str(), "auto" | "haiku") { "sonnet".to_owned() } else { cfg.model.clone() };
+        let model = if matches!(cfg.model.as_str(), "auto" | "haiku") { "sonnet".to_owned() } else { cfg.model.clone() };
         if !shots.is_empty() {
             let rules: Vec<&tessel_proto::proof::Rule> = book.rules.iter().filter(|r| r.check == tessel_proto::proof::Check::Look).collect();
-            let mut job = tessel_agent::backend::Job::review(crate::proof::look_prompt(&ask, &change, &shots, &rules), scratch.clone(), &model);
+            let mut job = tessel_agent::backend::Job::review(crate::proof::look_prompt(&ask, &change, &shots, &rules, places.taste.as_deref()), scratch.clone(), &model);
             job.tools = "Read".into();
             job.dirs = places.shots.iter().cloned().collect();
             job.lean = places.look_lean.clone();
@@ -143,9 +143,9 @@ mod tests {
         let p = Proof {
             verify: vec![Verified { command: "cargo test".into(), ok: false, output: "test x ... FAILED".into(), ms: 1, rule: None }, Verified { command: "cargo fmt --check".into(), ok: true, output: String::new(), ms: 1, rule: None }],
             tried: vec![
-                Tried { id: "sign-in".into(), title: "Signing in".into(), ok: false, said: "the button did nothing".into(), ms: 1, cost_usd: 0.0, holdout: false, broken: false },
-                Tried { id: "secret".into(), title: "Paying".into(), ok: false, said: "500 on checkout".into(), ms: 1, cost_usd: 0.0, holdout: true, broken: false },
-                Tried { id: "flaky".into(), title: "Search".into(), ok: false, said: "no network".into(), ms: 1, cost_usd: 0.0, holdout: false, broken: true },
+                Tried { id: "sign-in".into(), title: "Signing in".into(), ok: false, said: "the button did nothing".into(), ms: 1, cost_usd: 0.0, holdout: false, broken: false, how: None },
+                Tried { id: "secret".into(), title: "Paying".into(), ok: false, said: "500 on checkout".into(), ms: 1, cost_usd: 0.0, holdout: true, broken: false, how: None },
+                Tried { id: "flaky".into(), title: "Search".into(), ok: false, said: "no network".into(), ms: 1, cost_usd: 0.0, holdout: false, broken: true, how: None },
             ],
             findings: vec![Finding { lens: "look".into(), rule: None, file: Some("board.png".into()), line: None, severity: Severity::Warn, title: "Buttons touch the card edge".into(), why: "no padding".into(), confirmed: None }],
             ..Default::default()

@@ -2159,7 +2159,7 @@ async fn a_big_task_is_planned_into_small_ones_and_lands_when_they_all_have() {
 }
 
 #[tokio::test]
-async fn a_change_is_looked_at_and_tried_like_a_user_before_any_reviewer_reads_it() {
+async fn a_change_is_looked_at_and_tried_like_a_user_while_the_reviewers_read_it() {
     use tessel_proto::proof::{Severity, Verdict};
     let d = Daemon::start(&["plain"]).await;
     let repo = d.cfg.paths.home.join("shop");
@@ -2178,6 +2178,7 @@ async fn a_change_is_looked_at_and_tried_like_a_user_before_any_reviewer_reads_i
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
         git(&repo, args);
     }
+    std::fs::write(d.cfg.paths.home.join("taste.md"), "- no walls of text\n").unwrap();
     std::fs::write(repo.join("a.txt"), "two\n").unwrap();
     d.backend.reviews.lock().unwrap().extend([
         ("judge how it looks".to_owned(), "```json\n[{\"lens\":\"look\",\"file\":\"board.png\",\"severity\":\"warn\",\"rule\":\"roomy\",\"title\":\"Buttons touch the card's edge\",\"why\":\"bottom right\"}]\n```".to_owned()),
@@ -2195,10 +2196,10 @@ async fn a_change_is_looked_at_and_tried_like_a_user_before_any_reviewer_reads_i
     assert_eq!((look.rule.as_deref(), look.file.as_deref(), look.severity.clone()), (Some("roomy"), Some("board.png"), Severity::Warn));
     let tried: Vec<(&str, bool, bool)> = p.tried.iter().map(|t| (t.id.as_str(), t.ok, t.holdout)).collect();
     assert_eq!(tried, vec![("smoke", true, false), ("pay", false, true), ("sign-in", true, false)], "the script runs first for free, then the testers; search isn't for a change this small");
+    assert!(p.reviewers.iter().any(|r| r.lens == "correctness"), "the reviewers read it meanwhile, so one round brings back everything that's wrong");
     assert!(p.tried[1].said.contains("500"));
     let asked = d.backend.asked.lock().unwrap().clone();
-    assert!(!asked.iter().any(|(q, _)| q.contains("reviewing a change")), "a failed scenario stops it before the reviewers");
-    assert!(asked.iter().any(|(q, m)| q.contains("judge how it looks") && q.contains("roomy") && m == "sonnet"), "the look rule goes to a model that can see");
+    assert!(asked.iter().any(|(q, m)| q.contains("judge how it looks") && q.contains("roomy") && q.contains("no walls of text") && m == "opus"), "the look rule and the person's taste go to a model that sees well");
     let jobs = d.backend.jobs.lock().unwrap().clone();
     let tester = jobs.iter().find(|j| j.0.contains("Bash")).expect("a tester");
     assert!(tester.1, "a tester acts without asking");
@@ -3395,6 +3396,42 @@ async fn a_goal_without_a_way_to_tell_when_its_done_goes_back_to_its_planner() {
     assert_eq!(settled.ask, None, "and it stops asking");
     let late = c.request(Request::TaskAccept { id: goal.id.clone(), accept: vec![item("easy", false)] }).await.unwrap_err();
     assert!(late.to_string().contains("can't change now"), "nobody lowers the bar once the work has started: {late}");
+}
+
+#[tokio::test]
+async fn a_step_lands_only_once_what_it_finishes_works_for_real_and_someone_saw_it() {
+    use tessel_proto::proof::{How, Severity, Verdict};
+    use tessel_proto::task::Accept;
+    let d = Daemon::start(&["perm_allow+"]).await;
+    let repo = d.cfg.paths.home.join("ports");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::write(repo.join("app.css"), "a {}\n").unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    d.backend.reviews.lock().unwrap().push((
+        "### `logs`".to_owned(),
+        "```json\n{\"items\": [{\"id\": \"logs\", \"result\": \"pass\", \"how\": \"stand_in\", \"said\": \"the same lines for every server\"}, {\"id\": \"stop\", \"result\": \"pass\", \"how\": \"real\", \"said\": \"the process was gone\"}], \"rough\": [{\"title\": \"No way to find Stop\", \"why\": \"only in a menu\", \"screen\": \"details\"}]}\n```".to_owned(),
+    ));
+    let (c, _) = d.client().await;
+    let item = |id: &str| Accept { id: id.into(), title: id.into(), expect: "the real thing".into(), needs: vec!["screen".into()], ..Default::default() };
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Logs and stop".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: vec![item("logs"), item("stop")] }).await.unwrap() else { panic!() };
+    c.request(Request::TaskAct { id: task.id.clone(), act: tessel_proto::task::TaskAct::Ready }).await.unwrap();
+    let s = task_until(&c, &task.id, "started", |t| t.session.is_some()).await.session.unwrap();
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("a person can do these for real") && l.contains("Made-up data belongs in tests only")), "its agent knows what it has to make true");
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|x| x.id == s).unwrap().cwd);
+    until(&c, s, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+    std::fs::write(ws.join("app.css"), "a { color: red }\n").unwrap();
+    let request_id = snapshot(&c, s).await.pending[0].request_id.clone();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: s, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    let p = until(&c, s, "proved", |s| s.proof.as_ref().is_some_and(|p| p.verdict.done() && p.files > 0)).await.proof.unwrap();
+    assert_eq!(p.verdict, Verdict::Failed, "{}", p.report());
+    let how: Vec<(&str, bool, Option<How>)> = p.tried.iter().map(|t| (t.id.as_str(), t.ok, t.how)).collect();
+    assert_eq!(how, [("logs", false, Some(How::StandIn)), ("stop", true, Some(How::Real))]);
+    assert!(p.report().contains("logs (only a stand-in)"), "{}", p.report());
+    assert!(p.findings.iter().any(|f| f.lens == "use" && f.title == "No way to find Stop"), "what a person would trip over is sent back too");
+    assert!(p.findings.iter().any(|f| f.severity == Severity::Block && f.title == "Nobody could look at this change"), "a change people see can't merge unseen: {}", p.report());
 }
 
 fn auto_repo(d: &Daemon) -> PathBuf {

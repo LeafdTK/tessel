@@ -5,6 +5,7 @@
 pub use tessel_proto::activity;
 pub mod accept;
 pub mod board;
+pub mod tryout;
 pub mod browser;
 pub mod land;
 pub mod checkpoint;

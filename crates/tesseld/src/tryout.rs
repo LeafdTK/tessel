@@ -1,0 +1,191 @@
+use std::path::{Path, PathBuf};
+
+use tessel_proto::proof::{Finding, How, Severity, Tried};
+use tessel_proto::task::Accept;
+
+pub const MOST_SCREENS: usize = 8;
+const EYES: &str = "look-at-it";
+
+pub fn how_to_run(screen: bool) -> &'static str {
+    if screen {
+        "A native app runs on a screen of its own here: `tesselctl screen start --size 1440x900`, then `tesselctl screen run -- COMMAND`. `tesselctl screen shot PATH` saves a picture of it: open the picture with Read, and a point in it is the point to click. Then `tesselctl screen click X Y`, `type TEXT`, `key ctrl+f`, `scroll X Y LINES`, `drag X Y X2 Y2`, `resize 1100x800`, and `log` for what the app printed. \
+A website goes on the same screen: `tesselctl screen run -- chromium --no-sandbox --no-first-run URL`. \
+For Docker run `tesselctl docker up`; for a real Kubernetes cluster, `tesselctl cluster up` (kubectl is pointed at it). When you're done: `tesselctl screen stop`, and stop what else you started."
+    } else {
+        "This computer belongs to a person: never open a window, an app or a browser on it. Use only what runs in a terminal; an item that needs a screen is \"not_run\" here."
+    }
+}
+
+pub fn eyes() -> Accept {
+    Accept {
+        id: EYES.into(),
+        title: "Look at every screen this change touches".into(),
+        steps: "open the app, go to each screen the change touches, and use what's new on it".into(),
+        expect: "each one looks finished and does what it says, with long names and with lots of data too".into(),
+        needs: vec!["screen".into()],
+        hidden: false,
+    }
+}
+
+pub fn prompt(items: &[Accept], screen: bool, shots: &str) -> String {
+    let mut p = String::from(
+        "Use what's in this folder the way the person it's for would, and report exactly what happened, item by item. You didn't build it, and nobody's word about it counts, its README's included: only what you do and see.\n\n## What to try\n",
+    );
+    for a in items {
+        p.push_str(&format!("\n### `{}`: {}\n", a.id, a.title));
+        if !a.steps.is_empty() {
+            p.push_str(&format!("Do: {}\n", a.steps));
+        }
+        p.push_str(&format!("It works when: {}\n", a.expect));
+        if !a.needs.is_empty() {
+            p.push_str(&format!("Needs: {}\n", a.needs.join(", ")));
+        }
+    }
+    p.push_str(&format!(
+        "\n## How\n\
+- Build it and start it as its README says. Read the code only to learn how to start it, or to find out whether something you saw is real.\n\
+- {}\n\
+- Check each item against the world outside the app. Change something outside with another tool and see that the app follows; do something in the app and see outside that it happened. Use values nobody could have prepared: an odd name, an unusual port, a line you just wrote to a log.\n\
+- Save a PNG of every screen you use into {shots}, at two sizes: `NAME@1440.png` at 1440x900 and `NAME@1100.png` at 1100x800, with the same NAME for the same screen.\n\
+- Don't edit, commit or delete the project's files: put what you make in $TMPDIR. If an item doesn't work, try it once more from the start, then move on to the next.\n\n\
+## What counts\n\
+- \"how\": \"real\": the app itself did it, to the real thing, and you confirmed it from outside.\n\
+- \"how\": \"stand_in\": it only looked that way: sample or hard-coded data, a fake log or shell, a pretend success, a test double. This is never a pass.\n\
+- \"result\": \"not_run\": it can't be tried here at all. Say exactly what's missing. Something you could start or install yourself isn't missing.\n\
+- \"rough\": what a person would trip over even though it works: they can't find how to do it, two things look the same, a name is cut so it can't be told from another, a wall of text, a control that does nothing. Say which screen. Leave out matters of taste.\n",
+        how_to_run(screen)
+    ));
+    p.push_str(&format!(
+        "\n## Answer\nEnd with one ```json block and nothing after it, with every item in it: \
+{{\"items\": [{}], \"rough\": [{{\"title\": \"under 80 characters\", \"why\": \"where, and what happens\", \"screen\": \"NAME\"}}]}}\n",
+        items.iter().map(|a| format!("{{\"id\": \"{}\", \"result\": \"pass\" | \"fail\" | \"not_run\", \"how\": \"real\" | \"stand_in\", \"said\": \"what you did, what you saw, and how you confirmed it\"}}", a.id)).collect::<Vec<_>>().join(", ")
+    ));
+    p
+}
+
+pub fn result(a: &Accept, result: &str, how: &str, said: &str) -> Tried {
+    let how = match (result, how) {
+        ("not_run", _) => How::NotRun,
+        (_, "stand_in") => How::StandIn,
+        (_, "real") => How::Real,
+        ("fail", _) => How::Real,
+        _ => How::NotRun,
+    };
+    Tried {
+        id: a.id.clone(),
+        title: a.title.clone(),
+        ok: result == "pass" && how == How::Real,
+        said: said.trim().chars().take(2000).collect(),
+        ms: 0,
+        cost_usd: 0.0,
+        holdout: a.hidden,
+        broken: how == How::NotRun,
+        how: Some(how),
+    }
+}
+
+pub fn untold(a: &Accept, why: &str) -> Tried {
+    result(a, "not_run", "", why)
+}
+
+pub fn parse(items: &[Accept], text: &str) -> (Vec<Tried>, Vec<Finding>) {
+    let v = crate::proof::json_tail(text).unwrap_or_default();
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).unwrap_or("").to_owned();
+    let told = v.get("items").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let tried = items
+        .iter()
+        .map(|a| match told.iter().find(|t| s(t, "id") == a.id) {
+            Some(t) => result(a, &s(t, "result"), &s(t, "how"), &s(t, "said")),
+            None => untold(a, "the tester didn't say what happened"),
+        })
+        .collect();
+    (tried, rough(v.get("rough")))
+}
+
+pub fn rough(v: Option<&serde_json::Value>) -> Vec<Finding> {
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    v.and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            Some(Finding { lens: "use".into(), rule: None, file: s(r, "screen"), line: None, severity: Severity::Warn, title: s(r, "title")?.chars().take(120).collect(), why: s(r, "why").unwrap_or_default(), confirmed: Some(true) })
+        })
+        .take(8)
+        .collect()
+}
+
+pub fn visible(ws: &Path, paths: &[String]) -> bool {
+    const KINDS: [&str; 16] = ["tsx", "jsx", "vue", "svelte", "css", "scss", "less", "html", "erb", "heex", "astro", "xib", "storyboard", "qml", "slint", "templ"];
+    const DRAWS: [&str; 14] = ["use gpui", "use egui", "use eframe", "use iced", "use slint", "use gtk", "use dioxus", "use leptos", "import SwiftUI", "import AppKit", "import UIKit", "import tkinter", "from PyQt", "from PySide"];
+    paths.iter().filter(|p| !crate::proof::is_test(p) && !crate::proof::is_doc(p)).any(|p| {
+        let ext = Path::new(p).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        KINDS.contains(&ext.as_str()) || (matches!(ext.as_str(), "rs" | "swift" | "py" | "go") && std::fs::read_to_string(ws.join(p)).is_ok_and(|t| t.lines().any(|l| DRAWS.iter().any(|d| l.trim_start().starts_with(d)))))
+    })
+}
+
+pub fn screens(shots: &[PathBuf]) -> Vec<(String, Vec<PathBuf>)> {
+    let mut out: Vec<(String, Vec<PathBuf>)> = Vec::new();
+    for s in shots {
+        let stem = s.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = stem.split_once('@').map(|(n, _)| n.to_owned()).or_else(|| ["-desktop", "-mobile", "-phone"].iter().find_map(|x| stem.strip_suffix(x)).map(str::to_owned)).unwrap_or(stem);
+        match out.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, all)) => all.push(s.clone()),
+            None => out.push((name, vec![s.clone()])),
+        }
+    }
+    out.truncate(MOST_SCREENS);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str) -> Accept {
+        Accept { id: id.into(), title: id.into(), expect: "it works".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn only_the_real_thing_counts_as_a_pass() {
+        let items = ["logs", "shell", "search", "stop", "odd"].map(item);
+        let (tried, rough) = parse(
+            &items,
+            "Done.\n```json\n{\"items\": [{\"id\": \"logs\", \"result\": \"pass\", \"how\": \"stand_in\", \"said\": \"the same five lines for every pod\"}, {\"id\": \"shell\", \"result\": \"not_run\", \"said\": \"no cluster\"}, {\"id\": \"search\", \"result\": \"pass\", \"how\": \"real\", \"said\": \"found it\"}, {\"id\": \"odd\", \"result\": \"pass\", \"said\": \"fine\"}], \"rough\": [{\"title\": \"Two pods look the same\", \"why\": \"names cut in the middle\", \"screen\": \"pods\"}, {\"why\": \"no title\"}]}\n```",
+        );
+        let said: Vec<(bool, bool, Option<How>)> = tried.iter().map(|t| (t.ok, t.broken, t.how)).collect();
+        assert_eq!(said[0], (false, false, Some(How::StandIn)), "a fake log is a failure even when the tester calls it a pass");
+        assert_eq!(said[1], (false, true, Some(How::NotRun)));
+        assert_eq!(said[2], (true, false, Some(How::Real)));
+        assert_eq!(said[3], (false, true, Some(How::NotRun)), "an item nobody mentions wasn't tried");
+        assert_eq!(said[4], (false, true, Some(How::NotRun)), "a pass that doesn't say how isn't one");
+        assert_eq!(rough.len(), 1);
+        assert_eq!((rough[0].file.as_deref(), rough[0].severity.clone()), (Some("pods"), Severity::Warn));
+    }
+
+    #[test]
+    fn a_screen_is_judged_once_at_all_its_sizes() {
+        let shots: Vec<PathBuf> = ["list@1100.png", "list@1440.png", "home-desktop.png", "home-mobile.png", "about.png"].iter().map(PathBuf::from).collect();
+        let got: Vec<(String, usize)> = screens(&shots).into_iter().map(|(n, s)| (n, s.len())).collect();
+        assert_eq!(got, [("list".to_owned(), 2), ("home".to_owned(), 2), ("about".to_owned(), 1)]);
+    }
+
+    #[test]
+    fn a_change_anyone_could_see_is_told_from_one_nobody_could() {
+        let ws = std::env::temp_dir().join(format!("tessel-visible-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(ws.join("src")).unwrap();
+        std::fs::write(ws.join("src/view.rs"), "use gpui::*;\nfn a() {}\n").unwrap();
+        std::fs::write(ws.join("src/parse.rs"), "// use gpui one day\nfn a() {}\n").unwrap();
+        let sees = |p: &str| visible(&ws, &[p.to_owned()]);
+        assert!(sees("src/view.rs") && sees("web/App.tsx"));
+        assert!(!sees("src/parse.rs") && !sees("README.md") && !sees("web/App.test.tsx"));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn a_tester_never_opens_windows_on_a_persons_own_computer() {
+        let here = prompt(&[eyes()], false, "/tmp/s");
+        assert!(here.contains("never open a window") && !here.contains("tesselctl screen"));
+        let there = prompt(&[eyes()], true, "/tmp/s");
+        assert!(there.contains("tesselctl screen start") && there.contains("NAME@1100.png"));
+    }
+}

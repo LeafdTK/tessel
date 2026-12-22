@@ -155,10 +155,10 @@ mod tests {
         let nudged = Watch { nudged: Some(20 * min), ..quiet };
         assert_eq!(watchdog(Running, 29 * min, 0, 0, nudged, &w), None);
         assert_eq!(watchdog(Running, 30 * min, 0, 0, nudged, &w), Some(Bark::Retry));
-        assert_eq!(watchdog(Proving, 30 * min, 0, 0, quiet, &w), Some(Bark::RestartProof));
-        let restarted = Watch { restarted: Some(30 * min), ..quiet };
-        assert_eq!(watchdog(Proving, 59 * min, 0, 0, restarted, &w), None);
-        assert_eq!(watchdog(Proving, 60 * min, 0, 0, restarted, &w), Some(Bark::Hold));
+        assert_eq!(watchdog(Proving, 75 * min, 0, 0, quiet, &w), Some(Bark::RestartProof));
+        let restarted = Watch { restarted: Some(75 * min), ..quiet };
+        assert_eq!(watchdog(Proving, 149 * min, 0, 0, restarted, &w), None);
+        assert_eq!(watchdog(Proving, 150 * min, 0, 0, restarted, &w), Some(Bark::Hold));
         assert_eq!(watchdog(Landing, 9 * min, 0, 0, quiet, &w), None);
         assert_eq!(watchdog(Landing, 10 * min, 0, 0, quiet, &w), Some(Bark::Hold));
         assert_eq!(watchdog(Checking, 90 * min, 0, 0, quiet, &w), Some(Bark::Hold));
