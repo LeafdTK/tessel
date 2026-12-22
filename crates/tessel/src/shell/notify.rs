@@ -19,7 +19,7 @@ const EVENTS: [Event; 5] = [
 ];
 
 fn clock(minute: u16) -> String {
-    format!("{}:{:02}", minute / 60, minute % 60)
+    format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
 fn words(reason: AttentionReason, note: Option<&str>) -> Option<String> {
@@ -272,6 +272,6 @@ mod tests {
 
     #[test]
     fn times_read_as_a_clock() {
-        assert_eq!((clock(0), clock(8 * 60), clock(22 * 60 + 30)), ("0:00".into(), "8:00".into(), "22:30".into()));
+        assert_eq!((clock(0), clock(8 * 60), clock(22 * 60 + 30)), ("00:00".into(), "08:00".into(), "22:30".into()));
     }
 }

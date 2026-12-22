@@ -2587,7 +2587,7 @@ impl Shell {
         let took = ago(0, duration_ms.unwrap_or(finished_ms.saturating_sub(started_ms)));
         let clock = |ms: Millis, date: bool| {
             use chrono::TimeZone as _;
-            chrono::Local.timestamp_millis_opt(ms as i64).single().map_or(String::new(), |t| t.format(if date { "%b %-d, %Y, %-I:%M %p" } else { "%-I:%M %p" }).to_string())
+            chrono::Local.timestamp_millis_opt(ms as i64).single().map_or(String::new(), |t| t.format(if date { "%b %-d, %Y, %H:%M" } else { "%H:%M" }).to_string())
         };
         // the card: what answered, from when to when, and what it took.
         let mut rows: Vec<(String, String)> = vec![("Fast mode".into(), if fast { "On".into() } else { "Off".into() })];
