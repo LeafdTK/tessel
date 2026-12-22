@@ -58,6 +58,10 @@ pub(super) struct Retrying {
 
 pub(super) const CARRY_ON: &str = "tessel restarted while you worked. Carry on with the task where you left off; when it's done, commit, then stop.";
 const START_OVER: &str = "You went quiet for a long time, so tessel stopped you. Pick the task up again from where the work stands: look at what's there, finish it, commit, then stop.";
+const MOST_REFUSED: u32 = 5;
+const REFUSED_WITHIN_MS: Millis = 10 * 60_000;
+const NOBODY_ALLOWS: &str = "Nobody is here to approve this, so it's refused. Do it another way that needs no approval. If there is none, end your turn and say exactly what you need allowed and why.";
+const NOBODY_ANSWERS: &str = "Nobody is here to answer. Decide it yourself from the task and the code, carry on, and say in your summary what you decided.";
 const NUDGE: &str = "Nothing has happened for a while. If something is in your way, say what; otherwise carry on with the task, then commit and stop.";
 const AFTER_LIMIT: &str = "The usage limit has reset. Carry on with the task where you left off; when it's done, commit, then stop.";
 pub(super) const LIMIT_WAIT: &str = "Waiting for the usage limit to reset: it picks up again";
@@ -379,7 +383,50 @@ impl Hub {
         }
     }
 
+    fn answer_for_nobody(&mut self) {
+        if !crate::workers::is_worker(&self.cfg.paths.home) {
+            return;
+        }
+        let alone: Vec<(String, SessionId)> = self
+            .tasks
+            .values()
+            .filter(|t| !t.state.finished())
+            .filter_map(|t| Some((t.id.clone(), t.session?)))
+            .filter(|(_, s)| !self.clients.values().any(|c| c.detail.contains(s)))
+            .collect();
+        for (id, session) in alone {
+            if self.asks.keys().any(|(s, _)| *s == session) {
+                self.let_go_of_asks(session, None, NOBODY_ANSWERS);
+                self.record(&id, Kind::Watchdog, "its agent asked a question with nobody there: told it to decide");
+            }
+            let pending: Vec<tessel_proto::PermissionRequest> = self.sessions.get(&session).map(|l| l.state.pending().to_vec()).unwrap_or_default();
+            for req in pending {
+                let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) else { break };
+                let question = req.is_question || req.plan.is_some();
+                let decision = tessel_proto::PermissionDecision::Deny { message: if question { NOBODY_ANSWERS } else { NOBODY_ALLOWS }.into() };
+                agent.answer(&req, &decision);
+                let _ = self.apply(session, Input::Answered { request_id: req.request_id.clone(), decision });
+                if question {
+                    self.record(&id, Kind::Watchdog, "its agent asked a question with nobody there: told it to decide");
+                    continue;
+                }
+                let wanted = crate::support::title(&req.tool, &req.input);
+                let now = now_ms();
+                let times = self.refused.get(&session).filter(|(_, at)| now.saturating_sub(*at) < REFUSED_WITHIN_MS).map_or(0, |(n, _)| *n) + 1;
+                self.refused.insert(session, (times, now));
+                self.record(&id, Kind::Watchdog, format!("its agent needs permission with nobody there to give it: {wanted} (refused {times} of {MOST_REFUSED})"));
+                if times >= MOST_REFUSED {
+                    self.refused.remove(&session);
+                    self.interrupt_session(session);
+                    self.hold(&id, FailureClass::EnvBlocked, format!("its agent isn't allowed to do what this needs: {wanted}"));
+                    break;
+                }
+            }
+        }
+    }
+
     pub(super) fn factory_tick(&mut self) {
+        self.answer_for_nobody();
         if self.settings.paused {
             return;
         }

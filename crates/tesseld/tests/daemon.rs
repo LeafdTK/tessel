@@ -2942,6 +2942,24 @@ async fn the_watchdog_leaves_an_agent_alone_while_it_waits_on_a_person() {
 }
 
 #[tokio::test]
+async fn an_agent_on_a_worker_that_needs_permission_is_told_nobody_is_there() {
+    let d = Daemon::start(&["interrupt"]).await;
+    let repo = task_repo(&d, "repo", "");
+    std::fs::write(d.cfg.paths.home.join("worker"), "").unwrap();
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Write an essay", vec![], None)).await.unwrap() else { panic!() };
+    let t = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("\"behavior\":\"deny\"") && l.contains("Nobody is here to approve this")) {
+        assert!(tokio::time::Instant::now() < deadline, "it was left waiting");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    until(&c, t.session.unwrap(), "no longer asking", |s| s.run_state != RunState::NeedsPermission).await;
+    let said = watchdog_events(&c, &task.id).await;
+    assert!(said.iter().any(|e| e.detail.contains("needs permission with nobody there") && e.detail.contains("(refused 1 of 5)")), "{said:#?}");
+}
+
+#[tokio::test]
 async fn a_workspace_that_cant_be_made_is_tried_three_times_with_backoff_then_comes_back_as_a_draft() {
     use tessel_proto::task::{FailureClass, TaskEventKind, TaskState};
     let d = Daemon::start(&["plain+"]).await;
