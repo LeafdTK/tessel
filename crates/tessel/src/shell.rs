@@ -29,6 +29,7 @@ mod palette;
 mod panel;
 mod proof;
 pub(crate) mod remarks;
+mod standing;
 mod board;
 mod goal;
 pub(crate) mod stage;
@@ -310,6 +311,7 @@ pub struct Shell {
     git_suggestion: Option<String>,
     pub(crate) palette_ui: palette::PaletteState,
     pub(crate) remarks: remarks::Remarks,
+    pub(crate) allowed: Vec<tessel_proto::Allowed>,
     /// the pointer is over the transcript's message rail.
     rail_open: bool,
     // making or cloning a project.
@@ -848,6 +850,7 @@ impl Shell {
             git_suggestion: None,
             palette_ui,
             remarks,
+            allowed: Vec::new(),
             rail_open: false,
             sheet: None,
             focus_sheet: false,
@@ -1318,6 +1321,7 @@ impl Shell {
             UiEvent::Answer { tag: "file.promise", result } => self.promise_answer(result),
             UiEvent::Answer { tag, result } if tag.starts_with("file.") => self.file_answer(tag, result, cx),
             UiEvent::Answer { tag: "palette.files", result } => self.palette_answer(result, cx),
+            UiEvent::Answer { tag: "standing", result } => self.standing_answer(result),
             UiEvent::Answer { tag: "palette.said", result } => self.palette_said(result, cx),
             UiEvent::Answer { tag: tag @ ("drop.new" | "drop.open"), result } => match result {
                 // a file sent to the box: named by where it's kept there.
@@ -1684,7 +1688,7 @@ impl Shell {
         let first = self.model.open.as_ref().and_then(|o| o.pending.iter().find(|p| !p.is_question)).map(|p| p.request_id.clone());
         if let Some(id) = first {
             self.answer(id, PermissionDecision::Allow { updated_input: None });
-        } else {
+        } else if !self.send_draft_now(cx) {
             self.error = Some("Nothing is waiting for your approval in this chat.".into());
         }
         cx.notify();
@@ -2875,6 +2879,7 @@ impl Shell {
                     )
                     // the whole of it, as it'll run.
                     .child(div().ml(px(22.)).px(px(10.)).py(px(8.)).rounded(px(theme::R_TILE)).bg(p.label.opacity(0.05)).set(Type::Code).text_color(p.secondary).line_clamp(6).child(detail))
+                    .children(self.always_el(ix, req, cx))
                     .child(
                         h_flex()
                             .gap(px(8.))
@@ -3209,7 +3214,9 @@ const SESSION_INDENT: f32 = 30.0;
 /// a session's second line, and the time to show beside its name: why it
 /// wants you and for how long, or what it is doing and for how long.
 fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option<String>) {
-    if in_queue {
+    if let Some(wait) = &s.waiting {
+        (format!("Usage limit until {}", standing::when(wait.until_ms, now)), None)
+    } else if in_queue {
         let a = s.attention.as_ref();
         let why = match a.map(|a| a.reason) {
             Some(AttentionReason::NeedsPermission) => s.activity.as_deref().map(sentence).unwrap_or_else(|| "Needs permission".into()),

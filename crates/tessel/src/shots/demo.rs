@@ -127,7 +127,7 @@ fn models() -> Vec<ModelInfo> {
 fn pending(kind: &str) -> Vec<PermissionRequest> {
     let base = |tool: &str, input: Value| PermissionRequest { request_id: RequestId::from("r1"), tool_item: None, tool: tool.into(), input, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     match kind {
-        "permission" => vec![base("Bash", json!({"command": "kubectl rollout restart deploy/shop-api -n production && kubectl rollout status deploy/shop-api -n production --timeout=120s", "description": "Restart the shop's API"}))],
+        "permission" => vec![PermissionRequest { always: ["kubectl rollout restart *", "kubectl rollout status *"].map(|r| tessel_proto::AllowRule { tool: "Bash".into(), rule: r.into() }).into(), ..base("Bash", json!({"command": "kubectl rollout restart deploy/shop-api -n production && kubectl rollout status deploy/shop-api -n production --timeout=120s", "description": "Restart the shop's API"})) }],
         "question" => vec![PermissionRequest {
             is_question: true,
             ..base("AskUserQuestion", json!({"questions": [

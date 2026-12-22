@@ -515,7 +515,8 @@ impl Shell {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     v_flex().flex_shrink_0().rounded(px(theme::R_CARD)).border_1().border_color(p.separator).bg(if crate::glass::liquid() && p.dark { p.fill } else if crate::glass::liquid() { p.raised } else { p.window }).overflow_hidden().child(div().mt(px(-1.)).child(rows)).into_any_element()
-                                }),
+                                })
+                                .when(current == "agents", |d| d.child(div().flex_shrink_0().pt(theme::z(8.)).child(self.allowed_card(cx)))),
                         ),
                     ),
             )

@@ -398,6 +398,7 @@ impl Shell {
         match self.settings_section {
             "keys" => self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys }),
             "you" => self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile }),
+            "agents" => self.cmd(Cmd::Ask { tag: "standing", req: Request::AllowedList { repo: None } }),
             _ => {}
         }
     }

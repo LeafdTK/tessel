@@ -358,11 +358,13 @@ impl Shell {
         let size = self.ui.theme.message_size.unwrap_or(crate::ui::MESSAGE_SIZE);
         let p = self.palette.get();
         let open = self.model.open_summary().map(|s| (s.id, s.queued.clone()));
-        let mut queued = v_flex().w_full().gap(theme::z(2.));
+        let mut queued = v_flex().w_full().gap(theme::z(2.)).children(self.waiting_el(cx));
+        let sends = self.model.open_summary().is_some_and(|s| s.run_state.is_busy() && s.waiting.is_none());
         if let Some((session, items)) = open.filter(|(_, q)| !q.is_empty()) {
             for (i, text) in items.into_iter().enumerate() {
                 let edit = text.clone();
                 let gone = text.clone();
+                let now = text.clone();
                 queued = queued.child(
                     h_flex()
                         .id(("queued", i))
@@ -394,6 +396,21 @@ impl Shell {
                                 }))
                                 .child(text.split_whitespace().collect::<Vec<_>>().join(" ")),
                         )
+                        .when(sends, |d| {
+                            d.child(
+                                div()
+                                    .id(("queued-now", i))
+                                    .test_support()
+                                    .aria_label("Send now")
+                                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Send now").build(w, cx))
+                                    .flex_shrink_0()
+                                    .cursor_pointer()
+                                    .text_color(p.tertiary)
+                                    .hover(|d| d.text_color(p.label))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.send_now(session, i, now.clone(), cx)))
+                                    .child(Icon::empty().path("icons/arrow-up.svg").size(theme::z(13.))),
+                            )
+                        })
                         .child(
                             div()
                                 .id(("queued-remove", i))

@@ -401,6 +401,7 @@ const SCREENS: &[Screen] = &[
         calls: &[("app.factory", r#"{"on": true}"#)],
     },
     Screen { name: "chat-queued", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-limit", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "board", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -688,6 +689,23 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
                 s.show_snoozed = true;
                 s.snoozing = Some(crate::shell::later::Later::Session(sid(6)));
             });
+        }
+        if screen.name == "settings-agents" {
+            let rule = |id: &str, repo: &str, rule: &str| tessel_proto::Allowed { id: id.into(), repo: repo.into(), rule: tessel_proto::AllowRule { tool: "Bash".into(), rule: rule.into() }, since_ms: now() };
+            let allowed = vec![rule("a1", "/work/shop", "cargo test *"), rule("a2", "/work/shop", "kubectl get pods *"), rule("a3", "/work/billing", "pnpm run lint")];
+            let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
+        }
+        if screen.name == "chat-limit" {
+            let mut all = sessions(shot);
+            if let Some(s) = all.first_mut() {
+                s.run_state = RunState::Idle;
+                s.attention = None;
+                s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 2 * 3_600_000, carries_on: true });
+            }
+            if let Some(s) = all.get_mut(1) {
+                s.waiting = Some(tessel_proto::LimitWait { until_ms: now() + 70 * 3_600_000, carries_on: true });
+            }
+            let _ = events.send(UiEvent::Sessions(all));
         }
         if screen.name == "chat-queued" {
             let mut all = sessions(shot);

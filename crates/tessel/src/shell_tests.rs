@@ -308,6 +308,9 @@ fn what_you_send_while_it_works_waits_above_the_field_and_can_be_taken_back(cx: 
     rig.feed(cx, vec![UiEvent::Sessions(vec![working.clone(), session(2, "Split the auth module", RunState::Idle, None)])]);
     assert!(rig.exists(cx, ("queued", 1usize)), "both wait above the field");
 
+    rig.click(cx, ("queued-now", 0usize));
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Ask { req: Request::SessionSendNow { index: 0, text, .. }, .. }] if text == "also gift cards"), "it can go now instead");
+
     rig.click(cx, ("queued-remove", 1usize));
     assert!(matches!(rig.asked().as_slice(), [Cmd::Unqueue { session, index: 1, text }] if *session == working.id && text == "then the diff"));
 
@@ -316,6 +319,30 @@ fn what_you_send_while_it_works_waits_above_the_field_and_can_be_taken_back(cx: 
     rig.click(cx, ("queued-edit", 0usize));
     assert!(matches!(rig.asked().as_slice(), [Cmd::Unqueue { index: 0, .. }]), "editing takes it out of the queue");
     assert_eq!(rig.shell.read_with(cx, |s, cx| s.composer_text(cx)), "also gift cards\nhalf a thought", "and puts it back in the field, keeping what you were typing");
+}
+
+#[gpui_kit::test]
+fn command_return_sends_into_the_turn_that_is_running(cx: &mut TestAppContext) {
+    let working = session(1, "Coupons", RunState::Working, None);
+    let mut rig = Rig::with_sessions(cx, working, vec![]);
+    rig.click(cx, "composer");
+    rig.typed(cx, "use the sandbox key");
+    rig.press(cx, "cmd-enter");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Send { queue: false, text, .. }] if text == "use the sandbox key"));
+    assert_eq!(rig.shell.read_with(cx, |s, cx| s.composer_text(cx)), "", "and the field is empty again");
+}
+
+#[gpui_kit::test]
+fn always_allow_shows_its_rules_and_sends_back_exactly_those(cx: &mut TestAppContext) {
+    let blocked = session(1, "Coupons", RunState::NeedsPermission, None);
+    let rule = tessel_proto::AllowRule { tool: "Bash".into(), rule: "cargo test *".into() };
+    let once = permission("r1");
+    let mut rig = Rig::with_sessions(cx, blocked.clone(), vec![once.clone()]);
+    assert!(!rig.exists(cx, eid("always-0")), "one that can only be allowed once doesn't offer more");
+    rig.feed(cx, vec![snapshot(blocked, vec![PermissionRequest { always: vec![rule.clone()], ..once }])]);
+    rig.asked();
+    rig.click(cx, eid("always-0"));
+    assert!(matches!(rig.asked().as_slice(), [Cmd::Ask { req: Request::PermissionAlways { rules, .. }, .. }] if *rules == [rule]));
 }
 
 #[gpui_kit::test]
