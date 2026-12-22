@@ -3511,7 +3511,7 @@ fn what_went_wrong_shows_wherever_you_are_and_can_be_closed(cx: &mut TestAppCont
 }
 
 fn watching(cx: &mut TestAppContext, scene: &str) -> Rig {
-    let dir = layout_dir(&format!("goal-{scene}"));
+    let dir = layout_dir(&format!("goal-{scene}-{}", uuid::Uuid::new_v4()));
     let mut rig = Rig::with_sessions_launched(cx, session(1, "Fix login", RunState::Idle, None), vec![], Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.factory", &serde_json::json!({"on": true}), window, cx))).unwrap().unwrap();
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.view", &serde_json::json!({"view": "factory"}), window, cx))).unwrap().unwrap();
