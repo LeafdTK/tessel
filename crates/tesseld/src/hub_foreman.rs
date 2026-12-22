@@ -34,7 +34,42 @@ fn load_foremen(home: &Path) -> HashMap<String, SessionId> {
     std::fs::read(foremen_path(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+fn told(brief: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    brief.hash(&mut h);
+    h.finish()
+}
+
 impl Hub {
+    fn foreman_brief(&self) -> String {
+        format!("\n\n{FOREMAN}{}{}", self.projects_brief(), crate::board::taste_brief(&self.cfg.paths.home))
+    }
+
+    pub(super) fn foreman_note(&mut self, session: SessionId) -> String {
+        if !self.foreman_new && !load_foremen(&self.cfg.paths.home).values().any(|s| *s == session) {
+            return String::new();
+        }
+        let brief = self.foreman_brief();
+        self.foremen_told.insert(session, told(&brief));
+        brief
+    }
+
+    pub(super) fn foremen_current(&mut self) {
+        let running: Vec<SessionId> = load_foremen(&self.cfg.paths.home).into_values().filter(|s| self.sessions.get(s).is_some_and(|l| l.agent.is_some())).collect();
+        if running.is_empty() {
+            return;
+        }
+        let now = told(&self.foreman_brief());
+        for s in running {
+            if self.foremen_told.get(&s) != Some(&now)
+                && let Some(l) = self.sessions.get_mut(&s)
+            {
+                l.restart_when_idle = true;
+            }
+        }
+    }
+
     fn projects_brief(&self) -> String {
         if self.settings.groups.is_empty() {
             return String::new();
@@ -51,7 +86,12 @@ impl Hub {
     }
 
     pub(super) fn foreman(&mut self, repo: String, text: String) -> Result<Response, RpcError> {
+        let repo = if repo.is_empty() { "~/apps".to_owned() } else { repo };
+        let anywhere = repo == "~/apps";
         let repo = if repo.starts_with('~') { crate::projects::expand(&repo).to_string_lossy().into_owned() } else { repo };
+        if anywhere {
+            let _ = std::fs::create_dir_all(&repo);
+        }
         if !Path::new(&repo).is_dir() {
             return Err(RpcError::new(ErrorCode::Invalid, format!("{repo} is not a directory")));
         }
@@ -72,7 +112,7 @@ impl Hub {
             cmd_id: Uuid::new_v4(),
             cwd: repo.clone(),
             goal: Some("Factory".into()),
-            prompt: Some(format!("{FOREMAN}{}{}\n\n{text}", self.projects_brief(), crate::board::taste_brief(&self.cfg.paths.home))),
+            prompt: Some(text),
             attachments: Vec::new(),
             model: Some(self.settings.role("plan")),
             parent: None,
@@ -80,7 +120,10 @@ impl Hub {
             task: None,
             linked: Vec::new(),
         };
-        match self.create_session(create, repo.clone(), None)? {
+        self.foreman_new = true;
+        let made = self.create_session(create, repo.clone(), None);
+        self.foreman_new = false;
+        match made? {
             Response::Session { summary } => {
                 all.insert(repo, summary.id);
                 if let Ok(b) = serde_json::to_vec_pretty(&all) {

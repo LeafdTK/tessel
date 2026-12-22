@@ -1112,6 +1112,26 @@ async fn an_agent_draws_a_surface_changes_it_in_place_and_hears_what_was_clicked
 }
 
 #[tokio::test]
+async fn the_factory_agent_always_works_from_what_tessel_says_now() {
+    let d = Daemon::start_with(&["plain", "plain"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
+    let (c, _) = d.client().await;
+    let ask = |text: &str| Request::Foreman { repo: d.cwd(), text: text.into() };
+    let Response::Foreman { session: Some(s) } = c.request(ask("what's running?")).await.unwrap() else { panic!() };
+    until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    let note = |i: usize| d.backend.spawned.lock().unwrap()[i].tools.as_ref().unwrap().note.clone();
+    assert!(note(0).contains("You run the software factory"));
+    let snap = snapshot(&c, s).await;
+    assert!(snap.items.iter().any(|i| matches!(&i.body, ItemBody::User { text, .. } if text == "what's running?")), "and the chat shows only what you said");
+
+    std::fs::write(d.cfg.paths.home.join("taste.md"), "Never a plain source list.\n").unwrap();
+    until(&c, s, "it to stop", |s| !s.warm).await;
+    c.request(ask("and now?")).await.unwrap();
+    until(&c, s, "the second answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    assert!(note(1).contains("Never a plain source list."), "a brief that changed reaches the same conversation");
+    assert!(d.backend.spawned.lock().unwrap()[1].resume);
+}
+
+#[tokio::test]
 async fn turning_agent_tools_off_is_kept_told_to_everyone_and_reaches_the_next_agent() {
     let mut d = Daemon::start_with(&["plain", "plain"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
     let (c, _) = d.client().await;

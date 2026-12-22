@@ -273,6 +273,8 @@ pub struct Hub {
     procs_looked: std::time::Instant,
     /// when the sign-in files last changed, as last seen.
     sign_ins_at: Option<std::time::SystemTime>,
+    foreman_new: bool,
+    foremen_told: HashMap<SessionId, u64>,
     deleted: HashMap<SessionId, Deleted>,
     deleted_swept: Option<std::time::Instant>,
     runs: HashMap<SessionId, RunLive>,
@@ -439,6 +441,8 @@ impl Hub {
             procs_seen: Default::default(),
             procs_looked: std::time::Instant::now(),
             sign_ins_at: None,
+            foreman_new: false,
+            foremen_told: HashMap::new(),
             deleted: HashMap::new(),
             deleted_swept: None,
             runs: HashMap::new(),
@@ -2695,6 +2699,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let (egress_env, sandbox) = self.egress_for(session, &cwd0, &repo0);
         workspace_env.extend(crate::worktree::shared_build(Path::new(&cwd0), Path::new(&repo0)));
         workspace_env.extend(egress_env);
+        let brief = self.foreman_note(session);
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
         if !Path::new(&cwd).is_dir() {
@@ -2740,7 +2745,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         ("TESSEL_SESSION".into(), session.to_string()),
                         ("TESSEL_HOME".into(), self.cfg.paths.home.to_string_lossy().into_owned()),
                     ],
-                    note: profile.note(),
+                    note: format!("{}{brief}", profile.note()),
                     servers: profile.mcp.iter().filter(|m| !m.slug().is_empty()).map(|m| (m.slug(), m.config())).collect(),
                     found: own.into_iter().filter(|o| o.found.usable()).map(|o| (o.found.name, o.config)).collect(),
                     guard: guard.clone(),
@@ -3541,6 +3546,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 live.restart_when_idle = true;
             }
         }
+        self.foremen_current();
         self.sweep_deleted(now);
         let reap_after = self.cfg.idle_reap.as_millis() as Millis;
         let ids: Vec<SessionId> = self.sessions.keys().copied().collect();

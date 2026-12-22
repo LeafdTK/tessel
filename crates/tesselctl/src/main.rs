@@ -603,6 +603,7 @@ async fn run() -> anyhow::Result<()> {
         "ask" => {
             let repo = match args.opt("--repo")? {
                 Some(r) => r,
+                None if remote => String::new(),
                 None => std::env::current_dir()?.to_string_lossy().into_owned(),
             };
             let text = args.rest.drain(..).collect::<Vec<_>>().join(" ");
