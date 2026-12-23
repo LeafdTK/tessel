@@ -59,11 +59,14 @@ impl Tally {
         self.working + self.checking
     }
 
-    pub(crate) fn busy_words(self, tight: bool) -> String {
+    pub(crate) fn kinds(self) -> usize {
+        [self.working, self.checking, self.asking].into_iter().filter(|n| *n > 0).count()
+    }
+
+    pub(crate) fn busy_words(self) -> String {
         match (self.working, self.checking) {
             (n, 0) => format!("{n} working"),
             (0, n) => format!("{n} checking"),
-            _ if tight => format!("{} active", self.busy()),
             (w, c) => format!("{w} working · {c} checking"),
         }
     }

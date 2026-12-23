@@ -4000,7 +4000,7 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     rig.shell.read_with(cx, |s, _| {
         let sum = s.repo_tally(&s.tasks[0].repo);
         assert_eq!((sum.working, sum.checking, sum.asking), (2, 1, 1), "as many as its columns hold");
-        assert_eq!((sum.busy_words(false).as_str(), sum.busy_words(true).as_str()), ("2 working · 1 checking", "3 active"));
+        assert_eq!(sum.busy_words(), "2 working · 1 checking");
     });
     rig.click(cx, "work-new");
     assert!(!rig.exists(cx, "team-page"));

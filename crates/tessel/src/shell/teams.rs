@@ -485,7 +485,7 @@ impl Shell {
         let (lead, line) = self.crew_line(t, s);
         let lined = map.as_ref().is_none_or(|m| m.line);
         let (needs, busy) = (s.tally.asking, s.tally.busy());
-        let tight = map.is_some() && needs + busy > 0;
+        let tight = map.is_some();
         let key = map.map(|m| m.key);
         let zoom = key.clone();
         let asks = needs > 0;
@@ -541,9 +541,12 @@ impl Shell {
                     .border_color(p.separator)
                     .set(Type::Subheadline)
                     .font_features(theme::tabular())
-                    .when(needs > 0, |d| d.child(div().text_color(theme::needs(&p)).child(if needs == 1 { "1 needs you".to_owned() } else { format!("{needs} need you") })))
-                    .when(busy > 0, |d| d.child(div().text_color(theme::working(&p)).child(s.tally.busy_words(tight || needs > 0))))
-                    .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(needs + busy > 0, |d| d.text_right()).child(if tight && (s.done == 0 || needs * busy > 0) { String::new() } else if tight { format!("{} finished", s.done) } else if s.done > 0 { format!("{} finished this week", s.done) } else if needs + busy > 0 { String::new() } else { "Nothing finished this week".into() })),
+                    .child(match (needs + busy, s.done) {
+                        (0, 0) => div().text_color(p.secondary).child("Nothing finished this week").into_any_element(),
+                        (0, n) => div().text_color(p.secondary).child(format!("{n} finished this week")).into_any_element(),
+                        _ => super::map::counts(s.tally, &p).into_any_element(),
+                    })
+                    .when(needs + busy > 0 && s.done > 0 && !tight && s.tally.kinds() < 3, |d| d.child(div().flex_1()).child(div().flex_shrink_0().text_color(p.secondary).child(format!("{} finished", s.done)))),
             )
             .into_any_element()
     }
@@ -937,7 +940,7 @@ impl Shell {
         } else if s.tally.asking > 0 {
             (Mark::Needs, if s.tally.asking == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.tally.asking) })
         } else if s.tally.busy() > 0 {
-            (Mark::Working, s.tally.busy_words(false))
+            (Mark::Working, s.tally.busy_words())
         } else {
             (Mark::Rest, "Nothing running".to_owned())
         };
@@ -968,11 +971,11 @@ impl Shell {
     fn room_work(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let of = |f: &dyn Fn(Mark) -> bool| s.jobs.iter().filter(|j| f(j.mark)).collect::<Vec<_>>();
-        let now = of(&|m| matches!(m, Mark::Working | Mark::Checking));
+        let (now, checking) = (of(&|m| m == Mark::Working), of(&|m| m == Mark::Checking));
         let next = of(&|m| matches!(m, Mark::Paused | Mark::Queued | Mark::Draft | Mark::Snoozed));
         let mut over = of(&|m| matches!(m, Mark::Done | Mark::Failed | Mark::Rest | Mark::Dropped));
         over.sort_by_key(|j| std::cmp::Reverse(j.at_ms));
-        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Finished", &over, cx)].into_iter().flatten().collect();
+        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Finished", &over, cx)].into_iter().flatten().collect();
         if all.is_empty() {
             return super::board::page_note(&p, if s.jobs.iter().any(|j| j.mark == Mark::Needs) { "Nothing else is going on" } else { "No work yet" }.into());
         }
