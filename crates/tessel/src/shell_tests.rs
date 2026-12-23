@@ -4974,6 +4974,16 @@ fn a_link_is_live_only_while_the_call_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_room_says_what_it_is_for_beside_its_work(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "deadlines"})).unwrap();
+    assert!(rig.exists(cx, "room-purpose"));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams: vec![tessel_proto::team::Team { id: "bare".into(), name: "Bare".into(), ..Default::default() }], shelf: vec![], added: None }) }]);
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "bare"})).unwrap();
+    assert!(rig.exists(cx, "room-bare") && !rig.exists(cx, "room-purpose"), "a team that never said has no empty heading");
+}
+
+#[gpui_kit::test]
 fn a_secret_that_is_asked_for_goes_into_keys(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "needs");
     rig.asked();

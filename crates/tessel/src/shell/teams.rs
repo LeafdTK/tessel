@@ -990,7 +990,7 @@ impl Shell {
         };
         let listed = s.jobs.iter().filter(|j| j.mark != Mark::Needs).count();
         let tabs = (!broken).then(|| h_flex().gap(theme::z(20.)).child(tab("room-work", "Work", (listed > 0).then(|| listed.to_string()), Room::Work, cx)).child(tab("room-chat", "Chat", None, Room::Chat, cx)).into_any_element());
-        let head = Head { mark: mark(kind, kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, goal: Some(if t.goal.is_empty() { t.about.clone() } else { t.goal.clone() }), says: String::new(), under, tabs };
+        let head = Head { mark: mark(kind, kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, big: true, says: String::new(), under, tabs };
         let body = if room == Room::Chat && !broken { Body::Fills(self.room_chat(t, cx)) } else { Body::Scrolls(self.room_work(t, &s, cx)) };
         self.detail(format!("room-{}", t.id), head, None, body, self.room_rail(t, &s, cx))
     }
@@ -1026,6 +1026,10 @@ impl Shell {
     fn room_rail(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette.get();
         let mut out: Vec<AnyElement> = Vec::new();
+        let purpose = if t.goal.is_empty() { &t.about } else { &t.goal };
+        if !purpose.is_empty() {
+            out.push(rail_part(&p, "What it's for", None, [div().id("room-purpose").test_support().w_full().set(Type::Body).text_color(p.label).child(purpose.clone()).into_any_element()]));
+        }
         if !t.members.is_empty() {
             let rows = t.members.iter().map(|m| {
                 let mood = self.mood_of(m, s);

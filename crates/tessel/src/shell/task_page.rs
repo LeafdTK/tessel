@@ -48,7 +48,7 @@ pub(crate) struct Head {
     pub(crate) mark: Div,
     pub(crate) word: SharedString,
     pub(crate) urgent: bool,
-    pub(crate) goal: Option<String>,
+    pub(crate) big: bool,
     pub(crate) says: String,
     pub(crate) under: Vec<AnyElement>,
     pub(crate) tabs: Option<AnyElement>,
@@ -71,11 +71,9 @@ fn band(p: &Palette, wide: bool, h: Head) -> Div {
         column(wide)
             .pt(theme::z(22.))
             .when(!tabbed, |d| d.pb(theme::z(22.)))
-            .map(|d| match h.goal {
-                Some(goal) => d
-                    .child(h_flex().gap(theme::z(10.)).items_center().child(h.mark).child(div().set(Type::Focus).font_features(theme::tabular()).text_color(p.label).child(h.word)))
-                    .when(!goal.is_empty(), |d| d.child(div().mt(theme::z(4.)).max_w(theme::z(READ_W + 40.)).set(Type::Body).text_color(p.secondary).child(goal))),
-                None => d.child(h_flex().gap(theme::z(8.)).items_center().child(h.mark).child(div().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if h.urgent { theme::needs(p) } else { p.secondary }).child(h.word))),
+            .map(|d| match h.big {
+                true => d.child(h_flex().gap(theme::z(10.)).items_center().child(h.mark).child(div().set(Type::Focus).font_features(theme::tabular()).text_color(p.label).child(h.word))),
+                false => d.child(h_flex().gap(theme::z(8.)).items_center().child(h.mark).child(div().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if h.urgent { theme::needs(p) } else { p.secondary }).child(h.word))),
             })
             .when(!h.says.is_empty(), |d| d.child(div().mt(theme::z(8.)).max_w(theme::z(READ_W + 40.)).set(Type::Focus).text_color(p.label).child(h.says)))
             .children(h.under.into_iter().map(|u| div().w_full().mt(theme::z(16.)).child(u)))
@@ -271,7 +269,7 @@ impl Shell {
             TaskState::Review | TaskState::Landed | TaskState::Dropped | TaskState::Draft => word.to_owned(),
             _ => status_line(word, &self.stage_doing(t)),
         };
-        let head = Head { mark: mark(kind, self.task_live(t), &p), word: word.into(), urgent: kind == Mark::Needs, goal: None, says: self.task_says(t), under, tabs };
+        let head = Head { mark: mark(kind, self.task_live(t), &p), word: word.into(), urgent: kind == Mark::Needs, big: false, says: self.task_says(t), under, tabs };
         let body = match part {
             Part::Changes => Body::Fills(self.stage_diff_el(t, &p, cx).unwrap_or_else(|| self.stage_files(t, &p))),
             Part::Activity => Body::Scrolls(self.task_activity(t, cx).into_any_element()),
