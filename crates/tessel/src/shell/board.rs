@@ -493,6 +493,9 @@ impl Shell {
     }
 
     pub(crate) fn doing(&self, t: &Task) -> String {
+        if self.factory_paused() && super::live::busy(t.state) && limit_wait(t).is_none() {
+            return format!("Paused while {}", super::goal::Lane::of(t).name().to_lowercase());
+        }
         match t.state {
             TaskState::Running if limit_wait(t).is_some() => limit_wait(t).unwrap_or_default(),
             TaskState::Running if t.plan => "Planning".into(),

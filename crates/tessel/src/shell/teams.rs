@@ -204,7 +204,7 @@ pub(crate) fn job_order(m: Mark) -> u8 {
     match m {
         Mark::Needs => 0,
         Mark::Working | Mark::Checking => 1,
-        Mark::Queued | Mark::Draft | Mark::Snoozed => 2,
+        Mark::Paused | Mark::Queued | Mark::Draft | Mark::Snoozed => 2,
         Mark::Failed => 3,
         _ => 4,
     }
@@ -387,7 +387,7 @@ impl Shell {
         let who = live.then(|| crew.members.iter().find(|m| m.role.as_deref() == Some(role)).map(|m| m.name.clone())).flatten();
         let line = match mark {
             Mark::Needs => sentence(&self.need_lead(t, false)),
-            Mark::Working | Mark::Checking => self.goal_doing(t),
+            Mark::Working | Mark::Checking | Mark::Paused => self.goal_doing(t),
             _ => String::new(),
         };
         Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, asks: None, question: asks(t) || blocked(t) || lacks(t) || !t.options.is_empty(), at_ms: t.updated_ms }
@@ -950,7 +950,7 @@ impl Shell {
         let p = self.palette.get();
         let of = |f: &dyn Fn(Mark) -> bool| s.jobs.iter().filter(|j| f(j.mark)).collect::<Vec<_>>();
         let now = of(&|m| matches!(m, Mark::Working | Mark::Checking));
-        let next = of(&|m| matches!(m, Mark::Queued | Mark::Draft | Mark::Snoozed));
+        let next = of(&|m| matches!(m, Mark::Paused | Mark::Queued | Mark::Draft | Mark::Snoozed));
         let mut over = of(&|m| matches!(m, Mark::Done | Mark::Failed | Mark::Rest | Mark::Dropped));
         over.sort_by_key(|j| std::cmp::Reverse(j.at_ms));
         let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Finished", &over, cx)].into_iter().flatten().collect();

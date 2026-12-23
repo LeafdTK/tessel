@@ -121,6 +121,7 @@ impl Shell {
                 cards.push(self.chat_card(s, lane, cx));
             }
             let ask = theme::needs(&p);
+            let kind = if self.factory_paused() && matches!(lane, Lane::Working | Lane::Checking) { super::frame::Mark::Paused } else { lane.mark() };
             row = row.child(
                 v_flex()
                     .flex_1()
@@ -136,7 +137,7 @@ impl Shell {
                             .px(theme::z(12.))
                             .gap(theme::z(8.))
                             .items_center()
-                            .child(super::frame::mark(lane.mark(), false, &p))
+                            .child(super::frame::mark(kind, false, &p))
                             .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(lane.name()))
                             .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(total.to_string())),
                     )

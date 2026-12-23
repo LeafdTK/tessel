@@ -326,7 +326,7 @@ impl Shell {
     }
 
     pub(crate) fn stage_doing(&self, t: &Task) -> String {
-        if let Some(i) = t.building {
+        if let Some(i) = t.building.filter(|_| !self.factory_paused()) {
             return format!("Trying option {} of {}", i + 1, t.options.len().max(i + 1));
         }
         self.doing(t)

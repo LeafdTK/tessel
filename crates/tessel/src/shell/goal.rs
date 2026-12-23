@@ -604,6 +604,7 @@ impl Shell {
         }
         match self.mark_of(goal) {
             Mark::Working => (Mark::Working, self.task_live(goal)),
+            Mark::Paused => (Mark::Paused, false),
             other => (other, false),
         }
     }

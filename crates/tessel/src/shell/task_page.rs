@@ -247,11 +247,12 @@ impl Shell {
         let part = parts.iter().map(|(part, _)| *part).find(|x| *x == self.stage_part).unwrap_or_default();
         let tabs = self.part_tabs(parts, part, cx);
         let (word, _) = task_state(t, &p);
+        let kind = self.mark_of(t);
         let word = match t.state {
+            _ if kind == Mark::Paused => self.doing(t),
             TaskState::Review | TaskState::Landed | TaskState::Dropped | TaskState::Draft => word.to_owned(),
             _ => status_line(word, &self.stage_doing(t)),
         };
-        let kind = self.mark_of(t);
         let head = Head { mark: mark(kind, self.task_live(t), &p), word: word.into(), urgent: kind == Mark::Needs, goal: None, says: self.task_says(t), under, tabs };
         let body = match part {
             Part::Changes => Body::Fills(self.stage_diff_el(t, &p, cx).unwrap_or_else(|| self.stage_files(t, &p))),

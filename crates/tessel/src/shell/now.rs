@@ -440,8 +440,8 @@ impl Shell {
 
         let mut col = v_flex().id("now").test_support().w_full().pb(theme::z(32.)).child(div().w_full().p(theme::z(frame::GUTTER)).child(self.ask_el(cx))).children(self.today_el());
         let held = self.factory_paused();
-        let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|g| tasks.iter().any(|x| &x.id == g && self.mark_of(x) == Mark::Working));
-        let stopped: Vec<&Task> = tasks.iter().copied().filter(|t| held && matches!(self.mark_of(t), Mark::Working | Mark::Checking) && !under_plan(t)).collect();
+        let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|g| tasks.iter().any(|x| &x.id == g && matches!(self.mark_of(x), Mark::Working | Mark::Paused)));
+        let stopped: Vec<&Task> = tasks.iter().copied().filter(|t| held && self.mark_of(t) == Mark::Paused && !under_plan(t)).collect();
         let ending = tasks.iter().filter(|t| self.task_live(t) && !self.is_goal(t)).count();
         let ending = (ending > 0).then(|| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("{ending} finishing")));
         if let Some(until) = self.resting().filter(|_| !self.factory_paused()) {
@@ -461,8 +461,7 @@ impl Shell {
             let more = stopped.len().saturating_sub(RUNNING_SHOWN);
             for t in stopped.iter().take(RUNNING_SHOWN) {
                 let id = t.id.clone();
-                let mark = self.mark_of(t);
-                col = col.child(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), mark.name().to_owned(), self.goal_since(t), mark, false).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))));
+                col = col.child(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), self.doing(t), self.goal_since(t), Mark::Paused, false).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))));
             }
             if more > 0 {
                 col = col.child(more_row("now-more-paused", format!("Show {more} more")).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Active, cx))));

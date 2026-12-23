@@ -3590,6 +3590,13 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(v) if v["paused"] == serde_json::json!(true))), "Pause asks the daemon to pause");
     rig.feed(cx, vec![UiEvent::DaemonSettings(settings(true))]);
     assert!(rig.shell.read_with(cx, |s, _| s.factory_paused()), "and the bar says so");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: crate::shots::goal::family("busy") }) }]);
+    rig.shell.read_with(cx, |s, _| {
+        let of = |id: &str| s.tasks.iter().find(|t| t.id == id).unwrap();
+        assert_eq!((s.mark_of(of("gb05")).name(), s.doing(of("gb05")).as_str()), ("Paused", "Paused while working"));
+        assert_eq!(s.doing(of("gb07")), "Paused while checking");
+        assert_eq!(s.mark_of(of("gb08")).name(), "Needs you", "a question still waits");
+    });
     rig.click(cx, "board-pause");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(v) if v["paused"] == serde_json::json!(false))));
 }

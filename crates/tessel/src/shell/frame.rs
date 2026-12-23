@@ -19,6 +19,7 @@ pub(crate) enum Mark {
     Fix,
     Working,
     Checking,
+    Paused,
     Queued,
     Draft,
     Snoozed,
@@ -35,6 +36,7 @@ impl Mark {
             Mark::Fix => "To fix",
             Mark::Working => "Working",
             Mark::Checking => "Checking",
+            Mark::Paused => "Paused",
             Mark::Queued => "To do",
             Mark::Draft => "Draft",
             Mark::Snoozed => "Snoozed",
@@ -49,6 +51,7 @@ impl Mark {
         match self {
             Mark::Needs | Mark::Fix => theme::needs(p),
             Mark::Working | Mark::Checking => theme::working(p),
+            Mark::Paused => p.secondary,
             Mark::Queued | Mark::Draft | Mark::Snoozed | Mark::Dropped => p.tertiary,
             Mark::Done => p.finished,
             Mark::Failed => p.failed,
@@ -110,6 +113,9 @@ pub(crate) fn mark(kind: Mark, live: bool, p: &Palette) -> Div {
     if kind == Mark::Snoozed {
         return holder.child(Icon::empty().path("icons/moon.svg").size(size).text_color(ink));
     }
+    if kind == Mark::Paused {
+        return holder.child(Icon::empty().path("icons/pause.svg").size(size).text_color(ink));
+    }
     holder.child(
         canvas(
             |_, _, _| {},
@@ -144,7 +150,7 @@ pub(crate) fn mark(kind: Mark, live: bool, p: &Palette) -> Div {
                             stroke(&along(c, r, TAU * i as f32 / 8., TAU / 14.), 1.5, ink, window);
                         }
                     }
-                    Mark::Queued | Mark::Snoozed => stroke(&along(c, r, 0., TAU), 1.5, ink, window),
+                    Mark::Queued | Mark::Snoozed | Mark::Paused => stroke(&along(c, r, 0., TAU), 1.5, ink, window),
                     Mark::Working | Mark::Checking => {
                         stroke(&along(c, r, 0., TAU), 1.5, ink, window);
                         slice(c, r - 2., if kind == Mark::Working { 0.5 } else { 0.75 }, ink, window);
@@ -328,6 +334,7 @@ impl Shell {
             _ => match Lane::of(t) {
                 Lane::Needs => Mark::Needs,
                 Lane::Done => Mark::Done,
+                Lane::Working | Lane::Checking if self.factory_paused() => Mark::Paused,
                 Lane::Checking => Mark::Checking,
                 Lane::Working => Mark::Working,
                 Lane::Todo => Mark::Queued,
