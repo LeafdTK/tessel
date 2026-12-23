@@ -87,7 +87,7 @@ impl Shell {
         let p = self.palette.get();
         let session = self.model.open.as_ref()?.id;
         let (request_id, rules) = (req.request_id.clone(), req.always.clone());
-        let shown = |r: &AllowRule| div().px(theme::z(6.)).py(theme::z(2.)).rounded(theme::z(6.)).bg(p.label.opacity(0.05)).set(Type::Code).text_color(p.secondary).child(r.rule.clone());
+        let shown = |r: &AllowRule| div().px(theme::z(6.)).py(theme::z(2.)).rounded(theme::z(6.)).bg(p.label.opacity(0.05)).set(Type::Code).text_color(p.secondary).child(r.said());
         let repo = self.model.open_summary().map(crate::model::project_name).unwrap_or_default();
         Some(
             h_flex()
@@ -115,13 +115,18 @@ impl Shell {
         }
         for (i, a) in self.allowed.iter().enumerate() {
             let id = a.id.clone();
+            let icon = match a.rule.tool.as_str() {
+                "Bash" => "icons/square-terminal.svg",
+                "WebSearch" | "WebFetch" => "icons/globe.svg",
+                _ => "icons/plug.svg",
+            };
             let repo = a.repo.rsplit('/').next().unwrap_or(&a.repo).to_owned();
-            body = body.child(line(&p, format!("allowed-{}", a.id), i == 0).child(row_icon(&p, "icons/square-terminal.svg")).child(line_code(&p, a.rule.rule.clone(), repo)).child(icon_button(&p, format!("allowed-rm-{}", a.id), "trash").on_click(cx.listener(move |this, _, _, cx| {
+            body = body.child(line(&p, format!("allowed-{}", a.id), i == 0).child(row_icon(&p, icon)).child(line_code(&p, a.rule.said(), repo)).child(icon_button(&p, format!("allowed-rm-{}", a.id), "trash").on_click(cx.listener(move |this, _, _, cx| {
                 this.cmd(Cmd::Ask { tag: "standing", req: Request::AllowedRemove { cmd_id: Uuid::new_v4(), id: id.clone() } });
                 cx.notify();
             }))));
         }
-        card(&p, "allowed-card", "Always allowed commands", Vec::new()).child(body).into_any_element()
+        card(&p, "allowed-card", "Always allowed", Vec::new()).child(body).into_any_element()
     }
 }
 

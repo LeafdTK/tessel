@@ -168,7 +168,21 @@ pub struct PermissionRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AllowRule {
     pub tool: String,
+    #[serde(default)]
     pub rule: String,
+}
+
+impl AllowRule {
+    pub fn said(&self) -> String {
+        if let Some((server, tool)) = self.tool.strip_prefix("mcp__").and_then(|t| t.split_once("__")) {
+            return format!("{}: {}", server.replace('_', " "), tool.replace(['_', '-'], " "));
+        }
+        match self.tool.as_str() {
+            "WebSearch" => "Search the web".into(),
+            "WebFetch" => format!("Read {}", self.rule.strip_prefix("domain:").unwrap_or(&self.rule)),
+            _ => self.rule.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

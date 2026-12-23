@@ -7,7 +7,29 @@ const RUNS_OTHERS: &[&str] = &[
 const RUNS_ANYTHING: &[&str] = &["exec", "dlx", "x", "eval", "api"];
 const RUN_ANYTHING: &[&str] = &["uv", "poetry", "pipenv", "docker", "podman", "nix", "rustup", "pixi", "hatch"];
 
+fn host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?.to_lowercase();
+    (host.contains('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')).then_some(host)
+}
+
+fn whole(tool: &str, input: &Value, suggestions: &[Value]) -> Option<AllowRule> {
+    let rule = match tool {
+        "WebSearch" => String::new(),
+        "WebFetch" => format!("domain:{}", host(input["url"].as_str()?)?),
+        t if t.strip_prefix("mcp__").and_then(|t| t.split_once("__")).is_some_and(|(s, t)| !s.is_empty() && !t.is_empty()) && !t.contains('*') => String::new(),
+        _ => return None,
+    };
+    let [only] = suggestions else { return None };
+    let [r] = only["rules"].as_array()?.as_slice() else { return None };
+    let same = only["type"] == "addRules" && only["behavior"] == "allow" && r["toolName"] == tool && r["ruleContent"].as_str().unwrap_or_default() == rule;
+    same.then(|| AllowRule { tool: tool.to_owned(), rule })
+}
+
 pub fn offered(tool: &str, input: &Value, suggestions: &[Value]) -> Vec<AllowRule> {
+    if tool != "Bash" {
+        return whole(tool, input, suggestions).into_iter().collect();
+    }
     let Some(command) = input.get("command").and_then(Value::as_str).filter(|_| tool == "Bash") else { return Vec::new() };
     if suggestions.is_empty() || input.get("dangerouslyDisableSandbox").and_then(Value::as_bool).unwrap_or(false) {
         return Vec::new();
@@ -56,7 +78,7 @@ fn starts_a_word(prefix: &str, command: &str) -> bool {
 }
 
 pub fn settings(rules: &[AllowRule]) -> Value {
-    let allow: Vec<String> = rules.iter().map(|r| format!("{}({})", r.tool, r.rule.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)"))).collect();
+    let allow: Vec<String> = rules.iter().map(|r| if r.rule.is_empty() { r.tool.clone() } else { format!("{}({})", r.tool, r.rule.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)")) }).collect();
     json!({"permissions": {"allow": allow}})
 }
 
@@ -108,6 +130,28 @@ mod tests {
         assert_eq!(offered("Edit", &json!({"command": "npm test"}), &[add(&["npm test *"])]), []);
         let everything = json!({"type": "addRules", "rules": [{"toolName": "Bash"}], "behavior": "allow"});
         assert_eq!(offers("npm test", &[everything]), none);
+    }
+
+    #[test]
+    fn a_connected_tool_or_a_site_can_be_allowed_and_nothing_wider() {
+        let add = |tool: &str, content: Option<&str>| {
+            let mut r = json!({"toolName": tool});
+            if let Some(c) = content {
+                r["ruleContent"] = json!(c);
+            }
+            json!({"type": "addRules", "rules": [r], "behavior": "allow", "destination": "localSettings"})
+        };
+        let said = |tool: &str, input: Value, s: &[Value]| offered(tool, &input, s).iter().map(AllowRule::said).collect::<Vec<_>>();
+        assert_eq!(said("mcp__linear__list_issues", json!({}), &[add("mcp__linear__list_issues", None)]), ["linear: list issues"]);
+        assert_eq!(said("WebSearch", json!({"query": "x"}), &[add("WebSearch", None)]), ["Search the web"]);
+        assert_eq!(said("WebFetch", json!({"url": "https://docs.rs/tokio?x=1"}), &[add("WebFetch", Some("domain:docs.rs"))]), ["Read docs.rs"]);
+        let none: Vec<String> = Vec::new();
+        assert_eq!(said("mcp__linear__list_issues", json!({}), &[add("mcp__linear", None)]), none, "a whole server");
+        assert_eq!(said("mcp__linear__list_issues", json!({}), &[add("mcp__linear__list_issues", None), json!({"type": "setMode", "mode": "auto"})]), none);
+        assert_eq!(said("WebFetch", json!({"url": "https://docs.rs/tokio"}), &[add("WebFetch", None)]), none, "every site");
+        assert_eq!(said("WebFetch", json!({"url": "https://docs.rs@evil.com/"}), &[add("WebFetch", Some("domain:docs.rs"))]), none, "a site that isn't the one in the address");
+        assert_eq!(said("Write", json!({"file_path": "a"}), &[add("Write", None)]), none);
+        assert_eq!(settings(&[AllowRule { tool: "mcp__linear__list_issues".into(), rule: String::new() }, AllowRule { tool: "WebFetch".into(), rule: "domain:docs.rs".into() }]), json!({"permissions": {"allow": ["mcp__linear__list_issues", "WebFetch(domain:docs.rs)"]}}));
     }
 
     #[test]

@@ -2148,7 +2148,7 @@ fn not_from_claude_on_a_host() -> anyhow::Result<()> {
 }
 
 fn rules_line(rules: &[tessel_proto::AllowRule]) -> String {
-    rules.iter().map(|r| r.rule.as_str()).collect::<Vec<_>>().join(", ")
+    rules.iter().map(tessel_proto::AllowRule::said).collect::<Vec<_>>().join(", ")
 }
 
 fn one_line(s: &str, max: usize) -> String {
