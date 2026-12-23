@@ -190,6 +190,7 @@ impl Shell {
                     .min_w_0()
                     .gap(theme::z(2.))
                     .child(div().set(Type::Body).text_color(p.label).truncate().child(COMMANDS[at].title))
+                    .children(blocked.clone().filter(|_| clash.is_none() && self.ui.shortcuts.is_changed(at)).map(|why| div().set(Type::Subheadline).text_color(p.secondary).truncate().child(why)))
                     .children(clash.as_ref().map(|why| div().set(Type::Subheadline).text_color(p.failed).child(why.clone()))),
             )
             .when(self.ui.shortcuts.is_changed(at), |d| {
