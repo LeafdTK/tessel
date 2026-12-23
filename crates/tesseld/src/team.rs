@@ -515,4 +515,18 @@ mod tests {
         assert!(all.contains("calls gdpr/requests") && !all.contains("calls general/write"), "{all}");
         assert!(all.contains("is for B"), "{all}");
     }
+
+    #[test]
+    fn the_guide_s_examples_work() {
+        let guide = include_str!("../../../docs/your-teams.md");
+        let blocks: Vec<&str> = guide.split("```yaml\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
+        assert_eq!(blocks.len(), 2);
+        let t = parse("invoices", blocks[0]).unwrap();
+        assert!(t.problems.is_empty(), "{:?}", t.problems);
+        assert_eq!((t.members.len(), t.runs_a_day), (2, Some(3)));
+        let w = crate::workflow::parse("chase", "/chase.yaml", blocks[1]).unwrap();
+        assert!(w.problems.is_empty(), "{:?}", w.problems);
+        assert!(w.steps.iter().all(|s| t.members.iter().any(|m| Some(&m.name) == s.by.as_ref())));
+        assert_eq!(w.steps[0].enough.as_deref(), Some("Nothing is late"));
+    }
 }
