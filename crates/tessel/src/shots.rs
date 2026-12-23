@@ -292,7 +292,10 @@ fn metrics() -> Metrics {
 fn sessions(shot: Option<&Path>) -> Vec<SessionSummary> {
     vec![
         chat(1, "Coupons at checkout", RunState::Idle, 0.62, Some(proof(shot))),
-        chat(2, "Show stock left on the product page", RunState::Working, 0.31, None),
+        SessionSummary {
+            mcp: [("linear", "connected"), ("docs", "failed")].map(|(name, status)| tessel_proto::McpServer { name: name.into(), status: status.into(), scope: None }).to_vec(),
+            ..chat(2, "Show stock left on the product page", RunState::Working, 0.31, None)
+        },
         chat(3, "Retry failed webhooks with backoff", RunState::Idle, 0.44, None),
         chat(4, "Add a sitemap", RunState::Idle, 0.12, None),
         slack_answer(),

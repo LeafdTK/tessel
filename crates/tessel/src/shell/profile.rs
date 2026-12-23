@@ -114,6 +114,11 @@ pub(crate) fn with_link(mut p: Profile, link: Link) -> Profile {
 }
 
 impl Shell {
+    fn seen_server(&self, slug: &str) -> Option<&str> {
+        let ran = self.model.sessions.iter().filter_map(|s| Some((s.updated_ms, s.mcp.iter().find(|m| m.name == slug)?)));
+        ran.max_by_key(|(at, _)| *at).map(|(_, m)| m.status.as_str())
+    }
+
     pub(crate) fn profile_answer(&mut self, result: Result<Response, String>, cx: &mut Context<Self>) {
         match result {
             Ok(Response::Profile { profile, found }) => {
@@ -342,7 +347,11 @@ impl Shell {
                 line(&p, id.clone(), i == 0)
                     .child(row_icon(&p, "icons/plug.svg"))
                     .child(line_text(&p, m.name.clone(), target))
-                    .when(!m.headers.is_empty(), |d| d.child(badge(&p, "Signed in")))
+                    .child(match self.seen_server(&m.slug()) {
+                        Some("needs-auth") => theme::badge("Needs sign-in", theme::needs(&p)),
+                        Some(status) => server_state(status, &p),
+                        None => badge(&p, "Not used yet"),
+                    })
                     .child(icon_button(&p, format!("{id}-rm"), "trash").on_click(cx.listener(move |this, _, _, cx| {
                         let slug = slug.clone();
                         this.save_profile(
@@ -385,21 +394,19 @@ impl Shell {
                         "failed" => h_flex()
                             .flex_shrink_0()
                             .gap(theme::z(8.))
-                            .child(theme::badge("Couldn't connect", p.failed))
+                            .child(server_state("failed", &p))
                             .child(theme::button(&p, SharedString::from(format!("claude-server-{i}-reconnect")), "Reconnect", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| {
                                 this.close_settings(cx);
                                 this.run_in_terminal("claude /mcp".into(), crate::ui::Module::Terminal, window, cx);
                             })))
                             .into_any_element(),
-                        "pending" => badge(&p, "Connecting").into_any_element(),
-                        "disabled" => badge(&p, "Off").into_any_element(),
-                        _ => badge(&p, "Connected").into_any_element(),
+                        status => server_state(status, &p).into_any_element(),
                     };
                     claude = claude.child(line(&p, format!("claude-server-{i}"), i == 0).when(!on, |d| d.opacity(0.6)).child(row_icon(&p, "icons/plug.svg")).child(line_text(&p, server_name(&server.name), server_from_where(&server.name).to_owned())).child(mark));
                 }
             }
         }
-        let claude = card(&p, "profile-claude", "From Claude Code", vec![switch.into_any_element()]).child(claude);
+        let claude = card(&p, "profile-claude", "MCP servers from Claude Code", vec![switch.into_any_element()]).child(claude);
 
         let askers = card(&p, "profile-askers", "People who can assign work", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
 
@@ -434,6 +441,15 @@ impl Shell {
 
 pub(crate) fn filled(input: &Entity<InputState>, cx: &App) -> bool {
     !input.read(cx).value().trim().is_empty()
+}
+
+fn server_state(status: &str, p: &Palette) -> Div {
+    match status {
+        "failed" => theme::badge("Couldn't connect", p.failed),
+        "pending" => super::cards::badge(p, "Connecting"),
+        "disabled" => super::cards::badge(p, "Off"),
+        _ => super::cards::badge(p, "Connected"),
+    }
 }
 
 fn worst_first(found: &[FoundServer]) -> Vec<&FoundServer> {
