@@ -1032,18 +1032,22 @@ impl Shell {
             .into_any_element()
     }
 
-    fn board_row(&self, t: &Task, now: u64, cx: &mut Context<Self>) -> AnyElement {
-        use super::frame;
-        let p = self.palette.get();
-        let w = self.runs_w.get();
-        let wide = |v: f32| w >= f32::from(theme::z(v));
-        let now_text = match t.state {
+    pub(crate) fn run_line(&self, t: &Task) -> String {
+        match t.state {
             TaskState::Review => super::now::lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0.replace('`', ""),
             TaskState::Landed | TaskState::Dropped => self.outcome(t),
             TaskState::Ready if !t.deps.is_empty() => format!("After {}", self.names_of(&t.deps)),
             TaskState::Ready => self.file_wait(t).map(|(o, path)| format!("Waits for {}: both change {path}", self.names_of(&[o]))).unwrap_or_else(|| "Queued".into()),
             _ => self.stage_doing(t),
-        };
+        }
+    }
+
+    fn board_row(&self, t: &Task, now: u64, cx: &mut Context<Self>) -> AnyElement {
+        use super::frame;
+        let p = self.palette.get();
+        let w = self.runs_w.get();
+        let wide = |v: f32| w >= f32::from(theme::z(v));
+        let now_text = self.run_line(t);
         let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
         let title = if t.also.is_empty() { t.title.clone() } else { format!("{} +{}", t.title, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(" +")) };
         let goal = t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)).map(|g| g.title.clone());

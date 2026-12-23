@@ -4195,7 +4195,7 @@ fn every_failing_check_is_something_to_fix_and_the_chat_is_not_done(cx: &mut Tes
     rig.shell.read_with(cx, |s, _| {
         assert_eq!(s.fix_count(chat.id), 1);
         assert!([&chat, &read].iter().all(|c| matches!(s.chat_state(c, &p), crate::shell::Mark::Diamond(_))), "read or not, it waits on you");
-        assert_eq!(s.model.waiting_on_you(), 1);
+        assert_eq!(s.chats_needing(), 1);
     });
     rig.feed(cx, vec![UiEvent::Session(merged.clone())]);
     assert!(rig.shell.read_with(cx, |s, _| matches!(s.chat_state(&merged, &p), crate::shell::Mark::Check(_))), "merged, nothing is left");

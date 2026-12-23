@@ -67,6 +67,11 @@ impl Shell {
         }
     }
 
+    pub(crate) fn chats_needing(&self) -> usize {
+        let (p, now) = (self.palette.get(), now_ms());
+        self.model.sessions.iter().filter(|s| s.archived_ms.is_none() && !super::later::asleep_session(s, now) && lane(self.chat_state(s, &p)) == frame::Mark::Needs).count()
+    }
+
     fn overview_order(&self) -> Vec<SessionId> {
         let p = self.palette.get();
         let mut all: Vec<(frame::Mark, SessionId)> = self.card_order.iter().filter_map(|id| Some((lane(self.chat_state(self.model.summary(*id)?, &p)), *id))).collect();
@@ -158,6 +163,10 @@ impl Shell {
             Some(why) if s.asking.is_some() => why,
             Some(why) => format!("{what}: {why}"),
             None => what,
+        };
+        let detail = match state {
+            Mark::Task(_) => self.tasks.iter().find(|t| t.session == Some(sid)).map_or(detail, |t| self.run_line(t)),
+            _ => detail,
         };
         frame::row(&p, format!("card-{sid}"))
             .aria_label(SharedString::from(format!("{}, {detail}", s.goal)))

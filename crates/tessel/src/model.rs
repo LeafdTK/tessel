@@ -353,11 +353,6 @@ impl Model {
         q
     }
 
-    pub fn waiting_on_you(&self) -> usize {
-        let now = crate::shell::now_ms();
-        self.sessions.iter().filter(|s| waits(s) && wants(s) != Some(Want::Failing) && !crate::shell::later::asleep_session(s, now)).count()
-    }
-
     pub fn cards(&self, rows: impl Iterator<Item = SessionId>) -> Vec<SessionId> {
         let now = crate::shell::now_ms();
         let mut first: Vec<&SessionSummary> = self.sessions.iter().filter(|s| waits(s) && !crate::shell::later::asleep_session(s, now)).collect();

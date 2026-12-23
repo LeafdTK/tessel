@@ -2085,7 +2085,7 @@ impl Shell {
         }
 
         // the list scrolls; above it, the two places you always go.
-        let needing = self.model.waiting_on_you();
+        let needing = self.chats_needing();
         let nav_row = |id: &'static str, icon: &'static str, label: &'static str, on: bool, trailing: AnyElement| {
             theme::side_row(&p, id, on, NAV_ROW_H)
                 .items_center()
