@@ -183,7 +183,7 @@ impl Shell {
     fn proc_row(&self, r: &AgentProcess, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let pid = r.pid;
-        let mark = if r.left_behind || r.kind == ProcessKind::Terminal { super::frame::Mark::Rest } else { super::frame::Mark::Working };
+        let mark = super::frame::Mark::Rest;
         let sure = self.procs.confirm == Some(pid);
         let group = SharedString::from(format!("proc-{pid}"));
         let mut what = vec![];
