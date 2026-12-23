@@ -19,7 +19,7 @@ impl ProfileForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             about: cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 14).placeholder("Who you are, what you run, how you like things done")),
-            link_name: cx.new(|cx| InputState::new(window, cx).placeholder("Orchard docs")),
+            link_name: cx.new(|cx| InputState::new(window, cx).placeholder("Platform docs")),
             link_url: cx.new(|cx| InputState::new(window, cx).placeholder("https://docs.example.com")),
             link_note: cx.new(|cx| InputState::new(window, cx).placeholder("Optional")),
             mcp_name: cx.new(|cx| InputState::new(window, cx).placeholder("linear")),
