@@ -594,7 +594,7 @@ impl Shell {
                         .id(SharedString::from(c.id))
                         .test_support()
                         .aria_label(SharedString::from(c.label.clone()))
-                        .flex_shrink(if tight || c.long { 1.0 } else { 0.0 })
+                        .flex_shrink(if tight || c.long { 100. } else { 0. })
                         .min_w(theme::z(if c.project { 32. } else { 44. }))
                         .when(!c.long, |d| d.max_w(theme::z(180.)))
                         .h(theme::z(26.))
