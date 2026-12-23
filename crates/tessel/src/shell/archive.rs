@@ -96,7 +96,7 @@ impl Shell {
                 .gap(theme::z(8.))
                 .child(Icon::empty().path("icons/archive.svg").size(theme::z(13.)).text_color(p.secondary))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child("Archived"))
-                .child(theme::button(&p, "archived-chat-restore", "Restore", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| {
+                .child(theme::button(&p, "archived-chat-restore", "Restore", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(move |this, _, _, cx| {
                     this.archive(session, false);
                     cx.notify();
                 })))
@@ -114,7 +114,7 @@ impl Shell {
             .rounded(theme::z(theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::BottomLeft)
-            .trigger(shelf_trigger(&p, "nav-archived", "archive", "Archived", self.model.archived.len()))
+            .trigger(shelf_trigger(&p, "nav-archived", "archive", "Archived", self.model.archived.len(), !self.show_new && !self.overview && self.model.open_summary().is_some_and(|s| s.archived_ms.is_some())))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
@@ -156,7 +156,7 @@ impl Shell {
     }
 }
 
-pub(crate) fn shelf_trigger(p: &Palette, id: &'static str, icon: &str, label: &'static str, n: usize) -> Button {
+pub(crate) fn shelf_trigger(p: &Palette, id: &'static str, icon: &str, label: &'static str, n: usize, on: bool) -> Button {
     let row = h_flex()
         .id(id)
         .test_support()
@@ -164,6 +164,9 @@ pub(crate) fn shelf_trigger(p: &Palette, id: &'static str, icon: &str, label: &'
         .h(theme::z(30.))
         .px(theme::z(theme::SIDE_PAD))
         .gap(theme::z(theme::SIDE_GAP))
+        .rounded(theme::z(theme::by_height(30.)))
+        .aria_selected(on)
+        .when(on, |d| d.bg(p.selection))
         .child(theme::side_icon(p, icon))
         .child(div().flex_1().set(Type::Body).font_weight(FontWeight::NORMAL).text_color(p.label).child(label))
         .child(theme::count_pill(p, n.to_string(), false));

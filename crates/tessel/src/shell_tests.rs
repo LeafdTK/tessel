@@ -2900,6 +2900,7 @@ fn an_archived_chat_leaves_the_list_and_can_be_found_opened_and_restored(cx: &mu
     assert!(rig.opened().iter().any(|c| matches!(c, Cmd::Open(Some(id)) if *id == a.id)), "it can be read without restoring it");
     rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: put_by(&a, 5), items: vec![], has_more: false, pending: vec![] }))]);
     assert!(rig.exists(cx, "archived-chat"));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.composer_hint.get()), "Send a message to restore this chat");
     rig.click(cx, "archived-chat-restore");
     assert_eq!(archive_asks(&mut rig), [(a.id, false)]);
     rig.feed(cx, vec![UiEvent::Answer { tag: "archive.off", result: Ok(tessel_proto::Response::Session { summary: a.clone() }) }]);

@@ -449,7 +449,7 @@ impl Shell {
                 div()
                     .relative()
                     .w_full()
-                    .child(fit_hint(&self.composer, &self.composer_short))
+                    .child(fit_hint(&self.composer, &self.composer_hint, self.model.open_summary().is_some_and(|s| s.archived_ms.is_some())))
                     .child(
                         gpui_kit::component::input::Textarea::new(&self.composer)
                             .when(bare, |i| i.appearance(false))
@@ -800,18 +800,26 @@ pub(crate) fn round(p: &Palette, id: impl Into<SharedString>, icon: &str, label:
 
 pub(crate) const HINT: &str = "Tell the agent what to do. @ for files, / for commands";
 pub(crate) const SHORT_HINT: &str = "Tell the agent what to do";
+const RESTORE_HINT: &str = "Send a message to restore this chat";
 const HINT_ROOM: f32 = 24.;
 
-fn fit_hint(composer: &Entity<TextareaState>, short: &Rc<Cell<bool>>) -> impl IntoElement {
-    let (composer, short) = (composer.clone(), short.clone());
+fn fit_hint(composer: &Entity<TextareaState>, shown: &Rc<Cell<&'static str>>, archived: bool) -> impl IntoElement {
+    let (composer, shown) = (composer.clone(), shown.clone());
     canvas(
         move |bounds, window, cx| {
             let style = window.text_style();
             let size = style.font_size.to_pixels(window.rem_size());
             let long = window.text_system().shape_line(HINT.into(), size, &[style.to_run(HINT.len())], None).width();
             let narrow = bounds.size.width < long + theme::z(HINT_ROOM);
-            if short.replace(narrow) != narrow {
-                window.defer(cx, move |window, cx| composer.update(cx, |c, cx| c.set_placeholder(if narrow { SHORT_HINT } else { HINT }, window, cx)));
+            let hint = if archived {
+                RESTORE_HINT
+            } else if narrow {
+                SHORT_HINT
+            } else {
+                HINT
+            };
+            if shown.replace(hint) != hint {
+                window.defer(cx, move |window, cx| composer.update(cx, |c, cx| c.set_placeholder(hint, window, cx)));
             }
         },
         |_, _, _, _| {},

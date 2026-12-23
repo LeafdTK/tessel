@@ -366,7 +366,7 @@ impl Shell {
         let popover = Popover::new("deleted-popover").rounded(crate::theme::z(crate::theme::R_FLOAT))
             .p_0()
             .anchor(Anchor::BottomLeft)
-            .trigger(super::archive::shelf_trigger(&p, "nav-deleted", "trash", "Recently deleted", self.deleted.len()))
+            .trigger(super::archive::shelf_trigger(&p, "nav-deleted", "trash", "Recently deleted", self.deleted.len(), false))
             .content(move |_, _, cx| {
                 let popover = cx.entity();
                 let Some(shell) = me.upgrade() else { return div().into_any_element() };
