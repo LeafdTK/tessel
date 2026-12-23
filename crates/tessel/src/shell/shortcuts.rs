@@ -132,13 +132,29 @@ impl Shell {
                 .items_center()
                 .gap(theme::z(6.))
                 .child(Icon::empty().path("icons/search.svg").size(theme::z(14.)).text_color(p.secondary))
-                .child(div().flex_1().min_w_0().child(Input::new(&self.shortcut_search).id("shortcut-search").appearance(false).small())),
+                .child(div().flex_1().min_w_0().child(Input::new(&self.shortcut_search).id("shortcut-search").appearance(false).small()))
+                .when(!query.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .id("shortcut-search-clear")
+                            .test_support()
+                            .aria_label("Clear the search")
+                            .cursor_pointer()
+                            .child(Icon::empty().path("icons/x.svg").size(theme::z(13.)).text_color(p.tertiary))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.shortcut_search.update(cx, |s, cx| s.set_value("", window, cx));
+                                cx.notify();
+                            })),
+                    )
+                }),
         );
+        let named = |at: usize| COMMANDS[at].title.to_lowercase().contains(&query);
+        let by_name = (0..COMMANDS.len()).any(|at| listed(&COMMANDS[at]) && named(at));
         let mut any = false;
         for (id, title, starts) in GROUPS {
             let mut rows: Vec<usize> = (0..COMMANDS.len())
                 .filter(|at| listed(&COMMANDS[*at]) && starts.iter().any(|s| COMMANDS[*at].id.starts_with(s)))
-                .filter(|at| query.is_empty() || COMMANDS[*at].title.to_lowercase().contains(&query) || title.to_lowercase().contains(&query))
+                .filter(|at| if by_name { named(*at) } else { title.to_lowercase().contains(&query) })
                 .collect();
             if rows.is_empty() {
                 continue;

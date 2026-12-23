@@ -4346,6 +4346,23 @@ fn a_shortcut_is_changed_by_pressing_it_and_put_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_shortcut_is_found_by_its_name_and_by_its_group_only_when_no_name_fits(cx: &mut TestAppContext) {
+    let (mut rig, path) = shortcuts_rig(cx, "keys-search", "{}");
+    shortcuts_open(&mut rig, cx);
+    let look = |rig: &mut Rig, cx: &mut TestAppContext, text: &'static str| {
+        cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.shortcut_search.update(cx, |i, cx| i.set_value(text, window, cx)))).unwrap();
+        rig.settle(cx);
+    };
+    look(&mut rig, cx, "chat");
+    assert!(rig.exists(cx, "shortcut-row-session.new") && !rig.exists(cx, "shortcut-row-session.stop"), "stopping the agent isn't called chat");
+    look(&mut rig, cx, "workspace");
+    assert!(rig.exists(cx, "shortcuts-work"));
+    rig.click(cx, "shortcut-search-clear");
+    assert!(rig.exists(cx, "shortcut-row-session.stop") && !rig.exists(cx, "shortcut-search-clear"));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[gpui_kit::test]
 fn a_clash_is_refused_and_the_shortcuts_dont_fire_meanwhile(cx: &mut TestAppContext) {
     let (mut rig, path) = shortcuts_rig(cx, "keys-clash", "{}");
     shortcuts_open(&mut rig, cx);
