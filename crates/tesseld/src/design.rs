@@ -312,9 +312,40 @@ pub fn remove(home: &Path, name: &str) -> Result<(), String> {
 }
 
 fn keep(home: &Path, dir: &Path, from: &str) -> Result<String, String> {
-    let at = [dir.to_path_buf(), dir.join(DIR), dir.join("design"), dir.join("docs")].into_iter().find(|d| read(d).is_some());
-    let files = at.and_then(|d| read(&d)).ok_or("there's no DESIGN.md there")?;
-    keep_files(home, files, dir, from)
+    let near = [dir.to_path_buf(), dir.join(DIR)].into_iter().find(|d| read(d).is_some());
+    let at = match near {
+        Some(d) => d,
+        None => {
+            let mut found = Vec::new();
+            deeper(dir, 4, &mut found);
+            match found.as_slice() {
+                [] => return Err("there's no DESIGN.md there".into()),
+                [one] => one.clone(),
+                many => {
+                    let names = many.iter().take(12).map(|d| d.strip_prefix(dir).unwrap_or(d).to_string_lossy().into_owned()).collect::<Vec<_>>().join(", ");
+                    return Err(format!("there are {} designs in it: add the link to one of these folders: {names}", many.len()));
+                }
+            }
+        }
+    };
+    let files = read(&at).ok_or("there's no DESIGN.md there")?;
+    keep_files(home, files, &at, from)
+}
+
+fn deeper(dir: &Path, left: usize, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut dirs: Vec<PathBuf> = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.') || n == "node_modules" || n == "target")).collect();
+    dirs.sort();
+    for d in dirs {
+        if out.len() >= 40 {
+            return;
+        }
+        if read(&d).is_some() {
+            out.push(d);
+        } else if left > 1 {
+            deeper(&d, left - 1, out);
+        }
+    }
 }
 
 fn keep_files(home: &Path, files: Files, dir: &Path, from: &str) -> Result<String, String> {
@@ -393,7 +424,7 @@ pub async fn add(home: &Path, from: &str, env: &[(String, String)]) -> Result<St
             if look.len() as u64 > FILE_MAX {
                 return Err("that's too big to be a DESIGN.md".into());
             }
-            if tokens(&look)?.is_empty() {
+            if crate::rules::front(&look).0.is_none() || tokens(&look)?.is_empty() {
                 return Err("that page isn't a DESIGN.md: link to the file itself".into());
             }
             let name = url.trim_end_matches('/').rsplit('/').find(|p| !p.eq_ignore_ascii_case(FILE)).unwrap_or("design").to_owned();
@@ -531,6 +562,13 @@ mod tests {
         let from = home.path().join("x");
         std::fs::create_dir_all(from.join("patterns")).unwrap();
         assert!(keep(home.path(), &from, "").unwrap_err().contains("no DESIGN.md"));
+        for (at, name) in [("examples/one", "One"), ("examples/two", "Two")] {
+            std::fs::create_dir_all(from.join(at)).unwrap();
+            std::fs::write(from.join(at).join(FILE), format!("---\nname: {name}\n---\n")).unwrap();
+        }
+        assert_eq!(keep(home.path(), &from, "").unwrap_err(), "there are 2 designs in it: add the link to one of these folders: examples/one, examples/two");
+        std::fs::remove_dir_all(from.join("examples/two")).unwrap();
+        assert_eq!(keep(home.path(), &from, "").unwrap(), "one", "the only one is the one meant");
         std::fs::write(from.join(FILE), "---\nname: Slate\n---\n").unwrap();
         assert!(keep(home.path(), &from, "").unwrap_err().contains("its own design"));
         std::fs::write(from.join(FILE), "---\nname: X\ncolors:\n  a: b\n---\n```yaml\ncolors:\n  c: d\n```\n").unwrap();
