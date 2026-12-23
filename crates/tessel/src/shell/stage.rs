@@ -897,12 +897,18 @@ fn screens_of(pictures: &[String]) -> Vec<usize> {
 pub(crate) fn clip(text: &str, lines: usize, chars: usize) -> String {
     let mut out: String = text.lines().take(lines).collect::<Vec<_>>().join("\n");
     if out.chars().count() > chars {
-        out = out.chars().take(chars).collect::<String>().trim_end().to_owned();
+        return whole_words(&out, chars);
     }
     if out.len() < text.trim_end().len() {
         out.push('…');
     }
     out
+}
+
+fn whole_words(text: &str, most: usize) -> String {
+    let short: String = text.chars().take(most).collect();
+    let end = if text.chars().count() > most { short.rfind(char::is_whitespace).unwrap_or(short.len()) } else { short.len() };
+    format!("{}…", short[..end].trim_end_matches([' ', ',', ':', ';', '(']))
 }
 
 pub(crate) fn first_sentences(text: &str, most: usize) -> String {
@@ -918,8 +924,7 @@ pub(crate) fn first_sentences(text: &str, most: usize) -> String {
         cut.push_str(part);
     }
     if cut.trim().is_empty() {
-        cut = text.chars().take(most).collect::<String>();
-        cut.push('…');
+        cut = whole_words(text, most);
     }
     cut.trim().to_owned()
 }
@@ -1075,7 +1080,44 @@ fn draft_pr(t: &Task) -> bool {
     pr_open(t) && draft_reason(t).is_some()
 }
 
+fn walk_ask(ask: &str) -> Option<(String, String)> {
+    let (count, rest) = ask.trim().split_once(" things on its list work for real.")?;
+    let (said, more) = rest.split_once("\n\n").unwrap_or((rest, ""));
+    let mut lead = format!("{count} things work.");
+    let mut why: Vec<String> = Vec::new();
+    match said.trim().split_once(" rounds of fixes: ").filter(|(head, _)| head.starts_with("Still not working after ")) {
+        Some((head, items)) => {
+            let rounds = head.trim_start_matches("Still not working after ");
+            let mut names: Vec<String> = Vec::new();
+            for item in items.split('“').skip(1) {
+                let Some((name, reason)) = item.split_once('”') else { continue };
+                names.push(format!("“{name}”"));
+                let reason = reason.trim().trim_start_matches('(').trim_end_matches([')', '.', ',', ' ']);
+                let whole = match reason.strip_suffix('…') {
+                    Some(cut) => cut.rfind(". ").map_or("", |i| &cut[..i + 1]),
+                    None => reason,
+                };
+                if !whole.is_empty() {
+                    why.push(format!("**{name}**: {whole}"));
+                }
+            }
+            lead.push_str(&format!(" {} still {} after {rounds} rounds of fixes.", names.join(", "), if names.len() == 1 { "fails" } else { "fail" }));
+        }
+        None => {
+            lead.push(' ');
+            lead.push_str(&said.trim().replace("” still doesn't after", "” still fails after").replace("” still don't after", "” still fail after"));
+        }
+    }
+    if !more.trim().is_empty() {
+        why.push(more.trim().to_owned());
+    }
+    Some((lead.trim().to_owned(), why.join("\n\n")))
+}
+
 pub(crate) fn needs_split(ask: &str) -> (String, String) {
+    if let Some(split) = walk_ask(ask) {
+        return split;
+    }
     let lines: Vec<&str> = ask.lines().collect();
     let need = lines.iter().position(|l| {
         let l = l.trim().trim_start_matches(['*', '-', ' ']);
@@ -1827,6 +1869,12 @@ mod tests {
         assert_eq!(head, "Needs an Orchard API token, and the reporter's domain.");
         assert!(rest.starts_with("Local checks pass") && rest.contains("- No credentials.") && !rest.contains("Needed:"));
         assert_eq!(needs_split("Which color?\n\nIt could be red or blue."), ("Which color?".to_owned(), "It could be red or blue.".to_owned()));
+        let walked = "11 of 12 things on its list work for real.\nStill not working after 3 rounds of fixes: “Root-owned listener” (In this sandbox my normal user has every Linux capability, and run that way Ports killed the root process on 8125. So I relaunched Ports with all capabilities dropped (setpriv). Run that way, 8125 wa…).";
+        let (head, rest) = needs_split(walked);
+        assert_eq!(head, "11 of 12 things work. “Root-owned listener” still fails after 3 rounds of fixes.");
+        assert_eq!(rest, "**Root-owned listener**: In this sandbox my normal user has every Linux capability, and run that way Ports killed the root process on 8125. So I relaunched Ports with all capabilities dropped (setpriv).");
+        let (head, rest) = needs_split("1 of 2 things on its list work for real. “Read a log” still doesn't after 3 rounds of fixes.\n\n**Read a log**: what's on screen is made up");
+        assert_eq!((head.as_str(), rest.as_str()), ("1 of 2 things work. “Read a log” still fails after 3 rounds of fixes.", "**Read a log**: what's on screen is made up"));
         assert_eq!(needs_split("Just one line."), ("Just one line.".to_owned(), String::new()));
     }
 }
