@@ -2,7 +2,6 @@ use super::board::page;
 use super::face::{Mood, face};
 use super::frame::{Mark, Thing, mark};
 use super::map::{Tally, plural};
-use super::stage::{asks, blocked, lacks};
 use super::task_page::{Body, Head, detail_tab, pieces};
 use super::team::rail_part;
 use super::*;
@@ -76,8 +75,6 @@ pub(crate) struct Job {
     pub live: bool,
     pub who: Option<String>,
     pub line: String,
-    pub asks: Option<SessionId>,
-    pub question: bool,
     pub at_ms: u64,
 }
 
@@ -361,9 +358,8 @@ impl Shell {
             Mark::Working => step.map(|x| x.name.clone()).or_else(|| s.activity.as_deref().map(sentence)).unwrap_or_default(),
             _ => String::new(),
         };
-        let blocked = s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked);
         let at_ms = run.map_or(s.updated_ms, |r| r.finished_ms.unwrap_or_else(|| r.started_ms.max(s.updated_ms)));
-        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, asks: s.asking.is_some().then_some(s.id), question: blocked || step.is_some_and(|x| x.state == tessel_proto::StepState::Asking), at_ms }
+        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms }
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {
@@ -385,7 +381,7 @@ impl Shell {
             Mark::Working | Mark::Checking | Mark::Paused => self.goal_doing(t),
             _ => String::new(),
         };
-        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, asks: None, question: asks(t) || blocked(t) || lacks(t) || !t.options.is_empty(), at_ms: t.updated_ms }
+        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, at_ms: t.updated_ms }
     }
 
     pub(crate) fn crew_has(&self, t: &Crew, repos: &[String], x: &Thing<'_>) -> bool {
@@ -797,6 +793,11 @@ impl Shell {
                         Doing::Task(t) => t.clone(),
                     };
                     h_flex()
+                        .id(SharedString::from(format!("team-need-{key}")))
+                        .test_support()
+                        .aria_label(SharedString::from(j.title.clone()))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_job(&does, cx)))
                         .w_full()
                         .px(theme::z(14.))
                         .py(theme::z(10.))
@@ -811,18 +812,18 @@ impl Shell {
                                 .child(div().w_full().line_clamp(2).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(j.line.replace('`', "")))
                                 .child(div().w_full().truncate().set(Type::Subheadline).text_color(p.secondary).child(j.title.clone())),
                         )
-                        .children(j.asks.map(|session| {
-                            let small = |id: &str, label: &'static str, kind| theme::button(&p, SharedString::from(format!("{id}-{session}")), label, None, kind);
-                            h_flex()
-                                .flex_shrink_0()
-                                .gap(theme::z(6.))
-                                .child(small("team-deny", "Deny", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.now_answer(session, false, cx))).test_support())
-                                .child(small("team-allow", "Allow", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(session, true, cx))).test_support())
-                        }))
-                        .when(j.asks.is_none(), |d| d.child(theme::button(&p, SharedString::from(format!("team-open-{key}")), if j.question { "Answer" } else { "Open" }, None, if j.question { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }).on_click(cx.listener(move |this, _, _, cx| this.open_job(&does, cx))).test_support()))
+                        .children(self.job_act(&j.does, cx))
                 }))
                 .into_any_element();
         Some(v_flex().w_full().gap(theme::z(8.)).child(card).children(more).into_any_element())
+    }
+
+    fn job_act(&self, does: &Doing, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let x = match does {
+            Doing::Run(s) => Thing::Chat(self.model.sessions.iter().find(|x| x.id == *s)?),
+            Doing::Task(t) => Thing::Task(self.tasks.iter().find(|x| x.id == *t)?),
+        };
+        Some(self.need_act(&x, "team", false, cx))
     }
 
     pub(crate) fn open_job(&mut self, does: &Doing, cx: &mut Context<Self>) {

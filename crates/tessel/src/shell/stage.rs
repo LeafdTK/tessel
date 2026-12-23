@@ -1037,7 +1037,7 @@ impl Shell {
                     .when(wide(620.), |d| d.child(said_el(&said).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
             .when(wide(760.), |d| d.children(self.project_note(super::map::chat_repo(s))))
-            .children((mark == Mark::Needs).then(|| if s.asking.is_some() && wide(700.) && said.chars().count() <= super::now::ALLOW_IN_A_ROW { self.allow_or_deny(id, "board", cx) } else { self.chat_answer(s, "board", cx) }))
+            .children((mark == Mark::Needs).then(|| self.need_act(&frame::Thing::Chat(s), "board", !wide(700.), cx)))
             .when(wide(1000.), |d| d.child(div().w(theme::z(76.)).flex_shrink_0()))
             .when(wide(900.), |d| d.child(h_flex().w(theme::z(if wide(1000.) { 92. } else { 76. })).flex_shrink_0().justify_end().child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary))))
             .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
@@ -1076,7 +1076,7 @@ impl Shell {
                     super::open_url(cx, &url);
                 })
         });
-        let answer = (self.mark_of(t) == frame::Mark::Needs).then(|| self.need_answer(t, "board", cx));
+        let answer = (self.mark_of(t) == frame::Mark::Needs).then(|| self.need_act(&frame::Thing::Task(t), "board", false, cx));
         frame::row(&p, format!("board-row-{}", t.id))
             .h(theme::z(frame::BAND_H))
             .min_h(theme::z(frame::BAND_H))

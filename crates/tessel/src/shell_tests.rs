@@ -4612,6 +4612,27 @@ fn a_teams_workflow_runs_from_its_room_and_you_stay_there(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_needs_you_row_has_the_same_action_on_every_page(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    let wants: Vec<String> = rig.shell.read_with(cx, |s, _| s.tasks.iter().filter(|t| s.wants_you(t) && !s.is_goal(t)).map(|t| t.id.clone()).collect());
+    assert!(!wants.is_empty());
+    let acts = |rig: &mut Rig, cx: &mut TestAppContext| -> Vec<(String, &'static str)> {
+        let all = ["task-change", "task-land", "row-choose", "row-pr"];
+        wants.iter().flat_map(|id| all.iter().map(move |a| (id.clone(), *a))).filter(|(id, a)| rig.exists(cx, SharedString::from(format!("{a}-{id}")))).collect()
+    };
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    let now = acts(&mut rig, cx);
+    assert_eq!(now.len(), wants.len());
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
+    assert_eq!(acts(&mut rig, cx), now);
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "engineering"})).unwrap();
+    assert!(rig.exists(cx, "team-needs"));
+    assert_eq!(acts(&mut rig, cx), now, "a room offers what Now does");
+    rig.click(cx, SharedString::from(format!("team-need-{}", wants[0])));
+    assert!(rig.exists(cx, "task-change"), "and its row opens the task");
+}
+
+#[gpui_kit::test]
 fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     let s = crate::shots::sid(78);

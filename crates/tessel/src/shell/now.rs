@@ -191,7 +191,20 @@ impl Shell {
         lead.replace('`', "")
     }
 
-    pub(crate) fn need_answer(&self, t: &Task, at: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn need_act(&self, x: &frame::Thing<'_>, at: &str, tight: bool, cx: &mut Context<Self>) -> AnyElement {
+        match x {
+            frame::Thing::Task(t) => self.need_answer(t, at, cx),
+            frame::Thing::Team(t) => self.team_fix(t, at, cx),
+            frame::Thing::Chat(s) if s.asking.is_none() || tight => self.chat_answer(s, at, cx),
+            frame::Thing::Chat(s) if s.activity.as_ref().is_some_and(|a| a.chars().count() > ALLOW_IN_A_ROW) => {
+                let id = s.id;
+                self.act_button(format!("{at}-read-{id}"), "Read it all", move |this, window, cx| this.open_chat(id, window, cx), cx)
+            }
+            frame::Thing::Chat(s) => self.allow_or_deny(s.id, at, cx),
+        }
+    }
+
+    fn need_answer(&self, t: &Task, at: &str, cx: &mut Context<Self>) -> AnyElement {
         if !self.plan_stalled(t) {
             return self.row_answer(t, cx);
         }
@@ -208,7 +221,7 @@ impl Shell {
         let p = self.palette.get();
         let id = t.id.clone();
         let lead = if self.plan_stalled(t) { self.doing(t) } else { self.need_lead(t, roomy) };
-        let answer = self.need_answer(t, "now", cx);
+        let answer = self.need_act(&frame::Thing::Task(t), "now", false, cx);
         self.need_row(format!("stage-task-{}", t.id), needing(&t.id, &p), &t.title, &lead, false, roomy)
             .children(self.project_note(&t.repo))
             .child(answer)
@@ -223,7 +236,7 @@ impl Shell {
         if s.asking.is_some() {
             return self.act_button(format!("{at}-answer-{id}"), "Answer", move |this, window, cx| this.open_chat(id, window, cx), cx);
         }
-        if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
+        if s.run.as_ref().is_some_and(|r| !r.done()) || s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
             return if s.pr.as_ref().and_then(super::following::trouble).is_some() {
                 self.act_button(format!("{at}-fix-{id}"), "Fix", move |this, _, cx| this.fix_pr(id, cx), cx)
             } else {
@@ -242,7 +255,7 @@ impl Shell {
         )
     }
 
-    pub(crate) fn allow_or_deny(&self, id: tessel_proto::SessionId, at: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn allow_or_deny(&self, id: tessel_proto::SessionId, at: &str, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .flex_shrink_0()
             .gap(theme::z(8.))
@@ -263,14 +276,8 @@ impl Shell {
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
         };
         let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), self.chat_title(s), &lead, asking, roomy).children(self.project_note(super::map::chat_repo(s)));
-        let row = if asking && lead.chars().count() > ALLOW_IN_A_ROW {
-            row.child(self.act_button(format!("now-read-{id}"), "Read it all", open, cx))
-        } else if asking {
-            row.child(self.allow_or_deny(id, "now", cx))
-        } else {
-            row.child(self.chat_answer(s, "now", cx))
-        };
-        row.child(self.later_el(Later::Session(id), &id.to_string(), cx))
+        row.child(self.need_act(&frame::Thing::Chat(s), "now", false, cx))
+            .child(self.later_el(Later::Session(id), &id.to_string(), cx))
             .child(frame::time(&p, super::stage::age_of(since, now)))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .into_any_element()
@@ -281,12 +288,12 @@ impl Shell {
         let id = t.id.clone();
         let lead = t.problems.first().map(|x| super::sentence(x)).unwrap_or_default();
         self.need_row(format!("now-team-{}", t.id), super::teams::tile(t, 22., &p).into_any_element(), &t.name, &lead, false, roomy)
-            .child(self.team_fix(t, "now", cx))
+            .child(self.need_act(&frame::Thing::Team(t), "now", false, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))
             .into_any_element()
     }
 
-    pub(crate) fn team_fix(&self, t: &tessel_proto::team::Team, at: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn team_fix(&self, t: &tessel_proto::team::Team, at: &str, cx: &mut Context<Self>) -> AnyElement {
         if self.on_host() {
             let id = t.id.clone();
             return self.act_button(format!("{at}-team-open-{id}"), "Open", move |this, _, cx| this.open_room(&id, cx), cx);
@@ -641,7 +648,7 @@ pub(crate) fn inline(text: &str, p: &Palette) -> StyledText {
 
 const NEEDS_SHOWN: usize = 6;
 const ROOMY_UNTIL: usize = 3;
-pub(crate) const ALLOW_IN_A_ROW: usize = 90;
+const ALLOW_IN_A_ROW: usize = 90;
 const DECIDED_SHOWN: usize = 5;
 const DECIDED_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
 const RUNNING_SHOWN: usize = 8;
