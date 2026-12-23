@@ -13,6 +13,7 @@ const TILE: f32 = 228.;
 const LINES: usize = 8;
 const LANES_LEAST: f32 = 680.;
 const ACROSS: usize = 3;
+const SCREEN_H: f32 = 420.;
 const ROUND: f32 = 6.;
 const WATCHED: Duration = Duration::from_millis(2500);
 const UNANSWERED: Duration = Duration::from_secs(10);
@@ -718,7 +719,10 @@ impl Shell {
         let p = self.palette.get();
         let m = self.goal.machines.get(&t.id)?;
         if let Some(frame) = m.frame.clone() {
-            return Some(super::board::page_card(&p).p(theme::z(6.)).child(div().relative().w_full().h(theme::z(420.)).overflow_hidden().child(div().absolute().inset_0().child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Contain)))).into_any_element());
+            let size = frame.size(0);
+            let ratio = i32::from(size.width).max(1) as f32 / i32::from(size.height).max(1) as f32;
+            let screen = div().w_full().max_w(theme::z(SCREEN_H * ratio)).aspect_ratio(ratio).overflow_hidden().child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Contain));
+            return Some(super::board::page_card(&p).p(theme::z(6.)).items_center().child(screen).into_any_element());
         }
         let (said, code) = command(&m.look)?;
         let output: Vec<String> = m.look.output.iter().rev().take(18).rev().cloned().collect();
