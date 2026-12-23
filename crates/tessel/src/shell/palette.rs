@@ -115,6 +115,11 @@ impl Shell {
 
     /// everything the palette can offer, before searching.
     pub(crate) fn palette_items(&self) -> Vec<Item> {
+        let favorites = self.favorites();
+        let starred = |s: &crate::commands::Spec| {
+            let n = (s.id == "model.favorite").then(|| serde_json::from_str::<serde_json::Value>(s.preset).ok()?.get("n")?.as_u64()).flatten()?;
+            favorites.get((n as usize).checked_sub(1)?).map(|f| self.model_name(&f.model))
+        };
         let mut items: Vec<Item> = crate::commands::COMMANDS
             .iter()
             .enumerate()
@@ -125,10 +130,11 @@ impl Shell {
                 "session.archive" => !self.show_new && self.model.open_summary().is_some_and(|o| if s.preset == "{}" { o.archived_ms.is_none() && self.why_not_archive(o).is_none() } else { o.archived_ms.is_some() }),
                 "session.allow" => self.model.open.as_ref().is_some_and(|o| o.pending.iter().any(|p| !p.is_question)),
                 "session.fork" | "session.retry" | "workflow.from_chat" => !self.show_new && self.model.open_summary().is_some(),
+                "model.favorite" => starred(s).is_some(),
                 _ => true,
             })
             .map(|(at, s)| Item {
-                title: s.title.into(),
+                title: starred(s).map_or_else(|| s.title.into(), |m| format!("Use {m}").into()),
                 note: None,
                 icon: s.icon,
                 keys: self.ui.shortcuts.caps(at).map(Into::into),
