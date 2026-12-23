@@ -2,6 +2,7 @@ use super::board::page;
 use super::face::{Mood, face};
 use super::frame::{Mark, mark};
 use super::map::plural;
+use super::stage::{asks, blocked, lacks};
 use super::task_page::{Body, Head, detail_tab, pieces};
 use super::team::rail_part;
 use super::*;
@@ -74,6 +75,7 @@ pub(crate) struct Job {
     pub who: Option<String>,
     pub line: String,
     pub asks: Option<SessionId>,
+    pub question: bool,
     pub at_ms: u64,
 }
 
@@ -332,9 +334,9 @@ impl Shell {
         use tessel_proto::StepState;
         let run = s.run.as_ref()?;
         let parts: Vec<&SessionSummary> = std::iter::once(s).chain(self.model.sessions.iter().filter(|k| k.parent == Some(s.id) && k.run.is_none())).collect();
-        let asks = parts.iter().find(|k| k.asking.is_some()).map(|k| k.id);
+        let waiting = parts.iter().find(|k| k.asking.is_some()).map(|k| k.id);
         let step = run.steps.get(run.at);
-        let waits = !run.done() && (asks.is_some() || step.is_some_and(|x| x.state == StepState::Asking) || parts.iter().any(|k| self.chat_mark(k) == Mark::Needs && super::now::told_you(k) && k.run_state != tessel_proto::RunState::Working));
+        let waits = !run.done() && (waiting.is_some() || step.is_some_and(|x| x.state == StepState::Asking) || parts.iter().any(|k| self.chat_mark(k) == Mark::Needs && super::now::told_you(k) && k.run_state != tessel_proto::RunState::Working));
         let mark = if run.failed.is_some() {
             Mark::Failed
         } else if waits {
@@ -352,7 +354,7 @@ impl Shell {
             _ => String::new(),
         };
         let title = if s.goal.trim().is_empty() { run.name.clone() } else { s.goal.clone() };
-        Some(Job { does: Doing::Run(s.id), title, mark, live: mark == Mark::Working, who, line, asks, at_ms: run.finished_ms.unwrap_or_else(|| run.started_ms.max(s.updated_ms)) })
+        Some(Job { does: Doing::Run(s.id), title, mark, live: mark == Mark::Working, who, line, asks: waiting, question: parts.iter().any(|k| k.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked)) || step.is_some_and(|x| x.state == StepState::Asking), at_ms: run.finished_ms.unwrap_or_else(|| run.started_ms.max(s.updated_ms)) })
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {
@@ -374,7 +376,7 @@ impl Shell {
             Mark::Working | Mark::Checking => self.goal_doing(t),
             _ => String::new(),
         };
-        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, asks: None, at_ms: t.updated_ms }
+        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, asks: None, question: asks(t) || blocked(t) || lacks(t) || !t.options.is_empty(), at_ms: t.updated_ms }
     }
 
     pub(crate) fn crew_state(&self, t: &Crew) -> State {
@@ -788,7 +790,7 @@ impl Shell {
                                 .child(small("team-deny", "Deny", theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.now_answer(session, false, cx))).test_support())
                                 .child(small("team-allow", "Allow", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.now_answer(session, true, cx))).test_support())
                         }))
-                        .when(j.asks.is_none(), |d| d.child(theme::button(&p, SharedString::from(format!("team-open-{key}")), "Answer", None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.open_job(&does, cx))).test_support()))
+                        .when(j.asks.is_none(), |d| d.child(theme::button(&p, SharedString::from(format!("team-open-{key}")), if j.question { "Answer" } else { "Open" }, None, if j.question { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }).on_click(cx.listener(move |this, _, _, cx| this.open_job(&does, cx))).test_support()))
                 }))
                 .into_any_element();
         Some(v_flex().w_full().gap(theme::z(8.)).child(card).children(more).into_any_element())
