@@ -6,8 +6,7 @@ use super::stage::{asks, blocked, lacks, stuck};
 use super::*;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 
-pub(crate) const RAIL: f32 = 272.;
-const RAIL_FROM: f32 = 980.;
+const UNDER: f32 = 520.;
 const LANES_H: f32 = 240.;
 const LONG_WORD: usize = 14;
 const CARDS: usize = 5;
@@ -16,7 +15,7 @@ const MEMORY: usize = 5;
 const LISTED: usize = 9;
 
 pub(crate) struct Work<'a> {
-    pub rail: Vec<AnyElement>,
+    pub under: Vec<AnyElement>,
     pub kids: Vec<&'a Task>,
     pub chats: Vec<&'a SessionSummary>,
     pub machines: Vec<&'a Task>,
@@ -60,26 +59,17 @@ fn breakable(title: &str) -> String {
 }
 
 impl Shell {
-    pub(crate) fn stage_size(&self) -> (f32, f32) {
-        self.map_places.borrow().get("stage").map_or((1000., 700.), |b| (f32::from(b.size.width), f32::from(b.size.height)))
-    }
-
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let (w, _) = self.stage_size();
-        let side = w >= f32::from(theme::z(RAIL_FROM));
-        let Work { rail, kids, chats, machines, quiet } = work;
+        let Work { under, kids, chats, machines, quiet } = work;
         let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, None, cx));
         let computers = self.computers(&machines, cx).map(|c| super::task_page::pieces(&p, vec![c]).pt(theme::z(24.)).border_t_1().border_color(p.separator));
-        let split = |rail: Vec<AnyElement>| rail.into_iter().enumerate().map(|(i, r)| div().w_full().when(i > 0, |d| d.pt(theme::z(18.)).border_t_1().border_color(p.separator)).child(r)).collect::<Vec<_>>();
-        let (beside, under) = if side { (rail, Vec::new()) } else { (Vec::new(), rail) };
-        h_flex()
+        div()
             .id(id)
             .test_support()
             .size_full()
-            .items_stretch()
             .child(
-                div().id("work-scroll").flex_1().min_w_0().h_full().overflow_x_hidden().overflow_y_scroll().child(
+                div().id("work-scroll").size_full().overflow_x_hidden().overflow_y_scroll().child(
                     v_flex()
                         .w_full()
                         .px(theme::z(super::frame::GUTTER))
@@ -89,10 +79,9 @@ impl Shell {
                         .children(board)
                         .children(quiet)
                         .children(computers)
-                        .when(!under.is_empty(), |d| d.child(v_flex().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).gap(theme::z(18.)).children(split(under)))),
+                        .when(!under.is_empty(), |d| d.child(h_flex().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).items_start().gap(theme::z(40.)).children(under.into_iter().map(|part| div().flex_1().min_w_0().max_w(theme::z(UNDER)).child(part))))),
                 ),
             )
-            .when(!beside.is_empty(), |d| d.child(div().id("work-rail").w(theme::z(RAIL)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(v_flex().w_full().p(theme::z(super::frame::GUTTER)).gap(theme::z(18.)).children(split(beside)))))
             .into_any_element()
     }
 
@@ -405,13 +394,12 @@ impl Shell {
     pub(crate) fn team_page(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
         self.goal_watching();
         let team = self.team_named(repo);
-        let agents = self.team_agents(&team);
-        let rail = [self.rail_goals(&team.goals, cx), self.rail_agents(&agents, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
+        let under = [self.rail_goals(&team.goals, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
         let quiet = (team.tasks.is_empty() && team.chats.is_empty()).then(|| {
             let past: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.walk && !self.is_goal(t) && t.state.finished()).collect();
             self.goal_tasks("Earlier", &past, cx).map(|x| super::task_page::pieces(&self.palette.get(), vec![x]).into_any_element()).unwrap_or_else(|| super::board::page_note(&self.palette.get(), "No tasks yet".into()))
         });
-        self.work_page("team-page", Work { rail, kids: self.planners(&team).chain(team.tasks.iter().copied()).collect(), chats: team.chats.clone(), machines: self.team_machines(&team), quiet }, cx)
+        self.work_page("team-page", Work { under, kids: self.planners(&team).chain(team.tasks.iter().copied()).collect(), chats: team.chats.clone(), machines: self.team_machines(&team), quiet }, cx)
     }
 
     pub(crate) fn team_machines<'a>(&self, team: &super::map::Team<'a>) -> Vec<&'a Task> {

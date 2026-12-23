@@ -3880,8 +3880,8 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     rig.click(cx, "map-team-shop");
     std::thread::sleep(Duration::from_millis(900));
     rig.settle(cx);
-    assert!(rig.exists(cx, "team-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "agent-gb05"));
-    assert!(!rig.exists(cx, "agent-gb01"), "an agent that is done isn't working here");
+    assert!(rig.exists(cx, "team-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-card-gb05"));
+    assert!(!rig.exists(cx, "agent-gb05"), "a card is said once");
     rig.click(cx, "work-goal-goal-busy");
     assert!(rig.exists(cx, "goal-page"));
     rig.click(cx, "work-back");
