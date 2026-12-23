@@ -397,6 +397,11 @@ impl Shell {
             wires.push(Wire { from: c.from.clone(), to: c.to.clone(), live: c.live, lane: n, way: b.cmp(&a), edge: leads(if a < b { &c.from } else { &c.to }) });
         }
 
+        if m.rows.len() > 1 {
+            let under = self.teams_page.under.as_deref();
+            wires.retain(|w| under.is_some_and(|t| w.from == t || w.to == t));
+        }
+
         let line = || div().absolute().bg(p.tertiary.opacity(0.45));
         let trunk = -f32::from(theme::z(TRUNK));
         let last = m.rows.len().saturating_sub(1);
@@ -434,6 +439,15 @@ impl Shell {
         tree.children((!wires.is_empty()).then(|| calls_drawn(self.map_places.clone(), wires, &p))).into_any_element()
     }
 
+    pub(crate) fn map_under(&mut self, team: &str, on: bool) {
+        let under = &mut self.teams_page.under;
+        if on {
+            *under = Some(team.to_owned());
+        } else if under.as_deref() == Some(team) {
+            *under = None;
+        }
+    }
+
     fn map_block(&self, m: &Tree<'_>, b: &Block, each: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let gap = f32::from(theme::z(GAP));
@@ -467,6 +481,7 @@ impl Shell {
         let hung = h_flex().w_full().items_start().gap(px(gap)).children(cols);
         let Some(k) = b.crew else { return div().w(px(wide)).flex_shrink_0().child(hung).into_any_element() };
         let t = m.crews[k];
+        let under = t.id.clone();
         let on = super::teams::OnMap { key: format!("{}{}", super::teams::CREW, t.id), line: b.hung.is_empty() };
         let card = f32::from(theme::z(CARD_MOST)).min(wide).max(each);
         let line = || div().absolute().bg(p.tertiary.opacity(0.45));
@@ -489,7 +504,16 @@ impl Shell {
             .flex_shrink_0()
             .items_center()
             .child(placed(self.map_places.clone(), format!("{BLOCK}{}", t.id)))
-            .child(div().w(px(card)).child(self.crew_card(t, format!("map-crew-{}", t.id), &m.states[k], Some(on), cx)))
+            .child(
+                div()
+                    .id(SharedString::from(format!("map-over-{}", t.id)))
+                    .w(px(card))
+                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        this.map_under(&under, *on);
+                        cx.notify();
+                    }))
+                    .child(self.crew_card(t, format!("map-crew-{}", t.id), &m.states[k], Some(on), cx)),
+            )
             .when(!b.hung.is_empty(), |d| d.child(joint).child(hung))
             .into_any_element()
     }

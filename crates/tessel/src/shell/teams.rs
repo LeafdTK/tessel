@@ -40,6 +40,7 @@ pub(crate) struct Teams {
     pub(crate) room: Room,
     pub(crate) wrong: Option<String>,
     pub(crate) form: Option<super::team_form::TeamForm>,
+    pub(crate) under: Option<String>,
 }
 
 impl Teams {
@@ -57,6 +58,7 @@ impl Teams {
             room: Room::Work,
             wrong: None,
             form: None,
+            under: None,
         }
     }
 }

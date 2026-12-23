@@ -558,6 +558,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "teams-new-error", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "map-teams", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
+    Screen { name: "map-teams-over", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "map-teams-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-zoom", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -919,6 +920,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                     s.teams_page.room = crate::shell::teams::Room::Chat;
                 }
             });
+        }
+        if screen.name == "map-teams-over" {
+            let _ = window.update(cx, |s, _, _| s.map_under("deadlines", true));
         }
         if screen.name == "teams-edit" || screen.name.starts_with("teams-new") {
             let _ = window.update(cx, |s, window, cx| {
