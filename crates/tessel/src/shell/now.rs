@@ -360,10 +360,14 @@ impl Shell {
                             .gap(theme::z(1.))
                             .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
                             .child(
-                                div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(match notes.len() {
-                                    1 => self.by_name(&decision_line(&last.text)),
-                                    n => format!("{} (and {} more)", super::stage::clip(&self.by_name(&decision_line(&last.text)), 1, DECIDED_CHARS), n - 1),
-                                }),
+                                h_flex()
+                                    .w_full()
+                                    .gap(theme::z(8.))
+                                    .items_start()
+                                    .set(Type::Subheadline)
+                                    .text_color(p.secondary)
+                                    .child(div().min_w_0().line_clamp(2).text_ellipsis().child(self.by_name(&decision_line(&last.text))))
+                                    .when(notes.len() > 1, |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.tertiary).child(format!("+{}", notes.len() - 1)))),
                             ),
                     )
                     .child(
@@ -538,19 +542,26 @@ pub(crate) fn today_from(now: u64) -> u64 {
     day.and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).map_or(now, |t| t.timestamp_millis() as u64)
 }
 
-pub(crate) fn decision_line(text: &str) -> String {
+pub(crate) fn decision(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "").replace('`', "");
     let own = ["so it decided: “", "decided for itself: “"].iter().find_map(|k| flat.split_once(k)).map(|(_, rest)| rest.split("”. Keep it").next().unwrap_or(rest).to_owned());
-    let said = own.as_deref().unwrap_or(&flat);
-    let said = said.split_once(", so it's yours").map_or(said, |(head, _)| head).trim_start_matches("- ");
-    let end = said.match_indices(". ").map(|(i, _)| i).find(|i| *i > 12).unwrap_or(said.len());
-    let line = super::sentence(said[..end].trim_end_matches('.'));
-    if own.is_none() {
-        return line;
+    let said = own.unwrap_or(flat).replace(" (auth, secrets, migrations or infra)", "");
+    let said = said.trim_start_matches("- ");
+    let handed = [", so it's yours to land", ", so it's yours to merge"].iter().find_map(|k| said.split_once(k));
+    match handed {
+        Some((why, rest)) => {
+            let mut why = why.chars();
+            let first = why.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
+            format!("Merged, though {first}{}{rest}", why.as_str())
+        }
+        None => super::sentence(said),
     }
-    let mut rest = line.chars();
-    let first = rest.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
-    format!("Went ahead without asking: {first}{}", rest.as_str())
+}
+
+pub(crate) fn decision_line(text: &str) -> String {
+    let said = decision(text);
+    let end = said.match_indices(". ").map(|(i, _)| i).find(|i| *i > 12).unwrap_or(said.len());
+    said[..end].trim_end_matches('.').to_owned()
 }
 
 pub(crate) fn lead_of(text: &str) -> (String, String) {
@@ -585,7 +596,6 @@ const NEEDS_SHOWN: usize = 6;
 const ROOMY_UNTIL: usize = 3;
 pub(crate) const ALLOW_IN_A_ROW: usize = 90;
 const DECIDED_SHOWN: usize = 5;
-const DECIDED_CHARS: usize = 120;
 const DECIDED_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
 const RUNNING_SHOWN: usize = 8;
 
@@ -622,9 +632,9 @@ mod tests {
     #[test]
     fn a_decision_reads_as_one_short_line() {
         let own = "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to merge. The reviewer says: The palette works.”. Keep it, or tell it what to change.";
-        assert_eq!(decision_line(own), "Went ahead without asking: it touches risky code (auth, secrets, migrations or infra)");
+        assert_eq!(decision_line(own), "Merged, though it touches risky code");
         let away = "You were away, so it decided for itself: “couldn't merge: `gh` said no”. Keep it, or tell it what to change.";
-        assert_eq!(decision_line(away), "Went ahead without asking: couldn't merge: gh said no");
+        assert_eq!(decision_line(away), "Couldn't merge: gh said no");
         assert_eq!(decision_line("UI in GPUI (Zed's framework): drawn natively. Chose it over iced."), "UI in GPUI (Zed's framework): drawn natively");
         assert_eq!(decision_line("Decisions:\n- **Proof is local only.** No Mac"), "Decisions: - Proof is local only");
     }

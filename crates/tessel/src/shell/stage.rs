@@ -989,7 +989,7 @@ pub(crate) fn check_name(command: &str, rule: Option<&str>) -> String {
 fn told_history(notes: &[tessel_proto::task::TaskNote]) -> Vec<(&tessel_proto::task::TaskNote, String)> {
     let mut out: Vec<(&tessel_proto::task::TaskNote, String)> = Vec::new();
     for n in notes {
-        let Some(said) = (if n.by == "tessel" { told(&n.text) } else { Some(super::sentence(&n.text)) }) else { continue };
+        let Some(said) = (if n.by == "tessel" { told(&n.text) } else { Some(if n.by == "decided" { super::now::decision(&n.text) } else { super::sentence(&n.text) }) }) else { continue };
         out.push((n, said));
     }
     let mut kept: Vec<(&tessel_proto::task::TaskNote, String, usize)> = Vec::new();
@@ -1216,6 +1216,7 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
     }
     match t.state {
         TaskState::Review if stuck(t) => ("Needs you", p.blocked),
+        TaskState::Landed if t.walk => ("All works", p.finished),
         TaskState::Landed if draft_pr(t) => ("Draft PR", p.blocked),
         TaskState::Landed if pr_open(t) => ("Ready to merge", p.accent),
         TaskState::Running => ("Working", p.info),
@@ -1227,7 +1228,6 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
         TaskState::Ready => ("To do", p.secondary),
         TaskState::Draft => ("Draft", p.tertiary),
         TaskState::Landed if t.walk && t.tried.iter().any(|c| !c.ok) => ("Found faults", p.failed),
-        TaskState::Landed if t.walk => ("All works", p.finished),
         TaskState::Landed => ("Done", p.finished),
         TaskState::Dropped => ("Dropped", p.tertiary),
         _ => ("Unknown", p.tertiary),
@@ -1900,6 +1900,9 @@ mod tests {
         let note = |at_ms, text: &str| tessel_proto::task::TaskNote { at_ms, by: "tessel".into(), text: text.into() };
         let twice = [note(1, "stopped python3 at 13.2 GB: it was about to use up this computer's memory"), note(2, "stopped python3 at 13.4 GB: it was about to use up this computer's memory"), note(3, "in final review")];
         assert_eq!(super::told_history(&twice).len(), 1, "the same thing over and over is said once");
+        assert_eq!(super::told_history(&twice)[0].1, "Stopped python3, which was using too much memory (2 times)");
+        let own = [tessel_proto::task::TaskNote { at_ms: 4, by: "decided".into(), text: "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: it works.”. Keep it, or tell it what to change.".into() }];
+        assert_eq!(super::told_history(&own)[0].1, "Merged, though it touches risky code. The reviewer says: it works.");
     }
 
     #[test]
