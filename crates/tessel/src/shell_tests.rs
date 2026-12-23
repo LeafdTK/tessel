@@ -3938,6 +3938,30 @@ fn a_goal_s_only_question_is_answered_at_the_top_and_said_once(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn a_task_that_fails_its_checks_lists_them(cx: &mut TestAppContext) {
+    use tessel_proto::proof::{Proof, Verified};
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    let mut all = crate::shots::goal::family("busy");
+    if let Some(t) = all.iter_mut().find(|t| t.id == "gb08") {
+        t.session = Some(sid(1));
+        t.failure = Some(tessel_proto::task::FailureClass::VerifyFailed);
+        t.ask = Some("It still fails its checks after 2 tries: `cargo test -q` fails".into());
+    }
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: all }) }]);
+    rig.click(cx, "goal-card-gb08");
+    assert!(rig.exists(cx, "task-checks-failed"), "the check it names is listed even before its results are here");
+    let ran = |command: &str, ok: bool| Verified { command: command.into(), ok, output: String::new(), ms: 1, rule: None };
+    let mut chat = session(1, "Fix login", RunState::Idle, None);
+    chat.proof = Some(Proof { verify: vec![ran("cargo fmt --check", true), ran("cargo test -q", false)], ..Proof::default() });
+    rig.feed(cx, vec![UiEvent::Session(chat.clone())]);
+    assert!(rig.exists(cx, "task-checks-failed") && !rig.exists(cx, "task-checks"), "all of them in one list");
+    chat.proof = Some(Proof { verify: vec![ran("cargo fmt --check", true)], ..Proof::default() });
+    rig.feed(cx, vec![UiEvent::Session(chat)]);
+    assert!(!rig.exists(cx, "task-checks-failed") && rig.exists(cx, "task-checks"));
+}
+
+#[gpui_kit::test]
 fn a_goal_that_asks_is_answered_on_its_page(cx: &mut TestAppContext) {
     use tessel_proto::task::TaskAct;
     let mut rig = watching(cx, "needs");

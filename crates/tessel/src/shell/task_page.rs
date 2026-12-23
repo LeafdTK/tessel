@@ -389,6 +389,9 @@ impl Shell {
         if swatched && t.state == TaskState::Review {
             all.push(("Options".into(), None, self.stage_looks(t, shown, cx)));
         }
+        let checks = self.stage_checks(t, &p);
+        let (first, checks) = if t.state == TaskState::Review { (checks, None) } else { (None, checks) };
+        all.extend(first);
         let why = why_of(t).unwrap_or_default();
         let led = !why.is_empty();
         all.extend(self.long_why(t, cx));
@@ -409,7 +412,7 @@ impl Shell {
         let (first, last) = if t.state.finished() || swatched { (looks, None) } else { (None, looks) };
         all.extend(first);
         all.extend(self.stage_review(t, &p, cx));
-        all.extend(self.stage_failing(t, &p));
+        all.extend(checks);
         all.extend(last);
         let spec = t.spec.trim();
         if !t.walk && !spec.is_empty() && spec != t.title.trim() {
@@ -521,23 +524,23 @@ impl Shell {
     fn rail_checks(&self, t: &Task, p: &Palette) -> Option<AnyElement> {
         let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.as_ref())?;
         let all: Vec<(bool, String)> = proof.verify.iter().map(|v| (v.ok, check_name(&v.command, v.rule.as_deref()))).chain(proof.tried.iter().map(|t| (t.ok, t.title.clone()))).collect();
-        if all.is_empty() {
+        if all.is_empty() || all.iter().any(|(ok, _)| !ok) {
             return None;
         }
-        let passed = all.iter().filter(|(ok, _)| *ok).count();
+        let passed = all.len();
         let mut list = v_flex().w_full().gap(theme::z(2.));
-        for (ok, name) in &all {
+        for (_, name) in &all {
             list = list.child(
                 h_flex()
                     .w_full()
                     .py(theme::z(5.))
                     .gap(theme::z(8.))
                     .items_start()
-                    .child(div().mt(theme::z(1.)).child(mark(if *ok { Mark::Done } else { Mark::Failed }, false, p)))
+                    .child(div().mt(theme::z(1.)).child(mark(Mark::Done, false, p)))
                     .child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(name.clone())),
             );
         }
-        let count = div().set(Type::Subheadline).font_features(theme::tabular()).text_color(if passed == all.len() { p.secondary } else { p.failed }).child(if passed == all.len() { format!("{passed} passed") } else { format!("{} failed", all.len() - passed) });
+        let count = div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("{passed} passed"));
         Some(
             v_flex()
                 .id("task-checks")
@@ -550,28 +553,34 @@ impl Shell {
         )
     }
 
-    fn stage_failing(&self, t: &Task, p: &Palette) -> Option<Piece> {
-        let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.as_ref())?;
+    fn stage_checks(&self, t: &Task, p: &Palette) -> Option<Piece> {
+        let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.as_ref());
+        let named = |name: String, command: &str| {
+            let command = command.to_owned();
+            v_flex().gap(theme::z(4.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name)).child(div().min_w_0().set(Type::Code).text_color(p.secondary).child(command))
+        };
         let mut rows: Vec<Div> = Vec::new();
-        for v in proof.verify.iter().filter(|v| !v.ok) {
-            let tail: Vec<&str> = v.output.lines().filter(|l| !l.trim().is_empty()).rev().take(6).collect();
-            rows.push(
-                v_flex()
-                    .gap(theme::z(4.))
-                    .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(check_name(&v.command, v.rule.as_deref())))
-                    .child(div().min_w_0().truncate().set(Type::Code).text_color(p.secondary).child(v.command.clone()))
-                    .children(tail.into_iter().rev().map(|l| div().min_w_0().set(Type::Code).text_color(p.failed).child(l.to_owned()))),
-            );
+        if proof.is_none() {
+            rows.extend(failing_check(t).map(|c| named(check_name(&c, None), &c)));
         }
-        for tr in proof.tried.iter().filter(|t| !t.ok) {
+        for v in proof.iter().flat_map(|x| &x.verify).filter(|v| !v.ok) {
+            let tail: Vec<&str> = v.output.lines().filter(|l| !l.trim().is_empty()).rev().take(6).collect();
+            rows.push(named(check_name(&v.command, v.rule.as_deref()), &v.command).children(tail.into_iter().rev().map(|l| div().min_w_0().set(Type::Code).text_color(p.failed).child(l.to_owned()))));
+        }
+        for tr in proof.iter().flat_map(|x| &x.tried).filter(|t| !t.ok) {
             let said = tr.said.trim().to_owned();
             rows.push(v_flex().gap(theme::z(4.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(tr.title.clone())).when(!said.is_empty(), |d| d.child(div().set(Type::Body).line_height(theme::z(18.)).text_color(p.secondary).child(said))));
         }
         if rows.is_empty() {
             return None;
         }
-        let list = page_card(p).children(rows.into_iter().enumerate().map(|(i, r)| page_row(p, i).items_start().py(theme::z(12.)).child(div().mt(theme::z(1.)).child(mark(Mark::Failed, false, p))).child(r.flex_1().min_w_0())));
-        Some(("Failing checks".into(), None, list.into_any_element()))
+        let failed = rows.len();
+        let passed: Vec<String> = proof.iter().flat_map(|x| x.verify.iter().filter(|v| v.ok).map(|v| check_name(&v.command, v.rule.as_deref())).chain(x.tried.iter().filter(|t| t.ok).map(|t| t.title.clone()))).collect();
+        let list = page_card(p)
+            .children(rows.into_iter().enumerate().map(|(i, r)| page_row(p, i).items_start().py(theme::z(12.)).child(div().mt(theme::z(1.)).child(mark(Mark::Failed, false, p))).child(r.flex_1().min_w_0())))
+            .children(passed.into_iter().map(|name| page_row(p, 1).py(theme::z(10.)).child(mark(Mark::Done, false, p)).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(name))));
+        let count = div().id("task-checks-failed").test_support().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.failed).child(format!("{failed} failed"));
+        Some(("Checks".into(), Some(count.into_any_element()), list.into_any_element()))
     }
 
     fn stage_review(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> Option<Piece> {
@@ -737,8 +746,8 @@ impl Shell {
 
 pub(crate) fn asked(ask: &str) -> (String, String) {
     let (head, rest) = needs_split(ask);
-    if let Some((lead, _)) = head.split_once(": `").filter(|(l, _)| l.contains("fails its checks")) {
-        return (lead.to_owned(), [head.as_str(), &rest].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n"));
+    if let Some((lead, _, more)) = failed_check(&head) {
+        return (lead.to_owned(), [more, rest.as_str()].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n"));
     }
     if let Some(at) = head.find("? ").filter(|at| *at < 200 && !head[..*at].contains(". ")) {
         let more = head[at + 2..].trim();
@@ -748,6 +757,17 @@ pub(crate) fn asked(ask: &str) -> (String, String) {
     let more = head.strip_prefix(lead.trim_end_matches('…')).filter(|_| !lead.ends_with('…')).map_or_else(|| if lead.ends_with('…') { head.clone() } else { String::new() }, |m| m.trim().to_owned());
     let why = [more, rest].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
     (lead, why)
+}
+
+fn failed_check(head: &str) -> Option<(&str, &str, &str)> {
+    let (lead, rest) = head.split_once(": `").filter(|(l, _)| l.contains("fails its checks"))?;
+    let (command, more) = rest.split_once("` fails")?;
+    Some((lead, command, more.trim_start_matches('.').trim()))
+}
+
+fn failing_check(t: &Task) -> Option<String> {
+    let (head, _) = needs_split(t.ask.as_deref().filter(|_| t.state == TaskState::Review)?);
+    failed_check(&head).map(|(_, command, _)| command.to_owned())
 }
 
 fn why_of(t: &Task) -> Option<String> {
@@ -896,7 +916,8 @@ mod tests {
     fn what_it_asks_is_one_line_and_the_rest_is_kept() {
         let (lead, why) = super::asked("It still fails its checks after 2 tries: `the new tests fail (a.test.ts)` fails. The tests are done.");
         assert_eq!(lead, "It still fails its checks after 2 tries");
-        assert!(why.contains("a.test.ts") && why.contains("The tests are done."));
+        assert_eq!(why, "The tests are done.", "the check has its own place on the page");
+        assert_eq!(super::failed_check("It still fails its checks after 2 tries: `cargo test` fails"), Some(("It still fails its checks after 2 tries", "cargo test", "")));
         assert_eq!(super::asked("Which color?\n\nRed or blue."), ("Which color?".into(), "Red or blue.".into()));
         let long = format!("Which way should it go? {}", "It could go left. ".repeat(20));
         let (lead, why) = super::asked(&long);

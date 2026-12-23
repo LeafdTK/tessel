@@ -247,7 +247,9 @@ fn teams() -> Vec<Task> {
 }
 
 fn failing() -> Task {
-    let mut t = task("td4e7", "Test bypass headers through handleProxyRequest and /auth/protect/check", TaskState::Review, Some(2), None, None, None, None);
+    let mut t = task("td4e7", "Test bypass headers through handleProxyRequest and /auth/protect/check", TaskState::Review, Some(9), None, None, None, None);
+    t.summary = Some("Added a test for each way in: a proxied request, an upgrade and the check route. Each one fails when its header stripping is turned off.".into());
+    t.changes = vec![tessel_proto::task::FileStat { path: "apps/server/test/engine-guard.test.ts".into(), added: 212, removed: 0 }];
     t.failure = Some(tessel_proto::task::FailureClass::VerifyFailed);
     t.ask = Some("It still fails its checks after 2 tries: `the new tests fail without the change (apps/server/test/engine-guard.test.ts)` fails. The tests are done and committed as accce0011, the only commit on d8c097b2b, with a clean tree. All 132 cases pass. Each sabotage fails 18 of them: header stripping off in `proxyToUpstream`, header stripping off in `handleUpgrade`, and no bypass headers passed in `ProtectionController.check`. The one failing check requires the new tests to fail on the base commit, which can't hold for a test-only task.".into());
     t
@@ -298,7 +300,27 @@ fn sessions(shot: Option<&Path>) -> Vec<SessionSummary> {
     ]
 }
 
+fn failing_chat() -> SessionSummary {
+    let ran = |command: &str, ok: bool, output: &str| Verified { command: command.into(), ok, output: output.into(), ms: 38_000, rule: None };
+    let checks = Proof {
+        verdict: Verdict::Failed,
+        verify: vec![
+            ran("bun run typecheck", true, ""),
+            ran("bun run lint", true, ""),
+            ran("the new tests fail without the change (apps/server/test/engine-guard.test.ts)", false, "132 pass\n0 fail\nRan 132 tests across 1 file. The new tests pass on the base commit too."),
+            ran("bun test apps/server", true, ""),
+        ],
+        tried: Vec::new(),
+        findings: Vec::new(),
+        ..proof(None)
+    };
+    chat(9, "Test bypass headers through handleProxyRequest and /auth/protect/check", RunState::Idle, 0.74, Some(checks))
+}
+
 fn with_archived(scene: &str, mut all: Vec<SessionSummary>) -> Vec<SessionSummary> {
+    if scene == "board-task-failing" {
+        all.push(failing_chat());
+    }
     if !scene.starts_with("archived") {
         return all;
     }
