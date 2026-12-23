@@ -38,7 +38,7 @@ steps:
 
       {{steps.find.text}}
 
-      For each one, write the reply next to its note as requests/<short name>-reply.md. Answer what they asked and nothing else. Say what is held, what happens with it and by when. If something can't be deleted, say what and why. If the identity isn't clear yet, the reply only asks for what's missing. Don't promise anything that hasn't been done.
+      For each one, write the reply next to its note as requests/<short name>-reply.md. Answer what they asked and nothing else. Say what is held, what happens with it and by when. If something can't be deleted, say what and why. If the identity isn't clear yet, the reply only asks for what's missing. Don't promise anything that hasn't been done, and don't say something is being looked for unless somebody is looking: what a person has to look up first goes in the note, under "Before you send it".
 
       If nothing is open, say so and stop.
   - id: check

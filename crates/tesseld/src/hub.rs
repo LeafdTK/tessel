@@ -3707,6 +3707,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         rl.texts.insert(step.id.clone(), text);
         rl.run.at += 1;
+        if session != run_id
+            && let Some(seq) = self.sessions.get(&session).map(|l| l.state.seq)
+        {
+            let _ = self.apply(session, Input::MarkSeen { seq });
+        }
+        let Some(rl) = self.runs.get(&run_id) else { return };
         if rl.run.at >= rl.run.steps.len() {
             self.finish_run(run_id);
         } else {

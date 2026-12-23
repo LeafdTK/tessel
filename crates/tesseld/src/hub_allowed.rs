@@ -55,7 +55,7 @@ impl Hub {
         if self.is_person(client) {
             return Ok(());
         }
-        Err(RpcError::new(ErrorCode::Conflict, "only a person can change what's always allowed: use the app, or a terminal no agent has typed in"))
+        Err(RpcError::new(ErrorCode::Conflict, "only a person can change this: use the app, or a terminal no agent has typed in"))
     }
 
     fn repo_of(&self, session: SessionId) -> Option<String> {

@@ -5437,6 +5437,7 @@ async fn a_team_s_members_each_do_their_part_in_the_team_s_folder() {
     let all = list(&c).await;
     let of = |id: SessionId| all.iter().find(|s| s.id == id).unwrap().clone();
     assert_eq!((of(who[0]).goal.as_str(), of(who[1]).goal.as_str()), ("Writer", "Checker"));
+    assert!(of(who[0]).attention.is_none() && of(who[1]).attention.is_none(), "a member who's done isn't news: the work is");
     assert_eq!((of(who[0]).parent, of(who[0]).linked_dirs.clone()), (Some(head), vec![folder.to_string_lossy().into_owned()]));
     assert!(Path::new(&of(who[1]).cwd).starts_with(folder.join("runs")), "{}", of(who[1]).cwd);
 
