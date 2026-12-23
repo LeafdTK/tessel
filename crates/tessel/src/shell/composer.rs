@@ -641,9 +641,11 @@ impl Shell {
     /// the account's usage limits: a ring for the tightest, the rest on hover.
     pub(crate) fn usage_meter_el(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
-        let hit = self.model.open_summary().and_then(|s| s.waiting.as_ref()).and_then(|w| super::standing::limit_hit(w, &self.usage));
-        let top = hit.or_else(|| self.usage.iter().max_by(|a, b| (a.status == "rejected").cmp(&(b.status == "rejected")).then(a.used.total_cmp(&b.used))))?.clone();
-        let blocked = hit.is_some() || top.status == "rejected";
+        if self.model.open_summary().is_some_and(|s| s.waiting.is_some()) {
+            return None;
+        }
+        let top = self.usage.iter().max_by(|a, b| (a.status == "rejected").cmp(&(b.status == "rejected")).then(a.used.total_cmp(&b.used)))?.clone();
+        let blocked = top.status == "rejected";
         let pct = if blocked { 100 } else { used_percent(&top) };
         if pct < USAGE_WARN {
             return None;

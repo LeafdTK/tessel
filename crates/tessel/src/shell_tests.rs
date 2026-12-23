@@ -2672,6 +2672,10 @@ fn a_usage_limit_shows_beside_the_message_box_once_its_close(cx: &mut TestAppCon
     assert!(rig.exists(cx, "usage"));
     rig.feed(cx, vec![UiEvent::Usage(vec![w("five_hour", 0.42, "rejected"), w("seven_day", 0.3, "allowed")], None)]);
     assert!(rig.exists(cx, "usage"), "limited");
+    let mut waits = session(1, "Fix login", RunState::Idle, None);
+    waits.waiting = Some(tessel_proto::LimitWait { until_ms: 1_800_000_000_000, carries_on: true });
+    rig.feed(cx, vec![UiEvent::Session(waits)]);
+    assert!(rig.exists(cx, "limit-wait") && !rig.exists(cx, "usage"), "said once");
     assert_eq!(crate::shell::composer::usage_name("five_hour"), "5-hour limit");
     assert_eq!(crate::shell::composer::usage_name("seven_day_opus"), "Weekly Opus limit");
     assert_eq!(crate::shell::composer::usage_name("monthly_cap"), "Monthly cap");
