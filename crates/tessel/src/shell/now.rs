@@ -373,8 +373,10 @@ impl Shell {
                                     .items_start()
                                     .set(Type::Subheadline)
                                     .text_color(p.secondary)
-                                    .child(div().min_w_0().line_clamp(2).text_ellipsis().child(self.by_name(&decision_line(&last.text))))
-                                    .when(notes.len() > 1, |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.secondary).child(format!("and {} more", notes.len() - 1)))),
+                                    .child(div().min_w_0().line_clamp(2).text_ellipsis().child(match notes.len() - 1 {
+                                        0 => self.by_name(&decision_line(&last.text)),
+                                        n => format!("{} (and {n} more)", self.by_name(&decision_line(&last.text))),
+                                    })),
                             ),
                     )
                     .children(self.project_note(&t.repo))

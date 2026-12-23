@@ -352,7 +352,7 @@ impl Shell {
             .filter(|(_, it)| scope == Scope::All || it.scope == scope)
             .filter_map(|(i, it)| {
                 let s = crate::commands::score(&query, &it.title).or_else(|| it.note.as_deref().and_then(|n| crate::commands::score(&query, n)).map(|s| s - 20))?;
-                let s = if it.icon == "trash" && !starts_like(&query, &it.title) { s - LAST } else { s };
+                let s = if it.icon == "trash" && !starts_like(&query, &it.title) { s - LAST } else if it.cmd == "task.act" { s - 10 } else { s };
                 Some((s, i, it))
             })
             .collect();

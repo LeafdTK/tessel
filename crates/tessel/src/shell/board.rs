@@ -660,7 +660,7 @@ impl Shell {
                     0 | 1 => "Came up once".to_owned(),
                     n => format!("Came up {n} times"),
                 };
-                (l.lesson.clone(), times, if l.here { "Only here".to_owned() } else { String::new() }, format!("{}\n\nWhen {}.", l.lesson, l.when.trim_start_matches("When ").trim_start_matches("when ").trim_end_matches('.')))
+                (l.lesson.clone(), times, if l.here { "Only here".to_owned() } else { String::new() }, format!("When {}.", l.when.trim_start_matches("When ").trim_start_matches("when ").trim_end_matches('.')))
             })
             .collect();
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() && lessons.is_empty() {
@@ -689,7 +689,7 @@ impl Shell {
                 };
                 page = page.child(
                     line.when(open, |d| d.border_color(gpui::transparent_black()))
-                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
+                        .child(div().flex_1().min_w_0().when(!open, |d| d.truncate()).set(Type::Body).text_color(p.label).child(name))
                         .child(div().w(theme::z(180.)).flex_shrink_0().truncate().set(if title == "Lessons" { Type::Subheadline } else { Type::Code }).text_color(p.secondary).child(file))
                         .child(div().w(theme::z(176.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how))
                         .child(h_flex().w(theme::z(14.)).flex_shrink_0().when(!body.is_empty(), |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(theme::z(14.)).text_color(p.secondary)))),
