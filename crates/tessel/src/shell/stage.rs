@@ -1073,7 +1073,7 @@ impl Shell {
             .children(answer)
             .when(wide(760.), |d| d.children(link))
             .when(wide(900.), |d| d.children(goal.map(|g| div().w(theme::z(if wide(1100.) { 220. } else { 150. })).flex_shrink_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(g))))
-            .when(wide(900.), |d| d.children(from.map(|h| frame::chip(&p, Some(frame::glyph(&p, h.icon)), h.label).text_color(p.secondary))))
+            .when(wide(700.), |d| d.children(from.map(|h| frame::chip(&p, Some(frame::glyph(&p, h.icon)), h.label).text_color(p.secondary))))
             .when(wide(840.), |d| d.child(h_flex().w(theme::z(76.)).flex_shrink_0().justify_end().gap(theme::z(6.)).when(added + removed > 0, |d| d.child(quiet(format!("+{added}"))).child(quiet(format!("−{removed}"))))))
             .when(wide(1000.), |d| d.child(quiet(self.used_whole(t).unwrap_or_default()).w(theme::z(92.)).flex_shrink_0().text_right()))
             .child(super::face::face(&agent.key, theme::z(20.), agent.mood, &p))
