@@ -4325,7 +4325,7 @@ fn team_asks(rig: &mut Rig) -> Vec<Request> {
     rig.asked()
         .into_iter()
         .filter_map(|c| match c {
-            Cmd::Ask { tag: "teams" | "crew.say", req } => Some(req),
+            Cmd::Ask { tag: "teams" | "crew.say" | "crew.save", req } => Some(req),
             _ => None,
         })
         .collect()
@@ -4442,10 +4442,12 @@ fn a_room_changes_what_its_team_has(cx: &mut TestAppContext) {
     rig.click(cx, "team-calls-general");
     assert_eq!(picked(&rig, cx), "crew:general");
     team_asks(&mut rig);
+    rig.click(cx, "team-more");
     rig.click(cx, "team-remove");
     assert!(team_asks(&mut rig).is_empty(), "it asks first");
     rig.click(cx, "team-keep");
     assert!(!rig.exists(cx, "team-remove-yes"));
+    rig.click(cx, "team-more");
     rig.click(cx, "team-remove");
     rig.click(cx, "team-remove-yes");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamRemove { id }] if id == "general"));
@@ -4460,6 +4462,7 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
     let mut rig = with_teams(cx, "teams-broken");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "partners"})).unwrap();
     assert!(rig.exists(cx, "team-problems") && rig.exists(cx, "team-edit") && !rig.exists(cx, "team-send"));
+    assert!(rig.exists(cx, "team-form-open"), "the workflow is what's wrong, so who is in it can still be changed");
     team_asks(&mut rig);
     rig.click(cx, "team-reload");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
@@ -4498,4 +4501,60 @@ fn a_run_that_ended_early_on_purpose_is_finished(cx: &mut TestAppContext) {
     sessions[0].run_state = RunState::Idle;
     rig.feed(cx, vec![UiEvent::Sessions(sessions)]);
     assert_eq!(state(&rig, cx), (before.0 - 1, before.1 + 1));
+}
+
+fn fill_team(rig: &mut Rig, cx: &mut TestAppContext, name: &str, members: &[(&str, &str)]) {
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.fill_team_form(name, "Nothing is late", members, window, cx))).unwrap();
+    rig.settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_team_of_your_own_is_made_and_its_room_opens(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    rig.click(cx, "stage-teams");
+    team_asks(&mut rig);
+    rig.click(cx, "team-new");
+    rig.click(cx, "team-form-save");
+    assert!(team_asks(&mut rig).is_empty(), "a team needs a name first");
+    fill_team(&mut rig, cx, "GDPR", &[("Finder", "Finds"), ("finder", "Also finds")]);
+    rig.click(cx, "team-form-save");
+    assert!(team_asks(&mut rig).is_empty(), "two members can't share a name");
+    fill_team(&mut rig, cx, "GDPR", &[("Finder", "Finds"), ("", "")]);
+    rig.click(cx, "member-add");
+    rig.click(cx, "team-reach-folder");
+    rig.click(cx, "team-private");
+    rig.click(cx, "team-form-save");
+    rig.click(cx, "team-form-save");
+    let asked = team_asks(&mut rig);
+    let [Request::TeamSave { id, yaml }] = asked.as_slice() else { panic!("{asked:?}") };
+    assert_eq!(id, "gdpr-2", "the team that's here keeps its place");
+    assert!(yaml.contains("name: \"GDPR\"") && yaml.contains("goal: \"Nothing is late\"") && yaml.contains("access: {\"private\":true}") && yaml.matches("- name").count() == 1, "{yaml}");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Err("the disk is full".into()) }]);
+    assert!(rig.exists(cx, "team-form"), "what you wrote stays when it can't be saved");
+    rig.click(cx, "team-form-save");
+    assert_eq!(team_asks(&mut rig).len(), 1);
+    let Response::Teams { mut teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
+    teams.push(tessel_proto::team::Team { id: "gdpr-2".into(), name: "GDPR".into(), ..Default::default() });
+    rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Ok(Response::Teams { teams, shelf: vec![], added: None }) }]);
+    assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr-2") && rig.exists(cx, "team-send"));
+}
+
+#[gpui_kit::test]
+fn editing_a_team_keeps_what_the_form_doesnt_show(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    rig.click(cx, "stage-team-gdpr");
+    team_asks(&mut rig);
+    rig.click(cx, "team-form-open");
+    rig.click(cx, "team-form-save");
+    let Response::Teams { teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
+    let was = teams.iter().find(|t| t.id == "gdpr").unwrap();
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamSave { id, yaml }] if id == "gdpr" && *yaml == crate::shell::teams::as_yaml(was)), "saving without a change writes the same team");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Ok(crate::shots::teams::answer("teams")) }]);
+    assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr"));
+    rig.click(cx, "team-form-open");
+    rig.click(cx, "member-out-0");
+    rig.click(cx, "team-form-save");
+    assert!(team_asks(&mut rig).is_empty(), "a workflow still needs the Reader");
+    rig.click(cx, "team-form-cancel");
+    assert!(!rig.exists(cx, "team-form"));
 }

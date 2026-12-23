@@ -667,7 +667,7 @@ impl Shell {
             });
             let roles = d.roles.clone();
             let menu = self.select(
-                super::select::Select { id, label, options, current, width: Some(180.), height: theme::CONTROL_H, up: false },
+                super::select::Select { id: id.into(), label, options, current, width: Some(180.), height: theme::CONTROL_H, up: false },
                 std::rc::Rc::new(move |this: &mut Shell, model: &str, window: &mut Window, cx: &mut Context<Shell>| {
                     let mut roles = roles.clone();
                     roles.insert(job.to_owned(), model.to_owned());
@@ -1061,7 +1061,7 @@ fn role_menus() -> impl Iterator<Item = &'static str> {
     IDS.iter().map(String::as_str)
 }
 
-fn model_name(id: &str) -> String {
+pub(crate) fn model_name(id: &str) -> String {
     let mut parts = id.trim_start_matches("claude-").split('-');
     let family = parts.next().unwrap_or_default();
     let version: Vec<&str> = parts.take_while(|p| p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 2).collect();

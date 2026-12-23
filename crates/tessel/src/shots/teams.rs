@@ -8,7 +8,7 @@ const MIN: u64 = 60_000;
 const HOUR: u64 = 60 * MIN;
 
 pub fn scene(name: &str) -> bool {
-    name.starts_with("teams") || name.starts_with("room-") || name == "map-teams"
+    name.starts_with("teams") || name.starts_with("room-") || name.starts_with("map-teams")
 }
 
 pub fn room(name: &str) -> Option<&'static str> {
@@ -18,6 +18,9 @@ pub fn room(name: &str) -> Option<&'static str> {
         "room-idle" => "deadlines",
         "room-chat" => "general",
         "room-broken" => "partners",
+        "room-long" => "renewals",
+        "room-menu" => "engineering",
+        "teams-edit" => "gdpr",
         _ => return None,
     })
 }
@@ -68,6 +71,12 @@ fn broken() -> Value {
         "problems": ["Welcome a partner: step \"Write to them\" is for Closer, who isn't in the team", "Welcome a partner: it calls legal/contract, which isn't in the team's calls"]})
 }
 
+fn long() -> Value {
+    let who = ["Intake", "Contract reader", "Price checker", "History keeper", "Letter writer", "Second reader", "Translator", "Calendar keeper", "Follow-up caller"];
+    json!({"id": "renewals", "name": "Supplier contract renewals and price negotiations, Europe and North America", "icon": "handshake", "goal": "Every supplier contract is renewed, renegotiated or ended on purpose at least sixty days before its notice period runs out.",
+        "members": who.map(|n| json!({"name": n, "does": "Does one part of the renewal and hands it on with what it found."})), "workflows": [flow("renewals/check", "Check which contracts end this quarter", "calendar", "Which ones, and what to do", json!([step("Read the contracts", "Contract reader")]), json!([{"kind": "cron", "at": "0 7 1 * *"}]))]})
+}
+
 fn read(v: Value) -> Vec<Team> {
     let mut all: Vec<Team> = serde_json::from_value(v).unwrap_or_else(|e| panic!("the demo teams don't fit their type: {e}"));
     all.iter_mut().for_each(|t| t.folder = format!("/Users/you/tessel/teams/{}", t.id));
@@ -96,6 +105,9 @@ pub fn answer(name: &str) -> Response {
     };
     if matches!(name, "room-broken" | "teams-broken") {
         teams.extend(read(Value::Array(vec![broken()])));
+    }
+    if name.ends_with("-long") {
+        teams.extend(read(Value::Array(vec![long()])));
     }
     shelf.iter_mut().for_each(|t| t.lead = None);
     Response::Teams { teams, shelf, added: None }
@@ -176,7 +188,7 @@ pub fn lead() -> SessionSnapshot {
 mod tests {
     #[test]
     fn every_team_scene_has_its_teams() {
-        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-chat", "room-broken", "map-teams"] {
+        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-chat", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long", "map-teams", "map-teams-long"] {
             assert!(super::scene(name));
             let tessel_proto::Response::Teams { teams, .. } = super::answer(name) else { panic!("teams") };
             assert!(super::room(name).is_none_or(|r| teams.iter().any(|t| t.id == r)), "{name}");

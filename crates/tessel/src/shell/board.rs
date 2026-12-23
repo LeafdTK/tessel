@@ -252,7 +252,7 @@ impl Shell {
         let label = if chosen == "branch" { "Merge into a branch".to_owned() } else { tessel_proto::task::land_word(&chosen) };
         let picker = self.select(
             super::select::Select {
-                id: "board-land",
+                id: "board-land".into(),
                 label,
                 options: [("main", "Merge into main"), ("pr", "Open a pull request"), ("branch", "Merge into a branch"), ("keep", "Keep the branch")].iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect(),
                 current: chosen.clone(),
@@ -307,7 +307,7 @@ impl Shell {
         let projects: Vec<(String, String)> = self.board_projects().into_iter().map(|f| (f.clone(), super::projects::folder_name(&f))).collect();
         let project = self.select(
             super::select::Select {
-                id: "task-project",
+                id: "task-project".into(),
                 label: repo.as_deref().map(super::projects::folder_name).unwrap_or_else(|| "Choose a project".into()),
                 options: projects,
                 current: repo.clone().unwrap_or_default(),

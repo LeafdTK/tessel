@@ -8,7 +8,7 @@ use super::team::rail_part;
 use super::*;
 use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskState};
-use tessel_proto::team::{Access, Member, Team as Crew};
+use tessel_proto::team::{Member, Team as Crew};
 use tessel_proto::{Request, Response, Trigger, Workflow};
 
 pub(crate) const CREW: &str = "crew:";
@@ -40,6 +40,7 @@ pub(crate) struct Teams {
     pub(crate) removing: Option<String>,
     pub(crate) room: Room,
     pub(crate) wrong: Option<String>,
+    pub(crate) form: Option<super::team_form::TeamForm>,
 }
 
 impl Teams {
@@ -56,6 +57,7 @@ impl Teams {
             removing: None,
             room: Room::Work,
             wrong: None,
+            form: None,
         }
     }
 }
@@ -293,11 +295,15 @@ impl Shell {
                 if let Some(id) = added {
                     self.open_room(&id, cx);
                 }
+                if tag == "crew.save" {
+                    self.team_saved(None, cx);
+                }
                 let gone = self.stage_pick.as_deref().and_then(|p| p.strip_prefix(CREW)).is_some_and(|id| self.crew(id).is_none());
                 if gone {
                     self.stage_pick_now(Some("teams".into()));
                 }
             }
+            ("crew.save", Err(e)) => self.team_saved(Some(e), cx),
             ("crew.say", Ok(_)) => self.ask_teams(),
             ("teams", Err(_)) if page.here.is_none() => page.here = Some(Vec::new()),
             (_, Err(e)) => {
@@ -649,16 +655,8 @@ impl Shell {
         let p = self.palette.get();
         let id = t.id.clone();
         if self.teams_page.removing.as_deref() != Some(t.id.as_str()) {
-            return vec![
-                theme::button(&p, "team-remove", "Remove", None, theme::ButtonKind::Ghost)
-                    .text_color(p.secondary)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.teams_page.removing = Some(id.clone());
-                        cx.notify();
-                    }))
-                    .test_support()
-                    .into_any_element(),
-            ];
+            let edit = super::team_form::may_edit(t).then(|| theme::button(&p, "team-form-open", "Edit", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.open_team_form(Some(&id), window, cx))).test_support().into_any_element());
+            return edit.into_iter().chain([self.team_menu(t, cx)]).collect();
         }
         vec![
             theme::button(&p, "team-keep", "Keep it", None, theme::ButtonKind::Ghost)
@@ -692,7 +690,7 @@ impl Shell {
         let draft = self.teams_page.kept.remove(&id).unwrap_or_default();
         self.teams_page.ask.update(cx, |s, cx| {
             s.set_value(draft, window, cx);
-            s.set_placeholder(format!("Ask {name}"), window, cx);
+            s.set_placeholder(if name.chars().count() > 40 { "Ask this team".to_owned() } else { format!("Ask {name}") }, window, cx);
         });
     }
 
@@ -1020,7 +1018,9 @@ impl Shell {
         }
         let lock = t.private().then(|| h_flex().gap(theme::z(5.)).items_center().child(Icon::empty().path("icons/lock.svg").size(theme::z(12.)).text_color(p.secondary)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Private")).into_any_element());
         out.push(rail_part(&p, "Can use", lock, limits));
-        out.push(self.rail_projects(t, cx));
+        if super::team_form::may_edit(t) {
+            out.push(self.rail_projects(t, cx));
+        }
         let calls = t.calls_teams();
         if !calls.is_empty() {
             let rows = calls.into_iter().map(|id| {
@@ -1136,7 +1136,7 @@ impl Shell {
             .collect();
         let add = (!options.is_empty()).then(|| {
             self.select(
-                super::select::Select { id: "team-project-add", label: "Add a project".into(), options, current: String::new(), width: None, height: theme::CONTROL_H, up: false },
+                super::select::Select { id: "team-project-add".into(), label: "Add a project".into(), options, current: String::new(), width: None, height: theme::CONTROL_H, up: false },
                 std::rc::Rc::new(move |this: &mut Shell, value: &str, _: &mut Window, cx: &mut Context<Shell>| {
                     let value = value.to_owned();
                     this.crew_projects(&id, |all| all.push(value), cx);
@@ -1148,7 +1148,7 @@ impl Shell {
     }
 
     fn crew_projects(&mut self, id: &str, change: impl FnOnce(&mut Vec<String>), cx: &mut Context<Self>) {
-        let Some(mut t) = self.crew(id).cloned() else { return };
+        let Some(mut t) = self.crew(id).filter(|t| super::team_form::may_edit(t)).cloned() else { return };
         change(&mut t.projects);
         self.cmd(Cmd::Ask { tag: "teams", req: Request::TeamSave { id: t.id.clone(), yaml: as_yaml(&t) } });
         cx.notify();
@@ -1200,6 +1200,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tessel_proto::team::Access;
     use core::prelude::v1::test;
 
     #[test]

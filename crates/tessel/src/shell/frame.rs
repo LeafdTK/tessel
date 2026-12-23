@@ -16,6 +16,7 @@ const TIGHT: f32 = 600.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Mark {
     Needs,
+    Fix,
     Working,
     Checking,
     Queued,
@@ -31,6 +32,7 @@ impl Mark {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Mark::Needs => "Needs you",
+            Mark::Fix => "To fix",
             Mark::Working => "Working",
             Mark::Checking => "Checking",
             Mark::Queued => "To do",
@@ -45,7 +47,7 @@ impl Mark {
 
     fn ink(self, p: &Palette) -> Hsla {
         match self {
-            Mark::Needs => theme::needs(p),
+            Mark::Needs | Mark::Fix => theme::needs(p),
             Mark::Working | Mark::Checking => theme::working(p),
             Mark::Queued | Mark::Draft | Mark::Snoozed | Mark::Dropped => p.tertiary,
             Mark::Done => p.finished,
@@ -121,6 +123,11 @@ pub(crate) fn mark(kind: Mark, live: bool, p: &Palette) -> Div {
                         round(c, r + 0.5, ink, window);
                         stroke(&[at(0.5, 0.27), at(0.5, 0.54)], 1.7, paper, window);
                         round(at(0.5, 0.71), 1., paper, window);
+                    }
+                    Mark::Fix => {
+                        stroke(&along(c, r, 0., TAU), 1.5, ink, window);
+                        stroke(&[at(0.5, 0.29), at(0.5, 0.53)], 1.5, ink, window);
+                        round(at(0.5, 0.69), 0.9, ink, window);
                     }
                     Mark::Done => {
                         round(c, r + 0.5, ink, window);
@@ -292,6 +299,7 @@ impl Shell {
         }
         match s.run_state {
             RunState::Starting | RunState::Working => Mark::Working,
+            _ if self.fixing(s) => Mark::Fix,
             _ => Mark::Done,
         }
     }
@@ -302,7 +310,7 @@ impl Shell {
             .sessions
             .iter()
             .filter(|s| !self.tasks.iter().any(|t| t.session == Some(s.id)))
-            .filter(move |s| self.chat_mark(s) != Mark::Done || super::goal::days_apart(s.updated_ms, now) == 0)
+            .filter(move |s| !matches!(self.chat_mark(s), Mark::Done | Mark::Fix) || super::goal::days_apart(s.updated_ms, now) == 0)
     }
 
     pub(crate) fn needing(&self, here: impl Fn(&str) -> bool) -> usize {
@@ -372,7 +380,7 @@ impl Shell {
         let project = if one { self.board_repo() } else { self.board_project.clone() }.unwrap_or_default();
         let label = projects.iter().find(|(v, _)| *v == project).map_or_else(|| if one { "Pick a project".to_owned() } else { "All projects".to_owned() }, |(_, l)| l.clone());
         let pick = self.select(
-            super::select::Select { id: "board-project", label, options: projects, current: project, width: None, height: theme::CONTROL_H, up: false },
+            super::select::Select { id: "board-project".into(), label, options: projects, current: project, width: None, height: theme::CONTROL_H, up: false },
             std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| {
                 this.board_project = (!value.is_empty()).then(|| value.to_owned());
                 this.board_issues = None;
@@ -424,7 +432,7 @@ impl Shell {
             Focus::Rules => Place { acts: vec![self.scope(cx)], ..Place::named("Rules") },
             Focus::New => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }], ..Place::named("New task") },
             Focus::Talk => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Now".into(), go: to("now") }], side: self.talk_said(), ..Place::named("Chat") },
-            Focus::Teams => Place { side: self.teams_said(), ..Place::named("Teams") },
+            Focus::Teams => Place { side: self.teams_said(), acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Teams") },
             Focus::Room(t) => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Teams".into(), go: to("teams") }], lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);

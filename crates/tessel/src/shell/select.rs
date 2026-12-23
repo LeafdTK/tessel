@@ -7,7 +7,7 @@ use std::rc::Rc;
 pub(crate) type Pick = Rc<dyn Fn(&mut Shell, &str, &mut Window, &mut Context<Shell>)>;
 
 pub(crate) struct Select {
-    pub id: &'static str,
+    pub id: SharedString,
     pub label: String,
     pub options: Vec<(String, String)>,
     pub current: String,
@@ -34,13 +34,13 @@ pub(crate) fn face(p: &Palette, id: impl Into<ElementId>, label: impl Into<Share
 }
 
 impl Shell {
-    fn select_cell(&self, id: &'static str) -> Rc<Cell<f32>> {
+    fn select_cell(&self, id: SharedString) -> Rc<Cell<f32>> {
         self.select_w.borrow_mut().entry(id).or_default().clone()
     }
 
     pub(crate) fn select(&self, s: Select, pick: Pick, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let cell = self.select_cell(s.id);
+        let cell = self.select_cell(s.id.clone());
         let (measure, wide) = (cell.clone(), cell);
         let me = cx.entity().downgrade();
         let Select { id, label, options, current, width, height, up } = s;
@@ -49,7 +49,7 @@ impl Shell {
             .p_0()
             .anchor(if up { gpui_kit::Anchor::BottomLeft } else { gpui_kit::Anchor::TopLeft })
             .trigger(
-                face(&p, id, label, height).w_full(),
+                face(&p, id.clone(), label, height).w_full(),
             )
             .content(move |_, _, cx| {
                 let popover = cx.entity();

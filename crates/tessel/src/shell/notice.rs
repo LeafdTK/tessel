@@ -70,7 +70,7 @@ impl Shell {
     }
 
     pub(crate) fn notice_home(&self) -> Home {
-        if self.sheet.is_some() || self.flow_open() || self.wf_form.is_some() {
+        if self.sheet.is_some() || self.flow_open() || self.wf_form.is_some() || self.teams_page.form.is_some() {
             Home::Window
         } else if self.settings_open {
             Home::Settings

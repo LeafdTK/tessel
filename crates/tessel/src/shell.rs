@@ -69,6 +69,7 @@ mod visual;
 mod sidebar;
 mod surface;
 pub(crate) mod team;
+pub(crate) mod team_form;
 pub(crate) mod teams;
 mod terminal;
 
@@ -404,7 +405,7 @@ pub struct Shell {
     pub(crate) slack_since: &'static str,
     pub(crate) slack_note: Entity<InputState>,
     pub(crate) slack_run: Option<Option<Result<slack::SlackRun, String>>>,
-    pub(crate) select_w: std::cell::RefCell<std::collections::HashMap<&'static str, std::rc::Rc<std::cell::Cell<f32>>>>,
+    pub(crate) select_w: std::cell::RefCell<std::collections::HashMap<SharedString, std::rc::Rc<std::cell::Cell<f32>>>>,
     pub(crate) tasks: Vec<tessel_proto::task::Task>,
     pub(crate) changing_task: Option<String>,
     pub(crate) answer_for: Option<String>,
@@ -1497,7 +1498,7 @@ impl Shell {
             }
             UiEvent::Answer { tag: "tasks", result } => self.tasks_answer(result),
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
-            UiEvent::Answer { tag: tag @ ("teams" | "crew.say"), result } => self.teams_answer(tag, result, cx),
+            UiEvent::Answer { tag: tag @ ("teams" | "crew.say" | "crew.save"), result } => self.teams_answer(tag, result, cx),
             UiEvent::Answer { tag: "designs", result } => self.designs_answer(result),
             UiEvent::Answer { tag: "calendar", result } => self.calendar_answer(result),
             UiEvent::Calendar(calendar) => self.calendar = calendar,
@@ -1852,7 +1853,8 @@ impl Shell {
             Want::Permission => ("Review", theme::ButtonKind::Secondary),
             Want::Plan => ("Review plan", theme::ButtonKind::Secondary),
             Want::Question | Want::Blocked => ("Answer", theme::ButtonKind::Secondary),
-            Want::Failing | Want::Stuck => ("Open", theme::ButtonKind::Secondary),
+            Want::Failing => return None,
+            Want::Stuck => ("Open", theme::ButtonKind::Secondary),
         };
         Some(
             row.child(small("answer", label, kind).on_click(cx.listener(move |this, _, _, cx| {
@@ -2106,7 +2108,7 @@ impl Shell {
     /// worth knowing (its tabs, what it runs in the background).
     fn session_row(&self, s: &SessionSummary, selected: bool, in_queue: bool, now: Millis, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette.get();
-        let state = state_mark(s, &p);
+        let state = self.chat_state(s, &p);
         let sid = s.id;
         let group = SharedString::from(format!("session-row-{sid}"));
         let menu = self.session_menu(s, group.clone(), cx);
@@ -3177,6 +3179,7 @@ impl Shell {
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))
             .when(self.wf_form.is_some(), |d| d.child(self.workflow_layer(cx)))
+            .when(self.teams_page.form.is_some(), |d| d.child(self.team_form_layer(cx)))
             .children(self.notice_over(cx))
             .child(div().absolute().size_0().child(AnyView::from(self.tick.clone())))
             // painted last: the liquid glass under the surfaces painted this frame.
@@ -3359,6 +3362,7 @@ pub(crate) enum Mark {
     Working(Hsla),
     /// at rest: an empty ring.
     Ring(Hsla),
+    Fix(Hsla),
 }
 
 /// each state has its own shape, so colour is never the only thing telling
@@ -3371,7 +3375,6 @@ pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
         _ if s.asking.is_some() => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Blocked)) => Mark::Diamond(theme::needs(p)),
         _ if working_below(s) => Mark::Working(theme::working(p)),
-        (_, Some(AttentionReason::Finished)) if crate::model::failing(s) => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Finished)) => Mark::Check(p.finished),
         (RunState::Working | RunState::Starting, _) => Mark::Working(theme::working(p)),
         (RunState::Stalled, _) => Mark::Diamond(theme::needs(p)),
@@ -3569,6 +3572,7 @@ fn mark(m: Mark) -> impl IntoElement {
         Mark::Cross(_) => frame::Mark::Failed,
         Mark::Dot(_) => frame::Mark::Queued,
         Mark::Ring(_) => frame::Mark::Rest,
+        Mark::Fix(_) => frame::Mark::Fix,
     };
     frame::mark(kind, true, &p)
 }

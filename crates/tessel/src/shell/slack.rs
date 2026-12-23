@@ -195,13 +195,13 @@ impl Shell {
         let current = self.slack_channel.clone().unwrap_or_default();
         let label = channels.iter().find(|c| c.id == current).map_or_else(|| "Choose a channel".to_owned(), |c| format!("#{}", c.name));
         let channel = self.select(
-            super::select::Select { id: "slack-channel", label, options: channels.iter().map(|c| (c.id.clone(), format!("#{}", c.name))).collect(), current, width: Some(200.), height: 34., up: false },
+            super::select::Select { id: "slack-channel".into(), label, options: channels.iter().map(|c| (c.id.clone(), format!("#{}", c.name))).collect(), current, width: Some(200.), height: 34., up: false },
             std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| this.slack_channel = Some(value.to_owned())),
             cx,
         );
         let since_label = SINCE.iter().find(|(v, _)| *v == self.slack_since).map_or("New since last time", |(_, l)| l).to_owned();
         let since = self.select(
-            super::select::Select { id: "slack-since", label: since_label, options: SINCE.iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect(), current: self.slack_since.to_owned(), width: Some(200.), height: 34., up: false },
+            super::select::Select { id: "slack-since".into(), label: since_label, options: SINCE.iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect(), current: self.slack_since.to_owned(), width: Some(200.), height: 34., up: false },
             std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| this.slack_since = SINCE.iter().find(|(v, _)| *v == value).map_or("last", |(v, _)| v)),
             cx,
         );

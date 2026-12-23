@@ -519,7 +519,15 @@ const SCREENS: &[Screen] = &[
     Screen { name: "room-idle", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-chat", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-broken", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-menu", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-edit", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-new-filled", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-new-error", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "map-teams", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
+    Screen { name: "map-teams-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-zoom", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -851,6 +859,21 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                     s.teams_page.room = crate::shell::teams::Room::Chat;
                 }
             });
+        }
+        if screen.name == "teams-edit" || screen.name.starts_with("teams-new") {
+            let _ = window.update(cx, |s, window, cx| {
+                s.open_team_form(teams::room(screen.name), window, cx);
+                if matches!(screen.name, "teams-new-filled" | "teams-new-error") {
+                    s.fill_team_form("Late invoices", "No invoice is more than a week late without you knowing.", &[("Finder", "Reads the invoices folder and works out which ones are late, by how much, and who to write to."), ("Writer", "Drafts a short, friendly reminder for each one.")], window, cx);
+                }
+                if screen.name == "teams-new-error" {
+                    s.team_saved(Some("couldn't write TEAM.yaml: no space left on this disk".into()), cx);
+                }
+            });
+        }
+        if screen.name == "room-menu" {
+            settle(cx, &window);
+            let _ = cx.update_window(window.into(), |_, window, cx| window.click("team-more", cx));
         }
     }
     if let Some(scene) = goal_scene(screen.name) {
