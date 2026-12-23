@@ -3537,9 +3537,9 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
     rig.click(cx, "board-row-draft");
     rig.click(cx, "task-plan-draft");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act: TaskAct::Plan } } if id == "draft")));
-    rig.click(cx, "stage-now");
-    rig.click(cx, "stage-task-rev");
-    rig.click(cx, "task-change-rev");
+    rig.click(cx, "stage-all");
+    rig.click(cx, "board-row-rev");
+    assert!(rig.exists(cx, "task-details-rev"));
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("never log tokens", window, cx)))).unwrap();
     rig.click(cx, "task-change-rule");
     let asked = rig.asked();
@@ -3845,7 +3845,12 @@ fn a_goal_s_machines_are_looked_at_only_while_its_page_is_shown(cx: &mut TestApp
 fn a_goal_s_card_opens_its_task_and_its_task_leads_back(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     answer_goal(&mut rig, cx);
-    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-machine-gb05") && rig.exists(cx, "goal-line-0") && rig.exists(cx, "goal-item-search"));
+    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-machine-gb05") && !rig.exists(cx, "goal-item-search"));
+    rig.click(cx, "task-part-brief");
+    assert!(rig.exists(cx, "goal-item-search") && !rig.exists(cx, "goal-board"), "one part at a time");
+    rig.click(cx, "task-part-activity");
+    assert!(rig.exists(cx, "goal-line-0") && !rig.exists(cx, "goal-item-search"));
+    rig.click(cx, "task-part-overview");
     assert!(!rig.exists(cx, "goal-card-gb11"), "a dropped task is not work that is done");
     rig.click(cx, "goal-card-gb08");
     assert!(!rig.exists(cx, "goal-page"));
@@ -3875,6 +3880,32 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     assert!(rig.exists(cx, "map-you"), "{}", pick(&rig, cx));
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "shop"})).unwrap();
     assert!(rig.exists(cx, "team-page"));
+}
+
+#[gpui_kit::test]
+fn a_question_can_be_answered_as_soon_as_its_task_opens(cx: &mut TestAppContext) {
+    use tessel_proto::task::TaskAct;
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    let open = |rig: &mut Rig, cx: &mut TestAppContext, id: &str| {
+        run_command(rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
+        cx.update_window(rig.window, |_, _, cx| rig.shell.update(cx, |s, cx| { s.stage_pick_now(Some(id.to_owned())); cx.notify(); })).unwrap();
+        rig.settle(cx);
+    };
+    let says = |rig: &Rig, cx: &mut TestAppContext| rig.shell.read_with(cx, |s, cx| s.task_change.read(cx).value().to_string());
+    open(&mut rig, cx, "gb08");
+    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-send") && !rig.exists(cx, "task-change-gb08"), "the answer goes right under the question");
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("one hour", window, cx)))).unwrap();
+    open(&mut rig, cx, "gb05");
+    assert!(!rig.exists(cx, "task-change"));
+    rig.click(cx, "task-change-gb05");
+    assert_eq!(says(&rig, cx), "", "what was typed for one task never goes to another");
+    open(&mut rig, cx, "gb08");
+    assert_eq!(says(&rig, cx), "one hour", "and it is still there on the way back");
+    rig.asked();
+    rig.click(cx, "task-change-send");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::TaskAct { id, act: TaskAct::Change { text } }, .. } if id == "gb08" && text == "one hour")));
+    assert_eq!(says(&rig, cx), "");
 }
 
 #[gpui_kit::test]

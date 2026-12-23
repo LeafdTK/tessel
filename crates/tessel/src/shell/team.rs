@@ -6,7 +6,7 @@ use super::stage::{asks, blocked, lacks, stuck};
 use super::*;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 
-pub(crate) const RAIL: f32 = 224.;
+pub(crate) const RAIL: f32 = 272.;
 const RAIL_FROM: f32 = 980.;
 const LANES_H: f32 = 240.;
 const LONG_WORD: usize = 14;
@@ -16,13 +16,11 @@ const MEMORY: usize = 5;
 const LISTED: usize = 9;
 
 pub(crate) struct Work<'a> {
-    pub head: Option<AnyElement>,
     pub rail: Vec<AnyElement>,
     pub kids: Vec<&'a Task>,
     pub chats: Vec<&'a SessionSummary>,
     pub machines: Vec<&'a Task>,
     pub quiet: Option<AnyElement>,
-    pub below: Vec<AnyElement>,
 }
 
 pub(crate) fn rail_part(p: &Palette, title: &'static str, side: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
@@ -30,7 +28,7 @@ pub(crate) fn rail_part(p: &Palette, title: &'static str, side: Option<AnyElemen
         .w_full()
         .min_w_0()
         .gap(theme::z(8.))
-        .child(h_flex().w_full().h(theme::z(20.)).items_center().child(super::frame::heading(p, title).flex_1()).children(side))
+        .child(h_flex().w_full().h(theme::z(20.)).items_center().child(div().flex_1().set(Type::Headline).text_color(p.label).child(title)).children(side))
         .children(rows)
         .into_any_element()
 }
@@ -67,48 +65,38 @@ impl Shell {
     }
 
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
         let (w, _) = self.stage_size();
         let side = w >= f32::from(theme::z(RAIL_FROM));
-        let Work { head, rail, kids, chats, machines, quiet, below } = work;
-        let main = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap(theme::z(24.))
-            .when(!kids.is_empty() || !chats.is_empty(), |d| d.child(self.lanes(&kids, &chats, cx)))
-            .children(quiet)
-            .children(self.computers(&machines, cx));
+        let Work { rail, kids, chats, machines, quiet } = work;
+        let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, cx));
+        let computers = self.computers(&machines, cx).map(|c| super::task_page::pieces(&p, vec![c]).pt(theme::z(24.)).border_t_1().border_color(p.separator));
+        let split = |rail: Vec<AnyElement>| rail.into_iter().enumerate().map(|(i, r)| div().w_full().when(i > 0, |d| d.pt(theme::z(18.)).border_t_1().border_color(p.separator)).child(r)).collect::<Vec<_>>();
         let (beside, under) = if side { (rail, Vec::new()) } else { (Vec::new(), rail) };
-        v_flex()
+        h_flex()
             .id(id)
             .test_support()
             .size_full()
-            .min_w_0()
-            .overflow_x_hidden()
-            .overflow_y_scroll()
+            .items_stretch()
             .child(
-                v_flex()
-                    .w_full()
-                    .flex_shrink_0()
-                    .px(theme::z(super::frame::GUTTER))
-                    .pt(theme::z(20.))
-                    .pb(theme::z(24.))
-                    .gap(theme::z(20.))
-                    .children(head)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_start()
-                            .gap(theme::z(28.))
-                            .when(!beside.is_empty(), |d| d.child(v_flex().id("work-rail").w(theme::z(RAIL)).flex_shrink_0().gap(theme::z(24.)).children(beside)))
-                            .child(main),
-                    ),
+                div().id("work-scroll").flex_1().min_w_0().h_full().overflow_x_hidden().overflow_y_scroll().child(
+                    v_flex()
+                        .w_full()
+                        .px(theme::z(super::frame::GUTTER))
+                        .pt(theme::z(20.))
+                        .pb(theme::z(48.))
+                        .gap(theme::z(24.))
+                        .children(board)
+                        .children(quiet)
+                        .children(computers)
+                        .when(!under.is_empty(), |d| d.child(v_flex().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).gap(theme::z(18.)).children(split(under)))),
+                ),
             )
-            .when(!under.is_empty(), |d| d.child(h_flex().w_full().flex_shrink_0().flex_wrap().items_start().px(theme::z(super::frame::GUTTER)).pb(theme::z(28.)).gap(theme::z(28.)).children(under.into_iter().map(|r| div().flex_1().min_w(theme::z(RAIL)).child(r)))))
-            .when(!below.is_empty(), |d| d.child(v_flex().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pb(theme::z(48.)).gap(theme::z(24.)).children(below)))
+            .when(!beside.is_empty(), |d| d.child(div().id("work-rail").w(theme::z(RAIL)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(v_flex().w_full().p(theme::z(super::frame::GUTTER)).gap(theme::z(18.)).children(split(beside)))))
             .into_any_element()
     }
 
-    fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let mut row = h_flex().id("goal-board").test_support().w_full().min_h(theme::z(LANES_H)).items_stretch().gap(theme::z(10.));
         for lane in Lane::ALL {
@@ -422,9 +410,9 @@ impl Shell {
         let rail = [self.rail_goals(&team.goals, cx), self.rail_agents(&agents, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
         let quiet = (team.tasks.is_empty() && team.chats.is_empty()).then(|| {
             let past: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.walk && !self.is_goal(t) && t.state.finished()).collect();
-            self.goal_tasks("Earlier", &past, cx).unwrap_or_else(|| super::board::page_note(&self.palette.get(), "No tasks yet".into()))
+            self.goal_tasks("Earlier", &past, cx).map(|x| super::task_page::pieces(&self.palette.get(), vec![x]).into_any_element()).unwrap_or_else(|| super::board::page_note(&self.palette.get(), "No tasks yet".into()))
         });
-        self.work_page("team-page", Work { head: None, rail, kids: team.tasks.clone(), chats: team.chats.clone(), machines: self.team_machines(&team), quiet, below: Vec::new() }, cx)
+        self.work_page("team-page", Work { rail, kids: team.tasks.clone(), chats: team.chats.clone(), machines: self.team_machines(&team), quiet }, cx)
     }
 
     pub(crate) fn team_machines<'a>(&self, team: &super::map::Team<'a>) -> Vec<&'a Task> {

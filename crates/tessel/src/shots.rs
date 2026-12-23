@@ -162,6 +162,9 @@ fn designs(adding: bool) -> Response {
 fn tasks(swatches: bool) -> Vec<Task> {
     let mut coupons = task("t1a2b", "Coupons at checkout", TaskState::Review, Some(1), Some("passed its checks, with concerns"), Some(Risk::Medium), None, None);
     coupons.ask = Some("Should a coupon apply on top of a sale price?".into());
+    coupons.spec = "A code field in the cart, percent or fixed amount, with an expiry. Expired codes say so under the field, and the total updates without a reload.".into();
+    let told = |mins: u64, by: &str, text: &str| TaskNote { at_ms: now() - mins * 60_000, by: by.into(), text: text.into() };
+    coupons.notes.splice(0..0, [told(52, "decided", "Codes aren't case sensitive: the spec didn't say, and people type them from paper."), told(34, "tessel", "failed, 1 blocking: sent back to fix (1 of 3): Two coupons can be added to one order"), told(12, "you", "Keep the field open after an error.")]);
     if swatches && let Ok(dir) = std::env::var("TESSEL_DEMO_SHOTS") {
         let at = |n: u32| vec![std::path::Path::new(&dir).join(format!("option-{n}.png")).to_string_lossy().into_owned()];
         coupons.options = vec![
@@ -178,7 +181,12 @@ fn tasks(swatches: bool) -> Vec<Task> {
             t
         },
         task("t7a8b", "Fix the cart badge count after removing an item", TaskState::Ready, None, None, None, None, None),
-        task("t9c0d", "Fix how it looks: the search field clips its placeholder", TaskState::Draft, None, None, None, None, None),
+        {
+            let mut t = task("t9c0d", "Fix how it looks: the search field clips its placeholder", TaskState::Draft, None, None, None, None, None);
+            t.spec = "At 1100 wide the placeholder ends mid-word. Give the field room, or shorten the words, and check it at both sizes.".into();
+            t.summary = None;
+            t
+        },
         task("tab12", "Add a sitemap", TaskState::Landed, Some(4), Some("Merged into main."), Some(Risk::Low), Some("8d1f0a2"), None),
         blocked(),
         filed(),
@@ -456,6 +464,9 @@ struct Screen {
 
 const SCREENS: &[Screen] = &[
     Screen { name: "goal-busy", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-busy-screen", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-busy-activity", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-busy-terminal", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-busy-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-done", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -507,6 +518,10 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-blocked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-task-changes", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-task-activity", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-task-draft", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-task-failing", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-resting", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -816,14 +831,28 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let open = screen.name.ends_with("-open");
         let _ = window.update(cx, |s, _, _| {
             s.stage_pick = Some(goal::id(scene));
+            s.stage_part = match screen.name {
+                "goal-busy-open" => crate::shell::task_page::Part::Brief,
+                "goal-busy-activity" => crate::shell::task_page::Part::Activity,
+                _ => Default::default(),
+            };
             if open {
                 s.stage_open.extend(["goal-timeline", "goal-item-search", "goal-item-wrap", "goal-asked-goal-busy"].map(str::to_owned));
             }
         });
         settle(cx, &window);
         fill(cx, &window, &mut cmds, &events);
-        if open {
-            let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("stage", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))), cx));
+        if let Some(id) = match screen.name {
+            "goal-busy-screen" => Some("gb05"),
+            "goal-busy-terminal" => Some("gb06"),
+            _ => None,
+        } {
+            let _ = window.update(cx, |s, _, cx| {
+                s.stage_pick_now(Some(id.into()));
+                cx.notify();
+            });
+            settle(cx, &window);
+            fill(cx, &window, &mut cmds, &events);
         }
     }
     if screen.name == "board-rules-open" {
@@ -844,8 +873,23 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         && let Ok(id) = std::env::var("TESSEL_SHOTS_PICK")
     {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some(id));
-    } else if matches!(screen.name, "board-task" | "board-swatches") {
+    } else if matches!(screen.name, "board-task" | "board-task-changes" | "board-task-activity" | "board-swatches") {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
+    }
+    let part = match screen.name {
+        "board-task-changes" => Some(crate::shell::task_page::Part::Changes),
+        "board-task-activity" => Some(crate::shell::task_page::Part::Activity),
+        _ => None,
+    };
+    if let Some(part) = part {
+        let _ = window.update(cx, |s, _, _| s.stage_part = part);
+    }
+    if let Some(id) = match screen.name {
+        "board-task-draft" => Some("t9c0d"),
+        "board-task-failing" => Some("td4e7"),
+        _ => None,
+    } {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some(id.into()));
     }
     if screen.name == "board-blocked" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));

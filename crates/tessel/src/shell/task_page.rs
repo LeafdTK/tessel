@@ -1,0 +1,886 @@
+use super::board::{page_card, page_row};
+use super::frame::{Mark, glyph, mark};
+use super::stage::*;
+use super::*;
+use gpui_kit::component::text::TextView;
+use tessel_proto::task::{Task, TaskAct, TaskState};
+
+const SIDE_W: f32 = 272.;
+const SIDE_FROM: f32 = 760.;
+const COLUMN: f32 = 880.;
+const READ_W: f32 = 700.;
+const TAB_H: f32 = 36.;
+const MAT: f32 = theme::R_CARD;
+const MAT_PAD: f32 = 12.;
+const SHOT_H: f32 = 480.;
+const SHOT_WAIT_H: f32 = 96.;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Part {
+    #[default]
+    Overview,
+    Changes,
+    Brief,
+    Activity,
+}
+
+impl Part {
+    fn name(self) -> &'static str {
+        match self {
+            Part::Overview => "Overview",
+            Part::Changes => "Changes",
+            Part::Brief => "Acceptance",
+            Part::Activity => "Activity",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Part::Overview => "task-part-overview",
+            Part::Changes => "task-part-changes",
+            Part::Brief => "task-part-brief",
+            Part::Activity => "task-part-activity",
+        }
+    }
+}
+
+pub(crate) struct Head {
+    pub(crate) mark: Div,
+    pub(crate) word: SharedString,
+    pub(crate) urgent: bool,
+    pub(crate) says: String,
+    pub(crate) under: Vec<AnyElement>,
+    pub(crate) tabs: Option<AnyElement>,
+}
+
+pub(crate) type Piece = (SharedString, Option<AnyElement>, AnyElement);
+
+pub(crate) enum Body {
+    Scrolls(AnyElement),
+    Fills(AnyElement),
+}
+
+fn column(wide: bool) -> Div {
+    v_flex().w_full().when(!wide, |d| d.max_w(theme::z(COLUMN)).mx_auto()).px(theme::z(super::frame::GUTTER))
+}
+
+fn band(p: &Palette, wide: bool, h: Head) -> Div {
+    let tabbed = h.tabs.is_some();
+    v_flex().w_full().flex_shrink_0().bg(super::cards::card_bg(p)).border_b_1().border_color(p.separator).child(
+        column(wide)
+            .pt(theme::z(22.))
+            .when(!tabbed, |d| d.pb(theme::z(22.)))
+            .child(h_flex().gap(theme::z(8.)).items_center().child(h.mark).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if h.urgent { theme::needs(p) } else { p.secondary }).child(h.word)))
+            .when(!h.says.is_empty(), |d| d.child(div().mt(theme::z(8.)).max_w(theme::z(READ_W + 40.)).set(Type::Focus).text_color(p.label).child(h.says)))
+            .children(h.under.into_iter().map(|u| div().w_full().mt(theme::z(16.)).child(u)))
+            .children(h.tabs.map(|t| div().mt(theme::z(18.)).child(t))),
+    )
+}
+
+fn tab(p: &Palette, id: &'static str, name: &'static str, side: Option<String>, on: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    h_flex()
+        .id(id)
+        .test_support()
+        .aria_selected(on)
+        .h(theme::z(TAB_H))
+        .gap(theme::z(6.))
+        .items_center()
+        .cursor_pointer()
+        .border_b_2()
+        .border_color(if on { p.label } else { gpui_kit::transparent_black() })
+        .set(Type::Body)
+        .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+        .text_color(if on { p.label } else { p.secondary })
+        .when(!on, |d| d.hover(|d| d.text_color(p.label)))
+        .child(name)
+        .children(side.map(|s| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(s)))
+}
+
+fn block(p: &Palette, first: bool, title: impl Into<SharedString>, side: Option<AnyElement>, body: impl IntoElement) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(theme::z(12.))
+        .when(!first, |d| d.pt(theme::z(24.)).border_t_1().border_color(p.separator))
+        .child(h_flex().w_full().min_h(theme::z(20.)).gap(theme::z(12.)).items_center().child(div().flex_1().min_w_0().set(Type::Headline).text_color(p.label).child(title.into())).children(side))
+        .child(body)
+}
+
+pub(crate) fn pieces(p: &Palette, all: Vec<Piece>) -> Div {
+    v_flex().w_full().gap(theme::z(24.)).children(all.into_iter().enumerate().map(|(i, (title, side, body))| block(p, i == 0, title, side, body)))
+}
+
+pub(crate) fn fact(p: &Palette, name: &'static str, value: AnyElement) -> Div {
+    h_flex()
+        .w_full()
+        .min_h(theme::z(28.))
+        .gap(theme::z(12.))
+        .items_center()
+        .child(div().w(theme::z(76.)).flex_shrink_0().set(Type::Body).text_color(p.secondary).child(name))
+        .child(div().flex_1().min_w_0().set(Type::Body).font_features(theme::tabular()).text_color(p.label).child(value))
+}
+
+pub(crate) fn told_text(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
+    div().w_full().truncate().text_color(p.label).child(text.into()).into_any_element()
+}
+
+impl Shell {
+    pub(crate) fn stage_diff_el(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.stage_diff.as_ref()?;
+        let about = super::remarks::About::Task(t.id.clone());
+        let open = matches!(t.state, TaskState::Review | TaskState::Checking);
+        let remarks = self.remarks.height(&about);
+        let lines: usize = self.stage_diff_parts.iter().map(|d| d.unified.lines().count()).sum();
+        let h = (lines as f32 * 20. + self.stage_diff_parts.len() as f32 * 44. + 16. + remarks).max(180.);
+        Some(
+            v_flex()
+                .id("stage-diff")
+                .test_support()
+                .w_full()
+                .h(theme::z(h))
+                .min_h_0()
+                .rounded(theme::z(theme::R_CARD))
+                .overflow_hidden()
+                .border_1()
+                .border_color(p.separator)
+                .bg(p.raised)
+                .child(div().flex_1().min_h_0().w_full().child(super::remarks::fitted(if open { self.remarked_diff(state, about.clone(), cx) } else { gpui_kit::component::diff::Diff::new(state).size_full().border_0() }, &self.remarks.width)))
+                .children(open.then(|| self.remarks_bar(about, cx)).flatten())
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn asks_you(&self, t: &Task) -> bool {
+        t.state == TaskState::Review && t.options.is_empty() && !self.is_goal(t) && (asks(t) || blocked(t) || lacks(t) || (t.changes.is_empty() && t.shots.is_empty()))
+    }
+
+    pub(crate) fn open_question(&self) -> Option<String> {
+        match self.stage_focus() {
+            Focus::Task(t) if self.asks_you(t) => Some(t.id.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn draft_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let want = self.changing_task.clone().or_else(|| self.open_question());
+        let Some(want) = want.filter(|w| self.answer_for.as_ref() != Some(w)) else { return };
+        let had = self.task_change.read(cx).value().to_string();
+        if let Some(old) = self.answer_for.replace(want.clone()).filter(|_| !had.trim().is_empty()) {
+            self.answers_kept.insert(old, had);
+        }
+        let kept = self.answers_kept.remove(&want).unwrap_or_default();
+        self.task_change.update(cx, |s, cx| s.set_value(kept, window, cx));
+        self.answer_prompt(window, cx);
+    }
+
+    pub(crate) fn answer_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let changing = self.changing_task.is_some();
+        let asked = self.answer_for.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).is_some_and(|t| self.asks_you(t));
+        let hint = if changing && self.dropping_task { "Reason (optional)" } else if asked { "Your answer" } else { "What to change" };
+        self.task_change.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+    }
+
+    pub(crate) fn answer_box(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let changing = self.changing_task.as_deref() == Some(t.id.as_str());
+        let dropping = changing && self.dropping_task;
+        let field = div().flex_1().min_w(theme::z(220.)).h(theme::z(36.)).flex().items_center().rounded(theme::z(theme::R_CONTROL)).border_1().border_color(p.separator).bg(p.window).set(Type::Body).child(div().w_full().child(Input::new(&self.task_change).id("task-change").appearance(false)));
+        h_flex()
+            .w_full()
+            .max_w(theme::z(READ_W + 40.))
+            .flex_wrap()
+            .gap(theme::z(8.))
+            .items_center()
+            .child(field)
+            .child(theme::button(&p, "task-change-send", if dropping { "Drop" } else { "Send" }, None, theme::ButtonKind::Primary).h(theme::z(36.)).px(theme::z(16.)).on_click(cx.listener(|this, _, window, cx| this.change_task(window, cx))).test_support())
+            .when(changing && !dropping, |d| d.child(theme::button(&p, "task-change-rule", "Send and remember", None, theme::ButtonKind::Secondary).h(theme::z(36.)).on_click(cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx))).test_support()))
+            .when(changing, |d| d.child(theme::button(&p, "task-change-cancel", "Cancel", None, theme::ButtonKind::Ghost).h(theme::z(36.)).on_click(cx.listener(|this, _, window, cx| this.cancel_answer(window, cx))).test_support()))
+            .into_any_element()
+    }
+
+    pub(super) fn stage_task(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let changing = self.changing_task.as_deref() == Some(t.id.as_str());
+        let open = self.asks_you(t);
+        if super::live::busy(t.state) {
+            self.goal_watching();
+        }
+        let mut under = Vec::new();
+        if open || changing {
+            under.push(self.answer_box(t, cx));
+        }
+        if !changing {
+            under.extend(self.stage_answers(t, self.look_shown(t), open, true, cx));
+        }
+        let over = t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t);
+        if over && !changing {
+            under.clear();
+        }
+        let parts = self.task_parts(t);
+        let part = parts.iter().map(|(part, _)| *part).find(|x| *x == self.stage_part).unwrap_or_default();
+        let tabs = self.part_tabs(parts, part, cx);
+        let (word, _) = task_state(t, &p);
+        let kind = self.mark_of(t);
+        let head = Head { mark: mark(kind, self.task_live(t), &p), word: word.into(), urgent: kind == Mark::Needs, says: self.task_says(t), under, tabs };
+        let body = match part {
+            Part::Changes => Body::Fills(self.stage_diff_el(t, &p, cx).unwrap_or_else(|| self.stage_files(t, &p))),
+            Part::Activity => Body::Scrolls(self.task_activity(t, cx).into_any_element()),
+            _ => Body::Scrolls(self.task_overview(t, cx).into_any_element()),
+        };
+        self.detail(format!("task-details-{}", t.id), head, false, body, self.task_rail(t))
+    }
+
+    pub(crate) fn part_tabs(&self, parts: Vec<(Part, Option<String>)>, part: Part, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette.get();
+        (parts.len() > 1).then(|| {
+            h_flex()
+                .gap(theme::z(20.))
+                .children(parts.into_iter().map(|(x, side)| {
+                    tab(&p, x.id(), x.name(), side, x == part).on_click(cx.listener(move |this, _, _, cx| {
+                        this.stage_part = x;
+                        cx.notify();
+                    }))
+                }))
+                .into_any_element()
+        })
+    }
+
+    pub(crate) fn detail(&self, id: String, head: Head, wide: bool, body: Body, rail: Vec<AnyElement>) -> AnyElement {
+        let p = self.palette.get();
+        let beside = self.stage_w.get() >= f32::from(theme::z(SIDE_FROM));
+        let side = |rail: Vec<AnyElement>| v_flex().w_full().gap(theme::z(18.)).children(rail.into_iter().enumerate().map(|(i, r)| div().w_full().when(i > 0, |d| d.pt(theme::z(18.)).border_t_1().border_color(p.separator)).child(r)));
+        let (beside_rail, under_rail) = if beside { (Some(rail), None) } else { (None, Some(rail)) };
+        let body = match body {
+            Body::Fills(el) => div().flex_1().min_h_0().w_full().flex().flex_col().child(column(wide).flex_1().min_h_0().py(theme::z(20.)).child(el)),
+            Body::Scrolls(el) => div().flex_1().min_h_0().w_full().child(
+                div().id("detail-scroll").size_full().overflow_x_hidden().overflow_y_scroll().child(
+                    column(wide).pt(theme::z(24.)).pb(theme::z(48.)).gap(theme::z(24.)).child(el).children(under_rail.map(|r| div().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).child(side(r)))),
+                ),
+            ),
+        };
+        h_flex()
+            .id(SharedString::from(id))
+            .test_support()
+            .size_full()
+            .items_stretch()
+            .child(v_flex().id("detail-main").flex_1().min_w_0().h_full().child(band(&p, wide, head)).child(body))
+            .children(beside_rail.map(|r| div().id("detail-side").test_support().w(theme::z(SIDE_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).overflow_y_scroll().child(div().w_full().p(theme::z(super::frame::GUTTER)).child(side(r)))))
+            .into_any_element()
+    }
+
+    fn stage_looks(&self, t: &Task, shown: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let mut looks = h_flex().w_full().flex_wrap().gap(theme::z(12.)).items_start();
+        for (i, o) in t.options.iter().enumerate() {
+            let on = i == shown;
+            let thumb = o.shots.first().and_then(|s| self.shot_src(s));
+            looks = looks.child(
+                v_flex()
+                    .id(("stage-swatch", i))
+                    .test_support()
+                    .aria_label(SharedString::from(o.label.clone()))
+                    .flex_1()
+                    .min_w(theme::z(168.))
+                    .max_w(theme::z(260.))
+                    .rounded(theme::z(theme::R_CARD))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(if on { p.accent } else { p.separator })
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(if on { p.accent } else { p.tertiary }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.stage_swatch = Some(i);
+                        this.stage_shot = None;
+                        cx.notify();
+                    }))
+                    .child(div().w_full().h(theme::z(128.)).rounded_t(theme::z(theme::R_CARD - 1.)).overflow_hidden().bg(p.fill).when_some(thumb, |d, src| d.child(img(src).size_full().rounded_t(theme::z(theme::R_CARD - 1.)).object_fit(ObjectFit::Cover))))
+                    .child(
+                        div()
+                            .w_full()
+                            .px(theme::z(12.))
+                            .py(theme::z(8.))
+                            .border_t_1()
+                            .border_color(p.separator)
+                            .set(Type::Body)
+                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if on { p.label } else { p.secondary })
+                            .truncate()
+                            .child(o.label.clone()),
+                    ),
+            );
+        }
+        looks.into_any_element()
+    }
+
+    fn look_shown(&self, t: &Task) -> usize {
+        if t.options.iter().any(|o| !o.shots.is_empty()) { self.stage_swatch.unwrap_or(0).min(t.options.len().saturating_sub(1)) } else { 0 }
+    }
+
+    fn task_parts(&self, t: &Task) -> Vec<(Part, Option<String>)> {
+        let mut parts = vec![(Part::Overview, None)];
+        if !t.changes.is_empty() {
+            let (added, removed) = t.changes.iter().fold((0u64, 0u64), |(a, r), f| (a + u64::from(f.added), r + u64::from(f.removed)));
+            parts.push((Part::Changes, Some(format!("+{added} −{removed}"))));
+        }
+        let told = told_history(&t.notes).len();
+        if told > 0 {
+            parts.push((Part::Activity, Some(told.to_string())));
+        }
+        parts
+    }
+
+    pub(crate) fn task_says(&self, t: &Task) -> String {
+        match t.state {
+            TaskState::Review => sentence(&asked(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0),
+            TaskState::Landed if t.landed.is_some() && !pr_open(t) => match headline(t.summary.as_deref().unwrap_or_default()) {
+                Some((lead, _)) if !t.walk => lead,
+                _ => self.outcome(t).split(" as ").next().unwrap_or_default().to_owned(),
+            },
+            TaskState::Landed | TaskState::Dropped => self.outcome(t),
+            TaskState::Draft => t.title.clone(),
+            _ => self.stage_doing(t),
+        }
+    }
+
+    fn told_result(&self, t: &Task) -> String {
+        let all = t.summary.clone().unwrap_or_default();
+        if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) && !t.walk {
+            return headline(&all).map_or(all, |(_, rest)| rest);
+        }
+        all
+    }
+
+    fn task_overview(&self, t: &Task, cx: &mut Context<Self>) -> Div {
+        let p = self.palette.get();
+        let swatched = t.options.iter().any(|o| !o.shots.is_empty());
+        let shown = self.look_shown(t);
+        let pictures: Vec<String> = if swatched { t.options[shown].shots.clone() } else { t.shots.clone() };
+        let mut all: Vec<Piece> = Vec::new();
+        if swatched && t.state == TaskState::Review {
+            all.push(("Options".into(), None, self.stage_looks(t, shown, cx)));
+        }
+        let why = if t.state == TaskState::Review { asked(t.ask.as_deref().unwrap_or_default()).1 } else { String::new() };
+        let led = !why.trim().is_empty();
+        if led {
+            let (side, body) = self.told_long(t, "why", &why, None, cx);
+            all.push(("Details".into(), side, body));
+        }
+        let busy = super::live::busy(t.state);
+        if busy && let Some(view) = self.machine_view(t) {
+            all.push(("Its computer".into(), None, view));
+        } else if busy && let Some(feed) = t.session.and_then(|s| self.feed_el(s, 14)) {
+            all.push(("Latest steps".into(), None, page_card(&p).py(theme::z(12.)).child(feed).into_any_element()));
+        }
+        let did = self.told_result(t);
+        let same = led && did.trim().starts_with(why.trim().chars().take(60).collect::<String>().as_str());
+        if !did.trim().is_empty() && !same && !busy && !matches!(t.state, TaskState::Draft | TaskState::Ready) {
+            let brief = t.walk.then(|| super::goal::walk_brief(&t.tried)).flatten();
+            let (side, body) = self.told_long(t, "found", &did, brief, cx);
+            all.push((if t.changes.is_empty() { "What it found" } else { "What it did" }.into(), side, body));
+        }
+        let looks = self.stage_pictures(&pictures, swatched.then(|| t.options[shown].label.as_str()), &p, cx).map(|(side, body)| ("Screenshots".into(), Some(side), body));
+        let (first, last) = if t.state.finished() || swatched { (looks, None) } else { (None, looks) };
+        all.extend(first);
+        all.extend(self.stage_review(t, &p, cx));
+        all.extend(self.stage_failing(t, &p));
+        all.extend(last);
+        let spec = t.spec.trim();
+        if !t.walk && !spec.is_empty() && spec != t.title.trim() {
+            let (side, body) = self.told_long(t, "asked", spec, None, cx);
+            all.push(("Request".into(), side, body));
+        }
+        if all.is_empty() {
+            return div().w_full().set(Type::Prose).text_color(p.secondary).child(t.title.clone());
+        }
+        pieces(&p, all)
+    }
+
+    pub(crate) fn told_long(&self, t: &Task, name: &str, text: &str, brief: Option<String>, cx: &mut Context<Self>) -> (Option<AnyElement>, AnyElement) {
+        let p = self.palette.get();
+        let key = format!("task-{name}-{}", t.id);
+        let open = self.stage_open.contains(&key);
+        let long = brief.is_some() || text.lines().count() > 8 || text.chars().count() > 700;
+        let shown = match brief {
+            Some(brief) if !open => brief,
+            _ if long && !open => clip(text, 8, 700),
+            _ => text.to_owned(),
+        };
+        let side = long.then(|| div().mr(theme::z(-8.)).child(self.goal_more(key.clone(), open, "Show all", "Show less", cx)).into_any_element());
+        let body = div().max_w(theme::z(READ_W)).set(Type::Prose).text_color(p.label).child(TextView::markdown(SharedString::from(format!("{key}-{open}")), shown).selectable(true).style(theme::prose(&p))).into_any_element();
+        (side, body)
+    }
+
+    fn task_activity(&self, t: &Task, cx: &mut Context<Self>) -> Div {
+        let p = self.palette.get();
+        let now = super::now_ms();
+        let told = told_history(&t.notes);
+        let days = told.iter().any(|(n, _)| super::goal::days_apart(n.at_ms, now) > 0);
+        let mut list = page_card(&p);
+        for (i, (n, said)) in told.into_iter().rev().take(60).enumerate() {
+            let short = first_sentences(&said, 200);
+            let key = format!("said-{}-{}", t.id, n.at_ms);
+            let (long, open) = (short.len() < said.trim().len(), self.stage_open.contains(&key));
+            list = list.child(
+                page_row(&p, i)
+                    .id(SharedString::from(key.clone()))
+                    .items_start()
+                    .py(theme::z(13.))
+                    .when(long, |d| {
+                        d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.stage_open.remove(&key) {
+                                this.stage_open.insert(key.clone());
+                            }
+                            cx.notify();
+                        }))
+                    })
+                    .child(div().w(theme::z(if days { 72. } else { 40. })).flex_shrink_0().set(Type::Body).font_features(theme::tabular()).text_color(p.secondary).child(super::goal::when(n.at_ms, now)))
+                    .child(div().flex_1().min_w_0().set(Type::Body).line_height(theme::z(18.)).text_color(p.label).child(self.by_name(if open { &said } else { &short }))),
+            );
+        }
+        v_flex().w_full().child(list)
+    }
+
+    fn task_rail(&self, t: &Task) -> Vec<AnyElement> {
+        use tessel_proto::task::TaskEventKind;
+        let p = self.palette.get();
+        let agent = self.agent_of(t);
+        let waits = t.session.is_none() && t.worker.is_none() && matches!(t.state, TaskState::Draft | TaskState::Ready | TaskState::Dropped);
+        let mut facts = v_flex().w_full().when(!waits, |d| d.child(fact(&p, "Agent", h_flex().gap(theme::z(8.)).items_center().child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p)).child(div().min_w_0().truncate().child(agent.role)).into_any_element())));
+        if let Some(url) = t.pr.clone() {
+            let ci: Vec<&tessel_proto::task::TaskEvent> = self.task_events.iter().filter(|e| e.task_id == t.id && matches!(e.kind, TaskEventKind::Ci | TaskEventKind::OpenedPr | TaskEventKind::Merging | TaskEventKind::Merged)).collect();
+            let how = match t.state {
+                TaskState::Checking => "CI running",
+                TaskState::Landed if t.landed.is_some() => "merged",
+                TaskState::Landing => "merging",
+                _ if ci.last().is_some_and(|e| e.detail.contains('✗') || e.detail.to_lowercase().contains("fail")) => "CI failed",
+                _ => "open",
+            };
+            let number = pr_name(&url).trim_start_matches("PR ").to_owned();
+            facts = facts.child(fact(
+                &p,
+                "Pull request",
+                h_flex()
+                    .id(SharedString::from(format!("task-detail-pr-{}", t.id)))
+                    .test_support()
+                    .gap(theme::z(6.))
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(|d| d.text_color(p.secondary))
+                    .on_click(move |_, _, cx| super::open_url(cx, &url))
+                    .child(format!("{number}, {how}"))
+                    .child(glyph(&p, "arrow-up-right"))
+                    .into_any_element(),
+            ));
+        } else if let Some(sha) = t.landed.as_ref().filter(|_| !t.walk) {
+            facts = facts.child(fact(&p, "Commit", told_text(&p, format!("{}{}", short_id(sha), self.outcome(t).strip_prefix("Merged into ").and_then(|m| m.split(" as ").next()).map(|b| format!(" on {b}")).unwrap_or_default()))));
+        }
+        for hop in self.task_hops(t).into_iter().filter(|h| !matches!(h.icon, "git-pull-request" | "git-merge")) {
+            facts = facts.child(match hop.label.strip_prefix("Round ") {
+                Some(n) => fact(&p, "Round", told_text(&p, n.to_owned())),
+                None => fact(&p, "From", told_text(&p, hop.label)),
+            });
+        }
+        if !t.also.is_empty() {
+            facts = facts.child(fact(&p, "Also in", told_text(&p, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "))));
+        }
+        let took = if t.state.finished() { ("Took", age(t.created_ms, self.goal_since(t))) } else { (if waits { "Added" } else { "Started" }, format!("{} ago", age(t.created_ms, super::now_ms()))) };
+        facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
+        if let Some(used) = self.used_text(std::iter::once(t)) {
+            facts = facts.child(fact(&p, "Usage", told_text(&p, used)));
+        }
+        std::iter::once(facts.into_any_element()).chain(self.rail_checks(t, &p)).collect()
+    }
+
+    fn rail_checks(&self, t: &Task, p: &Palette) -> Option<AnyElement> {
+        let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.as_ref())?;
+        let all: Vec<(bool, String)> = proof.verify.iter().map(|v| (v.ok, check_name(&v.command, v.rule.as_deref()))).chain(proof.tried.iter().map(|t| (t.ok, t.title.clone()))).collect();
+        if all.is_empty() {
+            return None;
+        }
+        let passed = all.iter().filter(|(ok, _)| *ok).count();
+        let mut list = v_flex().w_full().gap(theme::z(2.));
+        for (ok, name) in &all {
+            list = list.child(
+                h_flex()
+                    .w_full()
+                    .py(theme::z(5.))
+                    .gap(theme::z(8.))
+                    .items_start()
+                    .child(div().mt(theme::z(1.)).child(mark(if *ok { Mark::Done } else { Mark::Failed }, false, p)))
+                    .child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(name.clone())),
+            );
+        }
+        let count = div().set(Type::Subheadline).font_features(theme::tabular()).text_color(if passed == all.len() { p.secondary } else { p.failed }).child(if passed == all.len() { format!("{passed} passed") } else { format!("{} failed", all.len() - passed) });
+        Some(
+            v_flex()
+                .id("task-checks")
+                .test_support()
+                .w_full()
+                .gap(theme::z(8.))
+                .child(h_flex().w_full().items_center().child(div().flex_1().set(Type::Headline).text_color(p.label).child("Checks")).child(count))
+                .child(list)
+                .into_any_element(),
+        )
+    }
+
+    fn stage_failing(&self, t: &Task, p: &Palette) -> Option<Piece> {
+        let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.as_ref())?;
+        let mut rows: Vec<Div> = Vec::new();
+        for v in proof.verify.iter().filter(|v| !v.ok) {
+            let tail: Vec<&str> = v.output.lines().filter(|l| !l.trim().is_empty()).rev().take(6).collect();
+            rows.push(
+                v_flex()
+                    .gap(theme::z(4.))
+                    .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(check_name(&v.command, v.rule.as_deref())))
+                    .child(div().min_w_0().truncate().set(Type::Code).text_color(p.secondary).child(v.command.clone()))
+                    .children(tail.into_iter().rev().map(|l| div().min_w_0().set(Type::Code).text_color(p.failed).child(l.to_owned()))),
+            );
+        }
+        for tr in proof.tried.iter().filter(|t| !t.ok) {
+            let said = tr.said.trim().to_owned();
+            rows.push(v_flex().gap(theme::z(4.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(tr.title.clone())).when(!said.is_empty(), |d| d.child(div().set(Type::Body).line_height(theme::z(18.)).text_color(p.secondary).child(said))));
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        let list = page_card(p).children(rows.into_iter().enumerate().map(|(i, r)| page_row(p, i).items_start().py(theme::z(12.)).child(div().mt(theme::z(1.)).child(mark(Mark::Failed, false, p))).child(r.flex_1().min_w_0())));
+        Some(("Failing checks".into(), None, list.into_any_element()))
+    }
+
+    fn stage_review(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> Option<Piece> {
+        use tessel_proto::proof::Severity;
+        let findings = self.problems(t);
+        let said = t.review.as_ref().map(|r| r.trim()).filter(|r| !r.is_empty());
+        if said.is_none() && findings.is_empty() {
+            return None;
+        }
+        let many = findings.len();
+        let side = (t.state == TaskState::Review && many > 0).then(|| {
+            let id = t.id.clone();
+            let ask = fix_ask(&findings);
+            theme::button(p, SharedString::from(format!("task-fix-{id}")), match many { 1 => "Fix it".to_owned(), 2 => "Fix both".to_owned(), n => format!("Fix all {n}") }, None, theme::ButtonKind::Secondary)
+                .on_click(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Change { text: ask.clone() }, cx)))
+                .test_support()
+                .into_any_element()
+        });
+        let mut list = page_card(p);
+        let lead = usize::from(said.is_some());
+        if let Some(r) = said {
+            list = list.child(page_row(p, 0).py(theme::z(12.)).child(div().flex_1().min_w_0().max_w(theme::z(READ_W)).set(Type::Prose).text_color(p.label).child(r.to_owned())));
+        }
+        for (i, f) in findings.into_iter().enumerate() {
+            let at = found_at(&f);
+            let kind = if f.severity == Severity::Block { Mark::Failed } else { Mark::Rest };
+            list = list.child(
+                page_row(p, i + lead).items_start().py(theme::z(12.)).child(div().mt(theme::z(1.)).child(mark(kind, false, p))).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(theme::z(4.))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .gap(theme::z(16.))
+                                .items_start()
+                                .child(div().flex_1().min_w_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(f.title.clone()))
+                                .when(!at.is_empty(), |d| d.child(div().max_w(theme::z(280.)).flex_shrink_0().truncate().set(Type::Code).line_height(theme::z(16.)).text_color(p.secondary).child(at))),
+                        )
+                        .when(!f.why.is_empty(), |d| d.child(div().max_w(theme::z(READ_W)).set(Type::Body).line_height(theme::z(18.)).text_color(p.secondary).child(f.why.clone()))),
+                ),
+            );
+        }
+        Some(("Review".into(), side, list.into_any_element()))
+    }
+
+    fn stage_files(&self, t: &Task, p: &Palette) -> AnyElement {
+        let mut sec = page_card(p);
+        for (i, f) in t.changes.iter().take(40).enumerate() {
+            sec = sec.child(
+                page_row(p, i)
+                    .min_h(theme::z(36.))
+                    .set(Type::Code)
+                    .child(div().flex_1().min_w_0().truncate().text_color(p.label).child(f.path.clone()))
+                    .child(div().font_features(theme::tabular()).text_color(p.finished).child(if f.added > 0 { format!("+{}", f.added) } else { String::new() }))
+                    .child(div().font_features(theme::tabular()).text_color(p.failed).child(if f.removed > 0 { format!("−{}", f.removed) } else { String::new() })),
+            );
+        }
+        if t.changes.len() > 40 {
+            sec = sec.child(page_row(p, 1).set(Type::Body).text_color(p.tertiary).child(format!("and {} more", t.changes.len() - 40)));
+        }
+        div().id("task-files").size_full().overflow_y_scroll().child(sec).into_any_element()
+    }
+
+    pub(super) fn stage_pictures(&self, pictures: &[String], caption: Option<&str>, p: &Palette, cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement)> {
+        let pictures: Vec<String> = pictures.iter().filter(|s| !self.shots_gone.contains(*s)).cloned().collect();
+        let pictures = pictures.as_slice();
+        if pictures.is_empty() {
+            return None;
+        }
+        let screens = screens_of(pictures);
+        let at = self.stage_shot.filter(|i| *i < pictures.len()).or(screens.first().copied()).unwrap_or(0);
+        let shot = self.shot_src(&pictures[at]);
+        let shape = self.shot_shape(&pictures[at]);
+        let (screen, wide) = picture_of(&pictures[at]);
+        let name = caption.map(str::to_owned).or_else(|| (screens.len() < 2).then(|| screen.clone()));
+        let sizes: Vec<(usize, u32)> = pictures.iter().enumerate().filter_map(|(i, s)| picture_of(s).1.map(|w| (i, w))).filter(|(i, _)| picture_of(&pictures[*i]).0 == screen).collect();
+        let mut sizes = if sizes.len() > 1 { sizes } else { Vec::new() };
+        sizes.sort_by_key(|(_, w)| std::cmp::Reverse(*w));
+        let switch = sizes.into_iter().map(|(i, w)| {
+            let on = wide == Some(w);
+            theme::button(p, format!("stage-size-{i}"), format!("{w}"), None, if on { theme::ButtonKind::Secondary } else { theme::ButtonKind::Ghost })
+                .h(theme::z(24.))
+                .px(theme::z(8.))
+                .when(!on, |b| b.text_color(p.secondary))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(format!("In a window {w} wide")).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.stage_shot = Some(i);
+                    cx.notify();
+                }))
+                .test_support()
+                .into_any_element()
+        });
+        let head = h_flex().h(theme::z(24.)).items_center().gap(theme::z(10.)).children(name.map(|n| div().max_w(theme::z(320.)).truncate().set(Type::Body).text_color(p.secondary).child(n))).child(h_flex().flex_shrink_0().gap(theme::z(2.)).children(switch)).into_any_element();
+        let mut sec = v_flex().w_full().gap(theme::z(8.));
+        sec = sec.child(
+            div()
+                .id("stage-shot")
+                .test_support()
+                .w_full()
+                .h(theme::z(if shot.is_some() { SHOT_H } else { SHOT_WAIT_H }))
+                .relative()
+                .rounded(theme::z(MAT))
+                .overflow_hidden()
+                .bg(p.fill)
+                .when(shot.is_none(), |d| d.flex().items_center().justify_center().set(Type::Subheadline).text_color(p.secondary).child("Loading…"))
+                .when(shot.is_some(), |d| d.child(div().absolute().inset_0().child(self.mat_el(MAT, cx))))
+                .children(shot.map(|src| {
+                    div().absolute().inset_0().flex().items_center().justify_center().p(theme::z(MAT_PAD)).child(
+                        div()
+                            .relative()
+                            .h_full()
+                            .map(|d| match shape {
+                                Some((w, h)) => d.w(theme::z((SHOT_H - MAT_PAD * 2.) * w as f32 / h.max(1) as f32)).max_w_full(),
+                                None => d.w_full(),
+                            })
+                            .rounded(theme::z(theme::nested(MAT, MAT_PAD)))
+                            .overflow_hidden()
+                            .bg(p.window)
+                            .shadow_md()
+                            .child(div().absolute().inset_0().child(img(src).size_full().object_fit(ObjectFit::Contain))),
+                    )
+                })),
+        );
+        if screens.len() > 1 {
+            let mut strip = h_flex().id("stage-strip").w_full().gap(theme::z(8.)).items_start().overflow_x_scroll();
+            for i in screens {
+                let path = &pictures[i];
+                let called = picture_of(path).0;
+                let on = called == screen;
+                strip = strip.child(
+                    v_flex()
+                        .id(("stage-thumb", i))
+                        .test_support()
+                        .w(theme::z(112.))
+                        .flex_shrink_0()
+                        .gap(theme::z(4.))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.stage_shot = Some(i);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(theme::z(70.))
+                                .rounded(theme::z(theme::R_TILE))
+                                .overflow_hidden()
+                                .bg(p.fill)
+                                .border_2()
+                                .border_color(if on { p.accent } else { p.separator })
+                                .when_some(self.shot_src(path), |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover))),
+                        )
+                        .child(div().w_full().truncate().set(Type::Subheadline).text_color(if on { p.label } else { p.secondary }).child(called)),
+                );
+            }
+            sec = sec.child(strip);
+        }
+        Some((head, sec.into_any_element()))
+    }
+}
+
+pub(crate) fn asked(ask: &str) -> (String, String) {
+    let (head, rest) = needs_split(ask);
+    if let Some((lead, _)) = head.split_once(": `").filter(|(l, _)| l.contains("fails its checks")) {
+        return (lead.to_owned(), [head.as_str(), &rest].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n"));
+    }
+    if let Some(at) = head.find("? ").filter(|at| *at < 200 && !head[..*at].contains(". ")) {
+        let more = head[at + 2..].trim();
+        return (head[..=at].to_owned(), [more, rest.as_str()].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n"));
+    }
+    let lead = first_sentences(&head, 160);
+    let more = head.strip_prefix(lead.trim_end_matches('…')).filter(|_| !lead.ends_with('…')).map_or_else(|| if lead.ends_with('…') { head.clone() } else { String::new() }, |m| m.trim().to_owned());
+    let why = [more, rest].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
+    (lead, why)
+}
+
+fn headline(summary: &str) -> Option<(String, String)> {
+    let text = summary.trim();
+    let first = text.lines().next().unwrap_or_default().trim();
+    let end = first.find(". ").map_or(first.len(), |i| i + 1);
+    let lead = &first[..end];
+    let plain = !lead.is_empty() && lead.chars().count() <= 110 && !lead.contains(['`', '*', '#', '|', '[', ':']) && !lead.starts_with(['-', '1']) && !["review", "commit", "round"].iter().any(|w| lead.to_lowercase().contains(w));
+    plain.then(|| (lead.trim_end_matches('.').to_owned(), text[end..].trim().to_owned()))
+}
+
+fn found_at(f: &tessel_proto::proof::Finding) -> String {
+    match (&f.file, f.line) {
+        (Some(file), Some(n)) => format!("{file}:{n}"),
+        (Some(file), None) => file.clone(),
+        _ => String::new(),
+    }
+}
+
+fn fix_ask(findings: &[tessel_proto::proof::Finding]) -> String {
+    let mut ask = "Fix what the review found, then prove it again:".to_owned();
+    for f in findings {
+        let at = found_at(f);
+        ask.push_str(&format!("\n- {}{}{}", f.title, if at.is_empty() { String::new() } else { format!(" ({at})") }, if f.why.trim().is_empty() { String::new() } else { format!(": {}", f.why.trim()) }));
+    }
+    ask
+}
+
+fn picture_of(path: &str) -> (String, Option<u32>) {
+    let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = stem.split_once('-').filter(|(id, rest)| id.len() >= 8 && !rest.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit())).map_or(stem.as_str(), |(_, rest)| rest).to_owned();
+    let (name, wide) = stem.split_once('@').map_or((stem.as_str(), None), |(n, w)| (n, w.parse().ok()));
+    (super::sentence(&name.replace(['-', '_'], " ")), wide)
+}
+
+fn screens_of(pictures: &[String]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for (i, path) in pictures.iter().enumerate() {
+        let (name, wide) = picture_of(path);
+        match out.iter_mut().find(|o| picture_of(&pictures[**o]).0 == name) {
+            Some(o) if wide > picture_of(&pictures[*o]).1 => *o = i,
+            Some(_) => {}
+            None => out.push(i),
+        }
+    }
+    out
+}
+
+fn told_history(notes: &[tessel_proto::task::TaskNote]) -> Vec<(&tessel_proto::task::TaskNote, String)> {
+    let mut out: Vec<(&tessel_proto::task::TaskNote, String)> = Vec::new();
+    for n in notes {
+        let Some(said) = (if n.by == "tessel" { told(&n.text) } else { Some(if n.by == "decided" { super::now::decision(&n.text) } else { super::sentence(&n.text) }) }) else { continue };
+        out.push((n, said));
+    }
+    let mut kept: Vec<(&tessel_proto::task::TaskNote, String, usize)> = Vec::new();
+    for (n, said) in out {
+        let times = match kept.iter().position(|(_, had, _)| *had == said) {
+            Some(i) if n.by == "tessel" => kept.remove(i).2 + 1,
+            _ => 1,
+        };
+        kept.push((n, said, times));
+    }
+    kept.into_iter().map(|(n, said, times)| (n, if times > 1 { format!("{} ({times} times)", said.trim_end_matches('.')) } else { said })).collect()
+}
+
+fn told(text: &str) -> Option<String> {
+    const CHATTER: [&str; 13] = [
+        "its sandbox ",
+        "making a worker for it",
+        "in final review",
+        "in its sandbox",
+        "running in its own sandbox",
+        "its work from the sandbox is kept",
+        "its checks passed: merging",
+        "its pull request is green",
+        "GitHub runs no checks here",
+        "couldn't ask GitHub",
+        "couldn't pass that on",
+        "asked GitHub to merge it",
+        "Updated its open pull request",
+    ];
+    const SAID: [(&str, &str); 8] = [
+        ("sent back by the reviewer: ", "Sent back: "),
+        ("started again in a fresh sandbox after its checks dropped it: ", "Started again: "),
+        ("started again in a fresh sandbox: ", "Started again: "),
+        ("set aside for you: ", "Waiting on you: "),
+        ("the tie-breaker is deciding: ", "Deciding by itself: "),
+        ("stopped it to report what it found: ", "Stopped to report: "),
+        ("Opened a pull request into ", "Opened a pull request"),
+        ("its pull request is ready", "Its pull request is ready"),
+    ];
+    let text = text.trim();
+    if CHATTER.iter().any(|c| text.starts_with(c)) {
+        return None;
+    }
+    if let Some((_, what)) = text.split_once(": sent back to fix") {
+        let what = what.split_once("): ").map(|(_, w)| w.trim_end_matches('.'));
+        return Some(what.map_or_else(|| "Sent back to fix its checks".to_owned(), |w| format!("Sent back: {w}")));
+    }
+    if let Some(name) = text.strip_prefix("stopped ").filter(|t| t.contains("this computer's memory")).and_then(|t| t.split(" at ").next()) {
+        return Some(format!("Stopped {name}, which was using too much memory"));
+    }
+    for (start, word) in SAID {
+        if let Some(rest) = text.strip_prefix(start) {
+            return Some(if word.ends_with(": ") { format!("{word}{}", rest.trim_end_matches('.')) } else { word.to_owned() });
+        }
+    }
+    let one = text.trim_end_matches('.');
+    Some(super::sentence(if one.contains(". ") { text } else { one }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_result_leads_with_its_first_plain_sentence() {
+        assert_eq!(super::headline("Added a coupon field to the cart. Codes are checked on the server."), Some(("Added a coupon field to the cart".into(), "Codes are checked on the server.".into())));
+        assert_eq!(super::headline("Fixed the badge.\n\nIt counted removed items."), Some(("Fixed the badge".into(), "It counted removed items.".into())));
+        assert_eq!(super::headline("All done as one commit (`fix(app): x`). More."), None);
+        assert_eq!(super::headline("The review's three points are fixed. The tests pass."), None, "a round of fixes isn't the result");
+        assert_eq!(super::headline("- one\n- two"), None);
+        assert_eq!(super::headline(""), None);
+    }
+
+    #[test]
+    fn what_it_asks_is_one_line_and_the_rest_is_kept() {
+        let (lead, why) = super::asked("It still fails its checks after 2 tries: `the new tests fail (a.test.ts)` fails. The tests are done.");
+        assert_eq!(lead, "It still fails its checks after 2 tries");
+        assert!(why.contains("a.test.ts") && why.contains("The tests are done."));
+        assert_eq!(super::asked("Which color?\n\nRed or blue."), ("Which color?".into(), "Red or blue.".into()));
+        let long = format!("Which way should it go? {}", "It could go left. ".repeat(20));
+        let (lead, why) = super::asked(&long);
+        assert!(lead == "Which way should it go?" && why.starts_with("It could go left."));
+    }
+
+    #[test]
+    fn a_tasks_history_says_what_happened_not_how_the_machines_got_on() {
+        use super::told;
+        for quiet in ["its sandbox w-t9b6ff is deleted: the work is in https://x/pull/1", "making a worker for it from warm-ports-1c93b5f", "in final review", "GitHub runs no checks here, and this repository makes its own calls"] {
+            assert_eq!(told(quiet), None, "{quiet}");
+        }
+        assert_eq!(told("failed, 1 blocking: sent back to fix (1 of 3): `scripts/look.sh` fails").as_deref(), Some("Sent back: `scripts/look.sh` fails"));
+        assert_eq!(told("failed, 2 blocking: sent back to fix (1 of 3)").as_deref(), Some("Sent back to fix its checks"));
+        assert_eq!(told("sent back by the reviewer: The table leaves out two keys.").as_deref(), Some("Sent back: The table leaves out two keys"));
+        assert_eq!(told("stopped python3 at 13.2 GB: it was about to use up this computer's memory").as_deref(), Some("Stopped python3, which was using too much memory"));
+        assert_eq!(told("Opened a pull request into main. Waiting for its checks.").as_deref(), Some("Opened a pull request"));
+        assert_eq!(told("Merged its pull request.").as_deref(), Some("Merged its pull request"));
+        let note = |at_ms, text: &str| tessel_proto::task::TaskNote { at_ms, by: "tessel".into(), text: text.into() };
+        let twice = [note(1, "stopped python3 at 13.2 GB: it was about to use up this computer's memory"), note(2, "stopped python3 at 13.4 GB: it was about to use up this computer's memory"), note(3, "in final review")];
+        assert_eq!(super::told_history(&twice).len(), 1, "the same thing over and over is said once");
+        assert_eq!(super::told_history(&twice)[0].1, "Stopped python3, which was using too much memory (2 times)");
+        let own = [tessel_proto::task::TaskNote { at_ms: 4, by: "decided".into(), text: "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: it works.”. Keep it, or tell it what to change.".into() }];
+        assert_eq!(super::told_history(&own)[0].1, "Merged, though it touches risky code. The reviewer says: it works.");
+    }
+
+    #[test]
+    fn a_picture_is_named_for_what_it_shows() {
+        assert_eq!(super::picture_of("/kept/t9b6ff/ee330b09bf9a-confirm@1100.png"), ("Confirm".into(), Some(1100)));
+        assert_eq!(super::picture_of("/x/cart-empty.png"), ("Cart empty".into(), None));
+        assert_eq!(super::picture_of("option-1.png"), ("Option 1".into(), None));
+        let two = ["a/list@1100.png", "a/list@1440.png", "a/stop@1440.png", "a/stop@1100.png"].map(str::to_owned);
+        assert_eq!(super::screens_of(&two), [1, 2], "a screen is shown once, at its widest");
+    }
+}

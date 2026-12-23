@@ -51,6 +51,7 @@ mod keys;
 mod profile;
 mod cards;
 mod now;
+pub(crate) mod task_page;
 mod notice;
 mod notify;
 mod archive;
@@ -404,6 +405,9 @@ pub struct Shell {
     pub(crate) select_w: std::cell::RefCell<std::collections::HashMap<&'static str, std::rc::Rc<std::cell::Cell<f32>>>>,
     pub(crate) tasks: Vec<tessel_proto::task::Task>,
     pub(crate) changing_task: Option<String>,
+    pub(crate) answer_for: Option<String>,
+    pub(crate) answers_kept: HashMap<String, String>,
+    pub(crate) stage_part: task_page::Part,
     pub(crate) dropping_task: bool,
     pub(crate) metrics: Option<tessel_proto::views::Metrics>,
     pub(crate) shots_gone: std::collections::HashSet<String>,
@@ -979,6 +983,9 @@ impl Shell {
             select_w: Default::default(),
             tasks: Vec::new(),
             changing_task: None,
+            answer_for: None,
+            answers_kept: HashMap::new(),
+            stage_part: Default::default(),
             dropping_task: false,
             metrics: None,
             board_project: None,
@@ -2962,6 +2969,7 @@ impl Shell {
         self.ensure_scripts_form(window, cx);
         self.ensure_host_form(window, cx);
         self.fill_profile(window, cx);
+        self.draft_follows(window, cx);
         if std::mem::take(&mut self.visual_panes_next) {
             self.show_visual_panes(window, cx);
         }

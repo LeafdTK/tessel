@@ -463,6 +463,7 @@ pub fn prose(p: &Palette) -> gpui_kit::component::text::TextViewStyle {
 /// apple's mac text styles (size / line height), plus two of our own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
+    Focus,
     /// 15/20 semibold. the open session's name.
     Title,
     /// 13/16 semibold.
@@ -489,6 +490,7 @@ impl Type {
     /// at the default scale.
     pub fn base(self) -> (f32, f32, FontWeight) {
         match self {
+            Type::Focus => (20., 27., FontWeight::SEMIBOLD),
             Type::Title => (15., 20., FontWeight::SEMIBOLD),
             Type::Headline => (13., 16., FontWeight::SEMIBOLD),
             Type::Body => (13., 16., FontWeight::NORMAL),

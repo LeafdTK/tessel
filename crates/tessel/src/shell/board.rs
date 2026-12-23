@@ -200,30 +200,29 @@ impl Shell {
         if self.stage_pick.as_deref() != Some(id) {
             self.stage_pick_now(Some(id.to_owned()));
         }
-        if self.changing_task.as_deref() != Some(id) {
-            self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
-        }
         self.changing_task = Some(id.to_owned());
         self.dropping_task = dropping;
-        let asked = self.tasks.iter().find(|t| t.id == id).is_some_and(super::stage::asks);
-        self.task_change.update(cx, |s, cx| {
-            s.set_placeholder(if dropping { "Reason (optional)" } else if asked { "Your answer" } else { "What to change" }, window, cx);
-            s.focus(window, cx);
-        });
+        self.draft_follows(window, cx);
+        self.answer_prompt(window, cx);
+        self.task_change.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
     pub(crate) fn cancel_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.changing_task = None;
         self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
+        self.answer_prompt(window, cx);
         cx.notify();
     }
 
     pub(crate) fn change_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.changing_task.take() else { return };
+        let picked = self.changing_task.take();
+        let dropping = self.dropping_task && picked.is_some();
+        let Some(id) = picked.or_else(|| self.open_question()) else { return };
         let text = self.task_change.read(cx).value().trim().to_owned();
         self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
-        if self.dropping_task {
+        self.answer_prompt(window, cx);
+        if dropping {
             self.act_task(&id, TaskAct::Drop { why: text }, cx);
             self.stage_pick_now(None);
         } else if !text.is_empty() {
