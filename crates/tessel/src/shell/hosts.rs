@@ -765,11 +765,10 @@ impl Shell {
         let down = matches!(self.model.connection, crate::model::Connection::Down(_));
         let connecting = !matches!(self.model.connection, crate::model::Connection::Connected);
         let mut about = if self.factory_view && self.factory_on() {
-            let busy = self.tasks.iter().filter(|t| !t.cleared && t.state != tessel_proto::task::TaskState::Planned && self.task_live(t)).count();
+            let busy = self.tasks.iter().filter(|t| !t.cleared && t.state != tessel_proto::task::TaskState::Planned && self.task_live(t)).count() + self.run_chats().filter(|s| self.chat_mark(s) == super::frame::Mark::Working).count();
             vec![match busy {
                 0 => "Nothing running".to_owned(),
-                1 => "1 task running".to_owned(),
-                n => format!("{n} tasks running"),
+                n => format!("{n} running"),
             }]
         } else {
             let (chats, working) = (self.model.sessions.len(), self.model.working());
