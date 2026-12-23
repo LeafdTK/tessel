@@ -1048,13 +1048,14 @@ impl Shell {
 
     fn room_chat(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {
         let items = t.lead.and_then(|s| self.items_of(s)).map(<[_]>::to_vec).unwrap_or_default();
+        let read = self.transcript_opts;
         v_flex()
             .id("room-talk")
             .test_support()
             .size_full()
             .min_w_0()
             .child(div().id("room-log").flex_1().min_h_0().flex().flex_col().justify_end().overflow_y_scroll().child(self.talk_log(&items)))
-            .child(div().flex_shrink_0().w_full().pt(theme::z(12.)).child(self.ask_box(cx)))
+            .child(div().flex_shrink_0().w_full().max_w(px(read.width)).mx_auto().px(px(read.gutter)).pt(theme::z(12.)).child(self.ask_box(cx)))
             .into_any_element()
     }
 
