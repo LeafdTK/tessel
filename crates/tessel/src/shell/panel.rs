@@ -1181,22 +1181,107 @@ impl Shell {
     }
 
     pub(crate) fn checks_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette.get();
-        let line = |text: String| div().flex_shrink_0().px_3().set(Type::Callout).text_color(p.label).truncate().child(text);
-        let dim = |text: String| div().flex_shrink_0().px_3().set(Type::Subheadline).text_color(p.secondary).child(text);
-        let mut col = v_flex().id("checks").test_support().size_full().overflow_y_scroll().pb_4();
+        let col = v_flex().id("checks").test_support().size_full().overflow_y_scroll().pb_4();
+        let Some(s) = self.model.open_summary().map(|s| s.id) else { return col };
+        col.children(self.to_fix_section(s, cx)).children(self.proof_section(cx)).children(self.github_section(s, cx)).child(self.branch_section(s, cx)).children(self.house_rules_section(cx))
+    }
 
-        if let Some(s) = self.model.open_summary().map(|s| s.id) {
-            col = col.children(self.to_fix_section(s, cx));
+    fn checks_refresh(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let busy = self.ws.pr_loading;
+        theme::button(&p, "checks-refresh", if busy { "Checking…" } else { "Refresh" }, None, theme::ButtonKind::Ghost)
+            .text_color(if busy { p.tertiary } else { p.secondary })
+            .test_support()
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                if !this.ws.pr_loading {
+                    this.refresh_workspace();
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn github_section(&self, session: SessionId, cx: &mut Context<Self>) -> Option<Div> {
+        use super::frame::{Mark, mark};
+        use super::proof::{Section, check_row, section_body};
+        let p = self.palette.get();
+        let pr = self.ws.pr.as_ref()?.pr.as_ref()?;
+        let count = |state: CheckState| pr.checks.iter().filter(|c| c.state == state).count();
+        let (failing, pending) = (count(CheckState::Failing), count(CheckState::Pending));
+        let (lead, said) = match (pr.checks.len(), failing, pending) {
+            (0, ..) => (mark(Mark::Queued, false, &p), "None yet".to_owned()),
+            (_, 0, 0) => (mark(Mark::Done, false, &p), "All passing".to_owned()),
+            (_, 0, n) => (mark(Mark::Checking, false, &p), format!("{n} running")),
+            (_, f, _) => (super::frame::glyph(&p, "github"), format!("{f} failing")),
+        };
+        let rest: Vec<_> = pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing).collect();
+        let open = self.section_open(session, "checks-github", rest.iter().any(|(_, c)| c.state != CheckState::Passing));
+        let head = Section { id: "checks-github", lead, title: "GitHub checks", n: None, said, act: Some(self.checks_refresh(cx)), open: (!rest.is_empty()).then_some(open) };
+        let whole = v_flex().flex_shrink_0().child(self.section_band(session, head, cx));
+        if !open || rest.is_empty() {
+            return Some(whole);
         }
-        col = col.children(self.proof_section(cx));
-        col = col.children(self.house_rules_section(cx));
-        col = col.child(self.head_row("Branch", None));
+        let mut col = section_body(&p);
+        for (ix, c) in rest {
+            let (kind, word) = match c.state {
+                CheckState::Passing => (Mark::Done, "Passing"),
+                CheckState::Failing => (Mark::Failed, "Failing"),
+                CheckState::Pending => (Mark::Checking, "Running"),
+                CheckState::Skipped => (Mark::Queued, "Skipped"),
+                CheckState::Unknown => (Mark::Queued, "Unknown"),
+            };
+            let url = c.url.clone();
+            col = col.child(
+                check_row(("check", ix), mark(kind, false, &p))
+                    .test_support()
+                    .aria_label(SharedString::from(format!("{}, {word}", c.name)))
+                    .when_some(url, |d, url| d.cursor_pointer().hover(|d| d.bg(p.hover)).on_click(move |_, _, cx| super::open_url(cx, &url)))
+                    .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(c.name.clone()))
+                    .when(matches!(c.state, CheckState::Skipped | CheckState::Unknown), |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(word))),
+            );
+        }
+        Some(whole.child(col))
+    }
+
+    fn branch_section(&self, session: SessionId, cx: &mut Context<Self>) -> Div {
+        use super::proof::{EDGE, INDENT, Section, section_body};
+        let p = self.palette.get();
+        let line = |text: String| div().pl(px(INDENT)).pr(px(EDGE)).set(Type::Callout).text_color(p.label).truncate().child(text);
+        let dim = |text: String| div().pl(px(INDENT)).pr(px(EDGE)).set(Type::Subheadline).text_color(p.secondary).child(text);
+        let pr = self.ws.pr.as_ref().and_then(|s| s.pr.as_ref());
+        let (icon, title) = if pr.is_some() { ("git-pull-request", "Pull request") } else { ("git-branch", "Branch") };
+        let act = pr.is_none().then(|| self.checks_refresh(cx));
+        let head = Section { id: "checks-branch", lead: super::frame::glyph(&p, icon), title, n: None, said: String::new(), act, open: None };
+        let mut col = section_body(&p).py(px(10.)).gap(px(3.));
+        if let Some(pr) = pr {
+            let url = pr.url.clone();
+            col = col
+                .child(
+                    h_flex()
+                        .id("pr-link")
+                        .test_support()
+                        .aria_label(SharedString::from(format!("Open pull request {}", pr.number)))
+                        .pl(px(INDENT))
+                        .pr(px(EDGE))
+                        .gap_2()
+                        .set(Type::Callout)
+                        .text_color(p.label)
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(p.accent))
+                        .on_click(move |_, _, cx| super::open_url(cx, &url))
+                        .child(div().flex_1().min_w_0().truncate().child(format!("#{} {}", pr.number, pr.title)))
+                        .child(gpui_kit::component::Icon::empty().path("icons/arrow-up-right.svg").size(px(12.)).flex_shrink_0().text_color(p.tertiary)),
+                )
+                .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)));
+        }
         match &self.ws.git {
             None => col = col.child(dim("Looking…".into())),
             Some(g) if !g.is_repo => col = col.child(dim("Not a git repository.".into())),
             Some(g) => {
-                col = col.child(line(g.branch.clone().unwrap_or_else(|| "Detached".into())));
+                if pr.is_none() {
+                    col = col.child(line(g.branch.clone().unwrap_or_else(|| "Detached".into())));
+                }
                 let mut said = Vec::new();
                 if let Some(base) = &g.base {
                     let ahead = match g.ahead {
@@ -1207,72 +1292,15 @@ impl Shell {
                     said.push(format!("{ahead} ahead of {}", short_ref(base)));
                 }
                 said.push(format!("{} files, +{} −{}", g.files.len(), g.added, g.removed));
-                col = col.child(dim(said.join(" · ")).pb(px(5.)));
+                col = col.child(dim(sentence(&said.join(" · "))));
             }
         }
-
-        let refresh = theme::button(&p, "checks-refresh", if self.ws.pr_loading { "Checking…" } else { "Refresh" }, None, theme::ButtonKind::Ghost).mr(px(-super::proof::EDGE)).text_color(if self.ws.pr_loading { p.tertiary } else { p.secondary }).test_support().on_click(cx.listener(|this, _, _, cx| {
-            if !this.ws.pr_loading {
-                this.refresh_workspace();
-                cx.notify();
-            }
-        }));
-        col = col.child(self.head_row("Pull request", Some(refresh.into_any_element())));
-        let Some(status) = &self.ws.pr else { return col.child(dim("Asking GitHub…".into())) };
-        let Some(pr) = &status.pr else {
-            return col.child(dim(status.note.clone().unwrap_or_else(|| "No pull request for this branch yet.".into())));
-        };
-        let url = pr.url.clone();
-        col = col
-            .child(
-                div()
-                    .id("pr-link")
-                    .test_support()
-                    .aria_label(SharedString::from(format!("Open pull request {}", pr.number)))
-                    .flex_shrink_0()
-                    .px_3()
-                    .set(Type::Callout)
-                    .text_color(p.label)
-                    .hover(|d| d.text_color(p.accent))
-                    .on_click(move |_, _, cx| super::open_url(cx, &url))
-                    .child(format!("#{} {}", pr.number, pr.title)),
-            )
-            .child(dim(format!("{}{} · {} → {}", if pr.draft { "Draft · " } else { "" }, sentence(&pr.state.to_lowercase()), pr.head, pr.base)).pb(px(5.)));
-
-        let failing = pr.checks.iter().filter(|c| c.state == CheckState::Failing).count();
-        let pending = pr.checks.iter().filter(|c| c.state == CheckState::Pending).count();
-        let verdict = match (pr.checks.len(), failing, pending) {
-            (0, ..) => "None yet".to_owned(),
-            (_, 0, 0) => "All passing".to_owned(),
-            (_, 0, n) => format!("{n} still running"),
-            (_, f, _) => format!("{f} failing"),
-        };
-        col = col.child(self.head_row("On GitHub", Some(div().set(Type::Subheadline).text_color(if failing > 0 { p.failed } else { p.secondary }).child(verdict).into_any_element())));
-        for (ix, c) in pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing) {
-            use super::frame::Mark;
-            let (kind, word) = match c.state {
-                CheckState::Passing => (Mark::Done, "Passing"),
-                CheckState::Failing => (Mark::Failed, "Failing"),
-                CheckState::Pending => (Mark::Checking, "Running"),
-                CheckState::Skipped => (Mark::Queued, "Skipped"),
-                CheckState::Unknown => (Mark::Queued, "Unknown"),
-            };
-            let url = c.url.clone();
-            col = col.child(
-                super::proof::check_row(("check", ix), super::frame::mark(kind, false, &p))
-                    .test_support()
-                    .aria_label(SharedString::from(format!("{}, {word}", c.name)))
-                    .when(url.is_some(), |d| d.hover(|d| d.bg(p.hover)))
-                    .on_click(move |_, _, cx| {
-                        if let Some(url) = &url {
-                            super::open_url(cx, url);
-                        }
-                    })
-                    .child(div().flex_1().min_w_0().set(Type::Callout).text_color(p.label).truncate().child(c.name.clone()))
-                    .when(matches!(c.state, CheckState::Skipped | CheckState::Unknown), |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(word))),
-            );
+        match &self.ws.pr {
+            None => col = col.child(dim("Asking GitHub…".into())),
+            Some(status) if status.pr.is_none() => col = col.child(dim(status.note.clone().unwrap_or_else(|| "No pull request for this branch yet.".into()))),
+            _ => {}
         }
-        col
+        v_flex().flex_shrink_0().child(self.section_band(session, head, cx)).child(col)
     }
 
     pub(crate) fn artifacts_tab(&self, s: &SessionSummary, cx: &mut Context<Self>) -> impl IntoElement {

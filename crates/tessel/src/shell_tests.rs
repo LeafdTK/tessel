@@ -986,7 +986,10 @@ fn checks_show_the_pull_request_and_refresh_on_request(cx: &mut TestAppContext) 
         base: "main".into(), head: "tessel/fix-login".into(), checks: vec![check("build", CheckState::Passing), check("test", CheckState::Failing)],
     };
     rig.feed(cx, vec![UiEvent::Git { session: idle.id, summary: git(vec![]) }, UiEvent::Pr { session: idle.id, status: PrStatus { pr: Some(pr), note: None } }]);
-    assert!(rig.exists(cx, "pr-link") && rig.exists(cx, ("check", 0usize)) && rig.exists(cx, "fix-check-test"));
+    assert!(rig.exists(cx, "pr-link") && rig.exists(cx, "fix-check-test"));
+    assert!(!rig.exists(cx, ("check", 0usize)), "what passed is one line");
+    rig.click(cx, "checks-github");
+    assert!(rig.exists(cx, ("check", 0usize)), "that opens");
     rig.click(cx, "checks-refresh");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Pr(_))));
 

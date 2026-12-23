@@ -1,3 +1,4 @@
+use super::proof::{Section, section_body};
 use super::starts::joined;
 use super::*;
 use crate::theme::ButtonKind;
@@ -53,7 +54,9 @@ struct Fix {
 }
 
 const CONFLICT: &str = "conflict";
+const CHECK: u8 = 1;
 const SUGGESTION: u8 = 9;
+const SILENT: &str = "It failed without saying why.";
 const CHECKS_ASK: &str = "These checks are failing on the pull request. Read their logs, find out why, and fix them:";
 const PROVE_ASK: &str = "Proving your change found the problems below. Fix the ones that are real, say which you think aren't and why, then prove it again with tessel_prove.";
 
@@ -71,7 +74,7 @@ fn from_pr(f: &tessel_proto::PrFeedback) -> Vec<Fix> {
     if f.conflicts {
         all.push(fix(CONFLICT, 0, format!("Conflicts with {}", f.base), String::new(), String::new(), false, None));
     }
-    all.extend(f.checks.iter().map(|c| fix(&c.id, 1, c.name.clone(), "Failed on GitHub".into(), c.log.trim().to_owned(), true, c.url.clone())));
+    all.extend(f.checks.iter().map(|c| fix(&c.id, CHECK, c.name.clone(), "Failed on GitHub".into(), c.log.trim().to_owned(), true, c.url.clone())));
     all.extend(f.comments.iter().map(|c| {
         let said = c.text.trim();
         let body = if said.lines().count() > 1 || said.chars().count() > 60 { said.to_owned() } else { String::new() };
@@ -85,7 +88,7 @@ fn from_proof(p: &Proof) -> Vec<Fix> {
     if p.verdict == Verdict::Proving {
         return Vec::new();
     }
-    let fix = |id: String, rank, source, title: &str, detail: String, body: &str, log| Fix { key: format!("{} {id}", p.started_ms), id, rank, source, title: title.to_owned(), detail, body: body.trim().to_owned(), log, url: None };
+    let fix = |id: String, rank, source, title: &str, detail: String, body: &str, log| Fix { key: format!("{} {id}", p.started_ms), id, rank, source, title: title.to_owned(), detail, body: if body.trim().is_empty() { SILENT.to_owned() } else { body.trim().to_owned() }, log, url: None };
     let verify = p.verify.iter().enumerate().filter(|(_, v)| !v.ok).map(|(i, v)| fix(format!("verify-{i}"), 2, Source::Verify(i), &super::proof::command_name(p, i).unwrap_or_else(|| v.command.clone()), "Failed check".into(), &v.output, true));
     let tried = p.tried.iter().enumerate().filter(|(_, t)| !t.ok && !t.broken).map(|(i, t)| fix(format!("tried-{i}"), 2, Source::Tried(i), &t.title, "Failed check".into(), &t.said, false));
     let found = p.findings.iter().enumerate().filter(|(_, f)| f.confirmed != Some(false)).map(|(i, f)| {
@@ -178,7 +181,7 @@ impl Shell {
         let mut known: HashSet<String> = all.iter().map(|f| f.title.clone()).collect();
         for (name, url) in self.other_failing(session) {
             if known.insert(name.clone()) {
-                all.push(Fix { id: format!("check-{name}"), key: format!("check {name}"), rank: 1, source: Source::Check, title: name, detail: "Failed on GitHub".into(), body: String::new(), log: true, url });
+                all.push(Fix { id: format!("check-{name}"), key: format!("check {name}"), rank: CHECK, source: Source::Check, title: name, detail: "Failed on GitHub".into(), body: String::new(), log: true, url });
             }
         }
         all.extend(s.and_then(|s| s.proof.as_ref()).map(from_proof).unwrap_or_default());
@@ -259,6 +262,7 @@ impl Shell {
             return None;
         }
         let p = self.palette.get();
+        let elsewhere = self.pr_url(session);
         let picked = all.iter().filter(|f| self.to_fix.picked(f)).count();
         let (sure, maybe): (Vec<Fix>, Vec<Fix>) = all.into_iter().partition(|f| f.rank != SUGGESTION);
         let sending = self.to_fix.sending.is_some();
@@ -272,31 +276,48 @@ impl Shell {
         let mut send = Some(
             theme::button(&p, "fix-send", label, None, theme::when(!off, ButtonKind::Primary))
                 .test_support()
-                .when(!off, |b| b.on_click(cx.listener(move |this, _, _, cx| this.send_to_fix(session, cx))))
+                .when(!off, |b| {
+                    b.on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.send_to_fix(session, cx);
+                    }))
+                })
                 .into_any_element(),
         );
         let mut col = v_flex().flex_shrink_0();
-        let count = Some(sure.len());
-        for (title, n, part) in [("To fix", count, sure), ("Suggestions", None, maybe)] {
-            if part.is_empty() {
-                continue;
-            }
-            col = col.child(self.count_row(title, n, send.take()));
-            for f in part {
-                col = col.child(self.fix_row(session, f, cx));
+        if !sure.is_empty() {
+            let head = Section { id: "checks-to-fix", lead: frame::mark(frame::Mark::Fix, false, &p), title: "To fix", n: Some(sure.len()), said: String::new(), act: send.take(), open: None };
+            let rows: Vec<Div> = sure.into_iter().map(|f| self.fix_row(session, f, elsewhere.as_deref(), cx)).collect();
+            col = col.child(self.section_band(session, head, cx)).child(section_body(&p).children(rows));
+        }
+        if !maybe.is_empty() {
+            let open = self.section_open(session, "checks-suggestions", send.is_some());
+            let head = Section { id: "checks-suggestions", lead: frame::glyph(&p, "lightbulb"), title: "Suggestions", n: Some(maybe.len()), said: String::new(), act: send.take(), open: Some(open) };
+            col = col.child(self.section_band(session, head, cx));
+            if open {
+                let rows: Vec<Div> = maybe.into_iter().map(|f| self.fix_row(session, f, elsewhere.as_deref(), cx)).collect();
+                col = col.child(section_body(&p).children(rows));
             }
         }
         Some(col)
     }
 
-    fn fix_row(&self, session: SessionId, f: Fix, cx: &mut Context<Self>) -> Div {
+    fn pr_url(&self, session: SessionId) -> Option<String> {
+        self.pr_of(session).map(|p| p.url.clone()).or_else(|| self.model.summary(session)?.pr.as_ref().map(|w| w.url.clone())).filter(|u| !u.is_empty())
+    }
+
+    fn fix_row(&self, session: SessionId, mut f: Fix, pr: Option<&str>, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
         let (key, tick, on, open) = (f.key.clone(), f.key.clone(), self.to_fix.picked(&f), self.to_fix.is_open(&f.key));
         let finding = match f.source {
             Source::Finding(i) => self.model.summary(session).and_then(|s| s.proof.as_ref()).and_then(|p| p.findings.get(i)).cloned(),
             _ => None,
         };
-        let more = !f.body.is_empty() || f.url.is_some() || finding.is_some();
+        if f.url.is_none() && matches!(f.source, Source::Pr | Source::Check) {
+            f.url = pr.map(|u| if f.rank == CHECK { format!("{u}/checks") } else { u.to_owned() });
+        }
+        let away = f.url.clone().filter(|_| f.body.is_empty());
+        let more = !f.body.is_empty() || finding.is_some();
         let command = match f.source {
             Source::Verify(i) => self.model.summary(session).and_then(|s| s.proof.as_ref()).and_then(|p| p.verify.get(i)).map(|v| v.command.clone()),
             _ => None,
@@ -319,6 +340,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .gap_2()
+                    .when_some(away.clone(), |d, url| d.cursor_pointer().on_click(move |_, _, cx| super::open_url(cx, &url)))
                     .when(more, |d| {
                         d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                             this.to_fix.toggle(&key);
@@ -340,6 +362,7 @@ impl Shell {
                             )
                             .when(!f.detail.is_empty(), |d| d.child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(f.detail.clone()))),
                     )
+                    .when(away.is_some(), |d| d.child(Icon::empty().path("icons/arrow-up-right.svg").size(px(12.)).flex_shrink_0().text_color(p.tertiary)))
                     .when(more, |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).flex_shrink_0().text_color(p.tertiary))),
             );
         let mut all = v_flex().child(row);
