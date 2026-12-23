@@ -504,7 +504,7 @@ impl Shell {
                     .rounded(theme::z(theme::R_FLOAT))
                     .border_1()
                     .border_color(p.separator)
-                    .bg(p.raised)
+                    .bg(theme::floating(&p))
                     .shadow_lg()
                     .overflow_hidden()
                     .on_click(|_, _, cx| cx.stop_propagation())
