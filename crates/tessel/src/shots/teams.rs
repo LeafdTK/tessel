@@ -146,10 +146,10 @@ pub fn sessions(name: &str) -> Vec<SessionSummary> {
     if name == "room-private" {
         out.push(run(77, "gdpr/requests", "Answer requests", "Data requests, week 50", &[("Read what came in", "done"), ("Find their data", "failed"), ("Draft the replies", "waiting"), ("Check them", "waiting")], 200 * HOUR));
     } else {
-        let mut asks = gdpr(78, "Data requests, week 52", 1, 2 * MIN);
+        let mut asks = gdpr(78, "Data requests, week 52", 3, 2 * MIN);
         asks.asking = Some(tessel_proto::RequestId::from("p1"));
         asks.run_state = RunState::NeedsPermission;
-        asks.activity = Some("wants to: read the thread “Delete my account please” in mail".into());
+        asks.activity = Some("wants to: send the reply to “Delete my account please” in mail".into());
         out.push(asks);
     }
     if name == "map-teams"
