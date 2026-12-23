@@ -220,7 +220,7 @@ impl Shell {
             Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
         };
-        Agent { key: s.id.to_string(), role: self.chat_agent_name(s), on: self.chat_title(s).to_owned(), doing, mood, opens: Opens::Chat(s.id), at_ms: super::frame::chat_since(s), made_ms: s.created_ms }
+        Agent { key: s.id.to_string(), role: self.chat_agent_name(s), on: self.chat_title(s), doing, mood, opens: Opens::Chat(s.id), at_ms: super::frame::chat_since(s), made_ms: s.created_ms }
     }
 
     pub(crate) fn planners<'a>(&self, team: &Team<'a>) -> impl Iterator<Item = &'a Task> {
@@ -580,7 +580,7 @@ impl Shell {
         let chats = self.run_chats().filter(|s| self.chat_wants(s) && self.chat_on_board(s)).map(super::frame::Thing::Chat);
         let longest = tasks.chain(chats).min_by_key(|x| self.order_of(x, super::frame::Mark::Needs)).and_then(|x| match x {
             super::frame::Thing::Task(t) => Some(t.title.clone()),
-            super::frame::Thing::Chat(s) => Some(self.chat_title(s).to_owned()),
+            super::frame::Thing::Chat(s) => Some(self.chat_title(s)),
             super::frame::Thing::Team(_) => None,
         });
         let first = broken.or(longest);

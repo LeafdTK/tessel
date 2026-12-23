@@ -287,7 +287,7 @@ impl Shell {
             let a = s.attention.as_ref();
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), false, a.map_or(s.created_ms, |a| a.since_ms))
         };
-        let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), self.chat_title(s), &lead, code, roomy).children(self.project_note(super::map::chat_repo(s)));
+        let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), &self.chat_title(s), &lead, code, roomy).children(self.project_note(super::map::chat_repo(s)));
         row.child(self.need_act(&frame::Thing::Chat(s), "now", false, cx))
             .child(self.later_el(Later::Session(id), &id.to_string(), cx))
             .child(frame::time(&p, super::stage::age_of(since, now)))
@@ -564,7 +564,7 @@ impl Shell {
                 };
                 let open = s.id;
                 let doing = super::sentence(s.activity.as_deref().unwrap_or("Working"));
-                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), self.chat_title(s), super::map::chat_repo(s), self.session_hops(s), doing, frame::chat_since(s), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), &self.chat_title(s), super::map::chat_repo(s), self.session_hops(s), doing, frame::chat_since(s), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
             }
             col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), Some(total))).children(rows);
             if total > RUNNING_SHOWN {

@@ -405,7 +405,7 @@ impl Shell {
             _ => String::new(),
         };
         let at_ms = run.and_then(|r| r.finished_ms).unwrap_or_else(|| super::frame::chat_since(s));
-        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms, code: mark == Mark::Needs && code }
+        Job { does: Doing::Run(s.id), title: self.chat_title(s), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms, code: mark == Mark::Needs && code }
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {

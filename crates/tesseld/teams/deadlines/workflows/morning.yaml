@@ -1,7 +1,6 @@
 name: Go through the list
 description: What's due, what was started, what needs you.
 icon: calendar
-title: What's due
 on:
   cron: "0 8 * * 1-5"
 steps:

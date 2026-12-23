@@ -266,6 +266,10 @@ pub(crate) fn when(ms: u64, now: u64) -> String {
     local(ms).map(|d| d.format(format).to_string()).unwrap_or_default()
 }
 
+pub(crate) fn day_of(ms: u64, with_time: bool) -> String {
+    local(ms).map(|d| d.format(if with_time { "%-d %b %H:%M" } else { "%-d %b" }).to_string()).unwrap_or_default()
+}
+
 fn due_text(due: u64, now: u64) -> String {
     let left = days_apart(now, due);
     if due < now {

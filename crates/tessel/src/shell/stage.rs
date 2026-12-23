@@ -1004,7 +1004,7 @@ impl Shell {
         let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (Thing::Task(t), self.mark_of(t)));
         let chats = self
             .run_chats()
-            .filter(|s| self.chat_on_board(s) && self.runs_keeps_chat(s, self.runs_filter) && hit(self.chat_title(s), &s.id.to_string(), super::map::chat_repo(s)))
+            .filter(|s| self.chat_on_board(s) && self.runs_keeps_chat(s, self.runs_filter) && hit(&self.chat_title(s), &s.id.to_string(), super::map::chat_repo(s)))
             .map(|s| (Thing::Chat(s), self.chat_mark(s)));
         let marked = self.sorted(tasks.chain(chats).collect());
         let mut out = Vec::with_capacity(marked.len() + 7);
@@ -1053,7 +1053,7 @@ impl Shell {
                     .min_w_0()
                     .gap(theme::z(10.))
                     .items_center()
-                    .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(self.chat_title(s).to_owned()))
+                    .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(self.chat_title(s)))
                     .when(wide(620.), |d| d.child(said_el(&said).when(code, |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
             .when(wide(760.), |d| d.children(self.project_note(super::map::chat_repo(s))))

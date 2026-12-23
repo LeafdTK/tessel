@@ -193,7 +193,7 @@ impl Shell {
     }
 
     fn chat_card(&self, s: &SessionSummary, lane: Lane, cx: &mut Context<Self>) -> AnyElement {
-        let title = self.chat_title(s).to_owned();
+        let title = self.chat_title(s);
         let p = self.palette.get();
         let id = s.id;
         let asks = super::request(s);

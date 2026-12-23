@@ -5012,6 +5012,33 @@ fn a_full_disk_offers_to_find_space(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn runs_with_the_same_name_are_told_apart_by_their_day(cx: &mut TestAppContext) {
+    const DAY: u64 = 86_400_000;
+    let mut rig = with_teams(cx, "teams");
+    let base = rig.shell.read_with(cx, |s, _| s.model.sessions.iter().find(|x| x.run.as_ref().is_some_and(|r| r.workflow == "deadlines/morning")).cloned()).unwrap();
+    let noon = 1_766_404_800_000;
+    let run = |n: u128, goal: &str, at: u64| {
+        let mut s = SessionSummary { id: SessionId(uuid::Uuid::from_u128(n)), goal: goal.into(), ..base.clone() };
+        s.run.as_mut().unwrap().started_ms = at;
+        s
+    };
+    let all = vec![run(901, "Go through the list", noon), run(902, "Go through the list", noon - DAY), run(903, "Go through the list", noon - DAY - 60_000), run(904, "Only the taxes", noon), run(905, "", noon - 3 * DAY)];
+    let titles = rig.shell.update(cx, |s, _| {
+        s.model.sessions = all;
+        s.model.sessions.iter().map(|x| s.chat_title(x)).collect::<Vec<_>>()
+    });
+    let day = |at: u64, time: bool| {
+        use chrono::TimeZone as _;
+        chrono::Local.timestamp_millis_opt(at as i64).unwrap().format(if time { "%-d %b %H:%M" } else { "%-d %b" }).to_string()
+    };
+    assert_eq!(titles[0], format!("Go through the list, {}", day(noon, false)));
+    assert_eq!(titles[1], format!("Go through the list, {}", day(noon - DAY, true)), "two on one day have their time too");
+    assert_ne!(titles[1], titles[2]);
+    assert_eq!(titles[3], "Only the taxes");
+    assert_eq!(titles[4], format!("Go through the list, {}", day(noon - 3 * DAY, false)));
+}
+
+#[gpui_kit::test]
 fn a_room_says_what_it_is_for_beside_its_work(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "deadlines"})).unwrap();

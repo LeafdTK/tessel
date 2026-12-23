@@ -152,8 +152,8 @@ pub fn sessions(name: &str) -> Vec<SessionSummary> {
         look(72, "Hotels near the venue that take groups of twelve", 3, 26 * HOUR),
         run(73, "general/write", "Write something", "The announcement for customers on the old plan", &[("Draft", "done"), ("Read it cold", "done"), ("Finish it", "done")], 50 * HOUR),
         gdpr(74, "Data requests, week 51", 4, 90 * HOUR),
-        run(75, "deadlines/morning", "Go through the list", "What's due", &[("Go through the list", "done")], latest),
-        run(76, "deadlines/morning", "Go through the list", "What's due", &[("Go through the list", "done")], before),
+        run(75, "deadlines/morning", "Go through the list", "Go through the list", &[("Go through the list", "done")], latest),
+        run(76, "deadlines/morning", "Go through the list", "Go through the list", &[("Go through the list", "done")], before),
     ];
     if name == "room-private" {
         out.push(run(77, "gdpr/requests", "Answer requests", "Data requests, week 50", &[("Read what came in", "done"), ("Find their data", "failed"), ("Draft the replies", "waiting"), ("Check them", "waiting")], 200 * HOUR));

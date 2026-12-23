@@ -329,6 +329,10 @@ fn part_asks(s: &SessionSummary) -> bool {
     s.asking.is_some() || (super::now::told_you(s) && s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked))
 }
 
+fn run_name<'a>(s: &'a SessionSummary, run: &'a tessel_proto::Run) -> &'a str {
+    if s.goal.trim().is_empty() { &run.name } else { &s.goal }
+}
+
 impl Shell {
     pub(crate) fn order_of(&self, x: &Thing<'_>, m: Mark) -> (Mark, u8, Newest) {
         let by = |since: u64, made: u64, id: &dyn std::fmt::Display| if m == Mark::Needs { longest(since, made, id) } else { newest(since, made, id) };
@@ -393,12 +397,16 @@ impl Shell {
         self.model.sessions.iter().find(|r| Some(r.id) == s.parent && r.run.is_some())
     }
 
-    pub(crate) fn chat_title<'a>(&'a self, s: &'a SessionSummary) -> &'a str {
+    pub(crate) fn chat_title(&self, s: &SessionSummary) -> String {
         let top = self.run_behind(s).unwrap_or(s);
-        match &top.run {
-            Some(r) if top.goal.trim().is_empty() => &r.name,
-            _ => &top.goal,
+        let Some(run) = &top.run else { return top.goal.clone() };
+        let name = run_name(top, run);
+        let mut alike = self.model.sessions.iter().filter(|x| x.id != top.id).filter_map(|x| x.run.as_ref().filter(|r| r.workflow == run.workflow && run_name(x, r) == name)).peekable();
+        if name != run.name && alike.peek().is_none() {
+            return name.to_owned();
         }
+        let same_day = alike.any(|r| super::goal::days_apart(r.started_ms, run.started_ms) == 0);
+        format!("{name}, {}", super::goal::day_of(run.started_ms, same_day))
     }
 
     pub(crate) fn things(&self) -> Vec<(Thing<'_>, Mark)> {
