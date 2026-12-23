@@ -210,7 +210,12 @@ impl Shell {
             if !t.state.finished() {
                 items.push(item(if t.state == TaskState::Review { "Answer this task" } else { "Ask this task for changes" }.into(), None, "pencil", "task.change", json!({"task": t.id})));
                 if let Some(word) = self.land_word(t) {
-                    items.push(item(word.into(), None, "check", "task.act", on("land")));
+                    let label = match word {
+                        "Merge" => "Merge this task",
+                        "Merge anyway" => "Merge this task anyway",
+                        _ => "Mark this task done",
+                    };
+                    items.push(item(label.into(), None, "check", "task.act", on("land")));
                 }
             }
             if t.state == TaskState::Landed {
