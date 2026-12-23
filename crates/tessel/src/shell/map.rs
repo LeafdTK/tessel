@@ -209,11 +209,12 @@ impl Shell {
         let mood = match self.chat_mark(s) {
             super::frame::Mark::Needs => Mood::Needs,
             super::frame::Mark::Working => Mood::Working,
-            super::frame::Mark::Snoozed => Mood::Waiting,
+            super::frame::Mark::Snoozed | super::frame::Mark::Fix => Mood::Waiting,
             _ => Mood::Done,
         };
         let doing = match mood {
             Mood::Needs => "Needs you".to_owned(),
+            Mood::Waiting if self.chat_mark(s) == super::frame::Mark::Fix => self.with_fixes(s, String::new()),
             Mood::Waiting => "Snoozed".to_owned(),
             Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
