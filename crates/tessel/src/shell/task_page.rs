@@ -59,6 +59,7 @@ pub(crate) type Piece = (SharedString, Option<AnyElement>, AnyElement);
 pub(crate) enum Body {
     Scrolls(AnyElement),
     Fills(AnyElement),
+    Bleeds(AnyElement),
 }
 
 fn column(wide: bool) -> Div {
@@ -154,9 +155,8 @@ impl Shell {
                 .w_full()
                 .h(theme::z(h))
                 .min_h_0()
-                .rounded(theme::z(theme::R_CARD))
                 .overflow_hidden()
-                .border_1()
+                .border_b_1()
                 .border_color(p.separator)
                 .bg(p.raised)
                 .child(div().flex_1().min_h_0().w_full().child(super::remarks::fitted(if open { self.remarked_diff(state, about.clone(), cx) } else { gpui_kit::component::diff::Diff::new(state).size_full().border_0() }, &self.remarks.width)))
@@ -271,7 +271,7 @@ impl Shell {
         };
         let head = Head { mark: mark(kind, self.task_live(t), &p), word: word.into(), urgent: kind == Mark::Needs, big: false, says: self.task_says(t), under, tabs };
         let body = match part {
-            Part::Changes => Body::Fills(self.stage_diff_el(t, &p, cx).unwrap_or_else(|| self.stage_files(t, &p))),
+            Part::Changes => self.stage_diff_el(t, &p, cx).map_or_else(|| Body::Fills(self.stage_files(t, &p)), Body::Bleeds),
             Part::Activity => Body::Scrolls(self.task_activity(t, cx).into_any_element()),
             _ => Body::Scrolls(self.task_overview(t, cx).into_any_element()),
         };
@@ -301,6 +301,7 @@ impl Shell {
         let (beside_rail, under_rail) = if beside { (Some(rail), None) } else { (None, Some(rail)) };
         let body = match body {
             Body::Fills(el) => div().flex_1().min_h_0().w_full().flex().flex_col().child(column(wide).flex_1().min_h_0().py(theme::z(20.)).child(el)),
+            Body::Bleeds(el) => div().flex_1().min_h_0().w_full().flex().flex_col().overflow_hidden().child(el),
             Body::Scrolls(el) => div().flex_1().min_h_0().w_full().child(
                 div().id("detail-scroll").size_full().overflow_x_hidden().overflow_y_scroll().child(
                     column(wide).pt(theme::z(24.)).pb(theme::z(48.)).gap(theme::z(24.)).child(el).children(under_rail.map(|r| div().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).child(side(r)))),
