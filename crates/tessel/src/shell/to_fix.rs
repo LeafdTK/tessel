@@ -228,8 +228,9 @@ impl Shell {
             use frame::Mark::{Checking, Working};
             let asks = s.asking.is_some() || matches!(s.run_state, RunState::NeedsPermission | RunState::NeedsInput);
             let moving = matches!(own, Mark::Working(_)) && !matches!(kind, Working | Checking);
+            let broke = matches!(s.run_state, RunState::Errored | RunState::Stalled);
             let held = s.waiting.is_some() && matches!(kind, Working | Checking);
-            return if asks || moving || held { own } else { Mark::Task(kind) };
+            return if asks || moving || held || broke { own } else { Mark::Task(kind) };
         }
         match own {
             Mark::Check(_) | Mark::Ring(_) if self.fixing(s) => Mark::Fix(p.secondary),

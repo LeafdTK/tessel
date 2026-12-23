@@ -4893,6 +4893,12 @@ fn a_tasks_chat_has_the_state_of_the_task(cx: &mut TestAppContext) {
     held.attention = None;
     held.waiting = Some(tessel_proto::LimitWait { until_ms: u64::MAX, carries_on: true });
     assert!(matches!(said(&mut rig, cx, TaskState::Running, &held).0, Mark::Dot(_)), "a limit stopped it, so nothing turns");
+    let broke = session(1, "Retry failed webhooks", RunState::Errored, Some(AttentionReason::Errored));
+    assert!(matches!(said(&mut rig, cx, TaskState::Review, &broke).0, Mark::Cross(_)), "a chat that failed says so first");
+    let stuck = session(1, "Retry failed webhooks", RunState::Stalled, None);
+    rig.feed(cx, vec![UiEvent::Sessions(vec![stuck.clone()])]);
+    assert!(matches!(said(&mut rig, cx, TaskState::Review, &stuck).0, Mark::Diamond(_)), "and so does a stuck one");
+    assert!(!rig.exists(cx, "task-asks"), "with one thing to do at a time");
 }
 
 #[gpui_kit::test]
