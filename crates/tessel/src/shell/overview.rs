@@ -74,8 +74,17 @@ impl Shell {
 
     fn overview_order(&self) -> Vec<SessionId> {
         let p = self.palette.get();
-        let mut all: Vec<(frame::Mark, SessionId)> = self.card_order.iter().filter_map(|id| Some((lane(self.chat_state(self.model.summary(*id)?, &p)), *id))).collect();
-        all.sort_by_key(|(m, _)| *m);
+        let mut all: Vec<((frame::Mark, Millis), SessionId)> = self
+            .card_order
+            .iter()
+            .filter_map(|id| {
+                let s = self.model.summary(*id)?;
+                let lane = lane(self.chat_state(s, &p));
+                let since = if lane == frame::Mark::Needs { wants(s).and_then(|_| crate::model::wants_since(s)).unwrap_or(s.updated_ms.max(s.created_ms)) } else { 0 };
+                Some(((lane, since), *id))
+            })
+            .collect();
+        all.sort_by_key(|(at, _)| *at);
         all.into_iter().map(|(_, id)| id).collect()
     }
 
