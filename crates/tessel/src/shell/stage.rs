@@ -990,11 +990,17 @@ fn told_history(notes: &[tessel_proto::task::TaskNote]) -> Vec<(&tessel_proto::t
     let mut out: Vec<(&tessel_proto::task::TaskNote, String)> = Vec::new();
     for n in notes {
         let Some(said) = (if n.by == "tessel" { told(&n.text) } else { Some(super::sentence(&n.text)) }) else { continue };
-        if out.last().is_none_or(|(_, last)| *last != said) {
-            out.push((n, said));
-        }
+        out.push((n, said));
     }
-    out
+    let mut kept: Vec<(&tessel_proto::task::TaskNote, String, usize)> = Vec::new();
+    for (n, said) in out {
+        let times = match kept.iter().position(|(_, had, _)| *had == said) {
+            Some(i) if n.by == "tessel" => kept.remove(i).2 + 1,
+            _ => 1,
+        };
+        kept.push((n, said, times));
+    }
+    kept.into_iter().map(|(n, said, times)| (n, if times > 1 { format!("{} ({times} times)", said.trim_end_matches('.')) } else { said })).collect()
 }
 
 fn told(text: &str) -> Option<String> {
@@ -1819,7 +1825,7 @@ impl Shell {
         if !asked && t.notes.is_empty() {
             return None;
         }
-        let mut rail = v_flex().w_full().gap(theme::z(24.));
+        let mut rail = v_flex().w_full().pt(theme::z(4.)).gap(theme::z(24.));
         if asked {
             let key = format!("task-asked-{}", t.id);
             let open = self.stage_open.contains(&key);
@@ -1838,12 +1844,24 @@ impl Shell {
         if !t.notes.is_empty() {
             let mut history = v_flex().w_full().gap(theme::z(8.)).child(label(&p, "History"));
             for (n, said) in told_history(&t.notes).into_iter().rev().take(14) {
+                let short = first_sentences(&said, 160);
+                let key = format!("said-{}-{}", t.id, n.at_ms);
+                let (long, open) = (short.len() < said.trim().len(), self.stage_open.contains(&key));
                 history = history.child(
                     h_flex()
+                        .id(SharedString::from(key.clone()))
+                        .when(long, |d| {
+                            d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.stage_open.remove(&key) {
+                                    this.stage_open.insert(key.clone());
+                                }
+                                cx.notify();
+                            }))
+                        })
                         .gap(theme::z(10.))
                         .items_start()
                         .child(div().w(theme::z(40.)).flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(clock(n.at_ms)))
-                        .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(if n.by == "you" { p.label } else { p.secondary }).child(self.by_name(&first_sentences(&said, 160)))),
+                        .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(if n.by == "you" { p.label } else { p.secondary }).when(long, |d| d.hover(|d| d.text_color(p.label))).child(self.by_name(if open { &said } else { &short }))),
                 );
             }
             rail = rail.child(history);
