@@ -223,15 +223,24 @@ impl Shell {
     }
 
     pub(crate) fn chat_state(&self, s: &SessionSummary, p: &Palette) -> Mark {
-        match state_mark(s, p) {
+        let own = state_mark(s, p);
+        if let Some(kind) = self.tasks.iter().find(|t| t.session == Some(s.id)).map(|t| self.mark_of(t)) {
+            use frame::Mark::{Checking, Fix, Needs, Paused, Working};
+            let asks = s.asking.is_some() || matches!(s.run_state, RunState::NeedsPermission | RunState::NeedsInput);
+            let moving = matches!(own, Mark::Working(_)) && !matches!(kind, Needs | Fix | Working | Checking | Paused);
+            return if asks || moving { own } else { Mark::Task(kind) };
+        }
+        match own {
             Mark::Check(_) | Mark::Ring(_) if self.fixing(s) => Mark::Fix(p.secondary),
             m => m,
         }
     }
 
     pub(crate) fn with_fixes(&self, s: &SessionSummary, what: String) -> String {
-        if !matches!(self.chat_state(s, &self.palette.get()), Mark::Fix(_)) {
-            return what;
+        match self.chat_state(s, &self.palette.get()) {
+            Mark::Fix(_) => {}
+            Mark::Task(kind) if kind != frame::Mark::Working => return kind.name().to_owned(),
+            _ => return what,
         }
         match self.fix_count(s.id) {
             0 => "Checks failed".to_owned(),

@@ -11,6 +11,7 @@ fn lane(m: Mark) -> frame::Mark {
         Mark::Fix(_) => frame::Mark::Fix,
         Mark::Working(_) | Mark::Dot(_) => frame::Mark::Working,
         Mark::Check(_) | Mark::Ring(_) => frame::Mark::Done,
+        Mark::Task(kind) => kind.band(),
     }
 }
 

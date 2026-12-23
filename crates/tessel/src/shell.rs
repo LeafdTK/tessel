@@ -2139,7 +2139,7 @@ impl Shell {
         let meta = meta.into_iter().filter(|m| !m.is_empty()).collect::<Vec<_>>().join(" · ");
         let label: SharedString = format!("{workspace_title}, {meta}").into();
         // a chat at rest that nobody has touched for a day steps back.
-        let stale = matches!(state, Mark::Ring(_)) && !selected && now.saturating_sub(s.updated_ms.max(s.created_ms)) > 86_400_000;
+        let stale = matches!(state, Mark::Ring(_) | Mark::Task(frame::Mark::Done | frame::Mark::Dropped)) && !selected && now.saturating_sub(s.updated_ms.max(s.created_ms)) > 86_400_000;
         h_flex()
             .group(group.clone())
             .id(ElementId::from(sid.0))
@@ -3376,6 +3376,7 @@ pub(crate) enum Mark {
     /// at rest: an empty ring.
     Ring(Hsla),
     Fix(Hsla),
+    Task(frame::Mark),
 }
 
 /// each state has its own shape, so colour is never the only thing telling
@@ -3587,6 +3588,7 @@ fn mark(m: Mark) -> impl IntoElement {
         Mark::Dot(_) => frame::Mark::Queued,
         Mark::Ring(_) => frame::Mark::Rest,
         Mark::Fix(_) => frame::Mark::Fix,
+        Mark::Task(kind) => kind,
     };
     frame::mark(kind, true, &p)
 }
