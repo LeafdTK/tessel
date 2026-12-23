@@ -1,6 +1,6 @@
 use super::board::page;
 use super::face::{Mood, face};
-use super::frame::{Mark, mark};
+use super::frame::{Mark, Thing, mark};
 use super::map::{Tally, plural};
 use super::stage::{asks, blocked, lacks};
 use super::task_page::{Body, Head, detail_tab, pieces};
@@ -95,16 +95,8 @@ pub(crate) struct OnMap {
 
 pub(crate) struct State {
     pub jobs: Vec<Job>,
-    pub working: usize,
-    pub checking: usize,
-    pub needs: usize,
+    pub tally: Tally,
     pub done: usize,
-}
-
-impl State {
-    pub(crate) fn tally(&self) -> Tally {
-        Tally { working: self.working - self.checking, checking: self.checking, asking: self.needs }
-    }
 }
 
 fn clock(h: u32, m: u32) -> String {
@@ -251,6 +243,11 @@ impl Shell {
         Some((if here { "Started".into() } else { format!("Handed to {}", to.name) }, work))
     }
 
+    pub(crate) fn crew_of_chat(&self, s: &SessionSummary) -> Option<&Crew> {
+        let run = self.run_behind(s).and_then(|r| r.run.as_ref()).and_then(|r| r.team()).and_then(|id| self.crew(id));
+        run.or_else(|| self.crew_at(super::map::chat_repo(s)))
+    }
+
     fn crew_behind(&self, session: SessionId) -> Option<&Crew> {
         let mut at = Some(session);
         for _ in 0..4 {
@@ -351,31 +348,22 @@ impl Shell {
         out
     }
 
-    fn run_job(&self, t: &Crew, s: &SessionSummary) -> Option<Job> {
-        use tessel_proto::StepState;
-        let run = s.run.as_ref()?;
-        let parts: Vec<&SessionSummary> = std::iter::once(s).chain(self.model.sessions.iter().filter(|k| k.parent == Some(s.id) && k.run.is_none())).collect();
-        let waiting = parts.iter().find(|k| k.asking.is_some()).map(|k| k.id);
-        let step = run.steps.get(run.at);
-        let waits = !run.done() && (waiting.is_some() || step.is_some_and(|x| x.state == StepState::Asking) || parts.iter().any(|k| self.chat_mark(k) == Mark::Needs && super::now::told_you(k) && k.run_state != tessel_proto::RunState::Working));
-        let mark = if run.failed.is_some() {
-            Mark::Failed
-        } else if waits {
-            Mark::Needs
-        } else if run.done() {
-            Mark::Done
-        } else {
-            Mark::Working
-        };
-        let who = (!run.done()).then(|| t.workflows.iter().find(|w| w.id == run.workflow).and_then(|w| w.steps.get(run.at)).and_then(|x| x.by.clone())).flatten();
+    fn chat_job(&self, t: &Crew, s: &SessionSummary, seen: Mark) -> Job {
+        let run = self.run_behind(s).and_then(|r| r.run.as_ref());
+        let mark = if seen == Mark::Done && run.is_some_and(|r| r.failed.is_some()) { Mark::Failed } else { seen };
+        let step = run.filter(|r| !r.done()).and_then(|r| r.steps.get(r.at));
+        let who = run.filter(|r| !r.done()).and_then(|r| t.workflows.iter().find(|w| w.id == r.workflow).and_then(|w| w.steps.get(r.at)).and_then(|x| x.by.clone()));
+        let note = || s.attention.as_ref().and_then(|a| a.note.clone());
         let line = match mark {
-            Mark::Failed => run.failed.clone().unwrap_or_default(),
-            Mark::Needs => parts.iter().filter(|k| k.asking.is_some()).find_map(|k| k.activity.clone()).map(|a| sentence(&a)).or_else(|| parts.iter().find_map(|k| k.attention.as_ref().and_then(|a| a.note.clone()))).unwrap_or_else(|| "Has questions for you".into()),
-            Mark::Working => step.map(|x| x.name.clone()).unwrap_or_default(),
+            Mark::Failed => run.and_then(|r| r.failed.clone()).unwrap_or_default(),
+            Mark::Needs if s.asking.is_some() => s.activity.as_deref().map(sentence).unwrap_or_else(|| "Needs your OK to go on".into()),
+            Mark::Needs => note().unwrap_or_else(|| "Has questions for you".into()),
+            Mark::Working => step.map(|x| x.name.clone()).or_else(|| s.activity.as_deref().map(sentence)).unwrap_or_default(),
             _ => String::new(),
         };
-        let title = if s.goal.trim().is_empty() { run.name.clone() } else { s.goal.clone() };
-        Some(Job { does: Doing::Run(s.id), title, mark, live: mark == Mark::Working, who, line, asks: waiting, question: parts.iter().any(|k| k.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked)) || step.is_some_and(|x| x.state == StepState::Asking), at_ms: run.finished_ms.unwrap_or_else(|| run.started_ms.max(s.updated_ms)) })
+        let blocked = s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked);
+        let at_ms = run.map_or(s.updated_ms, |r| r.finished_ms.unwrap_or_else(|| r.started_ms.max(s.updated_ms)));
+        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, asks: s.asking.is_some().then_some(s.id), question: blocked || step.is_some_and(|x| x.state == tessel_proto::StepState::Asking), at_ms }
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {
@@ -400,15 +388,40 @@ impl Shell {
         Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, asks: None, question: asks(t) || blocked(t) || lacks(t) || !t.options.is_empty(), at_ms: t.updated_ms }
     }
 
+    pub(crate) fn crew_has(&self, t: &Crew, repos: &[String], x: &Thing<'_>) -> bool {
+        match x {
+            Thing::Task(k) => repos.contains(&k.repo),
+            Thing::Chat(s) => repos.iter().any(|r| r == super::map::chat_repo(s)) || self.crew_of_chat(s).is_some_and(|c| c.id == t.id),
+            Thing::Team(c) => c.id == t.id,
+        }
+    }
+
     pub(crate) fn crew_state(&self, t: &Crew) -> State {
+        self.crew_work(t, |_| true)
+    }
+
+    pub(crate) fn crew_work(&self, t: &Crew, here: impl Fn(&Thing<'_>) -> bool) -> State {
         let repos = self.crew_repos(t);
-        let mut jobs: Vec<Job> = self.model.sessions.iter().filter(|s| s.archived_ms.is_none() && s.run.as_ref().is_some_and(|r| r.team() == Some(t.id.as_str()))).filter_map(|s| self.run_job(t, s)).collect();
-        jobs.extend(self.tasks.iter().filter(|x| repos.contains(&x.repo) && !x.cleared && x.state != TaskState::Dropped && (!self.is_goal(x) || self.wants_you(x))).map(|x| self.task_job(t, x)));
+        let mine: Vec<(Thing<'_>, Mark)> = self.things().into_iter().filter(|(x, _)| here(x) && self.crew_has(t, &repos, x)).collect();
+        let tally = Tally::of(mine.iter().map(|(_, m)| *m));
+        let mut jobs: Vec<Job> = Vec::new();
+        for (x, m) in &mine {
+            match x {
+                Thing::Task(k) => jobs.push(self.task_job(t, k)),
+                Thing::Chat(s) if s.run.is_some() || !matches!(m, Mark::Done | Mark::Fix) => jobs.push(self.chat_job(t, s, *m)),
+                _ => {}
+            }
+        }
+        let over = self.model.sessions.iter().filter(|s| s.archived_ms.is_none() && s.run.as_ref().is_some_and(|r| r.team() == Some(t.id.as_str()) && (r.done() || r.failed.is_some())));
+        for s in over {
+            if !jobs.iter().any(|j| matches!(j.does, Doing::Run(id) if id == s.id)) {
+                jobs.push(self.chat_job(t, s, Mark::Done));
+            }
+        }
         jobs.sort_by_key(|j| (job_order(j.mark), std::cmp::Reverse(j.at_ms)));
-        let of = |m: &[Mark]| jobs.iter().filter(|j| m.contains(&j.mark)).count();
         let since = now_ms().saturating_sub(WEEK_MS);
         let done = jobs.iter().filter(|j| j.mark == Mark::Done && j.at_ms >= since).count();
-        State { working: of(&[Mark::Working, Mark::Checking]), checking: of(&[Mark::Checking]), needs: of(&[Mark::Needs]) + usize::from(!t.problems.is_empty()), done, jobs }
+        State { tally, done, jobs }
     }
 
     fn mood_of(&self, m: &Member, s: &State) -> Mood {
@@ -475,10 +488,11 @@ impl Shell {
         let p = self.palette.get();
         let (lead, line) = self.crew_line(t, s);
         let lined = map.as_ref().is_none_or(|m| m.line);
-        let tight = map.is_some() && s.needs + s.working > 0;
+        let (needs, busy) = (s.tally.asking, s.tally.busy());
+        let tight = map.is_some() && needs + busy > 0;
         let key = map.map(|m| m.key);
         let zoom = key.clone();
-        let asks = s.needs > 0;
+        let asks = needs > 0;
         let open = t.id.clone();
         v_flex()
             .id(SharedString::from(id))
@@ -531,9 +545,9 @@ impl Shell {
                     .border_color(p.separator)
                     .set(Type::Subheadline)
                     .font_features(theme::tabular())
-                    .when(s.needs > 0, |d| d.child(div().text_color(theme::needs(&p)).child(if s.needs == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.needs) })))
-                    .when(s.working > 0, |d| d.child(div().text_color(theme::working(&p)).child(s.tally().busy_words(tight || s.needs > 0))))
-                    .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(s.needs + s.working > 0, |d| d.text_right()).child(if tight && (s.done == 0 || s.needs * s.working > 0) { String::new() } else if tight { format!("{} finished", s.done) } else if s.done > 0 { format!("{} finished this week", s.done) } else if s.needs + s.working > 0 { String::new() } else { "Nothing finished this week".into() })),
+                    .when(needs > 0, |d| d.child(div().text_color(theme::needs(&p)).child(if needs == 1 { "1 needs you".to_owned() } else { format!("{needs} need you") })))
+                    .when(busy > 0, |d| d.child(div().text_color(theme::working(&p)).child(s.tally.busy_words(tight || needs > 0))))
+                    .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(needs + busy > 0, |d| d.text_right()).child(if tight && (s.done == 0 || needs * busy > 0) { String::new() } else if tight { format!("{} finished", s.done) } else if s.done > 0 { format!("{} finished this week", s.done) } else if needs + busy > 0 { String::new() } else { "Nothing finished this week".into() })),
             )
             .into_any_element()
     }
@@ -621,7 +635,7 @@ impl Shell {
         let p = self.palette.get();
         let Some(here) = &self.teams_page.here else { return super::board::page_note(&p, "Loading…".into()) };
         let mut mine: Vec<(&Crew, State)> = here.iter().map(|t| (t, self.crew_state(t))).collect();
-        mine.sort_by_key(|(t, s)| (std::cmp::Reverse(s.needs > 0), std::cmp::Reverse(s.working > 0), t.name.to_lowercase()));
+        mine.sort_by_key(|(t, s)| (std::cmp::Reverse(s.tally.asking > 0), std::cmp::Reverse(s.tally.busy() > 0), t.name.to_lowercase()));
         let cards: Vec<AnyElement> = mine.iter().map(|(t, s)| self.crew_card(t, format!("team-{}", t.id), s, None, cx)).collect();
         let find = self.teams_page.search.read(cx).value().trim().to_lowercase();
         let many = self.teams_page.shelf.len() >= SEARCH_FROM;
@@ -654,8 +668,8 @@ impl Shell {
 
     pub(crate) fn teams_said(&self) -> Option<AnyElement> {
         let p = self.palette.get();
-        let states: Vec<State> = self.crews().iter().map(|t| self.crew_state(t)).collect();
-        (!states.is_empty()).then(|| super::map::counts(states.iter().fold(Tally::default(), |all, s| all.and(s.tally())), &p).into_any_element())
+        let crews: Vec<(&Crew, Vec<String>)> = self.crews().iter().map(|t| (t, self.crew_repos(t))).collect();
+        (!crews.is_empty()).then(|| super::map::counts(self.tally(|x| crews.iter().any(|(t, repos)| self.crew_has(t, repos, x))), &p).into_any_element())
     }
 
     pub(crate) fn room_acts(&self, t: &Crew, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -813,10 +827,7 @@ impl Shell {
 
     pub(crate) fn open_job(&mut self, does: &Doing, cx: &mut Context<Self>) {
         match does {
-            Doing::Run(s) => {
-                let at = self.model.sessions.iter().find(|k| k.parent == Some(*s) && (k.asking.is_some() || self.chat_mark(k) == Mark::Needs)).map_or(*s, |k| k.id);
-                self.open_agent(super::map::Opens::Chat(at), cx);
-            }
+            Doing::Run(s) => self.open_agent(super::map::Opens::Chat(*s), cx),
             Doing::Task(t) => self.open_agent(super::map::Opens::Task(t.clone()), cx),
         }
     }
@@ -922,10 +933,10 @@ impl Shell {
         let room = self.teams_page.room;
         let (kind, word) = if broken {
             (Mark::Failed, "Needs fixing".to_owned())
-        } else if s.needs > 0 {
-            (Mark::Needs, if s.needs == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.needs) })
-        } else if s.working > 0 {
-            (Mark::Working, s.tally().busy_words(false))
+        } else if s.tally.asking > 0 {
+            (Mark::Needs, if s.tally.asking == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.tally.asking) })
+        } else if s.tally.busy() > 0 {
+            (Mark::Working, s.tally.busy_words(false))
         } else {
             (Mark::Rest, "Nothing running".to_owned())
         };
@@ -948,7 +959,7 @@ impl Shell {
         };
         let listed = s.jobs.iter().filter(|j| j.mark != Mark::Needs).count();
         let tabs = (!broken).then(|| h_flex().gap(theme::z(20.)).child(tab("room-work", "Work", (listed > 0).then(|| listed.to_string()), Room::Work, cx)).child(tab("room-chat", "Chat", None, Room::Chat, cx)).into_any_element());
-        let head = Head { mark: mark(kind, s.working > 0 && kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, goal: Some(if t.goal.is_empty() { t.about.clone() } else { t.goal.clone() }), says: String::new(), under, tabs };
+        let head = Head { mark: mark(kind, kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, goal: Some(if t.goal.is_empty() { t.about.clone() } else { t.goal.clone() }), says: String::new(), under, tabs };
         let body = if room == Room::Chat && !broken { Body::Fills(self.room_chat(t, cx)) } else { Body::Scrolls(self.room_work(t, &s, cx)) };
         self.detail(format!("room-{}", t.id), head, None, body, self.room_rail(t, &s, cx))
     }
@@ -1179,8 +1190,8 @@ impl Shell {
                     .items_center()
                     .child(tile(t, theme::SIDE_ICON, &p))
                     .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(t.name.clone()))
-                    .when(s.needs > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(s.needs.to_string())))
-                    .when(s.needs == 0 && s.working > 0, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))
+                    .when(s.tally.asking > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(s.tally.asking.to_string())))
+                    .when(s.tally.asking == 0 && s.tally.busy() > 0, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))
                     .into_any_element()
             })

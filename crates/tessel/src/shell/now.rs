@@ -262,7 +262,7 @@ impl Shell {
             let a = s.attention.as_ref();
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
         };
-        let row = self.need_row(format!("now-open-{id}"), &id.to_string(), &s.goal, &lead, asking, roomy).children(self.project_note(super::map::chat_repo(s)));
+        let row = self.need_row(format!("now-open-{id}"), &id.to_string(), self.chat_title(s), &lead, asking, roomy).children(self.project_note(super::map::chat_repo(s)));
         let row = if asking && lead.chars().count() > ALLOW_IN_A_ROW {
             row.child(self.act_button(format!("now-read-{id}"), "Read it all", open, cx))
         } else if asking {
@@ -313,7 +313,7 @@ impl Shell {
 
         let mut tasks: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).collect();
         tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
-        let chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.in_board(super::map::chat_repo(s))).collect();
+        let chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.chat_on_board(s)).collect();
         let mut asks: Vec<&Task> = tasks.iter().copied().filter(|t| self.wants_you(t)).collect();
         asks.sort_by_key(|t| (t.state != TaskState::Review, t.state == TaskState::Landed));
         let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_wants(s)).collect();
@@ -510,7 +510,7 @@ impl Shell {
             for s in talks.into_iter().take(RUNNING_SHOWN - rows.len()) {
                 let open = s.id;
                 let doing = super::sentence(s.activity.as_deref().unwrap_or("Working"));
-                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), &s.goal, super::map::chat_repo(s), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), self.chat_title(s), super::map::chat_repo(s), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
             }
             col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), Some(total))).children(rows);
             if total > RUNNING_SHOWN {

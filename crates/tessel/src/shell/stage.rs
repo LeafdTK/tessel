@@ -193,7 +193,7 @@ impl Shell {
     pub(crate) fn view_switch(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let factory = self.factory_view;
-        let needs = self.needing(|_| true);
+        let needs = self.tally(|_| true).asking;
         let seg = |id: &'static str, label: &'static str, on: bool, view: &'static str, badge: usize| {
             theme::segment(&p, id, label, on)
                 .rounded(theme::z(theme::nested(theme::by_height(theme::SIDE_ROW_H), theme::TRAY_PAD)))
@@ -249,7 +249,7 @@ impl Shell {
                 .child(theme::side_icon(&p, icon))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
-        let need_count = self.needing(|r| self.in_board(r));
+        let need_count = self.tally(|x| self.on_board(x)).asking;
         let nav = v_flex()
             .flex_shrink_0()
             .gap(theme::z(1.))
@@ -900,7 +900,7 @@ impl Shell {
     fn runs_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let pool = self.runs_pool();
-        let chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.in_board(super::map::chat_repo(s))).collect();
+        let chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.chat_on_board(s)).collect();
         let mut tabs = h_flex().flex_1().min_w_0().gap(theme::z(4.)).ml(theme::z(-8.)).items_center();
         for f in RunsFilter::ALL {
             let on = self.runs_filter == f;
@@ -986,7 +986,7 @@ impl Shell {
         let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (self.mark_of(t).band(), Listed::Task(t.id.clone())));
         let chats = self
             .run_chats()
-            .filter(|s| self.in_board(super::map::chat_repo(s)) && self.runs_keeps_chat(s, self.runs_filter) && hit(&s.goal, &s.id.to_string(), super::map::chat_repo(s)))
+            .filter(|s| self.chat_on_board(s) && self.runs_keeps_chat(s, self.runs_filter) && hit(self.chat_title(s), &s.id.to_string(), super::map::chat_repo(s)))
             .map(|s| (self.chat_mark(s), Listed::Chat(s.id)));
         let mut marked: Vec<(super::frame::Mark, Listed)> = tasks.chain(chats).collect();
         marked.sort_by_key(|(m, _)| *m);
@@ -1029,7 +1029,7 @@ impl Shell {
                     .min_w_0()
                     .gap(theme::z(10.))
                     .items_center()
-                    .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
+                    .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(self.chat_title(s).to_owned()))
                     .when(wide(620.), |d| d.child(said_el(&said).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
             .when(wide(760.), |d| d.children(self.project_note(super::map::chat_repo(s))))

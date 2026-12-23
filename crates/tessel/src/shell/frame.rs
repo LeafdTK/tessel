@@ -289,6 +289,17 @@ fn to(pick: &str) -> Go {
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Thing<'a> {
+    Task(&'a Task),
+    Chat(&'a SessionSummary),
+    Team(&'a tessel_proto::team::Team),
+}
+
+fn part_asks(s: &SessionSummary) -> bool {
+    s.asking.is_some() || (super::now::told_you(s) && s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked))
+}
+
 impl Shell {
     fn stands(&self, t: &Task) -> bool {
         !t.cleared && (t.state == TaskState::Review || super::stage::pr_open(t) || self.plan_stalled(t))
@@ -307,6 +318,9 @@ impl Shell {
         if s.asking.is_some() || super::now::told_you(s) {
             return if super::later::asleep_session(s, super::now_ms()) { Mark::Snoozed } else { Mark::Needs };
         }
+        if let Some(run) = s.run.as_ref().filter(|r| !r.done() && r.failed.is_none()) {
+            return if run.steps.get(run.at).is_some_and(|x| x.state == tessel_proto::StepState::Asking) { Mark::Needs } else { Mark::Working };
+        }
         match s.run_state {
             RunState::Starting | RunState::Working => Mark::Working,
             _ if self.fixing(s) => Mark::Fix,
@@ -316,16 +330,68 @@ impl Shell {
 
     pub(crate) fn run_chats(&self) -> impl Iterator<Item = &SessionSummary> {
         let now = super::now_ms();
+        let runs: std::collections::HashMap<SessionId, bool> = self.model.sessions.iter().filter_map(|s| s.run.as_ref().map(|r| (s.id, !r.done() && r.failed.is_none()))).collect();
+        let asked: std::collections::HashSet<SessionId> = self.model.sessions.iter().filter(|s| s.run.is_none() && part_asks(s)).filter_map(|s| s.parent).filter(|r| runs.get(r) == Some(&true)).collect();
         self.model
             .sessions
             .iter()
+            .filter(move |s| match s.parent.filter(|_| s.run.is_none()).and_then(|r| runs.get(&r)) {
+                Some(going) => *going && part_asks(s),
+                None => !asked.contains(&s.id) || s.asking.is_some(),
+            })
             .filter(|s| !self.tasks.iter().any(|t| t.session == Some(s.id)))
             .filter(move |s| !matches!(self.chat_mark(s), Mark::Done | Mark::Fix) || super::goal::days_apart(s.updated_ms, now) == 0)
     }
 
-    pub(crate) fn needing(&self, here: impl Fn(&str) -> bool) -> usize {
-        let tasks = self.tasks.iter().filter(|t| here(&t.repo) && self.wants_you(t)).count();
-        tasks + self.run_chats().filter(|s| here(super::map::chat_repo(s)) && self.chat_wants(s)).count()
+    pub(crate) fn run_behind<'a>(&'a self, s: &'a SessionSummary) -> Option<&'a SessionSummary> {
+        if s.run.is_some() {
+            return Some(s);
+        }
+        self.model.sessions.iter().find(|r| Some(r.id) == s.parent && r.run.is_some())
+    }
+
+    pub(crate) fn chat_title<'a>(&'a self, s: &'a SessionSummary) -> &'a str {
+        let top = self.run_behind(s).unwrap_or(s);
+        match &top.run {
+            Some(r) if top.goal.trim().is_empty() => &r.name,
+            _ => &top.goal,
+        }
+    }
+
+    pub(crate) fn things(&self) -> Vec<(Thing<'_>, Mark)> {
+        let counts = |t: &&Task| !t.cleared && t.state != TaskState::Dropped && (!self.is_goal(t) || self.wants_you(t) || (t.state == TaskState::Running && self.task_live(t)));
+        let tasks = self.tasks.iter().filter(counts).map(|t| (Thing::Task(t), self.mark_of(t)));
+        let chats = self.run_chats().map(|s| (Thing::Chat(s), self.chat_mark(s)));
+        let broken = self.crews().iter().filter(|t| !t.problems.is_empty()).map(|t| (Thing::Team(t), Mark::Needs));
+        tasks.chain(chats).chain(broken).collect()
+    }
+
+    fn covers(&self, t: &tessel_proto::team::Team) -> bool {
+        self.board_project.is_none() || self.crew_repos(t).iter().any(|r| self.in_board(r))
+    }
+
+    pub(crate) fn chat_on_board(&self, s: &SessionSummary) -> bool {
+        self.in_board(super::map::chat_repo(s)) || self.crew_of_chat(s).is_some_and(|t| self.covers(t))
+    }
+
+    pub(crate) fn on_board(&self, x: &Thing<'_>) -> bool {
+        match x {
+            Thing::Task(t) => self.in_board(&t.repo),
+            Thing::Chat(s) => self.chat_on_board(s),
+            Thing::Team(t) => self.covers(t),
+        }
+    }
+
+    pub(crate) fn tally(&self, mine: impl Fn(&Thing<'_>) -> bool) -> super::map::Tally {
+        super::map::Tally::of(self.things().iter().filter(|(x, _)| mine(x)).map(|(_, m)| *m))
+    }
+
+    pub(crate) fn repo_tally(&self, repo: &str) -> super::map::Tally {
+        self.tally(|x| match x {
+            Thing::Task(t) => t.repo == repo,
+            Thing::Chat(s) => super::map::chat_repo(s) == repo,
+            Thing::Team(_) => false,
+        })
     }
 
     pub(crate) fn mark_of(&self, t: &Task) -> Mark {
@@ -548,8 +614,8 @@ impl Shell {
             .take(PROJECTS)
             .map(|repo| {
                 let name = super::projects::folder_name(&repo);
-                let needs = self.needing(|r| r == repo);
-                let live = self.tasks.iter().any(|t| t.repo == repo && !t.cleared && self.task_live(t)) || self.run_chats().any(|s| super::map::chat_repo(s) == repo && self.chat_mark(s) == Mark::Working);
+                let sum = self.repo_tally(&repo);
+                let (needs, live) = (sum.asking, sum.busy() > 0);
                 let team = format!("{}{repo}", super::map::TEAM);
                 let here = on == Some(repo.as_str());
                 theme::side_row(&p, SharedString::from(format!("stage-project-{name}")), here, theme::SIDE_ROW_H)

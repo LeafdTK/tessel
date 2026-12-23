@@ -3990,7 +3990,7 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "shop"})).unwrap();
     assert!(rig.exists(cx, "team-page"));
     rig.shell.read_with(cx, |s, _| {
-        let sum = crate::shell::map::Tally::of(&s.team_agents(&s.team_named(&s.tasks[0].repo)));
+        let sum = s.repo_tally(&s.tasks[0].repo);
         assert_eq!((sum.working, sum.checking, sum.asking), (2, 1, 1), "as many as its columns hold");
         assert_eq!((sum.busy_words(false).as_str(), sum.busy_words(true).as_str()), ("2 working · 1 checking", "3 active"));
     });
@@ -4683,10 +4683,51 @@ fn the_map_has_teams_with_their_work_under_them(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_team_counts_what_hangs_under_it_once(cx: &mut TestAppContext) {
+    use crate::shell::frame::Mark;
+    use crate::shell::map::Tally;
+    let mut rig = with_teams(cx, "map-teams");
+    let mut sessions = crate::shots::teams::sessions("map-teams");
+    sessions.extend(crate::shots::sessions(None));
+    let mut part = sessions.iter().find(|s| s.id == crate::shots::sid(70)).unwrap().clone();
+    (part.id, part.parent, part.run, part.goal) = (crate::shots::sid(170), Some(crate::shots::sid(70)), None, "Check".into());
+    sessions.push(part);
+    rig.feed(cx, vec![UiEvent::Sessions(sessions.clone())]);
+    let add = |a: Tally, b: Tally| Tally { working: a.working + b.working, checking: a.checking + b.checking, asking: a.asking + b.asking };
+    let check = |rig: &Rig, cx: &TestAppContext| {
+        rig.shell.read_with(cx, |s, _| {
+            let mut all = Tally::default();
+            for t in s.crews() {
+                let state = s.crew_state(t);
+                let own = Tally::of(s.jobs_apart(t, &state).iter().map(|j| j.mark));
+                let under = s.crew_repos(t).iter().fold(own, |sum, r| add(sum, s.repo_tally(r)));
+                let broken = Tally { asking: usize::from(!t.problems.is_empty()), ..Tally::default() };
+                assert_eq!(state.tally, add(under, broken), "{}", t.name);
+                let listed = Tally::of(state.jobs.iter().map(|j| j.mark));
+                assert_eq!(state.tally, add(listed, broken), "the room of {} lists what it counts", t.name);
+                all = add(all, state.tally);
+            }
+            let free = s.board_projects().into_iter().filter(|r| !s.crews().iter().any(|t| s.crew_repos(t).contains(r))).fold(all, |sum, r| add(sum, s.repo_tally(&r)));
+            assert_eq!(s.tally(|_| true), free, "the whole is its teams and the projects without one");
+            (s.crew_state(s.crew("engineering").unwrap()).tally, s.crew_state(s.crew("general").unwrap()).tally)
+        })
+    };
+    let (engineering, general) = check(&rig, cx);
+    assert!(engineering.asking > 0 && engineering.working > 0 && engineering.checking > 0);
+    assert_eq!(general.working, 1, "a run and the step it is on are one thing");
+    let last = sessions.len() - 1;
+    sessions[last].asking = Some("p9".into());
+    rig.feed(cx, vec![UiEvent::Sessions(sessions)]);
+    let (_, general) = check(&rig, cx);
+    assert_eq!((general.working, general.asking), (0, 1), "a run whose step asks needs you, once");
+    rig.shell.read_with(cx, |s, _| assert_eq!(s.run_chats().filter(|x| s.chat_mark(x) == Mark::Needs && s.chat_title(x).starts_with("Which of three")).count(), 1));
+}
+
+#[gpui_kit::test]
 fn a_run_that_ended_early_on_purpose_is_finished(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     let mut sessions = crate::shots::teams::sessions("teams");
-    let state = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| { let c = s.crew_state(s.crew("general").unwrap()); (c.working, c.done) });
+    let state = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| { let c = s.crew_state(s.crew("general").unwrap()); (c.tally.busy(), c.done) });
     let before = state(&rig, cx);
     let run = sessions[0].run.as_mut().unwrap();
     run.steps[1].state = tessel_proto::StepState::Done;

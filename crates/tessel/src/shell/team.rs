@@ -1,7 +1,7 @@
 use super::board::limit_wait;
 use super::face::{Mood, face};
 use super::goal::Lane;
-use super::map::{Agent, TEAM, Tally, counts};
+use super::map::{Agent, TEAM, counts};
 use super::stage::{asks, blocked, lacks, stuck};
 use super::*;
 use tessel_proto::task::{Task, TaskAct, TaskState};
@@ -182,6 +182,7 @@ impl Shell {
     }
 
     fn chat_card(&self, s: &SessionSummary, lane: Lane, cx: &mut Context<Self>) -> AnyElement {
+        let title = self.chat_title(s).to_owned();
         let p = self.palette.get();
         let id = s.id;
         let (mood, line) = match lane {
@@ -190,7 +191,7 @@ impl Shell {
             Lane::Snoozed => (Mood::Waiting, None),
             _ => (Mood::Done, None),
         };
-        self.card_shell(format!("work-chat-{id}"), s.goal.clone(), &id.to_string(), mood, "Chat".into(), matches!(lane, Lane::Working | Lane::Done).then(|| super::stage::age_of(s.updated_ms, now_ms())))
+        self.card_shell(format!("work-chat-{id}"), title, &id.to_string(), mood, "Chat".into(), matches!(lane, Lane::Working | Lane::Done).then(|| super::stage::age_of(s.updated_ms, now_ms())))
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
             .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
             .when(s.asking.is_some(), |d| {
@@ -388,7 +389,7 @@ impl Shell {
     }
 
     pub(crate) fn team_counts(&self, repo: &str) -> AnyElement {
-        counts(Tally::of(&self.team_agents(&self.team_named(repo))), &self.palette.get()).into_any_element()
+        counts(self.repo_tally(repo), &self.palette.get()).into_any_element()
     }
 
     pub(crate) fn team_page(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {

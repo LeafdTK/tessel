@@ -1,5 +1,6 @@
 use super::board::limit_wait;
 use super::face::{Mood, face};
+use super::frame::Mark;
 use super::goal::{Lane, days_apart};
 use super::*;
 use gpui_kit::component::Icon;
@@ -33,7 +34,6 @@ pub(crate) struct Agent {
     pub on: String,
     pub doing: String,
     pub mood: Mood,
-    pub checking: bool,
     pub opens: Opens,
     pub at_ms: u64,
 }
@@ -46,17 +46,13 @@ pub(crate) struct Tally {
 }
 
 impl Tally {
-    pub(crate) fn of<'a>(agents: impl IntoIterator<Item = &'a Agent>) -> Self {
-        agents.into_iter().fold(Self::default(), |t, a| match a.mood {
-            Mood::Working if a.checking => Self { checking: t.checking + 1, ..t },
-            Mood::Working => Self { working: t.working + 1, ..t },
-            Mood::Needs => Self { asking: t.asking + 1, ..t },
+    pub(crate) fn of(marks: impl IntoIterator<Item = Mark>) -> Self {
+        marks.into_iter().fold(Self::default(), |t, m| match m {
+            Mark::Working => Self { working: t.working + 1, ..t },
+            Mark::Checking => Self { checking: t.checking + 1, ..t },
+            Mark::Needs => Self { asking: t.asking + 1, ..t },
             _ => t,
         })
-    }
-
-    pub(crate) fn and(self, other: Self) -> Self {
-        Self { working: self.working + other.working, checking: self.checking + other.checking, asking: self.asking + other.asking }
     }
 
     pub(crate) fn busy(self) -> usize {
@@ -166,7 +162,7 @@ impl Shell {
                 d => d,
             }),
         };
-        Agent { key: t.id.clone(), role, on: t.title.clone(), doing, checking: mood == Mood::Working && Lane::of(t) == Lane::Checking, mood, opens: Opens::Task(t.id.clone()), at_ms: t.updated_ms }
+        Agent { key: t.id.clone(), role, on: t.title.clone(), doing, mood, opens: Opens::Task(t.id.clone()), at_ms: t.updated_ms }
     }
 
     fn chat_agent(&self, s: &SessionSummary) -> Agent {
@@ -182,7 +178,7 @@ impl Shell {
             Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
         };
-        Agent { key: s.id.to_string(), role: "Chat".into(), on: s.goal.clone(), doing, checking: false, mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms }
+        Agent { key: s.id.to_string(), role: "Chat".into(), on: self.chat_title(s).to_owned(), doing, mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms }
     }
 
     pub(crate) fn planners<'a>(&self, team: &Team<'a>) -> impl Iterator<Item = &'a Task> {
@@ -250,9 +246,8 @@ impl Shell {
     pub(crate) fn map_counts(&self) -> AnyElement {
         let p = self.palette.get();
         let (teams, _) = self.teams();
-        let agents: usize = teams.iter().map(|t| self.team_agents(t).len()).sum();
         let crews = self.map_crews().len();
-        let said = [(crews > 0).then(|| plural(crews, "team")), Some(plural(teams.len(), "project")), Some(plural(agents, "agent"))];
+        let said = [(crews > 0).then(|| plural(crews, "team")), Some(plural(teams.len(), "project"))];
         div().set(Type::Subheadline).text_color(p.secondary).child(said.into_iter().flatten().collect::<Vec<_>>().join(" · ")).into_any_element()
     }
 
@@ -283,11 +278,9 @@ impl Shell {
         let each = ((room - gap * (across - 1) as f32) / across as f32).clamp(least, f32::from(theme::z(CARD_MOST))).floor();
         let wide = each * across as f32 + gap * (across - 1) as f32;
         let agents: Vec<Vec<Agent>> = teams.iter().map(|t| self.team_agents(t)).collect();
-        let all = || agents.iter().flatten();
-        let states: Vec<super::teams::State> = crews.iter().map(|t| self.crew_state(t)).collect();
-        let own: Vec<Vec<&super::teams::Job>> = states.iter().map(|s| s.jobs.iter().filter(|j| self.job_apart(j)).collect()).collect();
-        let going = |want: super::frame::Mark| own.iter().flatten().filter(|j| j.mark == want).count();
-        let sum = Tally::of(all()).and(Tally { working: going(super::frame::Mark::Working), checking: going(super::frame::Mark::Checking), asking: going(super::frame::Mark::Needs) });
+        let states: Vec<super::teams::State> = crews.iter().map(|t| self.crew_work(t, |x| self.on_board(x))).collect();
+        let own: Vec<Vec<&super::teams::Job>> = crews.iter().zip(&states).map(|(t, s)| self.jobs_apart(t, s)).collect();
+        let sum = self.tally(|x| self.on_board(x));
         let drawn: Vec<_> = calls.into_iter().filter(|c| crews.iter().any(|t| t.id == c.to) && crews.iter().any(|t| t.id == c.from)).collect();
 
         let mut columns: Vec<(f32, Div)> = (0..across).map(|_| (0., v_flex().w(px(each)).flex_shrink_0())).collect();
@@ -362,17 +355,16 @@ impl Shell {
 
     fn map_crews(&self) -> Vec<&tessel_proto::team::Team> {
         let all = self.crews().iter();
-        match self.board_project {
-            None => all.collect(),
-            Some(_) => all.filter(|t| self.crew_repos(t).iter().any(|r| self.in_board(r))).collect(),
-        }
+        all.filter(|t| self.on_board(&super::frame::Thing::Team(t))).collect()
     }
 
-    fn job_apart(&self, j: &super::teams::Job) -> bool {
-        match &j.does {
-            super::teams::Doing::Run(s) => self.model.sessions.iter().find(|x| x.id == *s).is_some_and(|x| self.crew_at(chat_repo(x)).is_some()),
+    pub(crate) fn jobs_apart<'a>(&self, t: &tessel_proto::team::Team, s: &'a super::teams::State) -> Vec<&'a super::teams::Job> {
+        let repos = self.crew_repos(t);
+        let apart = |j: &&super::teams::Job| match &j.does {
+            super::teams::Doing::Run(s) => self.model.sessions.iter().find(|x| x.id == *s).is_some_and(|x| !repos.iter().any(|r| r == chat_repo(x))),
             super::teams::Doing::Task(_) => false,
-        }
+        };
+        s.jobs.iter().filter(apart).collect()
     }
 
     fn run_node(&self, t: &tessel_proto::team::Team, j: &super::teams::Job, cx: &mut Context<Self>) -> AnyElement {
@@ -419,8 +411,9 @@ impl Shell {
     fn you_card(&self, sum: Tally, w: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let task = self.tasks.iter().filter(|t| self.wants_you(t) && self.in_board(&t.repo)).max_by_key(|t| t.updated_ms).map(|t| t.title.clone());
-        let chat = || self.model.sessions.iter().filter(|s| self.chat_wants(s) && self.in_board(chat_repo(s))).max_by_key(|s| s.updated_ms).map(|s| self.model.sessions.iter().find(|r| Some(r.id) == s.parent && r.run.is_some()).unwrap_or(s).goal.clone());
-        let first = task.or_else(chat);
+        let chat = || self.run_chats().filter(|s| self.chat_wants(s) && self.chat_on_board(s)).max_by_key(|s| s.updated_ms).map(|s| self.chat_title(s).to_owned());
+        let broken = || self.map_crews().into_iter().find(|t| !t.problems.is_empty()).map(|t| t.name.clone());
+        let first = task.or_else(chat).or_else(broken);
         v_flex()
             .id("map-you")
             .test_support()
@@ -463,7 +456,7 @@ impl Shell {
         let p = self.palette.get();
         let name = super::projects::folder_name(&team.repo);
         let key = format!("{TEAM}{}", team.repo);
-        let sum = Tally::of(agents);
+        let sum = self.repo_tally(&team.repo);
         let asking = sum.asking;
         let done = team.tasks.iter().filter(|t| t.state == TaskState::Landed && self.goal_since(t) >= super::now::today_from(now_ms())).count();
         let mut shown: Vec<&Agent> = agents.iter().collect();
@@ -709,7 +702,7 @@ mod tests {
 
     #[test]
     fn a_project_lists_what_needs_you_before_what_is_working() {
-        let agent = |key: &str, mood: Mood, at_ms: u64| Agent { key: key.into(), role: String::new(), on: String::new(), doing: String::new(), mood, checking: false, opens: Opens::Task(key.into()), at_ms };
+        let agent = |key: &str, mood: Mood, at_ms: u64| Agent { key: key.into(), role: String::new(), on: String::new(), doing: String::new(), mood, opens: Opens::Task(key.into()), at_ms };
         let all = [agent("old", Mood::Working, 1), agent("ask", Mood::Needs, 0), agent("new", Mood::Working, 5), agent("goal", Mood::Working, 9), agent("done", Mood::Done, 9)];
         assert_eq!(listed(&all, &["goal"]).iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["ask", "new", "old"]);
     }

@@ -491,8 +491,11 @@ impl Shell {
     }
 
     pub(crate) fn plan_stalled(&self, t: &Task) -> bool {
+        if t.state != TaskState::Planned {
+            return false;
+        }
         let kids = self.plan_steps(t);
-        t.state == TaskState::Planned && kids.iter().any(|k| k.state == TaskState::Draft) && !kids.iter().any(|k| k.state == TaskState::Review || k.state == TaskState::Ready || self.task_live(k))
+        kids.iter().any(|k| k.state == TaskState::Draft) && !kids.iter().any(|k| k.state == TaskState::Review || k.state == TaskState::Ready || self.task_live(k))
     }
 
     pub(crate) fn doing(&self, t: &Task) -> String {

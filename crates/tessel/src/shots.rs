@@ -289,7 +289,7 @@ fn metrics() -> Metrics {
     }
 }
 
-fn sessions(shot: Option<&Path>) -> Vec<SessionSummary> {
+pub(crate) fn sessions(shot: Option<&Path>) -> Vec<SessionSummary> {
     vec![
         chat(1, "Coupons at checkout", RunState::Idle, 0.62, Some(proof(shot))),
         SessionSummary {
