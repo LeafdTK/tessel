@@ -253,8 +253,8 @@ impl Shell {
         let drawn: Vec<_> = calls.into_iter().filter(|c| crews.iter().any(|t| t.id == c.to) && crews.iter().any(|t| t.id == c.from)).collect();
 
         let mut columns: Vec<(f32, Div)> = (0..across).map(|_| (0., v_flex().w(px(each)).flex_shrink_0())).collect();
-        let project = |col: Div, i: usize, cx: &mut Context<Self>| {
-            let mut col = col.child(self.team_card(&teams[i], &agents[i], cx));
+        let project = |col: Div, i: usize, w: f32, cx: &mut Context<Self>| {
+            let mut col = col.child(self.team_card(&teams[i], &agents[i], w, cx));
             for g in teams[i].goals.iter().take(GOALS) {
                 col = col.child(self.link(&p)).child(self.goal_node(g, cx));
             }
@@ -265,7 +265,8 @@ impl Shell {
             let on = super::teams::OnMap { key: format!("{}{}", super::teams::CREW, t.id), line: now.is_empty() && mine.is_empty() };
             let col = std::mem::replace(&mut column.1, div()).child(self.crew_card(t, format!("map-crew-{}", t.id), state, Some(on), cx));
             let mut hung: Vec<AnyElement> = now.into_iter().map(|j| self.run_node(t, j, cx)).collect();
-            hung.extend(mine.iter().map(|i| project(v_flex().w_full(), *i, cx).into_any_element()));
+            let w = each - if hung.len() + mine.len() > 1 { f32::from(theme::z(28.)) } else { 0. };
+            hung.extend(mine.iter().map(|i| project(v_flex().w_full(), *i, w, cx).into_any_element()));
             column.1 = match hung.len() {
                 0 => col,
                 1 => col.child(self.link(&p)).children(hung),
@@ -275,18 +276,21 @@ impl Shell {
         for i in free {
             let Some((tall, column)) = columns.iter_mut().skip(crews.len()).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
             let col = std::mem::replace(column, div()).when(*tall > 0., |d| d.child(div().h(theme::z(GAP * 1.5))));
-            *column = project(col, i, cx);
+            *column = project(col, i, each, cx);
             *tall += 200. + 96. * teams[i].goals.len().min(GOALS) as f32;
         }
 
         let half = each / 2.;
+        let scrolls = wide > room;
+        let you = each.max(f32::from(theme::z(380.))).min(room);
+        let stem = if scrolls { room / 2. } else { wide / 2. };
         let from: Vec<String> = crews.iter().filter(|t| drawn.iter().any(|c| c.from == t.id)).map(|t| t.id.clone()).collect();
         let under = LINK + if from.is_empty() { 0. } else { LANE * (from.len() + 1) as f32 };
         let mut bus = div().relative().w(px(wide)).h(theme::z(LINK + under));
         let line = || div().absolute().bg(p.tertiary.opacity(0.45));
         let none = teams.is_empty() && crews.is_empty();
         if !none {
-            bus = bus.child(line().left(px(wide / 2.)).top_0().w(px(1.)).h(theme::z(LINK)));
+            bus = bus.child(line().left(px(stem)).top_0().w(px(1.)).h(theme::z(LINK)));
             bus = bus.child(line().left(px(half)).top(theme::z(LINK)).h(px(1.)).w(px((wide - each).max(1.))));
             for i in 0..across {
                 bus = bus.child(line().left(px(half + (each + gap) * i as f32)).top(theme::z(LINK)).w(px(1.)).h(theme::z(under)));
@@ -308,8 +312,8 @@ impl Shell {
                     .min_w(px(wide))
                     .flex_shrink_0()
                     .pt(theme::z(28.))
-                    .items_center()
-                    .child(self.you_card(working, asking, px(each.max(f32::from(theme::z(380.))).min(room)), cx))
+                    .when(!scrolls, |d| d.items_center())
+                    .child(div().when(scrolls, |d| d.pl(px((room - you) / 2.))).child(self.you_card(working, asking, px(you), cx)))
                     .child(bus)
                     .child(h_flex().relative().items_start().gap(px(gap)).children(columns.into_iter().map(|(_, c)| c)).children((!drawn.is_empty()).then(|| calls_drawn(self.map_places.clone(), from, drawn, &p))))
                     .when(none, |d| d.child(div().pt(theme::z(24.)).set(Type::Body).text_color(p.secondary).child("Nothing has run today")))
@@ -417,7 +421,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn team_card(&self, team: &Team<'_>, agents: &[Agent], cx: &mut Context<Self>) -> AnyElement {
+    fn team_card(&self, team: &Team<'_>, agents: &[Agent], w: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let name = super::projects::folder_name(&team.repo);
         let key = format!("{TEAM}{}", team.repo);
@@ -431,7 +435,9 @@ impl Shell {
             Mood::Waiting => 2,
             Mood::Done => 3,
         });
-        let over = shown.len().saturating_sub(FACES);
+        let fits = ((w - f32::from(theme::z(28. + 26.))) / f32::from(theme::z(26.))).floor().max(1.) as usize;
+        let faces = if shown.len() <= FACES.min(fits + 1) { shown.len() } else { FACES.min(fits) };
+        let over = shown.len() - faces;
         let mut busy: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Working && !team.goals.iter().any(|g| g.id == a.key)).collect();
         busy.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
         busy.truncate(BUSY);
@@ -471,7 +477,7 @@ impl Shell {
                     .w_full()
                     .flex_wrap()
                     .gap(theme::z(6.))
-                    .children(shown.iter().take(FACES).map(|a| face(&a.key, theme::z(20.), a.mood, &p)))
+                    .children(shown.iter().take(faces).map(|a| face(&a.key, theme::z(20.), a.mood, &p)))
                     .when(over > 0, |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("+{over}")))),
             )
             .child(counts(working, asking, &p))
@@ -644,7 +650,9 @@ pub(crate) fn counts(working: usize, asking: usize, p: &Palette) -> Div {
         (n > 0).then(|| h_flex().gap(theme::z(6.)).items_center().child(super::frame::mark(tone, false, p)).child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(ink).child(format!("{n} {word}"))))
     };
     h_flex()
-        .gap(theme::z(14.))
+        .flex_wrap()
+        .gap_x(theme::z(14.))
+        .gap_y(theme::z(4.))
         .items_center()
         .children(one(working, "working", super::frame::Mark::Working, p.secondary))
         .children(one(asking, if asking == 1 { "needs you" } else { "need you" }, super::frame::Mark::Needs, p.label))
