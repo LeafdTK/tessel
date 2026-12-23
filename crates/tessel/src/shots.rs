@@ -871,6 +871,8 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                     teams()
                 } else if screen.name.starts_with("board-many") {
                     many()
+                } else if screen.name.ends_with("-disk") {
+                    tasks(false).into_iter().map(|t| if t.id == "tf1d2" { Task { state: TaskState::Ready, ..t } } else { t }).collect()
                 } else if screen.name == "board-decided" {
                     tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
                 } else {

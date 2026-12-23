@@ -4974,6 +4974,26 @@ fn a_link_is_live_only_while_the_call_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_full_disk_offers_to_find_space(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    assert!(!rig.exists(cx, "now-disk-find"));
+    let machine = tessel_proto::views::Machine { disk_free: 400_000_000, disk_total: 494_000_000_000, ..Default::default() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: tessel_proto::views::Metrics { machine: Some(machine), ..Default::default() } }) }]);
+    rig.asked();
+    let typed = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, cx| s.talk_input.read(cx).value().to_string());
+    rig.click(cx, "now-disk-find");
+    let ask = typed(&rig, cx);
+    assert!(ask.starts_with("Find what's using the disk on ") && ask.ends_with("Delete nothing without asking."), "{ask}");
+    assert!(cx.update_window(rig.window, |_, window, cx| gpui_kit::Focusable::focus_handle(rig.shell.read(cx).talk_input.read(cx), cx).is_focused(window)).unwrap(), "it waits for you to send it");
+    assert!(!rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "foreman", .. })), "and sends nothing by itself");
+    rig.click(cx, "now-disk-find");
+    assert_eq!(typed(&rig, cx), ask, "once is enough");
+    rig.click(cx, "talk-send");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "foreman", req: Request::Foreman { text, .. } } if *text == ask)));
+}
+
+#[gpui_kit::test]
 fn a_room_says_what_it_is_for_beside_its_work(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "deadlines"})).unwrap();

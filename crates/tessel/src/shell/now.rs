@@ -93,6 +93,18 @@ impl Shell {
         self.run_key("session.open", serde_json::json!({"session": id.to_string()}), window, cx);
     }
 
+    fn ask_for_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ask = format!("Find what's using the disk on {} and say what is safe to delete. Delete nothing without asking.", self.host_label());
+        self.talk_input.update(cx, |s, cx| {
+            let typed = s.value().trim().to_owned();
+            if !typed.contains(&ask) {
+                s.set_value(if typed.is_empty() { ask } else { format!("{typed} {ask}") }, window, cx);
+            }
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     fn ask_el(&self, cx: &mut Context<Self>) -> AnyElement {
         use tessel_proto::item::ItemBody;
         let p = self.palette.get();
@@ -475,7 +487,8 @@ impl Shell {
                     .id("now-disk")
                     .test_support()
                     .children(ending)
-                    .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Nothing new starts")),
+                    .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Nothing new starts"))
+                    .child(theme::button(&p, "now-disk-find", "Find space", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().on_click(cx.listener(|this, _, window, cx| this.ask_for_space(window, cx)))),
             );
         } else if let Some(until) = self.resting().filter(|_| !self.factory_paused()) {
             col = col.child(frame::band(&p, Some(lead(Icon::empty().path("icons/moon.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), until, None).id("now-resting").test_support().children(ending).child(
