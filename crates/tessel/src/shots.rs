@@ -301,12 +301,39 @@ fn blocked() -> Task {
     t
 }
 
-fn metrics_for(name: &str) -> Metrics {
-    let mut m = metrics();
+fn shown_tasks(name: &str) -> Vec<Task> {
+    if let Some(real) = real_tasks() {
+        real
+    } else if name == "chat-pr-ready" {
+        tasks(false).into_iter().filter(|t| t.session != Some(sid(1))).collect()
+    } else if name.ends_with("-empty") && !name.starts_with("settings") {
+        Vec::new()
+    } else if let Some(scene) = goal_scene(name) {
+        tasks(false).into_iter().chain(goal::family(scene)).collect()
+    } else if matches!(name, "board-map" | "board-team" | "board-zoom") || teams::scene(name) {
+        teams()
+    } else if name.starts_with("board-many") {
+        many()
+    } else if name.ends_with("-disk") {
+        tasks(false).into_iter().map(|t| if t.id == "tf1d2" { Task { state: TaskState::Ready, tokens: None, ..t } } else { t }).collect()
+    } else if name == "board-decided" {
+        tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
+    } else {
+        tasks(name == "board-swatches")
+    }
+}
+
+fn metrics_for(name: &str, tasks: &[Task]) -> Metrics {
+    let mut m = Metrics { tokens_today: today(tasks), ..metrics() };
     if name.ends_with("-disk") {
         m.machine = m.machine.map(|x| tessel_proto::views::Machine { disk_free: 400_000_000, ..x });
     }
     m
+}
+
+fn today(tasks: &[Task]) -> tessel_proto::TurnUsage {
+    let used = || tasks.iter().filter(|t| t.updated_ms + 12 * 3_600_000 > now()).filter_map(|t| t.tokens.as_ref());
+    tessel_proto::TurnUsage { input: used().map(|u| u.input).sum(), output: used().map(|u| u.output).sum(), ..Default::default() }
 }
 
 fn metrics() -> Metrics {
@@ -318,7 +345,7 @@ fn metrics() -> Metrics {
         ready: 1,
         dropped: 1,
         cost_per_landed: 0.41,
-        tokens_today: tessel_proto::TurnUsage { input: 1_460_000, output: 5_120_000, ..Default::default() },
+        tokens_today: today(&tasks(false)),
         week_today: Some(0.06),
         machine: Some(tessel_proto::views::Machine { cpus: 10, load: 3.2, disk_free: 41_000_000_000, disk_total: 494_000_000_000, agents: 2 }),
         waste: 0.22,
@@ -866,32 +893,13 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         window.update(cx, |s, window, cx| s.exec(cmd, &args, window, cx)).map_err(|e| format!("{e:#}"))?.map_err(|e| format!("{} on {}: {e}", cmd, screen.name))?;
         fill(cx, &window, &mut cmds, &events);
     }
+    let shown = shown_tasks(screen.name);
     for ev in [
         UiEvent::Answer {
             tag: "tasks",
-            result: Ok(Response::Tasks {
-                tasks: if let Some(real) = real_tasks() {
-                    real
-                } else if screen.name == "chat-pr-ready" {
-                    tasks(false).into_iter().filter(|t| t.session != Some(sid(1))).collect()
-                } else if screen.name.ends_with("-empty") && !screen.name.starts_with("settings") {
-                    Vec::new()
-                } else if let Some(scene) = goal_scene(screen.name) {
-                    tasks(false).into_iter().chain(goal::family(scene)).collect()
-                } else if matches!(screen.name, "board-map" | "board-team" | "board-zoom") || teams::scene(screen.name) {
-                    teams()
-                } else if screen.name.starts_with("board-many") {
-                    many()
-                } else if screen.name.ends_with("-disk") {
-                    tasks(false).into_iter().map(|t| if t.id == "tf1d2" { Task { state: TaskState::Ready, tokens: None, ..t } } else { t }).collect()
-                } else if screen.name == "board-decided" {
-                    tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
-                } else {
-                    tasks(screen.name == "board-swatches")
-                },
-            }),
+            result: Ok(Response::Tasks { tasks: shown.clone() }),
         },
-        UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics_for(screen.name) }) },
+        UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics_for(screen.name, &shown) }) },
         UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
         UiEvent::Answer { tag: "keys", result: Ok(keys()) },
         UiEvent::Answer { tag: "usage.spent", result: Ok(spent::spent(screen.name == "settings-usage-new")) },
