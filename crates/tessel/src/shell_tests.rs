@@ -4989,3 +4989,22 @@ fn done_closes_the_flow_once_a_host_is_ready(cx: &mut TestAppContext) {
     rig.click(cx, "flow-next");
     assert!(rig.shell.read_with(cx, |s, _| s.hosts.flow.is_none()));
 }
+
+#[test]
+fn a_request_reads_as_a_sentence_and_only_a_command_as_code() {
+    let mut s = session(1, "Coupons", RunState::NeedsPermission, None);
+    assert_eq!(crate::shell::request(&s), None, "nothing is asked");
+    s.asking = Some(tessel_proto::RequestId::from("p1"));
+    for (said, reads, code) in [
+        ("wants to: delete the build folder", "Delete the build folder", false),
+        ("wants to: running rm -rf build", "rm -rf build", true),
+        ("wants to: git push --force", "git push --force", true),
+        ("wants to: reading .env", "Read .env", false),
+        ("wants to: searching the web for tax rates", "Search the web for tax rates", false),
+    ] {
+        s.activity = Some(said.into());
+        assert_eq!(crate::shell::request(&s), Some((reads.to_owned(), code)));
+    }
+    s.activity = None;
+    assert_eq!(crate::shell::request(&s), Some(("Needs your OK to go on".to_owned(), false)));
+}

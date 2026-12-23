@@ -367,15 +367,17 @@ impl Shell {
         let step = run.filter(|r| !r.done()).and_then(|r| r.steps.get(r.at));
         let who = run.filter(|r| !r.done()).and_then(|r| t.workflows.iter().find(|w| w.id == r.workflow).and_then(|w| w.steps.get(r.at)).and_then(|x| x.by.clone()));
         let note = || s.attention.as_ref().and_then(|a| a.note.clone());
+        let asks = super::request(s);
+        let code = asks.as_ref().is_some_and(|(_, code)| *code);
         let line = match mark {
             Mark::Failed => run.and_then(|r| r.failed.clone()).unwrap_or_default(),
-            Mark::Needs if s.asking.is_some() => s.activity.as_deref().map(sentence).unwrap_or_else(|| "Needs your OK to go on".into()),
+            Mark::Needs if asks.is_some() => asks.map(|(what, _)| what).unwrap_or_default(),
             Mark::Needs => note().unwrap_or_else(|| "Has questions for you".into()),
             Mark::Working => step.map(|x| x.name.clone()).or_else(|| s.activity.as_deref().map(sentence)).unwrap_or_default(),
             _ => String::new(),
         };
         let at_ms = run.and_then(|r| r.finished_ms).unwrap_or_else(|| super::frame::chat_since(s));
-        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms, code: mark == Mark::Needs && s.asking.is_some() }
+        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms, code: mark == Mark::Needs && code }
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {

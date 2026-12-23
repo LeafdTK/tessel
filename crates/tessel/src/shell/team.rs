@@ -188,8 +188,10 @@ impl Shell {
         let title = self.chat_title(s).to_owned();
         let p = self.palette.get();
         let id = s.id;
+        let asks = super::request(s);
+        let code = asks.as_ref().is_some_and(|(_, code)| *code);
         let (mood, line) = match lane {
-            Lane::Needs => (Mood::Needs, s.activity.clone().filter(|_| s.asking.is_some()).or_else(|| s.attention.as_ref().and_then(|a| a.note.clone()))),
+            Lane::Needs => (Mood::Needs, asks.map(|(what, _)| what).or_else(|| s.attention.as_ref().and_then(|a| a.note.clone()))),
             Lane::Working => (Mood::Working, s.activity.as_deref().map(sentence)),
             Lane::Snoozed => (Mood::Waiting, None),
             _ if self.chat_mark(s) == super::frame::Mark::Fix => (Mood::Waiting, Some(self.with_fixes(s, String::new()))),
@@ -197,7 +199,7 @@ impl Shell {
         };
         self.card_shell(format!("work-chat-{id}"), title, &id.to_string(), mood, "Chat".into(), (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())))
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
-            .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if s.asking.is_some() { Type::Code } else { Type::Subheadline }).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
+            .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if code { Type::Code } else { Type::Subheadline }).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
             .when(s.asking.is_some(), |d| {
                 let small = |id: String, label: &'static str, kind| theme::button(&p, SharedString::from(id), label, None, kind).w_full().justify_center();
                 d.child(

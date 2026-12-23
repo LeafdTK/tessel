@@ -268,14 +268,13 @@ impl Shell {
         let p = self.palette.get();
         let id = s.id;
         let open = move |this: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| this.open_chat(id, window, cx);
-        let asking = s.asking.is_some();
-        let (lead, since) = if asking {
-            (s.activity.clone().unwrap_or_else(|| "It needs your OK to go on".into()), s.activity_since_ms.unwrap_or(s.created_ms))
+        let (lead, code, since) = if let Some((what, code)) = super::request(s) {
+            (what, code, s.activity_since_ms.unwrap_or(s.created_ms))
         } else {
             let a = s.attention.as_ref();
-            (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
+            (a.and_then(|a| a.note.clone()).unwrap_or_default(), false, a.map_or(s.created_ms, |a| a.since_ms))
         };
-        let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), self.chat_title(s), &lead, asking, roomy).children(self.project_note(super::map::chat_repo(s)));
+        let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), self.chat_title(s), &lead, code, roomy).children(self.project_note(super::map::chat_repo(s)));
         row.child(self.need_act(&frame::Thing::Chat(s), "now", false, cx))
             .child(self.later_el(Later::Session(id), &id.to_string(), cx))
             .child(frame::time(&p, super::stage::age_of(since, now)))

@@ -164,6 +164,7 @@ impl Shell {
             Some(why) => format!("{what}: {why}"),
             None => what,
         };
+        let code = !matches!(state, Mark::Task(_)) && super::request(s).is_some_and(|(_, code)| code);
         let detail = match state {
             Mark::Task(_) => self.tasks.iter().find(|t| t.session == Some(sid)).map_or(detail, |t| self.run_line(t)),
             _ => detail,
@@ -183,7 +184,7 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
-                    .when(wide >= DETAIL_AT && lane(state) != frame::Mark::Done, |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(detail))),
+                    .when(wide >= DETAIL_AT && lane(state) != frame::Mark::Done, |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(code, |d| d.set(Type::Code)).text_color(p.secondary).child(detail))),
             )
             .when(many && wide >= PROJECT_AT, |d| d.child(div().flex_shrink_0().max_w(theme::z(140.)).truncate().set(Type::Subheadline).text_color(p.secondary).child(project_name(s))))
             .children(self.card_actions(s, cx))

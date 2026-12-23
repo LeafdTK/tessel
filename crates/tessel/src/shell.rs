@@ -3315,7 +3315,7 @@ fn said_again(open: &Open, ix: usize, text: &str) -> bool {
 
 fn card_reason(s: &SessionSummary) -> Option<String> {
     match wants(s)? {
-        Want::Permission => s.activity.as_deref().map(|a| a.trim_start_matches("wants to: ").to_owned()),
+        Want::Permission => request(s).map(|(what, _)| what).or_else(|| s.activity.as_deref().map(|a| sentence(a.trim_start_matches("wants to: ")))),
         Want::Blocked => s.attention.as_ref().and_then(|a| a.note.as_deref()).map(|n| sentence(n.trim_start_matches("Blocked:").trim())),
         _ => None,
     }
@@ -3739,6 +3739,19 @@ pub(crate) fn sentence(s: &str) -> String {
         Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
     }
+}
+
+pub(crate) fn request(s: &SessionSummary) -> Option<(String, bool)> {
+    const DOES: [(&str, &str); 6] = [("reading ", "Read "), ("writing ", "Write "), ("editing ", "Edit "), ("searching ", "Search "), ("fetching ", "Fetch "), ("using ", "Use ")];
+    s.asking.as_ref()?;
+    let Some(said) = s.activity.as_deref().map(|a| a.strip_prefix("wants to: ").unwrap_or(a).trim()).filter(|a| !a.is_empty()) else {
+        return Some(("Needs your OK to go on".to_owned(), false));
+    };
+    if let Some(cmd) = said.strip_prefix("running ") {
+        return Some((without_cd(cmd), true));
+    }
+    let doing = DOES.iter().find_map(|(ing, does)| said.strip_prefix(ing).map(|rest| format!("{does}{rest}")));
+    Some(doing.map_or_else(|| (sentence(said), is_command(said)), |d| (d, false)))
 }
 
 fn is_command(s: &str) -> bool {

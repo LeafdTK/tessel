@@ -1001,10 +1001,13 @@ impl Shell {
             Mark::Snoozed => super::face::Mood::Waiting,
             _ => super::face::Mood::Done,
         };
+        let asks = super::request(s);
+        let code = asks.as_ref().is_some_and(|(_, code)| *code);
         let said = match mark {
+            _ if asks.is_some() => asks.map(|(what, _)| what).unwrap_or_default(),
             Mark::Done => String::new(),
             Mark::Fix => self.with_fixes(s, String::new()),
-            Mark::Needs if s.asking.is_none() => s.attention.as_ref().and_then(|a| a.note.clone()).unwrap_or_default(),
+            Mark::Needs => s.attention.as_ref().and_then(|a| a.note.clone()).unwrap_or_default(),
             _ => s.activity.as_deref().map(super::sentence).unwrap_or_default(),
         };
         frame::row(&p, format!("board-chat-{id}"))
@@ -1021,7 +1024,7 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(self.chat_title(s).to_owned()))
-                    .when(wide(620.), |d| d.child(said_el(&said).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
+                    .when(wide(620.), |d| d.child(said_el(&said).when(code, |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
             .when(wide(760.), |d| d.children(self.project_note(super::map::chat_repo(s))))
             .children((mark == Mark::Needs).then(|| self.need_act(&frame::Thing::Chat(s), "board", !wide(700.), cx)))
