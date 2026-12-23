@@ -576,7 +576,7 @@ impl Shell {
             under.push(self.answer_box(goal, cx));
         } else if let Some(t) = led.filter(|t| t.id == goal.id || t.options.iter().all(|o| o.shots.is_empty())) {
             under.extend(self.asking(t, cx));
-        } else if !goal.state.finished() {
+        } else if goal.state == TaskState::Draft || led.is_some() {
             let mut row = h_flex().w_full().flex_wrap().gap(theme::z(8.)).items_center();
             let act = |name: &'static str, label: &'static str, kind: theme::ButtonKind| theme::button(&p, name, label, None, kind);
             if goal.state == TaskState::Draft {
@@ -586,10 +586,6 @@ impl Shell {
             if let Some(one) = led {
                 let id = one.id.clone();
                 row = row.child(act("goal-answer", "Choose", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).test_support());
-            }
-            for (name, label, dropping) in [("goal-change", "Ask for changes", false), ("goal-drop", "Drop", true)] {
-                let id = goal.id.clone();
-                row = row.child(act(name, label, if dropping { theme::ButtonKind::Ghost } else { theme::ButtonKind::Secondary }).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&id, dropping, window, cx))).test_support());
             }
             under.push(row.into_any_element());
         }
@@ -657,8 +653,8 @@ impl Shell {
             theme::button(&p, format!("goal-{name}"), label, None, kind).on_click(cx.listener(move |this, _, _, cx| this.act_task(&id, act.clone(), cx))).test_support().into_any_element()
         };
         let mut out = Vec::new();
-        if let Some(t) = self.goal_led(goal, &self.plan_steps(goal)).filter(|t| t.id == goal.id || t.options.iter().all(|o| o.shots.is_empty())) {
-            for (name, label, dropping) in [("goal-change", "Change the goal", false), ("goal-drop", "Drop the goal", true)].into_iter().filter(|x| x.2 || t.id != goal.id) {
+        if !goal.state.finished() {
+            for (name, label, dropping) in [("goal-change", "Change the goal", false), ("goal-drop", "Drop the goal", true)] {
                 let id = goal.id.clone();
                 out.push(theme::button(&p, name, label, None, theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&id, dropping, window, cx))).test_support().into_any_element());
             }

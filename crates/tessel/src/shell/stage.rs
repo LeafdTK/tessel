@@ -357,7 +357,8 @@ impl Shell {
         let id = t.id.clone();
         let mut row = h_flex().flex_wrap().gap(theme::z(8.)).items_center();
         let swatched = t.options.iter().any(|o| !o.shots.is_empty());
-        let own = matches!(self.stage_focus(), Focus::Task(x) if x.id == t.id) && !self.is_goal(t);
+        let home = matches!(self.stage_focus(), Focus::Task(x) if x.id == t.id);
+        let (own, led) = (home && !self.is_goal(t), home && self.is_goal(t));
         let ask = |j: String, label: &'static str, kind: theme::ButtonKind, cx: &mut Context<Self>| {
             answer_button(&p, SharedString::from(format!("task-change-{j}")), label, kind, small, cx.listener(move |this, _, window, cx| {
                 this.answer_task(&j, false, window, cx);
@@ -406,15 +407,15 @@ impl Shell {
             }
             TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
                 row = row
-                    .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx))
-                    .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
+                    .when(!led, |d| d.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx)))
+                    .child(act("decide", "Let it decide", if led { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, TaskAct::Decide, cx))
                     .when(own, |d| d.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
             }
             TaskState::Review => {
                 row = row
                     .child(act("land", if t.plan { "Mark done" } else { "Merge" }, theme::ButtonKind::Primary, TaskAct::Land, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
+                    .when(!led, |d| d.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx)));
             }
             TaskState::Draft => {
                 row = row.child(act("ready", "Start", theme::ButtonKind::Primary, TaskAct::Ready, cx)).child(act("plan", "Plan", theme::ButtonKind::Secondary, TaskAct::Plan, cx));
