@@ -18,7 +18,11 @@ steps:
     prompt: |
       The question was: {{question}}
 
-      Go through what was found below. Open the sources for every claim the answer hangs on. List what is wrong, what is out of date, what the source doesn't really say, and what the question asks that nobody answered. Section numbers, versions, dates and names count: open the page and compare. A rule that changed between versions is wrong until the version is in it. If it all holds, say so.
+      Go through what was found below. Open the sources for every claim the answer hangs on. List what is wrong, what is out of date, what the source doesn't really say, and what the question asks that nobody answered. Section numbers, versions, dates and names count: open the page and compare. A rule that changed between versions is wrong until the version is in it.
+
+      What can be tried, try: run the smallest thing that would show the claim false, in a new folder under /tmp, and say what you ran and what it did. An official page is out of date only if you ran it and it was wrong, or another source says so about that very point. Release notes that make it likely aren't enough.
+
+      If it all holds, say so.
 
       {{steps.found.text}}
   - name: Answer
