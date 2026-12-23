@@ -19,6 +19,10 @@ const BUSY: usize = 3;
 const GOALS: usize = 3;
 const RUNS: usize = 3;
 const LANE: f32 = 9.;
+const TRUNK: f32 = 10.;
+const NEAR: f32 = 16.;
+const LEGIBLE: f32 = 0.8;
+const BLOCK: &str = "block:";
 pub(crate) const TEAM: &str = "team:";
 
 #[derive(Clone, Debug)]
@@ -77,6 +81,39 @@ pub(crate) struct Team<'a> {
     pub goals: Vec<&'a Task>,
     pub tasks: Vec<&'a Task>,
     pub chats: Vec<&'a SessionSummary>,
+}
+
+enum Hang {
+    Runs,
+    Project(usize),
+}
+
+struct Block {
+    crew: Option<usize>,
+    hung: Vec<Hang>,
+    cols: usize,
+}
+
+struct Tree<'a> {
+    teams: &'a [Team<'a>],
+    agents: &'a [Vec<Agent>],
+    crews: &'a [&'a tessel_proto::team::Team],
+    states: &'a [super::teams::State],
+    own: &'a [Vec<&'a super::teams::Job>],
+    blocks: &'a [Block],
+    rows: &'a [Vec<usize>],
+    calls: &'a [super::teams::Call],
+    across: usize,
+    room: f32,
+}
+
+struct Wire {
+    from: String,
+    to: String,
+    live: bool,
+    lane: usize,
+    way: std::cmp::Ordering,
+    edge: bool,
 }
 
 pub(crate) struct Zoom {
@@ -255,82 +292,47 @@ impl Shell {
     }
 
     pub(crate) fn map_el(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
         let (teams, quiet) = self.teams();
         let room = self.map_w.get() - f32::from(theme::z(super::frame::GUTTER * 2.));
-        let (card, gap) = (f32::from(theme::z(CARD)), f32::from(theme::z(GAP)));
-        let fit = (((room + gap) / (card + gap)).floor() as usize).max(1);
         let calls = self.crew_calls();
         let mut crews = self.map_crews();
         crews.sort_by_key(|t| !calls.iter().any(|c| c.from == t.id || c.to == t.id));
-        let mut free: Vec<usize> = (0..teams.len()).collect();
-        let mut held: Vec<Vec<usize>> = Vec::new();
-        for t in &crews {
-            let repos = self.crew_repos(t);
-            let (mine, rest) = free.into_iter().partition(|i| repos.contains(&teams[*i].repo));
-            free = rest;
-            held.push(mine);
-        }
-        let least = f32::from(theme::z(CARD_LEAST));
-        let (across, least) = if crews.is_empty() {
-            (fit.min(free.len().max(1)), 1.)
-        } else {
-            let spare = (((room + gap) / (least + gap)).floor() as usize).saturating_sub(crews.len()).max(1);
-            (crews.len() + free.len().min(spare), least)
-        };
-        let each = ((room - gap * (across - 1) as f32) / across as f32).clamp(least, f32::from(theme::z(CARD_MOST))).floor();
-        let wide = each * across as f32 + gap * (across - 1) as f32;
-        let agents: Vec<Vec<Agent>> = teams.iter().map(|t| self.team_agents(t)).collect();
         let states: Vec<super::teams::State> = crews.iter().map(|t| self.crew_work(t, |x| self.on_board(x))).collect();
-        let own: Vec<Vec<&super::teams::Job>> = crews.iter().zip(&states).map(|(t, s)| self.jobs_apart(t, s)).collect();
-        let sum = self.tally(|x| self.on_board(x));
-        let drawn: Vec<_> = calls.into_iter().filter(|c| crews.iter().any(|t| t.id == c.to) && crews.iter().any(|t| t.id == c.from)).collect();
-
-        let mut columns: Vec<(f32, Div)> = (0..across).map(|_| (0., v_flex().w(px(each)).flex_shrink_0())).collect();
-        let project = |col: Div, i: usize, w: f32, cx: &mut Context<Self>| {
-            let mut col = col.child(self.team_card(&teams[i], &agents[i], w, cx));
-            for g in teams[i].goals.iter().take(GOALS) {
-                col = col.child(self.link(&p)).child(self.goal_node(g, cx));
+        let own: Vec<Vec<&super::teams::Job>> = crews.iter().zip(&states).map(|(t, s)| self.jobs_apart(t, s).into_iter().filter(|j| super::teams::job_order(j.mark) <= 1).collect()).collect();
+        let mut free: Vec<usize> = (0..teams.len()).collect();
+        let mut blocks: Vec<Block> = Vec::new();
+        for (k, t) in crews.iter().enumerate() {
+            let repos = self.crew_repos(t);
+            let (mine, rest): (Vec<usize>, Vec<usize>) = free.into_iter().partition(|i| repos.contains(&teams[*i].repo));
+            free = rest;
+            let runs = (!own[k].is_empty()).then_some(Hang::Runs);
+            blocks.push(Block { crew: Some(k), hung: runs.into_iter().chain(mine.into_iter().map(Hang::Project)).collect(), cols: 1 });
+        }
+        let (gap, least) = (f32::from(theme::z(GAP)), f32::from(theme::z(CARD_LEAST)));
+        let holds = |w: f32, card: f32| (((w + gap) / (card + gap)).floor() as usize).max(1);
+        let most = if crews.is_empty() {
+            let across = holds(room, f32::from(theme::z(CARD))).min(free.len());
+            let mut stacks: Vec<(f32, Vec<Hang>)> = (0..across).map(|_| (0., Vec::new())).collect();
+            for i in free {
+                let Some((tall, stack)) = stacks.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+                stack.push(Hang::Project(i));
+                *tall += 200. + 96. * teams[i].goals.len().min(GOALS) as f32;
             }
-            col
+            blocks.extend(stacks.into_iter().map(|(_, hung)| Block { crew: None, hung, cols: 1 }));
+            across.max(1)
+        } else {
+            blocks.extend(free.into_iter().map(|i| Block { crew: None, hung: vec![Hang::Project(i)], cols: 1 }));
+            holds(room / LEGIBLE, least)
         };
-        for ((((t, state), mine), jobs), column) in crews.iter().zip(&states).zip(&held).zip(&own).zip(&mut columns) {
-            let now: Vec<_> = jobs.iter().filter(|j| super::teams::job_order(j.mark) <= 1).take(RUNS).collect();
-            let on = super::teams::OnMap { key: format!("{}{}", super::teams::CREW, t.id), line: now.is_empty() && mine.is_empty() };
-            let col = std::mem::replace(&mut column.1, div()).child(self.crew_card(t, format!("map-crew-{}", t.id), state, Some(on), cx));
-            let mut hung: Vec<AnyElement> = now.into_iter().map(|j| self.run_node(t, j, cx)).collect();
-            let w = each - if hung.len() + mine.len() > 1 { f32::from(theme::z(28.)) } else { 0. };
-            hung.extend(mine.iter().map(|i| project(v_flex().w_full(), *i, w, cx).into_any_element()));
-            column.1 = match hung.len() {
-                0 => col,
-                1 => col.child(self.link(&p)).children(hung),
-                n => col.children(hung.into_iter().enumerate().map(|(k, one)| branch(one, k + 1 == n, &p))),
-            };
+        for b in blocks.iter_mut().filter(|b| b.crew.is_some()) {
+            b.cols = b.hung.len().clamp(1, most);
         }
-        for i in free {
-            let Some((tall, column)) = columns.iter_mut().skip(crews.len()).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
-            let col = std::mem::replace(column, div()).when(*tall > 0., |d| d.child(div().h(theme::z(GAP * 1.5))));
-            *column = project(col, i, each, cx);
-            *tall += 200. + 96. * teams[i].goals.len().min(GOALS) as f32;
-        }
-
-        let half = each / 2.;
-        let scrolls = wide > room;
-        let you = each.max(f32::from(theme::z(380.))).min(room);
-        let stem = if scrolls { room / 2. } else { wide / 2. };
-        let from: Vec<String> = crews.iter().filter(|t| drawn.iter().any(|c| c.from == t.id)).map(|t| t.id.clone()).collect();
-        let under = LINK + if from.is_empty() { 0. } else { LANE * (from.len() + 1) as f32 };
-        let mut bus = div().relative().w(px(wide)).h(theme::z(LINK + under));
-        let line = || div().absolute().bg(p.tertiary.opacity(0.45));
-        let none = teams.is_empty() && crews.is_empty();
-        if !none {
-            bus = bus.child(line().left(px(stem)).top_0().w(px(1.)).h(theme::z(LINK)));
-            bus = bus.child(line().left(px(half)).top(theme::z(LINK)).h(px(1.)).w(px((wide - each).max(1.))));
-            for i in 0..across {
-                bus = bus.child(line().left(px(half + (each + gap) * i as f32)).top(theme::z(LINK)).w(px(1.)).h(theme::z(under)));
-            }
-        }
-
+        let rows = in_rows(&blocks.iter().map(|b| b.cols).collect::<Vec<_>>(), most);
+        let across = rows.iter().map(|r| r.iter().map(|i| blocks[*i].cols).sum::<usize>()).max().unwrap_or(1);
+        let by = if crews.is_empty() { 1. } else { (room / (least * across as f32 + gap * (across - 1) as f32)).clamp(LEGIBLE, 1.) };
+        let agents: Vec<Vec<Agent>> = teams.iter().map(|t| self.team_agents(t)).collect();
+        let drawn = theme::scaled(by, || self.map_tree(&Tree { teams: &teams, agents: &agents, crews: &crews, states: &states, own: &own, blocks: &blocks, rows: &rows, calls: &calls, across, room }, cx));
+        let p = self.palette.get();
         v_flex()
             .id("map")
             .test_support()
@@ -343,16 +345,152 @@ impl Shell {
             .child(
                 v_flex()
                     .w_full()
-                    .min_w(px(wide))
                     .flex_shrink_0()
                     .pt(theme::z(28.))
-                    .when(!scrolls, |d| d.items_center())
-                    .child(div().when(scrolls, |d| d.pl(px((room - you) / 2.))).child(self.you_card(sum, px(you), cx)))
-                    .child(bus)
-                    .child(h_flex().relative().items_start().gap(px(gap)).children(columns.into_iter().map(|(_, c)| c)).children((!drawn.is_empty()).then(|| calls_drawn(self.map_places.clone(), from, drawn, &p))))
-                    .when(none, |d| d.child(div().pt(theme::z(24.)).set(Type::Body).text_color(p.secondary).child("Nothing has run today")))
+                    .items_center()
+                    .child(drawn)
+                    .when(blocks.is_empty(), |d| d.child(div().pt(theme::z(24.)).set(Type::Body).text_color(p.secondary).child("Nothing has run today")))
                     .when(!quiet.is_empty(), |d| d.child(div().w_full().pt(theme::z(28.)).set(Type::Subheadline).text_color(p.tertiary).text_center().child(format!("Quiet today: {}", quiet_names(&quiet))))),
             )
+            .into_any_element()
+    }
+
+    fn map_tree(&self, m: &Tree<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let gap = f32::from(theme::z(GAP));
+        let span = |cols: usize, each: f32| each * cols as f32 + gap * (cols.max(1) - 1) as f32;
+        let each = ((m.room - gap * (m.across - 1) as f32) / m.across as f32).min(f32::from(theme::z(CARD_MOST))).floor();
+        let you = each.max(f32::from(theme::z(380.))).min(m.room);
+        let width = |row: &[usize]| row.iter().map(|i| span(m.blocks[*i].cols, each)).sum::<f32>() + gap * (row.len().max(1) - 1) as f32;
+        let wide = m.rows.iter().map(|r| width(r)).fold(you, f32::max);
+        let mids: Vec<Vec<f32>> = m
+            .rows
+            .iter()
+            .map(|row| {
+                let mut x = (wide - width(row)) / 2.;
+                row.iter()
+                    .map(|i| {
+                        let w = span(m.blocks[*i].cols, each);
+                        x += w + gap;
+                        (x - gap - w / 2.).floor()
+                    })
+                    .collect()
+            })
+            .collect();
+        let near = f32::from(theme::z(NEAR));
+        let middle = (wide / 2.).floor();
+        let stem = mids.first().into_iter().flatten().copied().find(|x| (x - middle).abs() <= near).unwrap_or(middle);
+        let row_of = |id: &str| m.rows.iter().position(|r| r.iter().any(|i| m.blocks[*i].crew.is_some_and(|k| m.crews[k].id == id)));
+        let leads = |id: &str| m.rows.iter().any(|r| r.first().and_then(|i| m.blocks[*i].crew).is_some_and(|k| m.crews[k].id == id));
+        let mut lanes: Vec<Vec<&str>> = vec![Vec::new(); m.rows.len()];
+        let mut wires: Vec<Wire> = Vec::new();
+        for c in m.calls {
+            let (Some(a), Some(b)) = (row_of(&c.from), row_of(&c.to)) else { continue };
+            if a.abs_diff(b) > 1 {
+                continue;
+            }
+            let lane = &mut lanes[a.max(b)];
+            let n = lane.iter().position(|f| *f == c.from).unwrap_or_else(|| {
+                lane.push(&c.from);
+                lane.len() - 1
+            });
+            wires.push(Wire { from: c.from.clone(), to: c.to.clone(), live: c.live, lane: n, way: b.cmp(&a), edge: leads(if a < b { &c.from } else { &c.to }) });
+        }
+
+        let line = || div().absolute().bg(p.tertiary.opacity(0.45));
+        let trunk = -f32::from(theme::z(TRUNK));
+        let last = m.rows.len().saturating_sub(1);
+        let mut tree = v_flex().relative().w(px(wide)).flex_shrink_0().child(div().w_full().pl(px((stem - you / 2.).clamp(0., wide - you))).child(self.you_card(self.tally(|x| self.on_board(x)), px(you), cx)));
+        for (r, row) in m.rows.iter().enumerate() {
+            let top = f32::from(theme::z(if r == 0 { LINK } else { GAP * 2. }));
+            let under = f32::from(theme::z(LINK + if lanes[r].is_empty() { 0. } else { LANE * (lanes[r].len() + 1) as f32 }));
+            let here = &mids[r];
+            let (mut from, mut to) = (here.first().copied().unwrap_or(stem), here.last().copied().unwrap_or(stem));
+            if r == 0 {
+                (from, to) = (from.min(stem), to.max(stem));
+            }
+            if last > 0 {
+                from = trunk;
+            }
+            let bus = div()
+                .relative()
+                .w_full()
+                .h(px(top + under))
+                .when(r == 0, |d| d.child(line().left(px(stem)).top_0().w(px(1.)).h(px(top))))
+                .child(line().left(px(from)).top(px(top)).h(px(1.)).w(px(to - from + 1.)))
+                .children(here.iter().map(|x| line().left(px(*x)).top(px(top)).w(px(1.)).h(px(under))));
+            let side = line().left(px(trunk)).w(px(1.));
+            let side = (last > 0).then(|| match r {
+                0 => side.top(px(top)).bottom_0(),
+                _ if r < last => side.top_0().bottom_0(),
+                _ => side.top_0().h(px(top)),
+            });
+            let mut cards = h_flex().w_full().justify_center().items_start().gap(px(gap));
+            for i in row {
+                cards = cards.child(self.map_block(m, &m.blocks[*i], each, cx));
+            }
+            tree = tree.child(v_flex().relative().w_full().flex_shrink_0().children(side).child(bus).child(cards));
+        }
+        tree.children((!wires.is_empty()).then(|| calls_drawn(self.map_places.clone(), wires, &p))).into_any_element()
+    }
+
+    fn map_block(&self, m: &Tree<'_>, b: &Block, each: f32, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let gap = f32::from(theme::z(GAP));
+        let wide = each * b.cols as f32 + gap * (b.cols - 1) as f32;
+        let mut cols: Vec<Div> = (0..b.cols).map(|_| v_flex().w(px(each)).flex_shrink_0()).collect();
+        for (n, h) in b.hung.iter().enumerate() {
+            let mut col = std::mem::replace(&mut cols[n % b.cols], div());
+            if n >= b.cols {
+                col = if b.crew.is_some() { col.child(self.link(&p)) } else { col.child(div().h(theme::z(GAP * 1.5))) };
+            }
+            cols[n % b.cols] = match h {
+                Hang::Project(i) => m.teams[*i].goals.iter().take(GOALS).fold(col.child(self.team_card(&m.teams[*i], &m.agents[*i], each, cx)), |col, g| col.child(self.link(&p)).child(self.goal_node(g, cx))),
+                Hang::Runs => {
+                    let Some(k) = b.crew else { continue };
+                    let over = m.own[k].len().saturating_sub(RUNS);
+                    let id = m.crews[k].id.clone();
+                    let more = (over > 0).then(|| {
+                        div()
+                            .id(SharedString::from(format!("map-more-{id}")))
+                            .test_support()
+                            .cursor_pointer()
+                            .set(Type::Subheadline)
+                            .text_color(p.secondary)
+                            .child(format!("{over} more"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))
+                    });
+                    col.child(v_flex().w_full().gap(theme::z(8.)).children(m.own[k].iter().take(RUNS).map(|j| self.run_node(m.crews[k], j, cx))).children(more))
+                }
+            };
+        }
+        let hung = h_flex().w_full().items_start().gap(px(gap)).children(cols);
+        let Some(k) = b.crew else { return div().w(px(wide)).flex_shrink_0().child(hung).into_any_element() };
+        let t = m.crews[k];
+        let on = super::teams::OnMap { key: format!("{}{}", super::teams::CREW, t.id), line: b.hung.is_empty() };
+        let card = f32::from(theme::z(CARD_MOST)).min(wide).max(each);
+        let line = || div().absolute().bg(p.tertiary.opacity(0.45));
+        let fork = f32::from(theme::z(LINK));
+        let mid = |n: usize| (each / 2. + (each + gap) * n as f32).floor();
+        let joint = if b.cols == 1 {
+            self.link(&p)
+        } else {
+            div()
+                .relative()
+                .w_full()
+                .h(px(fork * 2.))
+                .child(line().left(px((wide / 2.).floor())).top_0().w(px(1.)).h(px(fork)))
+                .child(line().left(px(mid(0))).top(px(fork)).h(px(1.)).w(px(mid(b.cols - 1) - mid(0) + 1.)))
+                .children((0..b.cols).map(|n| line().left(px(mid(n))).top(px(fork)).w(px(1.)).h(px(fork))))
+        };
+        v_flex()
+            .relative()
+            .w(px(wide))
+            .flex_shrink_0()
+            .items_center()
+            .child(placed(self.map_places.clone(), format!("{BLOCK}{}", t.id)))
+            .child(div().w(px(card)).child(self.crew_card(t, format!("map-crew-{}", t.id), &m.states[k], Some(on), cx)))
+            .when(!b.hung.is_empty(), |d| d.child(joint).child(hung))
             .into_any_element()
     }
 
@@ -608,57 +746,83 @@ impl Shell {
     }
 }
 
-fn branch(one: AnyElement, last: bool, p: &Palette) -> Div {
-    let line = || div().absolute().left(theme::z(14.)).bg(p.tertiary.opacity(0.45));
-    let turn = GAP + 28.;
-    div()
-        .relative()
-        .w_full()
-        .pl(theme::z(28.))
-        .pt(theme::z(GAP))
-        .child(line().top_0().w(px(1.)).map(|d| if last { d.h(theme::z(turn)) } else { d.bottom_0() }))
-        .child(line().top(theme::z(turn)).h(px(1.)).w(theme::z(14.)))
-        .child(one)
+fn in_rows(cols: &[usize], most: usize) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut held = 0;
+    for (i, n) in cols.iter().enumerate() {
+        match rows.last_mut() {
+            Some(row) if held + n <= most => row.push(i),
+            _ => {
+                rows.push(vec![i]);
+                held = 0;
+            }
+        }
+        held += n;
+    }
+    rows
 }
 
-fn calls_drawn(places: Places, from: Vec<String>, calls: Vec<super::teams::Call>, p: &Palette) -> impl IntoElement {
+fn calls_drawn(places: Places, wires: Vec<Wire>, p: &Palette) -> impl IntoElement {
+    use std::cmp::Ordering;
     let (quiet, live) = (p.tertiary, theme::working(p));
+    let (lane, gutter) = (f32::from(theme::z(LANE)), f32::from(theme::z(GAP)) / 2.);
     canvas(
         |_, _, _| (),
         move |_, (), window, _| {
             let places = places.borrow();
-            let at = |id: &str| places.get(&format!("{}{id}", super::teams::CREW)).copied();
-            let lane = f32::from(theme::z(LANE));
-            for c in &calls {
-                let (Some(a), Some(b)) = (at(&c.from), at(&c.to)) else { continue };
-                let n = from.iter().position(|f| *f == c.from).unwrap_or(0);
-                let top = f32::from(a.origin.y);
-                let y = top - lane * (n + 1) as f32 - lane * 0.5;
-                let right = b.origin.x > a.origin.x;
-                let out = f32::from(a.origin.x) + f32::from(a.size.width) * if right { 0.75 } else { 0.25 };
-                let step = lane * n as f32;
-                let into = f32::from(b.origin.x) + if right { f32::from(b.size.width) * 0.18 + step } else { f32::from(b.size.width) * 0.82 - step };
+            let at = |kind: &str, id: &str| places.get(&format!("{kind}{id}")).map(|b| [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from));
+            for c in &wires {
+                let (Some(a), Some(b)) = (at(super::teams::CREW, &c.from), at(super::teams::CREW, &c.to)) else { continue };
+                let (Some(from), Some(to)) = (at(BLOCK, &c.from), at(BLOCK, &c.to)) else { continue };
+                let step = lane * c.lane as f32;
+                let lower = if c.way == Ordering::Greater { b[1] } else { a[1] };
+                let y = lower - step - lane * 1.5;
+                let right = b[0] > a[0];
+                let out = a[0] + a[2] * if right { 0.75 } else { 0.25 };
+                let into = b[0] + if right { b[2] * 0.18 + step } else { b[2] * 0.82 - step };
+                let beside = |block: [f32; 4], card: [f32; 4], toward: bool| {
+                    let nudge = 3. * c.lane as f32;
+                    if toward || c.edge { (block[0] + block[2] + gutter - nudge, card[0] + card[2]) } else { (block[0] - gutter + nudge, card[0]) }
+                };
+                let path: Vec<(f32, f32)> = match c.way {
+                    Ordering::Equal => vec![(out, a[1]), (out, y), (into, y), (into, b[1])],
+                    Ordering::Greater => {
+                        let (x, side) = beside(from, a, right);
+                        let half = a[1] + a[3] / 2. + step;
+                        vec![(side, half), (x, half), (x, y), (into, y), (into, b[1])]
+                    }
+                    Ordering::Less => {
+                        let (x, side) = beside(to, b, !right);
+                        let half = b[1] + b[3] / 2. + step;
+                        vec![(out, a[1]), (out, y), (x, y), (x, half), (side, half)]
+                    }
+                };
                 let (ink, w) = if c.live { (live, 1.5) } else { (quiet, 1.) };
-                let mut dash = |x: f32, y: f32, dx: f32, dy: f32| {
-                    let (len, along) = ((dx + dy).abs(), dx != 0.);
-                    let (x, y) = (x.min(x + dx), y.min(y + dy));
+                for (n, leg) in path.windows(2).enumerate() {
+                    let ends = n + 2 == path.len();
+                    let ((x0, y0), (x1, y1)) = (leg[0], leg[1]);
+                    let along = y0 == y1;
+                    let len = (x1 - x0).abs() + (y1 - y0).abs() - if ends { 1. } else { 0. };
+                    let back = if along { x1 < x0 } else { y1 < y0 };
                     let (on, off) = if c.live { (len.max(1.), 0.) } else { (3., 3.) };
                     let mut k = 0.;
                     while k < len {
                         let l = on.min(len - k);
-                        let b = if along { Bounds::new(point(px(x + k), px(y)), size(px(l), px(w))) } else { Bounds::new(point(px(x), px(y + k)), size(px(w), px(l))) };
-                        window.paint_quad(gpui_kit::fill(b, ink));
+                        let s = if back { -(k + l) } else { k };
+                        let dash = if along { Bounds::new(point(px(x0 + s), px(y0)), size(px(l), px(w))) } else { Bounds::new(point(px(x0), px(y0 + s)), size(px(w), px(l))) };
+                        window.paint_quad(gpui_kit::fill(dash, ink));
                         k += on + off;
                     }
-                };
-                dash(out, y, 0., top - y);
-                dash(out, y, into - out, 0.);
-                dash(into, y, 0., top - y - 1.);
+                }
+                let (Some(&(x, y)), Some(&(px0, py0))) = (path.last(), path.iter().rev().nth(1)) else { continue };
+                let (dx, dy) = ((x - px0).signum() * f32::from(u8::from(x != px0)), (y - py0).signum() * f32::from(u8::from(y != py0)));
                 let tip = lane * 0.36;
+                let (cx0, cy0) = if dx == 0. { (x + w / 2., y) } else { (x, y + w / 2.) };
+                let back = |side: f32| point(px(cx0 - dx * tip * 1.6 + dy * side * tip), px(cy0 - dy * tip * 1.6 + dx * side * tip));
                 let mut head = gpui_kit::PathBuilder::fill();
-                head.move_to(point(px(into + w / 2. - tip), px(top - tip * 1.6)));
-                head.line_to(point(px(into + w / 2. + tip), px(top - tip * 1.6)));
-                head.line_to(point(px(into + w / 2.), px(top)));
+                head.move_to(back(-1.));
+                head.line_to(back(1.));
+                head.line_to(point(px(cx0), px(cy0)));
                 head.close();
                 if let Ok(path) = head.build() {
                     window.paint_path(path, ink);
@@ -701,7 +865,15 @@ pub(crate) fn counts(sum: Tally, p: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Agent, Mood, Opens, listed};
+    use super::{Agent, Mood, Opens, in_rows, listed};
+
+    #[test]
+    fn teams_that_dont_fit_go_to_the_next_row() {
+        assert_eq!(in_rows(&[2, 1, 1, 1, 1], 6), [vec![0, 1, 2, 3, 4]]);
+        assert_eq!(in_rows(&[2, 1, 1, 1, 1], 4), [vec![0, 1, 2], vec![3, 4]]);
+        assert_eq!(in_rows(&[4, 1], 4), [vec![0], vec![1]]);
+        assert!(in_rows(&[], 3).is_empty());
+    }
 
     #[test]
     fn a_project_lists_what_needs_you_before_what_is_working() {

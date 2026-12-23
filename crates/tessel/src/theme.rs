@@ -524,6 +524,14 @@ fn set_scale(v: f32) {
     SCALE.with(|s| s.set(v.clamp(0.75, 1.5)));
 }
 
+pub fn scaled<T>(by: f32, draw: impl FnOnce() -> T) -> T {
+    let was = scale();
+    SCALE.with(|s| s.set(was * by));
+    let out = draw();
+    SCALE.with(|s| s.set(was));
+    out
+}
+
 /// points at the interface's scale.
 pub fn z(v: f32) -> Pixels {
     px((v * scale() * 2.0).round() / 2.0)
