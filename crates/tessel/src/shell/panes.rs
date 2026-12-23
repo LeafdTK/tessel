@@ -678,9 +678,13 @@ impl Shell {
                 // the header's own spacer comes next: these sit at its far end.
                 out.push(div().flex_1().into_any_element());
                 if !self.views.contains_key(pane_id) {
-                    out.extend(self.run_button(tight, cx));
+                    let broken = self.model.open_summary().and_then(|s| s.pr.as_ref()).and_then(super::following::trouble).is_some();
+                    let squeezed = tight && self.panel_visible();
+                    if !(squeezed && broken) {
+                        out.extend(self.run_button(tight, cx));
+                    }
                     out.extend(self.proof_chip(tight, cx));
-                    if !(tight && self.panel_visible()) {
+                    if !squeezed || broken {
                         out.extend(self.pr_chip(tight, cx));
                     }
                     out.extend(self.ship_button(cx));
@@ -990,7 +994,7 @@ impl Shell {
                 };
                 match this.pane_page {
                     "scripts" => return this.script_items(theme::float_list(&p).w(px(300.)).child(back("Scripts")).child(theme::float_sep(&p)), &act).into_any_element(),
-                    "show" => return show(theme::float_list(&p).w(px(232.)).child(back("Show here")).child(theme::float_sep(&p))).into_any_element(),
+                    "show" => return show(theme::float_list(&p).w(px(232.)).child(back("Change this pane to")).child(theme::float_sep(&p))).into_any_element(),
                     _ => {}
                 }
                 let (t1, t2, t3, z) = (trail.clone(), trail.clone(), trail.clone(), pid.clone());
@@ -1034,9 +1038,9 @@ impl Shell {
                     .child(theme::float_item_with(&p, SharedString::from(format!("pane-{pid}-close")), Some("x"), "Close pane", None, keys("pane.close").as_deref(), false).on_click(act(Box::new(move |this, w, cx| this.close_pane(t3.clone(), w, cx)))).test_support())
                     .child(sep());
                 if current == Some(Module::Conversation) {
-                    return list.child(into("show", "layout-grid", "Show here", "show")).into_any_element();
+                    return list.child(into("show", "replace", "Change this pane to", "show")).into_any_element();
                 }
-                show(list.child(theme::float_label(&p, "Show here"))).into_any_element()
+                show(list.child(theme::float_label(&p, "Change this pane to"))).into_any_element()
             })
     }
 
