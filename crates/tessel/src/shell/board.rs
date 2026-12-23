@@ -6,6 +6,22 @@ use tessel_proto::{Request, Response};
 const CONTROL: f32 = theme::CONTROL_H;
 const ROW: f32 = 40.;
 
+pub(crate) fn clean_title(title: &str) -> String {
+    let mut said = title.trim();
+    for lead in ["title only:", "title:"] {
+        if said.get(..lead.len()).is_some_and(|s| s.eq_ignore_ascii_case(lead)) {
+            said = said[lead.len()..].trim();
+        }
+    }
+    let straight = said.matches('"').count();
+    let (opens, closes) = (said.matches('“').count(), said.matches('”').count());
+    let wrapped = (straight == 2 && said.starts_with('"') && said.ends_with('"')) || (opens == 1 && closes == 1 && said.starts_with('“') && said.ends_with('”'));
+    if wrapped || straight % 2 == 1 || opens != closes {
+        said = said.trim_matches(['"', '“', '”']).trim();
+    }
+    if said.is_empty() { title.trim().to_owned() } else { said.to_owned() }
+}
+
 impl Shell {
     pub(crate) fn metrics_tick(&mut self) {
         if self.factory_on() {
@@ -19,7 +35,8 @@ impl Shell {
         }
     }
 
-    pub(crate) fn task_updated(&mut self, task: Task) {
+    pub(crate) fn task_updated(&mut self, mut task: Task) {
+        task.title = clean_title(&task.title);
         match self.tasks.iter_mut().find(|t| t.id == task.id) {
             Some(t) => *t = task,
             None => self.tasks.push(task),
@@ -28,7 +45,10 @@ impl Shell {
     }
 
     pub(crate) fn tasks_answer(&mut self, result: Result<Response, String>) {
-        if let Ok(Response::Tasks { tasks }) = result {
+        if let Ok(Response::Tasks { mut tasks }) = result {
+            for t in &mut tasks {
+                t.title = clean_title(&t.title);
+            }
             self.tasks = tasks;
             self.sync_follow();
         }
@@ -858,5 +878,20 @@ mod limit_tests {
         assert_eq!(wait_minutes("in 3 h"), Some(180));
         assert_eq!(wait_minutes("in 5 min"), Some(5));
         assert_eq!(wait_minutes("soon"), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_title;
+
+    #[test]
+    fn a_title_never_shows_what_the_model_was_told() {
+        assert_eq!(clean_title("Title only: \"Release fixed server and verify access headers"), "Release fixed server and verify access headers");
+        assert_eq!(clean_title("Title: “Coupons at checkout”"), "Coupons at checkout");
+        assert_eq!(clean_title("\"Coupons at checkout\""), "Coupons at checkout");
+        assert_eq!(clean_title("Fix status page showing \"Failed to fetch\""), "Fix status page showing \"Failed to fetch\"");
+        assert_eq!(clean_title("Add a /health endpoint that answers {\"ok\": true} as JSON"), "Add a /health endpoint that answers {\"ok\": true} as JSON");
+        assert_eq!(clean_title("Titles in the sidebar are cut"), "Titles in the sidebar are cut");
     }
 }
