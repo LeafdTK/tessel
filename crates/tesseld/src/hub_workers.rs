@@ -85,6 +85,7 @@ impl Hub {
         }
         if !t.walk {
             sent.spec.push_str(&crate::lessons::brief(&self.cfg.paths.home, &t.repo));
+            sent.spec.push_str(&crate::learned::brief(&self.cfg.paths.home, &t.repo, &format!("{} {}", t.title, t.spec)));
         }
         if let Some(fleet) = &self.fleet {
             let _ = fleet.send(Cmd::Place { task: Box::new(sent), image, vcpus, notes_before: t.notes.len() });

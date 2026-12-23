@@ -92,9 +92,41 @@ impl Hub {
                 self.note(id, "tessel", said.clone());
                 let _ = self.advance(id, TaskState::Landed, Kind::Landed, said);
                 self.ask_rules(&goal);
+                self.learn(&goal);
             }
         }
         self.task_saved(id);
+    }
+
+    fn learn(&mut self, goal: &Task) {
+        if !crate::board::factory(std::path::Path::new(&goal.repo)).decides_itself {
+            return;
+        }
+        let mut steps: Vec<&Task> = self.tasks.values().filter(|t| t.id == goal.id || t.parent.as_deref() == Some(goal.id.as_str())).collect();
+        steps.sort_by_key(|t| t.created_ms);
+        let backs = crate::learned::gather(steps.into_iter());
+        let Some(prompt) = crate::learned::prompt(&goal.title, &backs, &crate::learned::load(&self.cfg.paths.home)) else { return };
+        let mut job = tessel_agent::backend::Job::review(prompt, std::path::PathBuf::from(&goal.repo), &self.settings.role("review"));
+        job.system = "You work out what a software factory should do differently next time, from what its checks sent back. Believe only what's written there and in the code.".into();
+        job.lean = self.settings.lean_for("review");
+        let (tx, backend, id, repo) = (self.tx.clone(), self.backend.clone(), goal.id.clone(), goal.repo.clone());
+        tokio::spawn(async move {
+            let result = match backend.job(job).await {
+                Ok(r) => crate::learned::read(&r.text, &backs, &id, &repo, super::now_ms()).ok_or_else(|| "its answer couldn't be read".to_owned()),
+                Err(e) => Err(format!("{e:#}")),
+            };
+            let _ = tx.send(HubMsg::Learned { goal: id, result });
+        });
+    }
+
+    pub(super) fn learned(&mut self, goal: &str, result: Result<(Vec<tessel_proto::task::Learned>, Vec<String>), String>) {
+        let said = match result.and_then(|(new, again)| crate::learned::keep(&self.cfg.paths.home, new, &again)) {
+            Ok(0) => return,
+            Ok(n) => format!("learned {} for next time from what the checks sent back", if n == 1 { "one thing".to_owned() } else { format!("{n} things") }),
+            Err(e) => format!("couldn't learn from what the checks sent back: {e}"),
+        };
+        self.note(goal, "tessel", said);
+        self.task_saved(goal);
     }
 
     fn ask_rules(&mut self, goal: &Task) {

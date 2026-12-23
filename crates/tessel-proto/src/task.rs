@@ -397,6 +397,22 @@ pub struct Lesson {
     pub why: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Learned {
+    pub id: String,
+    pub at_ms: Millis,
+    pub goal: String,
+    pub repo: String,
+    pub when: String,
+    pub lesson: String,
+    pub steps: Vec<String>,
+    pub words: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub here: bool,
+    #[serde(default)]
+    pub seen: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskOption {
     pub label: String,

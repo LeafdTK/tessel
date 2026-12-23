@@ -115,6 +115,7 @@ pub enum HubMsg {
     Guarded { text: String },
     TaskNamed { id: String, was: String, title: String },
     TaskNote { task: String, text: String },
+    Learned { goal: String, result: Result<(Vec<tessel_proto::task::Learned>, Vec<String>), String> },
     PrPicked { client: ClientId, id: u64, cmd_id: Uuid, session: SessionId, queue: bool, result: Result<(Vec<String>, String), RpcError> },
     PrFeedback { task: String, result: Result<Option<crate::prwatch::Feedback>, String> },
     DesignAdded { client: ClientId, id: u64, result: Result<String, String> },
@@ -987,6 +988,7 @@ impl Hub {
                     self.task_saved(&id);
                 }
             }
+            HubMsg::Learned { goal, result } => self.learned(&goal, result),
             HubMsg::TaskNote { task, text } => {
                 self.note(&task, "tessel", text);
                 self.task_saved(&task);
@@ -1957,6 +1959,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return None;
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
+            Request::Learned => Ok(Response::Learned { learned: crate::learned::load(&self.cfg.paths.home) }),
+            Request::LearnedRemove { id } => crate::learned::forget(&self.cfg.paths.home, &id).map(|()| Response::Learned { learned: crate::learned::load(&self.cfg.paths.home) }).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::Lessons { task } => Ok(Response::Lessons { lessons: self.lessons_of(&task) }),
             Request::RulesFor { repo } => {
                 let root = crate::board::repo_root(Path::new(&repo));

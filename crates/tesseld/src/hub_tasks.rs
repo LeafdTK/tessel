@@ -691,6 +691,7 @@ impl Hub {
         prompt.push_str(&board::taste_brief(&self.cfg.paths.home));
         prompt.push_str(&crate::design::brief(std::path::Path::new(&repo)));
         prompt.push_str(&crate::lessons::brief(&self.cfg.paths.home, &repo));
+        prompt.push_str(&crate::learned::brief(&self.cfg.paths.home, &repo, &format!("{} {}", t.title, t.spec)));
         if t.walk {
             prompt = walk::walk_prompt(t);
         }
@@ -747,7 +748,7 @@ impl Hub {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}\n\n{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::machines(std::path::Path::new(&t.repo)), board::taste_brief(&self.cfg.paths.home) + &crate::design::brief(std::path::Path::new(&t.repo)), crate::lessons::brief(&self.cfg.paths.home, &t.repo)));
+        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}\n\n{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::machines(std::path::Path::new(&t.repo)), board::taste_brief(&self.cfg.paths.home) + &crate::design::brief(std::path::Path::new(&t.repo)), crate::lessons::brief(&self.cfg.paths.home, &t.repo) + &crate::learned::brief(&self.cfg.paths.home, &t.repo, &format!("{} {}", t.title, t.spec))));
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),

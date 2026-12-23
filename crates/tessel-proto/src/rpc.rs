@@ -402,6 +402,10 @@ pub enum Request {
     Lessons {
         task: String,
     },
+    Learned,
+    LearnedRemove {
+        id: String,
+    },
     IssueList {
         repo: String,
     },
@@ -1180,6 +1184,9 @@ pub enum Response {
     },
     Lessons {
         lessons: Vec<crate::task::Lesson>,
+    },
+    Learned {
+        learned: Vec<crate::task::Learned>,
     },
     Foreman {
         #[serde(default, skip_serializing_if = "Option::is_none")]

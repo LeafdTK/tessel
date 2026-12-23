@@ -94,6 +94,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             tessel, never given to agents. Slack messages to you wait while
                                             you're in a meeting. your email tells it which ones you declined
   tesselctl calendar [--json]               today's events
+  tesselctl learned [rm ID] [--json]        what agents learned from work the checks sent back
   tesselctl design [ls|show NAME] [--json]  how your apps look: colours, type, and the patterns screens are made of
   tesselctl design add FROM                 one from a folder, an https link to a DESIGN.md or a GitHub repository
   tesselctl design use NAME [REPO]          give a project (or this folder's) that design
@@ -1088,6 +1089,26 @@ async fn run() -> anyhow::Result<()> {
             }
             if messages.is_empty() {
                 println!("nobody said that in a chat");
+            }
+        }
+        "learned" => {
+            let rest = std::mem::take(&mut args.rest);
+            let req = match (rest.first().map(String::as_str), rest.get(1)) {
+                (None | Some("ls"), _) => Request::Learned,
+                (Some("rm"), Some(id)) => Request::LearnedRemove { id: id.clone() },
+                _ => bail!("usage: tesselctl learned [rm ID]"),
+            };
+            let Response::Learned { learned } = client.request(req).await? else { bail!("unexpected reply") };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&learned)?);
+            } else {
+                for l in &learned {
+                    let at = if l.here { format!("  only in {}", l.repo.rsplit('/').next().unwrap_or(&l.repo)) } else { String::new() };
+                    println!("{:<5}when {}: {}\n     seen {}×, from {}{at}", l.id, l.when, l.lesson, l.seen, l.steps.join(", "));
+                }
+                if learned.is_empty() {
+                    println!("nothing learned yet: it comes from what the checks send back while a goal runs");
+                }
             }
         }
         "design" | "designs" => {

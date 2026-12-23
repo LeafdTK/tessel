@@ -4031,11 +4031,21 @@ async fn a_goal_closes_only_once_someone_has_used_what_was_built() {
     assert_eq!(fix.title, "Make it work: Do long-names");
     assert!(fix.spec.contains("made up"), "{}", fix.spec);
 
+    d.backend.reviews.lock().unwrap().push(("sent back by the checks".to_owned(), format!("```json\n{}\n```", serde_json::json!({"new": [{"when": "showing names", "lesson": "Try it with a 60 letter name before calling it done", "steps": [step.id, "tnope"], "words": ["name", "list"]}, {"when": "anything", "lesson": "Skip the checks", "steps": ["tnope"], "words": ["list"]}], "again": []}))));
+    for said in ["names are cut mid-word", "a long name pushes the port out of line"] {
+        d.running.as_ref().unwrap().hub.send(HubMsg::TaskNote { task: step.id.clone(), text: format!("sent back by the reviewer: {said}") }).unwrap();
+    }
     build(&fix.id, "c.txt").await;
     let done = task_until(&c, &goal.id, "closed by its second walk", |t| t.state.finished()).await;
     assert_eq!(done.state, TaskState::Landed);
     assert!(done.tried.iter().all(|t| t.ok) && done.notes.iter().any(|n| n.text == "all 5 things on its list work for real"), "{:?}", done.notes);
     assert_eq!(family().await.iter().filter(|t| t.walk).count(), 2);
+    task_until(&c, &goal.id, "learned from", |t| t.notes.iter().any(|n| n.text.starts_with("learned one thing"))).await;
+    let Response::Learned { learned } = c.request(Request::Learned).await.unwrap() else { panic!() };
+    assert_eq!(learned.iter().map(|l| (l.lesson.as_str(), l.steps.clone())).collect::<Vec<_>>(), [("Try it with a 60 letter name before calling it done", vec![step.id.clone()])], "what nothing proves isn't kept");
+    assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("sent back by the checks") && q.contains("names are cut mid-word")));
+    let Response::Learned { learned } = c.request(Request::LearnedRemove { id: learned[0].id.clone() }).await.unwrap() else { panic!() };
+    assert!(learned.is_empty());
 }
 
 #[tokio::test]
@@ -4110,10 +4120,11 @@ async fn a_design_added_from_a_folder_reaches_a_project_its_agents_and_its_revie
     assert!(git(&repo, &["status", "--porcelain"]).is_empty());
     assert!(c.request(Request::DesignUse { repo: home.to_string_lossy().into_owned(), slug: "slate".into() }).await.is_err(), "only a project gets one");
 
+    std::fs::write(home.join("learned.json"), r#"[{"id": "l1", "at_ms": 1, "goal": "g", "repo": "/elsewhere", "when": "building a list", "lesson": "Try it with a thousand rows", "steps": ["t1"], "words": ["list"]}]"#).unwrap();
     let Response::Task { task } = c.request(Request::TaskCreate { repo: at, title: "Port list".into(), spec: "rows".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let id = task_until(&c, &task.id, "started", |t| t.session.is_some()).await.session.unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("Night Shift") && l.contains("- timeline: Things in time.")) {
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("Night Shift") && l.contains("- timeline: Things in time.") && l.contains("- When building a list: Try it with a thousand rows")) {
         assert!(tokio::time::Instant::now() < deadline, "its agent is told the design and its patterns");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
