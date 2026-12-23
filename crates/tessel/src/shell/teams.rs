@@ -87,7 +87,6 @@ pub(crate) struct Call {
 pub(crate) struct OnMap {
     pub key: String,
     pub line: bool,
-    pub calls: Option<String>,
 }
 
 pub(crate) struct State {
@@ -445,8 +444,8 @@ impl Shell {
         let p = self.palette.get();
         let (lead, line) = self.crew_line(t, s);
         let lined = map.as_ref().is_none_or(|m| m.line);
-        let tight = map.is_some() && s.needs > 0 && s.working > 0;
-        let (key, calls) = map.map_or((None, None), |m| (Some(m.key), m.calls));
+        let tight = map.is_some() && s.needs + s.working > 0;
+        let key = map.map(|m| m.key);
         let zoom = key.clone();
         let asks = s.needs > 0;
         let open = t.id.clone();
@@ -490,7 +489,6 @@ impl Shell {
                     .children(lead.map(|(m, live)| mark(m, live, &p)))
                     .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(if asks { p.label } else { p.secondary }).child(line)),
             ))
-            .children(calls.map(|c| div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(c)))
             .child(
                 h_flex()
                     .w_full()
@@ -504,7 +502,7 @@ impl Shell {
                     .font_features(theme::tabular())
                     .when(s.needs > 0, |d| d.child(div().text_color(theme::needs(&p)).child(if s.needs == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.needs) })))
                     .when(s.working > 0, |d| d.child(div().text_color(theme::working(&p)).child(format!("{} working", s.working))))
-                    .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(s.needs + s.working > 0, |d| d.text_right()).child(if tight { String::new() } else if s.done > 0 { format!("{} finished this week", s.done) } else if s.needs + s.working > 0 { String::new() } else { "Nothing finished this week".into() })),
+                    .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(s.needs + s.working > 0, |d| d.text_right()).child(if tight && (s.done == 0 || s.needs * s.working > 0) { String::new() } else if tight { format!("{} finished", s.done) } else if s.done > 0 { format!("{} finished this week", s.done) } else if s.needs + s.working > 0 { String::new() } else { "Nothing finished this week".into() })),
             )
             .into_any_element()
     }

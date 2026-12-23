@@ -9,6 +9,7 @@ use tessel_proto::task::{Task, TaskState};
 use tessel_proto::Request;
 
 const CARD: f32 = 232.;
+const CARD_LEAST: f32 = 212.;
 const CARD_MOST: f32 = 320.;
 const GAP: f32 = 16.;
 const LINK: f32 = 16.;
@@ -233,8 +234,14 @@ impl Shell {
             free = rest;
             held.push(mine);
         }
-        let across = fit.min((crews.len() + free.len()).max(1));
-        let each = ((room - gap * (across - 1) as f32) / across as f32).clamp(1., f32::from(theme::z(CARD_MOST))).floor();
+        let least = f32::from(theme::z(CARD_LEAST));
+        let (across, least) = if crews.is_empty() {
+            (fit.min(free.len().max(1)), 1.)
+        } else {
+            let spare = (((room + gap) / (least + gap)).floor() as usize).saturating_sub(crews.len()).max(1);
+            (crews.len() + free.len().min(spare), least)
+        };
+        let each = ((room - gap * (across - 1) as f32) / across as f32).clamp(least, f32::from(theme::z(CARD_MOST))).floor();
         let wide = each * across as f32 + gap * (across - 1) as f32;
         let agents: Vec<Vec<Agent>> = teams.iter().map(|t| self.team_agents(t)).collect();
         let all = || agents.iter().flatten();
@@ -243,17 +250,9 @@ impl Shell {
         let going = |want: &[super::frame::Mark]| own.iter().flatten().filter(|j| want.contains(&j.mark)).count();
         let working = all().filter(|a| a.mood == Mood::Working).count() + going(&[super::frame::Mark::Working, super::frame::Mark::Checking]);
         let asking = all().filter(|a| a.mood == Mood::Needs).count() + going(&[super::frame::Mark::Needs]);
-        let front: Vec<&str> = crews.iter().take(across).map(|t| t.id.as_str()).collect();
-        let (drawn, told): (Vec<_>, Vec<_>) = calls.into_iter().filter(|c| crews.iter().any(|t| t.id == c.to) && crews.iter().any(|t| t.id == c.from)).partition(|c| front.contains(&c.from.as_str()) && front.contains(&c.to.as_str()));
+        let drawn: Vec<_> = calls.into_iter().filter(|c| crews.iter().any(|t| t.id == c.to) && crews.iter().any(|t| t.id == c.from)).collect();
 
         let mut columns: Vec<(f32, Div)> = (0..across).map(|_| (0., v_flex().w(px(each)).flex_shrink_0())).collect();
-        let shortest = |columns: &mut Vec<(f32, Div)>, tall: f32| {
-            let i = (0..columns.len()).min_by(|a, b| columns[*a].0.total_cmp(&columns[*b].0)).unwrap_or(0);
-            let col = std::mem::replace(&mut columns[i].1, div());
-            let gap = columns[i].0 > 0.;
-            columns[i].0 += tall;
-            (i, col.when(gap, |d| d.child(div().h(theme::z(GAP * 1.5)))))
-        };
         let project = |col: Div, i: usize, cx: &mut Context<Self>| {
             let mut col = col.child(self.team_card(&teams[i], &agents[i], cx));
             for g in teams[i].goals.iter().take(GOALS) {
@@ -261,28 +260,27 @@ impl Shell {
             }
             col
         };
-        let height = |i: usize| 200. + 96. * teams[i].goals.len().min(GOALS) as f32;
-        for (((t, state), mine), jobs) in crews.iter().zip(&states).zip(&held).zip(&own) {
+        for ((((t, state), mine), jobs), column) in crews.iter().zip(&states).zip(&held).zip(&own).zip(&mut columns) {
             let now: Vec<_> = jobs.iter().filter(|j| super::teams::job_order(j.mark) <= 1).take(RUNS).collect();
-            let (i, mut col) = shortest(&mut columns, 160. + 80. * now.len() as f32 + mine.iter().map(|i| height(*i)).sum::<f32>());
-            let names: Vec<String> = told.iter().filter(|c| c.from == t.id).filter_map(|c| self.crew(&c.to)).map(|t| t.name.clone()).collect();
-            let on = super::teams::OnMap { key: format!("{}{}", super::teams::CREW, t.id), line: now.is_empty() && mine.is_empty(), calls: (!names.is_empty()).then(|| format!("Calls {}", super::teams::joined(&names))) };
-            col = col.child(self.crew_card(t, format!("map-crew-{}", t.id), state, Some(on), cx));
+            let on = super::teams::OnMap { key: format!("{}{}", super::teams::CREW, t.id), line: now.is_empty() && mine.is_empty() };
+            let col = std::mem::replace(&mut column.1, div()).child(self.crew_card(t, format!("map-crew-{}", t.id), state, Some(on), cx));
             let mut hung: Vec<AnyElement> = now.into_iter().map(|j| self.run_node(t, j, cx)).collect();
             hung.extend(mine.iter().map(|i| project(v_flex().w_full(), *i, cx).into_any_element()));
-            columns[i].1 = match hung.len() {
+            column.1 = match hung.len() {
                 0 => col,
                 1 => col.child(self.link(&p)).children(hung),
                 n => col.children(hung.into_iter().enumerate().map(|(k, one)| branch(one, k + 1 == n, &p))),
             };
         }
         for i in free {
-            let (at, col) = shortest(&mut columns, height(i));
-            columns[at].1 = project(col, i, cx);
+            let Some((tall, column)) = columns.iter_mut().skip(crews.len()).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+            let col = std::mem::replace(column, div()).when(*tall > 0., |d| d.child(div().h(theme::z(GAP * 1.5))));
+            *column = project(col, i, cx);
+            *tall += 200. + 96. * teams[i].goals.len().min(GOALS) as f32;
         }
 
         let half = each / 2.;
-        let from: Vec<String> = front.iter().filter(|id| drawn.iter().any(|c| c.from == **id)).map(|id| (*id).to_owned()).collect();
+        let from: Vec<String> = crews.iter().filter(|t| drawn.iter().any(|c| c.from == t.id)).map(|t| t.id.clone()).collect();
         let under = LINK + if from.is_empty() { 0. } else { LANE * (from.len() + 1) as f32 };
         let mut bus = div().relative().w(px(wide)).h(theme::z(LINK + under));
         let line = || div().absolute().bg(p.tertiary.opacity(0.45));
@@ -300,13 +298,14 @@ impl Shell {
             .test_support()
             .relative()
             .size_full()
-            .overflow_y_scroll()
+            .overflow_scroll()
             .px(theme::z(super::frame::GUTTER))
             .pb(theme::z(40.))
             .child(super::stage::width_of(self.map_w.clone()))
             .child(
                 v_flex()
                     .w_full()
+                    .min_w(px(wide))
                     .flex_shrink_0()
                     .pt(theme::z(28.))
                     .items_center()
