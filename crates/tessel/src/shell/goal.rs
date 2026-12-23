@@ -513,14 +513,17 @@ impl Shell {
                     if split {
                         all.push(("Tasks".into(), None, self.lanes(&kids, &[], led.map(|t| t.id.as_str()), cx)));
                     }
-                    all.extend([self.computers(&self.goal_machines(goal), cx), self.goal_pictures(goal, cx), asked].into_iter().flatten());
+                    let machines: Vec<&Task> = self.goal_machines(goal).into_iter().filter(|t| split || self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some())).collect();
+                    all.extend([self.computers(&machines, cx), self.goal_pictures(goal, cx), asked].into_iter().flatten());
                 }
             }
         }
         let agents: Vec<super::map::Agent> = if over { Vec::new() } else { std::iter::once(goal).filter(|g| self.wants_you(g) || (g.state == TaskState::Running && self.task_live(g))).chain(kids.iter().copied()).map(|t| self.agent_of(t)).collect() };
         let learned = self.goal.lessons.iter().rev().map(|l| sentence(&l.why)).collect();
         let mut rail = vec![self.goal_facts(goal)];
-        rail.extend(self.rail_agents(&agents, cx));
+        if agents.iter().filter(|a| a.mood == super::face::Mood::Working).count() > 1 {
+            rail.extend(self.rail_agents(&agents, cx));
+        }
         if !over {
             rail.extend(self.rail_memory(&goal.repo, learned, cx));
         }
@@ -557,7 +560,10 @@ impl Shell {
         let word = match waiting.len() {
             _ if let Some(t) = led.filter(|t| t.id != goal.id) => status_line(state.name(), &t.title),
             n if n > 1 && goal.state != TaskState::Review => format!("{n} tasks need you"),
-            _ if goal.state == TaskState::Running => status_line(state.name(), &self.stage_doing(goal)),
+            _ if goal.state == TaskState::Running => {
+                let now = self.goal.machines.get(&goal.id).filter(|m| m.frame.is_none()).and_then(|m| command(&m.look)).map(|(said, _)| said).unwrap_or_default();
+                status_line(&status_line(state.name(), &self.stage_doing(goal)), &now)
+            }
             _ => state.name().to_owned(),
         };
         let mut under = Vec::new();

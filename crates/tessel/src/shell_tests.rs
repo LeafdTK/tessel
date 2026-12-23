@@ -3978,7 +3978,8 @@ fn a_goal_that_asks_is_answered_on_its_page(cx: &mut TestAppContext) {
 fn a_new_goal_leaves_out_what_it_has_none_of(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "new");
     answer_goal(&mut rig, cx);
-    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-machine-goal-new"));
+    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-asked"));
+    assert!(!rig.exists(cx, "goal-machine-goal-new") && !rig.exists(cx, "agent-goal-new"), "one planner is said once, in the status line");
     assert!(!rig.exists(cx, "goal-board") && !rig.exists(cx, "goal-item-sign-in"));
 }
 
