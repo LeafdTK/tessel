@@ -1834,7 +1834,7 @@ impl Shell {
         if asked {
             let key = format!("task-asked-{}", t.id);
             let open = self.stage_open.contains(&key);
-            let spec = t.spec.trim().replace('`', "");
+            let spec = t.spec.trim().to_owned();
             let short = clip(&spec, 6, 320);
             let long = short.len() < spec.len();
             rail = rail.child(
@@ -1842,7 +1842,7 @@ impl Shell {
                     .w_full()
                     .gap(theme::z(8.))
                     .child(label(&p, "Request"))
-                    .child(div().set(Type::Subheadline).text_color(p.secondary).child(if open { spec } else { short }))
+                    .child(div().set(Type::Subheadline).text_color(p.secondary).child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("{key}-{open}")), if open { spec } else { short }).selectable(true).style(theme::prose(&p))))
                     .when(long, |d| d.child(h_flex().ml(theme::z(-8.)).child(self.goal_more(key, open, "Show all", "Show less", cx)))),
             );
         }
