@@ -4661,6 +4661,10 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
     team_asks(&mut rig);
     rig.click(cx, "team-reload");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    assert!(rig.exists(cx, "now-team-partners") && rig.exists(cx, "now-team-edit-partners"), "Now has it too, with the way to fix it");
+    rig.click(cx, "now-team-partners");
+    assert!(rig.exists(cx, "team-problems"));
 }
 
 #[gpui_kit::test]
