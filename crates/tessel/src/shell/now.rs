@@ -482,17 +482,18 @@ impl Shell {
         let stopped: Vec<&Task> = tasks.iter().copied().filter(|t| held && self.mark_of(t) == Mark::Paused && !under_plan(t)).collect();
         let ending = tasks.iter().filter(|t| self.task_live(t) && !self.is_goal(t)).count();
         let ending = (ending > 0).then(|| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("{ending} finishing")));
+        let stops = || div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Nothing new starts");
         if let Some(left) = self.disk_left() {
             col = col.child(
                 frame::band(&p, Some(lead(Icon::empty().path("icons/server.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), format!("Disk almost full on {}, {left} left", self.host_label()), None)
                     .id("now-disk")
                     .test_support()
                     .children(ending)
-                    .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child("Nothing new starts"))
+                    .child(stops())
                     .child(theme::button(&p, "now-disk-find", "Find space", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().on_click(cx.listener(|this, _, window, cx| this.ask_for_space(window, cx)))),
             );
         } else if let Some(until) = self.resting().filter(|_| !self.factory_paused()) {
-            col = col.child(frame::band(&p, Some(lead(Icon::empty().path("icons/moon.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), until, None).id("now-resting").test_support().children(ending).child(
+            col = col.child(frame::band(&p, Some(lead(Icon::empty().path("icons/moon.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), until, None).id("now-resting").test_support().children(ending).child(stops()).child(
                 theme::button(&p, "now-limit", "Change cap", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().on_click(cx.listener(|this, _, _, cx| {
                     this.settings_section = "factory";
                     this.open_settings(cx);

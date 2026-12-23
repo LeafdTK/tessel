@@ -314,6 +314,7 @@ impl Shell {
         let rests = cap.is_some_and(|c| used >= c);
         let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.label } else { p.secondary };
         let title = super::composer::usage_name(&w.name);
+        let track = |share: f32| div().h(theme::z(3.)).rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(tone).w(relative(share)));
         let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage this week. The mark is your limit: tasks stop at {:.0}%", c * 100.0));
         Some(
             v_flex()
@@ -329,16 +330,19 @@ impl Shell {
                 .py(theme::z(12.))
                 .gap(theme::z(6.))
                 .child(h_flex().set(Type::Subheadline).text_color(p.secondary).child(div().flex_1().min_w_0().truncate().child(title)).child(div().font_features(theme::tabular()).text_color(tone).child(format!("{:.0}%", used * 100.0))))
-                .child(
-                    div()
-                        .relative()
-                        .h(theme::z(3.))
-                        .w_full()
-                        .rounded_full()
-                        .bg(p.fill)
-                        .child(div().h_full().rounded_full().bg(tone).w(relative(used as f32)))
-                        .children(cap.map(|c| div().absolute().top(theme::z(-2.)).left(relative(c as f32)).w(theme::z(1.5)).h(theme::z(7.)).rounded_full().bg(p.secondary))),
-                )
+                .child(match cap.filter(|c| *c > 0. && *c < 1.) {
+                    Some(c) => {
+                        let (under, past) = split_at(used, c);
+                        let mark = div().absolute().top(theme::z(-2.5)).left(theme::z(2.5)).w(theme::z(1.5)).h(theme::z(8.)).rounded_full().bg(p.label);
+                        h_flex()
+                            .w_full()
+                            .h(theme::z(3.))
+                            .child(track(under).min_w_0().w(relative(c as f32)))
+                            .child(div().id("usage-cap").test_support().relative().flex_shrink_0().w(theme::z(6.5)).h_full().child(mark))
+                            .child(track(past).flex_1().min_w_0())
+                    }
+                    None => track(used as f32).w_full(),
+                })
                 .into_any_element(),
         )
     }
@@ -614,6 +618,10 @@ fn answer_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: th
 
 fn stage_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, wide: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
     theme::button(p, id, label.to_owned(), None, kind).when(wide, |d| d.w_full().justify_center()).on_click(on_click).test_support()
+}
+
+fn split_at(used: f64, cap: f64) -> (f32, f32) {
+    ((used / cap).min(1.) as f32, ((used - cap) / (1. - cap)).max(0.) as f32)
 }
 
 pub(crate) fn short_id(id: &str) -> String {
@@ -1342,6 +1350,15 @@ mod tests {
         assert_eq!(super::new_tests("cargo test"), None);
         assert_eq!(check_name("pnpm format:check", None), "Format");
         assert_eq!(check_name("make it", Some("no-comments")), "No comments");
+    }
+
+    #[test]
+    fn the_limit_bar_is_cut_at_your_cap() {
+        let near = |got: (f32, f32), want: (f32, f32)| assert!((got.0 - want.0).abs() < 0.001 && (got.1 - want.1).abs() < 0.001, "{got:?}");
+        near(super::split_at(0.3, 0.6), (0.5, 0.));
+        near(super::split_at(0.6, 0.6), (1., 0.));
+        near(super::split_at(0.8, 0.6), (1., 0.5));
+        near(super::split_at(1., 0.6), (1., 1.));
     }
 
     #[test]
