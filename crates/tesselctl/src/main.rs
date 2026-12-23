@@ -44,6 +44,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl ask [--repo DIR] text...        talk to the factory agent: it answers, files work, builds goals
   tesselctl approve SESSION [REQUEST]       allow a pending request (default: the oldest)
       --always         and stop asking for the commands it offers, in this repository
+  tesselctl spent [--json]                  new tokens by day, model and project, without what the cache gave back
   tesselctl allowed [--repo DIR] [--json]   what's always allowed, by repository
   tesselctl allowed rm ID                   ask about it again
   tesselctl seal [DIR] [--accept MARK]      what changed in a sealed repository's settings since you accepted them
@@ -1396,6 +1397,20 @@ async fn run() -> anyhow::Result<()> {
                 for p in &rulebook.problems {
                     eprintln!("problem   {p}");
                 }
+            }
+        }
+        "spent" => {
+            let Response::UsageSpent { spent, today } = client.request(Request::UsageSpent).await? else { bail!("the daemon answered something else") };
+            if json {
+                println!("{}", serde_json::to_string(&serde_json::json!({"today": today, "spent": spent}))?);
+                return Ok(());
+            }
+            if spent.is_empty() {
+                println!("nothing counted yet");
+            }
+            for s in &spent {
+                let model = if s.model.is_empty() { "checks and workers" } else { &s.model };
+                println!("{}  {:>8}  {}  {}", s.day, count(s.tokens.weighed()), model, s.project);
             }
         }
         "allowed" => {

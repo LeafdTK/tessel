@@ -230,6 +230,7 @@ impl Hub {
             | Request::BrowserEngine
             | Request::BrowserInstall
             | Request::Usage
+            | Request::UsageSpent
             | Request::FolderInfo { .. }
             | Request::DropFile { .. }
             | Request::ProjectMake { .. }

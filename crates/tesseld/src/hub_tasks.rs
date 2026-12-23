@@ -1214,7 +1214,7 @@ Then stop."
             }
         };
         self.tasks.get_mut(&id).unwrap().proof_cost_usd += checked.cost;
-        self.meter_task(&id, &checked.usage);
+        self.meter_task(&id, "", &checked.usage);
         if !checked.true_ {
             let doubts = t.notes.iter().filter(|n| n.text.starts_with(DOUBTED)).count();
             let said = format!("{DOUBTED}'s {word} yet: {}", checked.why);
@@ -1420,7 +1420,7 @@ Then stop."
             }
             Ok((decision, cost, used)) => {
                 self.tasks.get_mut(&id).unwrap().proof_cost_usd += cost;
-                self.meter_task(&id, &used);
+                self.meter_task(&id, "", &used);
                 let said = match &decision {
                     board::Decision::Land(why) => format!("the reviewer would land it: {why}"),
                     board::Decision::Change(why, _) => format!("the reviewer wants a change: {why}"),

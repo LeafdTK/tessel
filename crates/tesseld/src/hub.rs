@@ -1056,7 +1056,7 @@ impl Hub {
                 }
             }
             HubMsg::CheckedUp { repo, proof, failures, reply } => {
-                self.meter_job(&proof.tokens);
+                self.meter_job(&repo, &proof.tokens);
                 self.checked_up(repo, *proof, failures, reply)
             }
             HubMsg::SlackRead { repo, result, ready, reply } => self.slack_read_done(repo, result, ready, reply),
@@ -2283,6 +2283,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             Request::BrowserEngine => Ok(Response::BrowserEngine { engine: self.browser.engine() }),
             Request::Usage => Ok(Response::Usage { windows: self.usage.clone(), account: self.account.clone() }),
+            Request::UsageSpent => Ok(Response::UsageSpent { spent: self.meter.spent_by.clone(), today: self.meter_day() }),
             Request::BrowserInstall => {
                 let (b, tx) = (self.browser.clone(), self.tx.clone());
                 tokio::spawn(async move {

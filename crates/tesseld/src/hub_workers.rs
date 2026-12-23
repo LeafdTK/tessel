@@ -178,6 +178,7 @@ impl Hub {
         let Some(at) = self.placed.get(id).cloned() else { return };
         let Some(t) = self.tasks.get_mut(id) else { return };
         let (from, had_pr, had_landed) = (t.state, t.pr.clone(), t.landed.clone());
+        let (repo, before) = (t.repo.clone(), t.tokens);
         t.notes = both_notes(&t.notes, &r.notes, at.notes_before);
         t.summary = r.summary;
         t.ask = r.ask;
@@ -201,8 +202,9 @@ impl Hub {
             t.branch = r.branch;
         }
         t.state = r.state;
-        let to = t.state;
+        let (to, tokens) = (t.state, t.tokens);
         let (pr, landed, parent, walk) = (t.pr.clone(), t.landed.clone(), t.parent.clone(), t.walk);
+        self.meter_away(&repo, before, tokens);
         if to != from {
             self.state_since.insert(id.to_owned(), now_ms());
             match self.tasks.get(id).and_then(|t| sent_back(t, from)) {

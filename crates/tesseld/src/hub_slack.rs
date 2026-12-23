@@ -80,7 +80,7 @@ impl Hub {
         self.slack_reads.remove(&repo);
         let answer = match result {
             Ok(outcome) => {
-                self.meter_job(&outcome.tokens);
+                self.meter_job(&repo, &outcome.tokens);
                 Ok(self.slack_file(&repo, *outcome, ready))
             }
             Err(e) => Err(RpcError::new(ErrorCode::Invalid, e)),

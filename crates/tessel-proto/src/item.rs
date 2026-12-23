@@ -144,6 +144,16 @@ pub struct TurnUsage {
     pub cache_write: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spent {
+    pub day: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub model: String,
+    pub tokens: TurnUsage,
+}
+
 impl TurnUsage {
     pub fn add(&mut self, other: &TurnUsage) {
         self.input += other.input;

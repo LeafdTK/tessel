@@ -118,6 +118,7 @@ impl Hub {
             | Request::Triggers
             | Request::ModelList
             | Request::Usage
+            | Request::UsageSpent
             | Request::Metrics
             | Request::Designs
             | Request::UiWindows

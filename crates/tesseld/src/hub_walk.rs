@@ -232,7 +232,7 @@ impl Hub {
         t.landed = Some("walk".into());
         t.proof_cost_usd += w.cost;
         let parent = t.parent.clone();
-        self.meter_task(&id, &w.usage);
+        self.meter_task(&id, "", &w.usage);
         self.note(&id, "tessel", said.clone());
         let _ = self.advance(&id, TaskState::Landing, Kind::Proof, said.clone());
         let _ = self.advance_fact(&id, TaskState::Landed, Fact::new(Kind::Landed, said));

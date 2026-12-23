@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tessel_proto::TurnUsage;
+use tessel_proto::{Spent, TurnUsage};
 
 pub const OTHER: &str = "";
 const RESET_SLACK_SECS: i64 = 3600;
+const KEPT_DAYS: usize = 31;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +16,7 @@ pub struct Meter {
     pub week_seen: Option<f64>,
     pub week_resets: Option<i64>,
     pub since: BTreeMap<String, u64>,
+    pub spent_by: Vec<Spent>,
 }
 
 pub fn file(home: &Path) -> PathBuf {
@@ -52,6 +54,21 @@ impl Meter {
             self.day = day.to_owned();
             self.today = TurnUsage::default();
             self.week_today = 0.0;
+        }
+    }
+
+    pub fn note(&mut self, day: &str, project: &str, model: &str, used: &TurnUsage) {
+        match self.spent_by.iter_mut().rev().take_while(|s| s.day == day).find(|s| s.project == project && s.model == model) {
+            Some(s) => s.tokens.add(used),
+            None => {
+                self.spent_by.push(Spent { day: day.to_owned(), project: project.to_owned(), model: model.to_owned(), tokens: *used });
+                let mut days: Vec<&str> = self.spent_by.iter().map(|s| s.day.as_str()).collect();
+                days.dedup();
+                if days.len() > KEPT_DAYS {
+                    let gone = days[0].to_owned();
+                    self.spent_by.retain(|s| s.day != gone);
+                }
+            }
         }
     }
 
@@ -120,6 +137,22 @@ mod tests {
 
     fn tokens(input: u64, output: u64, cache_read: u64, cache_write: u64) -> TurnUsage {
         TurnUsage { input, output, cache_read, cache_write }
+    }
+
+    #[test]
+    fn what_was_spent_is_kept_by_day_project_and_model_for_a_month() {
+        let mut m = Meter::default();
+        m.note("2026-12-01", "shop", "opus", &tokens(1, 2, 3, 4));
+        m.note("2026-12-01", "shop", "haiku", &tokens(1, 0, 0, 0));
+        m.note("2026-12-01", "shop", "opus", &tokens(1, 0, 0, 0));
+        assert_eq!(m.spent_by.len(), 2);
+        assert_eq!(m.spent_by[0].tokens, tokens(2, 2, 3, 4));
+        for d in 2..=31 {
+            m.note(&format!("2026-12-{d:02}"), "shop", "opus", &tokens(1, 0, 0, 0));
+        }
+        assert_eq!(m.spent_by.first().unwrap().day, "2026-12-01", "31 days are kept");
+        m.note("2027-01-01", "site", "opus", &tokens(1, 0, 0, 0));
+        assert_eq!(m.spent_by.first().unwrap().day, "2026-12-02");
     }
 
     #[test]

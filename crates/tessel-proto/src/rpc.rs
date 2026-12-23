@@ -547,6 +547,7 @@ pub enum Request {
     BrowserEngine,
     /// the account's usage limits, as the agent last said.
     Usage,
+    UsageSpent,
     /// download one (Chrome for Testing) into tessel's own folder.
     BrowserInstall,
     /// write a repository's scripts. `local`: in the main checkout's
@@ -1335,6 +1336,10 @@ pub enum Response {
         windows: Vec<crate::UsageWindow>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<crate::Account>,
+    },
+    UsageSpent {
+        spent: Vec<crate::Spent>,
+        today: String,
     },
     Followed {
         /// the sessions newly followed, as they are now.

@@ -3,7 +3,7 @@ use tessel_proto::TurnUsage;
 use tessel_proto::task::TaskState;
 
 impl Hub {
-    fn meter_day(&self) -> String {
+    pub(super) fn meter_day(&self) -> String {
         crate::meter::day_of((now_ms() / 1000) as i64)
     }
 
@@ -12,13 +12,15 @@ impl Hub {
         mine().find(|t| !t.state.finished()).or_else(|| mine().next()).map(|t| t.id.clone())
     }
 
-    pub(super) fn meter_task(&mut self, id: &str, used: &TurnUsage) {
+    pub(super) fn meter_task(&mut self, id: &str, model: &str, used: &TurnUsage) {
         if used.is_zero() {
             return;
         }
         let Some(t) = self.tasks.get_mut(id) else { return };
         t.tokens.get_or_insert_with(TurnUsage::default).add(used);
+        let repo = t.repo.clone();
         let day = self.meter_day();
+        self.meter.note(&day, &repo, model, used);
         self.meter.spent(&day, Some(id), used, true);
         crate::meter::save(&self.cfg.paths.home, &self.meter);
         self.task_saved(id);
@@ -28,21 +30,43 @@ impl Hub {
         if used.is_zero() {
             return;
         }
+        let (place, model) = self.sessions.get(&session).map_or_else(Default::default, |l| {
+            let m = &l.state.meta;
+            let place = m.team.as_ref().map_or_else(|| m.worktree.as_ref().map_or(&m.cwd, |w| &w.repo).clone(), |t| team_place(t));
+            (place, if factory { String::new() } else { l.state.model.clone().unwrap_or_default() })
+        });
         match self.task_metered(session) {
-            Some(id) => self.meter_task(&id, used),
+            Some(id) => self.meter_task(&id, &model, used),
             None => {
                 let day = self.meter_day();
+                self.meter.note(&day, &place, &model, used);
                 self.meter.spent(&day, None, used, factory);
                 crate::meter::save(&self.cfg.paths.home, &self.meter);
             }
         }
     }
 
-    pub(super) fn meter_job(&mut self, used: &TurnUsage) {
+    pub(super) fn meter_away(&mut self, repo: &str, before: Option<TurnUsage>, now: Option<TurnUsage>) {
+        let (Some(now), before) = (now, before.unwrap_or_default()) else { return };
+        let more = TurnUsage {
+            input: now.input.saturating_sub(before.input),
+            output: now.output.saturating_sub(before.output),
+            cache_read: now.cache_read.saturating_sub(before.cache_read),
+            cache_write: now.cache_write.saturating_sub(before.cache_write),
+        };
+        if !more.is_zero() {
+            let day = self.meter_day();
+            self.meter.note(&day, repo, "", &more);
+            crate::meter::save(&self.cfg.paths.home, &self.meter);
+        }
+    }
+
+    pub(super) fn meter_job(&mut self, repo: &str, used: &TurnUsage) {
         if used.is_zero() {
             return;
         }
         let day = self.meter_day();
+        self.meter.note(&day, repo, "", used);
         self.meter.spent(&day, None, used, true);
         crate::meter::save(&self.cfg.paths.home, &self.meter);
     }
@@ -110,6 +134,10 @@ impl Hub {
     pub(super) fn meter_today(&self) -> (TurnUsage, Option<f64>) {
         self.meter.today(&self.meter_day())
     }
+}
+
+fn team_place(team: &str) -> String {
+    format!("team:{}", team.split('/').next().unwrap_or(team))
 }
 
 fn over_cap(usage: &[tessel_proto::UsageWindow], cap: Option<u32>, now_secs: i64) -> Option<tessel_proto::UsageWindow> {

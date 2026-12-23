@@ -5916,6 +5916,37 @@ async fn with_limited_teams() -> Limited {
     Limited { w, c, secret: teams.pop().unwrap(), kept, outsiders: vec![plain, other], deleted }
 }
 
+#[tokio::test]
+async fn what_was_spent_is_told_by_project_but_not_to_a_limited_team() {
+    let l = with_limited_teams().await;
+    let home = l.w.cfg.paths.home.clone();
+    let turn = [
+        serde_json::json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6", "session_id": "x", "tools": [], "mcp_servers": [], "permissionMode": "default"}),
+        serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.1, "duration_ms": 5, "usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 40}}),
+    ]
+    .map(|v| format!("{v}\n"))
+    .concat();
+    for s in [l.outsiders[0], l.outsiders[1], l.kept[0], l.kept[1], l.secret[1]] {
+        l.w.give(s, "says", &turn);
+    }
+    let mut projects: Vec<String> = Vec::new();
+    for _ in 0..200 {
+        let Response::UsageSpent { spent, today } = l.c.request(Request::UsageSpent).await.unwrap() else { panic!() };
+        assert!(spent.iter().all(|s| s.day == today && !s.model.is_empty() && s.tokens.weighed() > 0), "{spent:?}");
+        projects = spent.into_iter().map(|s| s.project).collect();
+        if projects.len() >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    projects.sort();
+    let mut want = vec![home.to_string_lossy().into_owned(), "team:kept".into(), "team:other".into(), "team:secret".into()];
+    want.sort();
+    assert_eq!(projects, want);
+    let inside = l.w.asks_all(l.kept[0], &[Request::UsageSpent]).await;
+    assert!(inside[0]["no"].as_str().is_some_and(|n| n.contains("works with limits")), "{inside:?}");
+}
+
 fn got_through(asked: &[(&'static str, Request)], said: &[serde_json::Value]) -> Vec<String> {
     asked.iter().zip(said).filter(|(_, s)| !s["no"].as_str().is_some_and(|n| n.contains("only its own agents and the person"))).map(|((what, _), s)| format!("{what}: {}", s.to_string().chars().take(120).collect::<String>())).collect()
 }
