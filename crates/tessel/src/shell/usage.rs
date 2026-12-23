@@ -98,10 +98,10 @@ impl Shell {
     fn limits_card(&self) -> Option<AnyElement> {
         let p = self.palette.get();
         let now = (super::now_ms() / 1000) as i64;
-        let cap = self.week_cap().filter(|c| *c < 1.0);
-        let all: Vec<_> = [("seven_day", "This week"), ("five_hour", "These five hours")]
+        let cap = self.week_cap().filter(|c| *c < 1.0 && self.factory_on());
+        let all: Vec<_> = ["seven_day", "five_hour"]
             .into_iter()
-            .filter_map(|(name, title)| Some((name, title, self.usage.iter().find(|w| w.name == name)?)))
+            .filter_map(|name| Some((name, super::composer::usage_name(name), self.usage.iter().find(|w| w.name == name)?)))
             .enumerate()
             .map(|(i, (name, title, w))| {
                 let over = w.resets_at.is_some_and(|r| r <= now);
@@ -196,7 +196,7 @@ fn shares_card(p: &Palette, id: &'static str, title: &'static str, all: &[(Strin
             .h(theme::z(28.))
             .gap(theme::z(16.))
             .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
-            .child(div().w(relative(0.42)).flex_shrink_0().truncate().set(Type::Body).text_color(p.label).child(name))
+            .child(div().w(relative(0.5)).flex_shrink_0().truncate().set(Type::Body).text_color(p.label).child(name))
             .child(div().flex_1().min_w_0().h(theme::z(6.)).child(div().h_full().min_w(theme::z(2.)).rounded_full().bg(p.tertiary).w(relative(part))))
             .child(div().w(theme::z(40.)).flex_shrink_0().text_right().set(Type::Body).font_features(theme::tabular()).text_color(p.secondary).child(share(n, whole)))
     });

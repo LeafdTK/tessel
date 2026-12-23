@@ -149,7 +149,7 @@ impl Shell {
         let p = self.palette.get();
         let sid = s.id;
         let state = self.chat_state(s, &p);
-        let (what, time) = row_lines(s, s.attention.is_some(), now);
+        let (what, time) = row_lines(s, s.attention.is_some(), now, &self.usage);
         let what = self.with_fixes(s, what);
         let why = card_reason(s).map(|w| w.replace('`', ""));
         let detail = match why {

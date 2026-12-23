@@ -295,10 +295,10 @@ impl Shell {
         let now = (super::now_ms() / 1000) as i64;
         let w = self.usage.iter().find(|w| w.name == "seven_day")?;
         let used = if w.resets_at.is_some_and(|r| r <= now) { 0.0 } else { w.used.clamp(0.0, 1.0) };
-        let cap = self.week_cap();
+        let cap = self.week_cap().filter(|_| self.factory_on());
         let rests = cap.is_some_and(|c| used >= c);
         let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.label } else { p.secondary };
-        let title = "Weekly usage";
+        let title = "Weekly limit";
         let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage this week. The mark is your limit: tasks stop at {:.0}%", c * 100.0));
         Some(
             v_flex()

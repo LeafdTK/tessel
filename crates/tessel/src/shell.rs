@@ -2127,7 +2127,7 @@ impl Shell {
         let in_workspace: Vec<&SessionSummary> = self.model.sessions.iter().filter(|o| o.cwd == s.cwd).collect();
         let tabs = in_workspace.len();
         let workspace_title = in_workspace.iter().min_by_key(|o| (o.created_ms, o.id)).map_or_else(|| s.goal.clone(), |o| o.goal.clone());
-        let (what, when) = row_lines(s, in_queue, now);
+        let (what, when) = row_lines(s, in_queue, now, &self.usage);
         let mut meta = vec![self.with_fixes(s, what)];
         meta.extend(when);
         if tabs > 1 {
@@ -3221,9 +3221,10 @@ const MARK_COL: f32 = theme::SIDE_ICON + theme::SIDE_GAP;
 
 /// a session's second line, and the time to show beside its name: why it
 /// wants you and for how long, or what it is doing and for how long.
-fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis) -> (String, Option<String>) {
+fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis, usage: &[tessel_proto::UsageWindow]) -> (String, Option<String>) {
     if let Some(wait) = &s.waiting {
-        (format!("Usage limit until {}", standing::when(wait.until_ms, now)), None)
+        let limit = standing::limit_hit(wait, usage).map_or_else(|| "Usage limit".to_owned(), |w| composer::usage_name(&w.name));
+        (format!("{limit} until {}", standing::when(wait.until_ms, now)), None)
     } else if let Some(want) = wants(s).filter(|w| *w != Want::Stuck) {
         let what = match want {
             Want::Plan => "Plan ready",
