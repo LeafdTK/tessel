@@ -198,6 +198,19 @@ fn walked(tried: &[Tried]) -> Option<String> {
     (!tried.is_empty()).then(|| format!("{real} of {} work", tried.len()))
 }
 
+pub(crate) fn walk_brief(tried: &[Tried]) -> Option<String> {
+    let real = |t: &Tried| t.ok && !matches!(t.how, Some(How::StandIn | How::NotRun));
+    let works = tried.iter().filter(|t| real(t)).count();
+    if tried.is_empty() {
+        return None;
+    }
+    let mut out = if works == tried.len() { format!("All {works} things work.") } else { format!("{works} of {} things work.", tried.len()) };
+    for t in tried.iter().filter(|t| !real(t)) {
+        out.push_str(&format!("\n\n**{}**: {}", t.title, if t.ok { "not tried for real".to_owned() } else { what_broke(&t.said) }));
+    }
+    Some(out)
+}
+
 fn what_broke(said: &str) -> String {
     const SIGNS: [&str; 12] = ["n't ", " not ", " never ", "nothing", " no ", "instead", " empty", "fail", "wrong", "missing", "crash", "error"];
     let parts: Vec<&str> = said.split_inclusive(". ").collect();
@@ -1028,6 +1041,14 @@ mod tests {
         assert_eq!(due_text(at(28, 23, 59), now), "Due 28 Jun");
         assert_eq!(due_text(at(9, 23, 59), now), "1 day late");
         assert_eq!(due_text(at(7, 23, 59), now), "3 days late");
+    }
+
+    #[test]
+    fn a_testers_result_is_short_and_names_what_fails() {
+        let tried = |title: &str, ok, said: &str| Tried { id: String::new(), title: title.into(), ok, said: said.into(), ms: 0, cost_usd: 0.0, holdout: false, broken: false, how: Some(How::Real) };
+        assert_eq!(walk_brief(&[]), None);
+        assert_eq!(walk_brief(&[tried("Search", true, "Typed 80."), tried("Stop", true, "Pressed it.")]).as_deref(), Some("All 2 things work."));
+        assert_eq!(walk_brief(&[tried("Search", true, "Typed 80."), tried("Stop", false, "Pressed it. The row didn't go.")]).as_deref(), Some("1 of 2 things work.\n\n**Stop**: The row didn't go."));
     }
 
     #[test]

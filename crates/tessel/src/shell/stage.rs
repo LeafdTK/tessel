@@ -401,8 +401,13 @@ impl Shell {
             let key = format!("found-{}", t.id);
             let open = self.stage_open.contains(&key);
             let lines = found.lines().count();
-            let long = lines > 8 || found.chars().count() > 700;
-            let shown_text = if long && !open { clip(&found, 8, 700) } else { found.clone() };
+            let brief = t.walk.then(|| super::goal::walk_brief(&t.tried)).flatten();
+            let long = brief.is_some() || lines > 8 || found.chars().count() > 700;
+            let shown_text = match brief {
+                Some(brief) if !open => brief,
+                _ if long && !open => clip(&found, 8, 700),
+                _ => found.clone(),
+            };
             let title = if t.changes.is_empty() { "What it found" } else { "What it did" };
             let mut sec = v_flex().w_full().gap(theme::z(10.)).child(label(&p, title)).child(
                 div().max_w(theme::z(820.)).set(Type::Prose).text_color(p.secondary).child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("stage-found-{}-{open}", t.id)), shown_text).selectable(true).style(theme::prose(&p))),
@@ -1217,7 +1222,6 @@ pub(crate) fn task_state(t: &Task, p: &Palette) -> (&'static str, Hsla) {
     }
     match t.state {
         TaskState::Review if stuck(t) => ("Needs you", p.blocked),
-        TaskState::Landed if t.walk => ("All works", p.finished),
         TaskState::Landed if draft_pr(t) => ("Draft PR", p.blocked),
         TaskState::Landed if pr_open(t) => ("Ready to merge", p.accent),
         TaskState::Running => ("Working", p.info),
