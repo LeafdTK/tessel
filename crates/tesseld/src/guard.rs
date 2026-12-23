@@ -3,7 +3,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 const EVERY: Duration = Duration::from_secs(1);
 const AFTER: Duration = Duration::from_secs(3);
-const AGENT_KB: u64 = 400 * 1024;
+const AGENT_KB: u64 = 600 * 1024;
 const OURS: [&str; 5] = ["tesseld", "tesselctl", "sandbox-init", "claude", "sshd"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
