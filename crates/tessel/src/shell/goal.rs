@@ -499,7 +499,7 @@ impl Shell {
         let mut all: Vec<Piece> = Vec::new();
         match part {
             Part::Activity => all.extend(self.goal_timeline(goal, &kids, cx)),
-            Part::Brief => all.extend([asked, list].into_iter().flatten()),
+            Part::Brief => all.extend(list),
             _ => {
                 let led = self.goal_led(goal, &kids);
                 if let Some(t) = led {
@@ -508,13 +508,12 @@ impl Shell {
                 if over {
                     all.extend([self.goal_pictures(goal, cx), list, self.goal_tasks("Tasks", &kids, cx), self.goal_lessons(), asked].into_iter().flatten());
                 } else {
+                    let (first, asked) = if split { (None, asked) } else { (asked, None) };
+                    all.extend(first);
                     if split {
                         all.push(("Tasks".into(), None, self.lanes(&kids, &[], led.map(|t| t.id.as_str()), cx)));
                     }
-                    all.extend([self.computers(&self.goal_machines(goal), cx), self.goal_pictures(goal, cx)].into_iter().flatten());
-                    if parts.iter().all(|(x, _)| *x != Part::Brief) {
-                        all.extend(asked);
-                    }
+                    all.extend([self.computers(&self.goal_machines(goal), cx), self.goal_pictures(goal, cx), asked].into_iter().flatten());
                 }
             }
         }
@@ -992,7 +991,7 @@ impl Shell {
         let short = clip(spec, 4, 280);
         let long = short.len() < spec.len();
         let text = if open { spec.to_owned() } else { short };
-        let body = div().max_w(theme::z(700.)).set(Type::Prose).text_color(p.label).child(TextView::markdown(SharedString::from(format!("{key}-{open}")), text).selectable(true).style(theme::prose(&p)));
+        let body = div().id("goal-asked").test_support().max_w(theme::z(700.)).set(Type::Prose).text_color(p.label).child(TextView::markdown(SharedString::from(format!("{key}-{open}")), text).selectable(true).style(theme::prose(&p)));
         let side = long.then(|| self.goal_side(key, open, "Show all", "Show less", cx));
         Some(("Request".into(), side, body.into_any_element()))
     }
