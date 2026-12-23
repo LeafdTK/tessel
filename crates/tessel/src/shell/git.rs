@@ -456,7 +456,7 @@ impl Shell {
     fn git_history_el(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         if self.git.rows.is_empty() {
-            return div().p_4().set(Type::Callout).text_color(p.secondary).child(if self.git.loading { "Reading history…" } else { "No commits yet." }).into_any_element();
+            return div().px(z(12.)).py(z(4.)).set(Type::Callout).text_color(p.secondary).child(if self.git.loading { "Reading history…" } else { "No commits yet." }).into_any_element();
         }
         let rows = self.git.rows.clone();
         let lanes = rows.iter().map(|(_, r)| r.width).max().unwrap_or(1).min(12);
@@ -692,6 +692,7 @@ impl Shell {
             .size_full()
             .child(self.git_tree_el(cx))
             .child(div().h(px(1.)).flex_shrink_0().bg(p.separator))
+            .child(h_flex().flex_shrink_0().h(z(24.)).mt(z(8.)).px(z(12.)).child(div().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child("History")))
             .child(self.git_history_el(cx))
             .children(self.git_detail_el(cx))
             .into_any_element()
