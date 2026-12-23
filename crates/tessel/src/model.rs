@@ -1050,6 +1050,24 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_pull_request_wants_you_until_its_fixed_whether_you_looked_or_not() {
+        let with = |standing, reason: Option<AttentionReason>| {
+            let mut s = session(1, reason.map(|r| (r, 5)));
+            s.pr = Some(tessel_proto::PrWatch { url: "https://example.com/pull/4".into(), number: 4, standing, failed: vec![], merge: false });
+            s
+        };
+        use tessel_proto::PrStanding::{Conflicts, Failed, Merged, Passed, Running};
+        for reason in [None, Some(AttentionReason::Finished), Some(AttentionReason::Blocked)] {
+            assert_eq!(wants(&with(Failed, reason)), Some(Want::Blocked), "{reason:?}");
+            assert_eq!(wants(&with(Conflicts, reason)), Some(Want::Blocked), "{reason:?}");
+        }
+        for fine in [Passed, Running, Merged] {
+            assert_eq!(wants(&with(fine, None)), None, "{fine:?}");
+        }
+        assert_eq!(wants(&SessionSummary { run_state: RunState::Working, ..with(Failed, None) }), None, "the agent is on it");
+    }
+
+    #[test]
     fn a_crowd_of_subagents_is_capped_and_nothing_shifts_under_the_pointer() {
         let many: Vec<String> = (0..20).map(|i| format!("t{i}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
