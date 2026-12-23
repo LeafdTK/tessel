@@ -641,9 +641,8 @@ impl Shell {
         let over = settled(goal, &kids);
         let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
         let mut facts = v_flex().w_full();
-        if all > 0 {
-            let count = if over { all.to_string() } else { format!("{done} of {all}") };
-            facts = facts.child(fact(&p, "Tasks", h_flex().gap(theme::z(8.)).items_center().when(!over, |d| d.child(super::frame::portion(self.goal_share(goal), p.secondary))).child(count).into_any_element()));
+        if all > 0 && !over {
+            facts = facts.child(fact(&p, "Tasks", h_flex().gap(theme::z(8.)).items_center().child(super::frame::portion(self.goal_share(goal), p.secondary)).child(format!("{done} of {all}")).into_any_element()));
         }
         if let Some(due) = goal.due_ms.filter(|_| !goal.state.finished()) {
             facts = facts.child(fact(&p, "Due", told_text(&p, due_text(due, now_ms()).trim_start_matches("Due ").to_owned())));
@@ -710,7 +709,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn goal_side(&self, key: String, open: bool, more: &'static str, less: &'static str, cx: &mut Context<Self>) -> AnyElement {
+    fn goal_side(&self, key: String, open: bool, more: impl Into<SharedString>, less: &'static str, cx: &mut Context<Self>) -> AnyElement {
         div().mr(theme::z(-8.)).child(self.goal_more(key, open, more, less, cx)).into_any_element()
     }
 
@@ -897,7 +896,8 @@ impl Shell {
         for (i, t) in kids.into_iter().enumerate() {
             let id = t.id.clone();
             let agent = self.agent_of(t);
-            let line = self.goal_card_line(t);
+            let headed = t.walk && t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)).is_some_and(|g| !g.tried.is_empty());
+            let line = if headed { String::new() } else { self.goal_card_line(t) };
             list = list.child(
                 page_row(&p, i)
                     .id(SharedString::from(format!("goal-card-{}", t.id)))
@@ -913,7 +913,7 @@ impl Shell {
                     .children(self.goal_card_time(t, now_ms()).map(|at| div().w(theme::z(44.)).flex_shrink_0().text_right().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(at))),
             );
         }
-        let side = if long { self.goal_side(key, open, "Show all", "Show less", cx) } else { div().set(Type::Subheadline).text_color(p.secondary).child(total.to_string()).into_any_element() };
+        let side = if long { self.goal_side(key, open, format!("Show all {total}"), "Show less", cx) } else { div().set(Type::Subheadline).text_color(p.secondary).child(total.to_string()).into_any_element() };
         Some((title.into(), Some(side), list.into_any_element()))
     }
 
