@@ -224,7 +224,7 @@ impl Shell {
 
     pub(crate) fn chat_state(&self, s: &SessionSummary, p: &Palette) -> Mark {
         match state_mark(s, p) {
-            Mark::Check(_) | Mark::Ring(_) if self.fixing(s) => Mark::Fix(theme::needs(p)),
+            Mark::Check(_) | Mark::Ring(_) if self.fixing(s) => Mark::Fix(p.secondary),
             m => m,
         }
     }

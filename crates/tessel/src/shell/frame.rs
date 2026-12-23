@@ -53,7 +53,8 @@ impl Mark {
 
     fn ink(self, p: &Palette) -> Hsla {
         match self {
-            Mark::Needs | Mark::Fix => theme::needs(p),
+            Mark::Needs => theme::needs(p),
+            Mark::Fix => p.secondary,
             Mark::Working | Mark::Checking => theme::working(p),
             Mark::Paused => p.secondary,
             Mark::Queued | Mark::Draft | Mark::Snoozed | Mark::Dropped => p.tertiary,
