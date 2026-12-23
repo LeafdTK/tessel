@@ -3389,6 +3389,22 @@ fn what_the_checks_taught_is_listed_with_the_rules_and_can_be_removed(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn a_rule_is_added_once_it_has_words(cx: &mut TestAppContext) {
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Idle, None), vec![]);
+    rig.layout(cx, r#"{"preset": "default", "factory": true}"#);
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "rules"})).unwrap();
+    let made = |rig: &mut Rig| rig.asked().iter().any(|c| matches!(c, Cmd::Create { prompt, .. } if prompt.contains("Money is never a float")));
+    rig.click(cx, "board-teach-go");
+    assert!(cx.update_window(rig.window, |_, window, cx| gpui_kit::Focusable::focus_handle(rig.shell.read(cx).board_teach.read(cx), cx).is_focused(window)).unwrap(), "with nothing typed it asks for the words");
+    assert!(!rig.asked().iter().any(|c| matches!(c, Cmd::Create { .. })));
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.board_teach.update(cx, |i, cx| i.set_value("Money is never a float", window, cx)))).unwrap();
+    rig.settle(cx);
+    rig.click(cx, "board-teach-go");
+    assert!(made(&mut rig));
+    assert!(rig.shell.read_with(cx, |s, cx| s.board_teach.read(cx).value().is_empty()));
+}
+
+#[gpui_kit::test]
 fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut TestAppContext) {
     use tessel_proto::task::{Task, TaskAct, TaskState};
     let a = session(1, "Fix login", RunState::Idle, None);

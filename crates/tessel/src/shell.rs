@@ -669,6 +669,11 @@ impl Shell {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(&board_teach, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.add_rule(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
             cx.subscribe_in(&task_change, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.change_task(window, cx);

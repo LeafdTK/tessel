@@ -628,6 +628,7 @@ impl Shell {
     pub(crate) fn rules_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let quiet = |t: String| page_note(&p, t);
+        let typed = !self.board_teach.read(cx).value().trim().is_empty();
         let teach = h_flex()
             .w_full()
             .pl(theme::z(4.))
@@ -640,10 +641,11 @@ impl Shell {
             .border_1()
             .border_color(p.separator)
             .child(div().flex_1().min_w_0().set(Type::Body).child(Input::new(&self.board_teach).id("board-teach").appearance(false)))
-            .child(small_button(&p, "board-teach-go", "Add rule", cx.listener(|this, _, window, cx| {
-                this.teach_board(window, cx);
-                this.ask_rules();
-            })));
+            .child(
+                theme::button(&p, "board-teach-go", "Add rule", None, theme::when(typed, theme::ButtonKind::Secondary))
+                    .on_click(cx.listener(|this, _, window, cx| this.add_rule(window, cx)))
+                    .test_support(),
+            );
         let Some((_, got)) = self.board_rules.clone() else { return quiet("Pick a project to see its rules".into()) };
         let mut page = v_flex().w_full().child(div().w_full().p(theme::z(super::frame::GUTTER)).child(teach));
         let book = match got {
@@ -670,7 +672,7 @@ impl Shell {
                     0 | 1 => "Came up once".to_owned(),
                     n => format!("Came up {n} times"),
                 };
-                (l.lesson.clone(), if l.here { format!("Only here · {}", times.to_lowercase()) } else { times }, String::new(), format!("When {}.", l.when.trim_start_matches("When ").trim_start_matches("when ").trim_end_matches('.')))
+                (l.lesson.clone(), if l.here { format!("Only in {} · {}", super::projects::folder_name(&repo), times.to_lowercase()) } else { times }, String::new(), format!("When {}.", l.when.trim_start_matches("When ").trim_start_matches("when ").trim_end_matches('.')))
             })
             .collect();
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() && lessons.is_empty() {
@@ -758,6 +760,15 @@ impl Shell {
                 Err(e) => Err(e),
             });
         }
+    }
+
+    pub(crate) fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.board_teach.read(cx).value().trim().is_empty() {
+            self.board_teach.update(cx, |s, cx| s.focus(window, cx));
+            return;
+        }
+        self.teach_board(window, cx);
+        self.ask_rules();
     }
 
     pub(crate) fn teach_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
