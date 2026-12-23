@@ -114,13 +114,16 @@ impl Shell {
         let failed = said != self.notice.told;
         let notice = said.map(|said| {
             let ask = said.clone();
-            let said = match self.notice_chat().filter(|_| !self.notice_at_its_chat()) {
-                Some(chat) => format!("{chat}: {said}"),
-                None => said,
+            let chat = self.notice_chat().filter(|_| !self.notice_at_its_chat());
+            let task = self.tasks.iter().find_map(|t| said.strip_prefix(&t.title)?.strip_prefix(": ").map(|rest| (t.title.clone(), rest.to_owned())));
+            let (about, said) = match (chat, task) {
+                (Some(chat), _) => (Some(chat), said),
+                (None, Some((title, rest))) => (Some(title), rest),
+                (None, None) => (None, said),
             };
             let act = failed.then(|| theme::button(&p, "notice-ask", "Ask the agent", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(move |this, _, window, cx| this.ask_about(&ask, window, cx))).into_any_element());
             let shut = close(&p, "notice-close").on_click(cx.listener(|this, _, _, cx| this.close_notice(cx))).into_any_element();
-            notice_card(&p, "notice", said, failed, act, shut).on_hover(cx.listener(|this, on: &bool, _, _| this.notice_hovered = *on))
+            notice_card(&p, "notice", about, said, failed, act, shut).on_hover(cx.listener(|this, on: &bool, _, _| this.notice_hovered = *on))
         });
         let layout = self.ui_error.as_deref().filter(|_| !self.notice.layout_closed).map(|e| {
             let act = theme::button(&p, "ui-error-open", "Open ui.json", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(|this, _, _, cx| this.open_ui_file(cx))).into_any_element();
@@ -130,7 +133,7 @@ impl Shell {
                     cx.notify();
                 }))
                 .into_any_element();
-            notice_card(&p, "ui-error", format!("Layout file has a mistake: {}", plainly(e)), true, Some(act), shut)
+            notice_card(&p, "ui-error", None, format!("Layout file has a mistake: {}", plainly(e)), true, Some(act), shut)
         });
         (notice.is_some() || layout.is_some()).then(|| v_flex().w_full().min_w_0().gap(px(6.)).children(layout).children(notice).into_any_element())
     }
@@ -182,11 +185,16 @@ fn plainly(mistake: &str) -> String {
     format!("{}.", super::sentence(first.trim_end_matches('.')))
 }
 
-fn notice_card(p: &theme::Palette, id: &'static str, said: String, failed: bool, act: Option<AnyElement>, shut: AnyElement) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+fn notice_card(p: &theme::Palette, id: &'static str, about: Option<String>, said: String, failed: bool, act: Option<AnyElement>, shut: AnyElement) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    let whole = about.as_ref().map_or_else(|| said.clone(), |a| format!("{a}: {said}"));
+    let text = match about {
+        Some(a) => gpui::StyledText::new(format!("{a}  {said}")).with_highlights([(0..a.len(), gpui::HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() })]),
+        None => gpui::StyledText::new(said),
+    };
     h_flex()
         .id(id)
         .test_support()
-        .aria_label(SharedString::from(said.clone()))
+        .aria_label(SharedString::from(whole))
         .occlude()
         .w_full()
         .min_w_0()
@@ -202,7 +210,7 @@ fn notice_card(p: &theme::Palette, id: &'static str, said: String, failed: bool,
         .set(Type::Callout)
         .text_color(p.label)
         .child(h_flex().h(px(24.)).flex_shrink_0().child(Icon::empty().path(if failed { "icons/circle-alert.svg" } else { "icons/info.svg" }).size(px(14.)).text_color(if failed { p.failed } else { p.secondary })))
-        .child(h_flex().flex_1().min_w_0().flex_wrap().items_start().gap_x(px(10.)).gap_y(px(4.)).child(div().flex_1().min_w(px(TEXT_LEAST)).pt(px(4.)).pb(px(3.)).child(said)).children(act))
+        .child(h_flex().flex_1().min_w_0().flex_wrap().items_start().gap_x(px(10.)).gap_y(px(4.)).child(div().flex_1().min_w(px(TEXT_LEAST)).pt(px(4.)).pb(px(3.)).child(text)).children(act))
         .child(shut)
 }
 
