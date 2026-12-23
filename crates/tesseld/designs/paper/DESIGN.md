@@ -14,6 +14,8 @@ colors:
     line: "#E6E0D5"
     selected: "#E1DACE"
   dark:
+    primary: "#F2EEE6"
+    on-primary: "#14120F"
     window: "#14120F"
     panel: "#0B0A08"
     raised: "#1E1B17"
