@@ -342,11 +342,12 @@ impl Shell {
         for (i, m) in profile.mcp.iter().enumerate() {
             let slug = m.slug();
             let id = format!("profile-mcp-{slug}");
+            let failed = self.seen_server(&slug) == Some("failed");
             let target = if m.command.is_empty() { m.url.clone() } else { std::iter::once(m.command.clone()).chain(m.args.iter().cloned()).collect::<Vec<_>>().join(" ") };
             tools = tools.child(
                 line(&p, id.clone(), i == 0)
                     .child(row_icon(&p, "icons/plug.svg"))
-                    .child(line_text(&p, m.name.clone(), target))
+                    .child(line_text(&p, m.name.clone(), if failed { "Each new chat tries again".into() } else { target }))
                     .child(match self.seen_server(&m.slug()) {
                         Some("needs-auth") => theme::badge("Needs sign-in", theme::needs(&p)),
                         Some(status) => server_state(status, &p),
