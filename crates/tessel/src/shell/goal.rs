@@ -975,8 +975,7 @@ impl Shell {
                     .child(div().flex_shrink_0().set(Type::Body).text_color(tone).child(word)),
             );
         }
-        let walk = walked(&goal.tried).map(|w| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(w).into_any_element());
-        Some(("Acceptance".into(), walk, list.into_any_element()))
+        Some(("Acceptance".into(), None, list.into_any_element()))
     }
 
     fn goal_lessons(&self) -> Option<Piece> {
