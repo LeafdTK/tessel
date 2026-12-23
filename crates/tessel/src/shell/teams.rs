@@ -445,7 +445,7 @@ impl Shell {
 
     fn crew_line(&self, t: &Crew, s: &State) -> (Option<(Mark, bool)>, String) {
         if !t.problems.is_empty() {
-            return (Some((Mark::Failed, false)), "Needs fixing before it can run".into());
+            return (Some((Mark::Needs, false)), "Needs fixing before it can run".into());
         }
         if let Some(j) = s.jobs.first().filter(|j| job_order(j.mark) <= 1) {
             let said = match (&j.who, j.mark) {
@@ -897,7 +897,7 @@ impl Shell {
             .test_support()
             .w_full()
             .gap(theme::z(12.))
-            .child(v_flex().w_full().gap(theme::z(8.)).children(t.problems.iter().map(|x| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(1.)).child(mark(Mark::Failed, false, &p))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(sentence(x))))))
+            .child(v_flex().w_full().gap(theme::z(8.)).children(t.problems.iter().map(|x| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(1.)).child(mark(Mark::Needs, false, &p))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(sentence(x))))))
             .child(if here {
                 h_flex()
                     .gap(theme::z(8.))
@@ -917,7 +917,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn crew_file(&self, t: &Crew) -> String {
+    pub(crate) fn crew_file(&self, t: &Crew) -> String {
         let named = t.problems.iter().find_map(|x| t.workflows.iter().find(|w| x.starts_with(&format!("{}: ", w.name)) && !w.path.is_empty()));
         if let Some(w) = named {
             return w.path.clone();
@@ -932,7 +932,7 @@ impl Shell {
         let broken = !t.problems.is_empty();
         let room = self.teams_page.room;
         let (kind, word) = if broken {
-            (Mark::Failed, "Needs fixing".to_owned())
+            (Mark::Needs, "Needs fixing".to_owned())
         } else if s.tally.asking > 0 {
             (Mark::Needs, if s.tally.asking == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.tally.asking) })
         } else if s.tally.busy() > 0 {

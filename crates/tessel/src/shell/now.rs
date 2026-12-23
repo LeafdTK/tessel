@@ -154,10 +154,10 @@ impl Shell {
         col.into_any_element()
     }
 
-    fn need_row(&self, key: String, who: &str, title: &str, lead: &str, mono: bool, roomy: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    fn need_row(&self, key: String, who: AnyElement, title: &str, lead: &str, mono: bool, roomy: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
         let p = self.palette.get();
         let lead = lead.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ");
-        frame::row(&p, key).cursor_pointer().child(frame::lead(face(who, theme::z(22.), Mood::Needs, &p))).child(
+        frame::row(&p, key).cursor_pointer().child(frame::lead(who)).child(
             v_flex()
                 .flex_1()
                 .min_w_0()
@@ -209,7 +209,7 @@ impl Shell {
         let id = t.id.clone();
         let lead = if self.plan_stalled(t) { self.doing(t) } else { self.need_lead(t, roomy) };
         let answer = self.need_answer(t, "now", cx);
-        self.need_row(format!("stage-task-{}", t.id), &t.id, &t.title, &lead, false, roomy)
+        self.need_row(format!("stage-task-{}", t.id), needing(&t.id, &p), &t.title, &lead, false, roomy)
             .children(self.project_note(&t.repo))
             .child(answer)
             .child(self.later_el(Later::Task(t.id.clone()), &t.id, cx))
@@ -262,7 +262,7 @@ impl Shell {
             let a = s.attention.as_ref();
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
         };
-        let row = self.need_row(format!("now-open-{id}"), &id.to_string(), self.chat_title(s), &lead, asking, roomy).children(self.project_note(super::map::chat_repo(s)));
+        let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), self.chat_title(s), &lead, asking, roomy).children(self.project_note(super::map::chat_repo(s)));
         let row = if asking && lead.chars().count() > ALLOW_IN_A_ROW {
             row.child(self.act_button(format!("now-read-{id}"), "Read it all", open, cx))
         } else if asking {
@@ -274,6 +274,25 @@ impl Shell {
             .child(frame::time(&p, super::stage::age_of(since, now)))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .into_any_element()
+    }
+
+    fn team_need(&self, t: &tessel_proto::team::Team, roomy: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let id = t.id.clone();
+        let lead = t.problems.first().map(|x| super::sentence(x)).unwrap_or_default();
+        self.need_row(format!("now-team-{}", t.id), super::teams::tile(t, 22., &p).into_any_element(), &t.name, &lead, false, roomy)
+            .child(self.team_fix(t, "now", cx))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))
+            .into_any_element()
+    }
+
+    pub(crate) fn team_fix(&self, t: &tessel_proto::team::Team, at: &str, cx: &mut Context<Self>) -> AnyElement {
+        if self.on_host() {
+            let id = t.id.clone();
+            return self.act_button(format!("{at}-team-open-{id}"), "Open", move |this, _, cx| this.open_room(&id, cx), cx);
+        }
+        let file = self.crew_file(t);
+        self.act_button(format!("{at}-team-edit-{}", t.id), "Edit its file", move |this, _, _| this.edit_workflow_file(&file), cx)
     }
 
     fn going_row(&self, id: String, who: &str, title: &str, repo: &str, hops: Vec<Hop>, doing: String, since: u64, mark: frame::Mark, live: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
@@ -317,9 +336,10 @@ impl Shell {
         let mut asks: Vec<&Task> = tasks.iter().copied().filter(|t| self.wants_you(t)).collect();
         asks.sort_by_key(|t| (t.state != TaskState::Review, t.state == TaskState::Landed));
         let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_wants(s)).collect();
-        let needs_total = asks.len() + talks.len();
+        let broken: Vec<&tessel_proto::team::Team> = self.crews().iter().filter(|t| !t.problems.is_empty() && self.on_board(&frame::Thing::Team(t))).collect();
+        let needs_total = broken.len() + asks.len() + talks.len();
         let roomy = needs_total <= ROOMY_UNTIL;
-        let mut needs: Vec<AnyElement> = Vec::new();
+        let mut needs: Vec<AnyElement> = broken.into_iter().take(NEEDS_SHOWN).map(|t| self.team_need(t, roomy, cx)).collect();
         for t in asks {
             if needs.len() < NEEDS_SHOWN {
                 needs.push(self.task_need(t, roomy, now, cx));
@@ -641,6 +661,10 @@ fn kept_path() -> std::path::PathBuf {
 
 pub(crate) fn load_kept() -> HashSet<String> {
     std::fs::read(kept_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn needing(who: &str, p: &Palette) -> AnyElement {
+    face(who, theme::z(22.), Mood::Needs, p).into_any_element()
 }
 
 pub(crate) fn told_you(s: &SessionSummary) -> bool {
