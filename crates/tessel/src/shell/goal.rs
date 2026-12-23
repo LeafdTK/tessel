@@ -816,10 +816,8 @@ impl Shell {
     }
 
     pub(crate) fn goal_card_time(&self, t: &Task, now: u64) -> Option<String> {
-        let started = t.session.is_some() || t.worker.is_some();
         match Lane::of(t) {
-            Lane::Snoozed | Lane::Todo | Lane::Needs => None,
-            Lane::Working if !started => None,
+            Lane::Snoozed | Lane::Todo => None,
             _ => Some(super::stage::age_of(self.goal_since(t), now)),
         }
     }
