@@ -133,7 +133,7 @@ impl Shell {
                     cx.notify();
                 }))
                 .into_any_element();
-            notice_card(&p, "ui-error", None, format!("Layout file has a mistake: {}", plainly(e)), true, Some(act), shut)
+            notice_card(&p, "ui-error", None, format!("Interface file has a mistake: {}", plainly(e)), true, Some(act), shut)
         });
         (notice.is_some() || layout.is_some()).then(|| v_flex().w_full().min_w_0().gap(px(6.)).children(layout).children(notice).into_any_element())
     }
