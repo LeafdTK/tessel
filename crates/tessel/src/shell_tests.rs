@@ -4040,6 +4040,7 @@ fn a_goal_s_only_question_is_answered_at_the_top_and_said_once(cx: &mut TestAppC
     let mut rig = watching(cx, "busy");
     answer_goal(&mut rig, cx);
     assert!(rig.exists(cx, "task-change") && rig.exists(cx, "goal-card-gb08") && !rig.exists(cx, "task-change-gb08") && !rig.exists(cx, "task-drop-gb08"));
+    assert!(!rig.exists(cx, "task-land-gb08"), "merging is on the page of the task it merges");
     rig.asked();
     rig.click(cx, "task-decide-gb08");
     assert!(rig.exists(cx, "goal-page"), "answering stays on the page");

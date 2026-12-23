@@ -221,7 +221,7 @@ impl Shell {
             under.push(self.answer_box(t, cx));
         }
         let own = !self.is_goal(t) && matches!(self.stage_focus(), Focus::Task(x) if x.id == t.id);
-        if !changing && (own || !open || blocked(t) || !lacks(t)) {
+        if !changing && (own || !open || !(blocked(t) || lacks(t))) {
             under.extend(self.stage_answers(t, self.look_shown(t), open, true, cx));
         }
         under

@@ -358,6 +358,7 @@ impl Shell {
         let id = t.id.clone();
         let mut row = h_flex().flex_wrap().gap(theme::z(8.)).items_center();
         let swatched = t.options.iter().any(|o| !o.shots.is_empty());
+        let own = matches!(self.stage_focus(), Focus::Task(x) if x.id == t.id) && !self.is_goal(t);
         let ask = |j: String, label: &'static str, kind: theme::ButtonKind, cx: &mut Context<Self>| {
             answer_button(&p, SharedString::from(format!("task-change-{j}")), label, kind, small, cx.listener(move |this, _, window, cx| {
                 this.answer_task(&j, false, window, cx);
@@ -388,7 +389,7 @@ impl Shell {
             }
             TaskState::Review if blocked(t) => {
                 row = row.when(!open, |d| d.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)));
-                if !t.changes.is_empty() {
+                if own && !t.changes.is_empty() {
                     row = row.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx));
                 }
             }
@@ -402,13 +403,13 @@ impl Shell {
                 row = row
                     .when(!open, |d| d.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    .when(own, |d| d.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
             }
             TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
                 row = row
                     .child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                    .when(own, |d| d.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
             }
             TaskState::Review => {
                 row = row
@@ -435,7 +436,7 @@ impl Shell {
                 row = row.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
             }
         }
-        if !t.state.finished() && !self.is_goal(t) && matches!(self.stage_focus(), Focus::Task(x) if x.id == t.id) {
+        if own && !t.state.finished() {
             let i = id.clone();
             row = row.child(answer_button(&p, SharedString::from(format!("task-drop-{id}")), "Drop", theme::ButtonKind::Ghost, small, cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))));
         }
