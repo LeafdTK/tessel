@@ -129,9 +129,9 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         attachments: vec![],
         land: None,
         ask: (state == TaskState::Review).then(|| "It changes how coupons stack with sales, which the task didn't say. Should a coupon apply on top of a sale price?".to_owned()),
-        summary: Some("Added a coupon field to the cart. Codes are checked on the server; percent and fixed discounts apply before tax, and expired codes are refused with a message under the field.".to_owned()),
-        changes: if matches!(state, TaskState::Draft | TaskState::Ready) { vec![] } else { ["src/cart/coupon.rs", "src/cart/view.rs", "tests/coupon.rs"].map(changed).to_vec() },
-        review: (state == TaskState::Landed).then(|| "Does what was asked, and the tests cover both kinds of discount.".to_owned()),
+        summary: did(id).0.map(str::to_owned),
+        changes: did(id).1.iter().map(|path| changed(path)).collect(),
+        review: did(id).2.map(str::to_owned),
         cleared: false,
         shots: vec![],
         options: vec![],
@@ -146,6 +146,21 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
             outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
         created_ms: now() - 3_600_000,
         updated_ms: now() - 60_000,
+    }
+}
+
+fn did(id: &str) -> (Option<&'static str>, &'static [&'static str], Option<&'static str>) {
+    match id.get(..5).unwrap_or(id) {
+        "t1a2b" => (Some("Added a coupon field to the cart. Codes are checked on the server; percent and fixed discounts apply before tax, and expired codes are refused with a message under the field."), &["src/cart/coupon.rs", "src/cart/view.rs", "tests/coupon.rs"], None),
+        "t3c4d" => (None, &["src/product/stock.rs"], None),
+        "t5e6f" => (Some("A webhook that fails is sent again after 30 seconds, then twice as long each time, up to 5 minutes. It gives up after a day and says so in the log."), &["src/hooks/retry.rs"], None),
+        "tab12" => (Some("Added a sitemap at /sitemap.xml. It lists every public page and product with the day it last changed, and robots.txt points to it."), &["src/sitemap.rs"], Some("Every public page is in it. Drafts, the cart and account pages are left out.")),
+        "tc8a5" => (Some("Followed the header from the proxy to the gateway. Production runs the same build that passes here, so only the reporter's own domain can show what's different."), &[], None),
+        "gb05" => (None, &["src/search/pods.rs"], None),
+        "gb06" => (None, &["src/export/csv.rs"], None),
+        "ts03" => (Some("Fixed 14 links in the docs that led nowhere."), &[], Some("Every link in the docs opens.")),
+        "ts04" => (Some("Wrote the release notes for 2.4 from its 31 merged pull requests."), &[], Some("Each note names what changed for the reader.")),
+        _ => (None, &[], None),
     }
 }
 
@@ -1411,6 +1426,11 @@ fn demo_diff(path: &str) -> String {
         "src/sitemap.rs" => "@@ -0,0 +1,11 @@\n+pub fn sitemap(shop: &Shop) -> Xml {\n+    let mut out = Xml::new(\"urlset\");\n+    for page in shop.pages().filter(|p| p.public) {\n+        out.push(url(&page.path, page.changed));\n+    }\n+    for product in shop.products() {\n+        out.push(url(&product.path(), product.changed));\n+    }\n+    out\n+}\n+\n",
         "src/search/pods.rs" => "@@ -14,4 +14,7 @@ impl Search {\n     pub fn run(&self, pods: &[Pod]) -> Matches {\n-        self.one(&pods[0])\n+        let mut all: Vec<Match> = pods.iter().flat_map(|p| self.one(p)).collect();\n+        all.sort_by_key(|m| m.at);\n+        all.dedup_by_key(|m| (m.at, m.line));\n+        all.into()\n     }\n }\n",
         "src/export/csv.rs" => "@@ -0,0 +1,8 @@\n+pub fn rows(table: &Table) -> String {\n+    let mut out = header(&table.columns);\n+    for row in &table.rows {\n+        out.push_str(&line(row));\n+    }\n+    out\n+}\n+\n",
+        "src/product/stock.rs" => "@@ -8,4 +8,9 @@ impl Product {\n     pub fn stock(&self) -> u32 {\n         self.stock\n     }\n+\n+    pub fn stock_left(&self, cache: &Counts) -> Option<u32> {\n+        let left = cache.get(self.id).unwrap_or(self.stock);\n+        (left <= LOW).then_some(left)\n+    }\n }\n",
+        "src/hooks/retry.rs" => "@@ -21,5 +21,8 @@ impl Hook {\n     fn next_try(&self) -> Option<Duration> {\n-        None\n+        if self.age() > DAY {\n+            return None;\n+        }\n+        Some((FIRST * 2u32.pow(self.tries)).min(MOST))\n     }\n \n     fn send(&self) -> Result<Status> {\n",
+        "src/sitemap.rs" => "@@ -0,0 +1,11 @@\n+pub fn sitemap(shop: &Shop) -> Xml {\n+    let mut out = Xml::new(\"urlset\");\n+    for page in shop.pages().filter(|p| p.public) {\n+        out.push(url(&page.path, page.changed));\n+    }\n+    for product in shop.products() {\n+        out.push(url(&product.path(), product.changed));\n+    }\n+    out\n+}\n+\n",
+        "src/search/pods.rs" => "@@ -14,4 +14,7 @@ impl Search {\n     pub fn run(&self, pods: &[Pod]) -> Matches {\n-        self.one(&pods[0])\n+        let mut all: Vec<Match> = pods.iter().flat_map(|p| self.one(p)).collect();\n+        all.sort_by_key(|m| m.at);\n+        all.dedup_by_key(|m| (m.at, m.line));\n+        all.into()\n     }\n }\n",
+        "src/export/csv.rs" => "@@ -0,0 +1,8 @@\n+pub fn rows(table: &Table) -> String {\n+    let mut out = header(&table.columns);\n+    for row in &table.rows {\n+        out.push_str(&line(row));\n+    }\n+    out\n+}\n+\n",
         _ => "@@ -0,0 +1,6 @@\n+#[test]\n+fn coupon_stacks_with_sale() {\n+    let cart = cart_with(sale(68, 54), coupon(\"SPRING10\"));\n+    assert_eq!(cart.total(), Money::cents(4860));\n+}\n+\n",
     };
     let old = if body.starts_with("@@ -0,0") { "/dev/null".to_owned() } else { format!("a/{path}") };
@@ -1541,7 +1561,7 @@ pub fn bench_render() -> Result<String, String> {
 mod tests {
     #[test]
     fn the_demo_diffs_parse() {
-        for path in ["src/cart/coupon.rs", "src/cart/view.rs", "tests/coupon.rs"] {
+        for path in ["src/cart/coupon.rs", "src/cart/view.rs", "tests/coupon.rs", "src/product/stock.rs", "src/hooks/retry.rs", "src/sitemap.rs", "src/search/pods.rs", "src/export/csv.rs"] {
             let files = gpui_kit::component::diff::DiffFile::parse(&super::demo_diff(path));
             assert!(files.as_ref().is_ok_and(|f| f.len() == 1), "{path}: {:?}", files.err());
         }
