@@ -62,7 +62,7 @@ pub(crate) enum Body {
 }
 
 fn column(wide: bool) -> Div {
-    v_flex().w_full().when(!wide, |d| d.max_w(theme::z(COLUMN)).mx_auto()).px(theme::z(super::frame::GUTTER))
+    v_flex().w_full().when(!wide, |d| d.max_w(theme::z(COLUMN))).px(theme::z(super::frame::GUTTER))
 }
 
 fn band(p: &Palette, wide: bool, h: Head) -> Div {
