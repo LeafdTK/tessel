@@ -128,20 +128,32 @@ fn run(n: u128, workflow: &str, name: &str, goal: &str, steps: &[(&str, &str)], 
     s
 }
 
+fn mornings() -> [u64; 2] {
+    use chrono::{Datelike, Duration, Local, TimeZone};
+    let today = Local::now().date_naive();
+    let mut last = (0..9)
+        .map(|back| today - Duration::days(back))
+        .filter(|d| d.weekday().num_days_from_monday() < 5)
+        .filter_map(|d| Local.from_local_datetime(&d.and_hms_opt(8, 0, 0)?).earliest())
+        .filter_map(|at| now().checked_sub(at.timestamp_millis() as u64 + 20 * MIN));
+    [last.next().unwrap_or_default(), last.next().unwrap_or_default()]
+}
+
 pub fn sessions(name: &str) -> Vec<SessionSummary> {
     let look = |n, goal: &str, at: usize, ago| run(n, "general/look-into", "Look into something", goal, &[("Research", if at > 0 { "done" } else { "working" }), ("Check", if at > 1 { "done" } else if at == 1 { "working" } else { "waiting" }), ("Answer", if at > 2 { "done" } else { "waiting" })], ago);
     let gdpr = |n, goal: &str, at: usize, ago| {
         let state = |i: usize| if i < at { "done" } else if i == at { "working" } else { "waiting" };
         run(n, "gdpr/requests", "Answer requests", goal, &[("Read what came in", state(0)), ("Find their data", state(1)), ("Draft the replies", state(2)), ("Check them", state(3))], ago)
     };
+    let [latest, before] = mornings();
     let mut out = vec![
         look(70, "Which of three queue libraries keeps up with a million jobs a day and still restarts cleanly", 1, 4 * MIN),
         look(71, "What changed in the App Store review rules this month", 3, 5 * HOUR),
         look(72, "Hotels near the venue that take groups of twelve", 3, 26 * HOUR),
         run(73, "general/write", "Write something", "The announcement for customers on the old plan", &[("Draft", "done"), ("Read it cold", "done"), ("Finish it", "done")], 50 * HOUR),
         gdpr(74, "Data requests, week 51", 4, 90 * HOUR),
-        run(75, "deadlines/morning", "Go through the list", "What's due", &[("Go through the list", "done")], 3 * HOUR),
-        run(76, "deadlines/morning", "Go through the list", "What's due", &[("Go through the list", "done")], 27 * HOUR),
+        run(75, "deadlines/morning", "Go through the list", "What's due", &[("Go through the list", "done")], latest),
+        run(76, "deadlines/morning", "Go through the list", "What's due", &[("Go through the list", "done")], before),
     ];
     if name == "room-private" {
         out.push(run(77, "gdpr/requests", "Answer requests", "Data requests, week 50", &[("Read what came in", "done"), ("Find their data", "failed"), ("Draft the replies", "waiting"), ("Check them", "waiting")], 200 * HOUR));
@@ -186,6 +198,15 @@ pub fn lead() -> SessionSnapshot {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_morning_list_ran_on_weekdays_at_eight() {
+        use chrono::{Datelike, Local, TimeZone, Timelike};
+        for ago in super::mornings() {
+            let began = Local.timestamp_millis_opt((super::now() - ago - 20 * super::MIN) as i64 + 5_000).unwrap();
+            assert!(began.hour() == 8 && began.weekday().num_days_from_monday() < 5, "{began}");
+        }
+    }
+
     #[test]
     fn every_team_scene_has_its_teams() {
         for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-chat", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long", "map-teams", "map-teams-over", "map-teams-long"] {
