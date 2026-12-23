@@ -75,7 +75,7 @@ fn band(p: &Palette, wide: bool, h: Head) -> Div {
                 Some(goal) => d
                     .child(h_flex().gap(theme::z(10.)).items_center().child(h.mark).child(div().set(Type::Focus).font_features(theme::tabular()).text_color(p.label).child(h.word)))
                     .when(!goal.is_empty(), |d| d.child(div().mt(theme::z(4.)).max_w(theme::z(READ_W + 40.)).set(Type::Body).text_color(p.secondary).child(goal))),
-                None => d.child(h_flex().gap(theme::z(8.)).items_center().child(h.mark).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if h.urgent { theme::needs(p) } else { p.secondary }).child(h.word))),
+                None => d.child(h_flex().gap(theme::z(8.)).items_center().child(h.mark).child(div().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if h.urgent { theme::needs(p) } else { p.secondary }).child(h.word))),
             })
             .when(!h.says.is_empty(), |d| d.child(div().mt(theme::z(8.)).max_w(theme::z(READ_W + 40.)).set(Type::Focus).text_color(p.label).child(h.says)))
             .children(h.under.into_iter().map(|u| div().w_full().mt(theme::z(16.)).child(u)))
@@ -100,6 +100,11 @@ pub(crate) fn detail_tab(p: &Palette, id: &'static str, name: &'static str, side
         .when(!on, |d| d.hover(|d| d.text_color(p.label)))
         .child(name)
         .children(side.map(|s| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(s)))
+}
+
+pub(crate) fn status_line(word: &str, step: &str) -> String {
+    let step = step.trim();
+    if step.is_empty() || step == word || step == "Queued" { word.to_owned() } else { format!("{word} · {step}") }
 }
 
 fn block(p: &Palette, first: bool, title: impl Into<SharedString>, side: Option<AnyElement>, body: impl IntoElement) -> Div {
@@ -226,6 +231,10 @@ impl Shell {
         let part = parts.iter().map(|(part, _)| *part).find(|x| *x == self.stage_part).unwrap_or_default();
         let tabs = self.part_tabs(parts, part, cx);
         let (word, _) = task_state(t, &p);
+        let word = match t.state {
+            TaskState::Review | TaskState::Landed | TaskState::Dropped | TaskState::Draft => word.to_owned(),
+            _ => status_line(word, &self.stage_doing(t)),
+        };
         let kind = self.mark_of(t);
         let head = Head { mark: mark(kind, self.task_live(t), &p), word: word.into(), urgent: kind == Mark::Needs, goal: None, says: self.task_says(t), under, tabs };
         let body = match part {
@@ -343,8 +352,7 @@ impl Shell {
                 _ => self.outcome(t).split(" as ").next().unwrap_or_default().to_owned(),
             },
             TaskState::Landed | TaskState::Dropped => self.outcome(t),
-            TaskState::Draft => t.title.clone(),
-            _ => self.stage_doing(t),
+            _ => t.title.clone(),
         }
     }
 
@@ -840,6 +848,14 @@ fn told(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_step_is_only_said_when_it_adds_something() {
+        assert_eq!(super::status_line("Working", "Building"), "Working · Building");
+        assert_eq!(super::status_line("Checking", "Checking"), "Checking");
+        assert_eq!(super::status_line("Working", " "), "Working");
+        assert_eq!(super::status_line("To do", "Queued"), "To do");
+    }
+
     #[test]
     fn a_result_leads_with_its_first_plain_sentence() {
         assert_eq!(super::headline("Added a coupon field to the cart. Codes are checked on the server."), Some(("Added a coupon field to the cart".into(), "Codes are checked on the server.".into())));

@@ -1,7 +1,7 @@
 use super::board::{limit_wait, page_card, page_row};
 use super::stage::{clip, first_sentences, needs_split, pr_open};
 use super::*;
-use super::task_page::{Body, Head, Part, Piece, pieces};
+use super::task_page::{Body, Head, Part, Piece, pieces, status_line};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use tessel_proto::proof::{How, Tried};
@@ -537,18 +537,18 @@ impl Shell {
         let (state, live) = self.goal_state(goal, kids);
         let over = settled(goal, kids);
         let waiting: Vec<&Task> = kids.iter().copied().filter(|k| self.wants_you(k)).collect();
-        let steps = kids.iter().filter(|k| k.state != TaskState::Dropped);
-        let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
         let changing = self.changing_task.as_deref() == Some(goal.id.as_str());
         let says = match goal.state {
             TaskState::Review => sentence(&super::task_page::asked(goal.ask.as_deref().unwrap_or("It waits for you.")).0),
-            TaskState::Draft => goal.title.clone(),
             TaskState::Dropped => String::new(),
             _ if over => walked(&goal.tried).map_or_else(|| "Finished".to_owned(), |w| format!("{} things work", w.trim_end_matches(" work"))),
             _ if waiting.len() == 1 => self.task_says(waiting[0]),
-            _ if waiting.len() > 1 => format!("{} tasks need you", waiting.len()),
-            _ if all > 0 => format!("{done} of {all} tasks done"),
-            _ => self.stage_doing(goal),
+            _ => goal.title.clone(),
+        };
+        let word = match waiting.len() {
+            n if n > 1 && goal.state != TaskState::Review => format!("{n} tasks need you"),
+            _ if goal.state == TaskState::Running => status_line(state.name(), &self.stage_doing(goal)),
+            _ => state.name().to_owned(),
         };
         let mut under = Vec::new();
         if changing {
@@ -572,7 +572,7 @@ impl Shell {
             }
             under.push(row.into_any_element());
         }
-        Head { mark: super::frame::mark(state, live, &p), word: state.name().into(), urgent: state == super::frame::Mark::Needs, goal: None, says, under, tabs: None }
+        Head { mark: super::frame::mark(state, live, &p), word: word.into(), urgent: state == super::frame::Mark::Needs, goal: None, says, under, tabs: None }
     }
 
     fn goal_pictures(&self, goal: &Task, cx: &mut Context<Self>) -> Option<Piece> {
