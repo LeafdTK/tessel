@@ -4236,8 +4236,7 @@ fn the_notifications_page_changes_one_thing_at_a_time_and_hides_what_would_do_no
     rig.click(cx, "notify-sound");
     rig.click(cx, "quiet-on");
     assert_eq!(sent_settings(&mut rig), [serde_json::json!({"notify": {"finished": false}}), serde_json::json!({"notify": {"sound": true}}), serde_json::json!({"notify": {"quiet": {"on": true}}})]);
-    rig.click(cx, "quiet-from-open");
-    assert!(!rig.exists(cx, "quiet-from-list"), "no times to pick while quiet hours are off");
+    assert!(!rig.exists(cx, "quiet-from-row"), "no times to pick while quiet hours are off");
 
     let settings = |notify: Notify| UiEvent::DaemonSettings(tessel_proto::DaemonSettings { notify: Some(notify), projects: None, ..Default::default() });
     rig.feed(cx, vec![settings(Notify { quiet: QuietHours { on: true, ..Default::default() }, changed_ms: 2, ..Default::default() })]);
@@ -4246,9 +4245,7 @@ fn the_notifications_page_changes_one_thing_at_a_time_and_hides_what_would_do_no
     assert_eq!(sent_settings(&mut rig), [serde_json::json!({"notify": {"quiet": {"from_min": 1380}}})]);
 
     rig.feed(cx, vec![settings(Notify { permission: false, question: false, finished: false, error: false, blocked: false, quiet: QuietHours { on: true, ..Default::default() }, changed_ms: 3, ..Default::default() })]);
-    rig.click(cx, "notify-sound");
-    rig.click(cx, "quiet-on");
-    assert!(sent_settings(&mut rig).is_empty(), "with nothing to notify about, neither can act");
+    assert!(!rig.exists(cx, "notify-sound-card") && !rig.exists(cx, "notify-quiet"), "with nothing to notify about, neither shows");
 }
 
 #[gpui_kit::test]
