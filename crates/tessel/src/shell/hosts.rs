@@ -1036,12 +1036,15 @@ impl Shell {
             .child(super::avatar::machine(icon, 28., 8., &p))
             .child(v_flex().flex_1().min_w_0().child(div().set(Type::Body).truncate().child(name)).when(!about.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(about))))
             .when(showing, |d| d.child(h_flex().gap_1().child(Icon::empty().path("icons/check.svg").size(z(13.)).text_color(p.accent)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Showing"))))
-            .when(!ready && self.hosts.run.as_ref().is_none_or(|r| r.done.is_some()), |d| {
-                d.children(host.map(|h| {
+            .when(!ready, |d| {
+                let run = self.hosts.run.as_ref().filter(|r| r.done.is_none());
+                d.children(host.filter(|h| run.is_none_or(|r| r.host != h.id)).map(|h| {
                     let to = h.id.clone();
-                    theme::button(&p, SharedString::from(format!("host-{}-set-up", h.id)), "Set up", None, theme::ButtonKind::Secondary)
-                        .test_support()
-                        .on_click(cx.listener(move |this, _, window, cx| this.host_setup(to.clone(), Options::default(), false, window, cx)))
+                    let button = theme::button(&p, SharedString::from(format!("host-{}-set-up", h.id)), "Set up", None, theme::ButtonKind::Secondary);
+                    match run {
+                        Some(_) => button.opacity(0.5).cursor_default().tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("One setup at a time").build(window, cx)).test_support(),
+                        None => button.on_click(cx.listener(move |this, _, window, cx| this.host_setup(to.clone(), Options::default(), false, window, cx))).test_support(),
+                    }
                 }))
             })
             .children(host.map(|h| self.host_menu(h, showing, cx))))
