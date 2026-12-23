@@ -418,7 +418,7 @@ fn talk_snapshot() -> UiEvent {
     let items = vec![
         item(1, ItemBody::User { text: "What's stuck right now, and why?".into(), attachments: vec![] }),
         item(2, tool("Bash", serde_json::json!({"command": "tesselctl task ls --json"}))),
-        item(3, ItemBody::Text { text: "Nothing is stuck. Coupons at checkout (t1a2b) waits on you: it asks whether a coupon should apply on top of a sale price. The webhook retries (t5e6f) are waiting on CI for pull request #42.".into(), streaming: false }),
+        item(3, ItemBody::Text { text: "Five things wait on you, the longest first:\n\n- **Move billing webhooks to the queue** needs a Stripe test key in `.env`.\n- **Coupons at checkout** asks if a coupon should apply on top of a sale price.\n- **Find why X-Access-Token bypass fails in production** needs an Orchard API token or a kubeconfig, and the reporter's domain.\n- **Test bypass headers** still fails its checks after 2 tries.\n- **Debug: PVC alert on msw** wants to restart `deploy/msw-api`.\n\nThe webhook retries aren't stuck: they wait for the checks of pull request #47.".into(), streaming: false }),
         item(4, ItemBody::User { text: "@t3c4d use the cached stock count, not a new query\n\nTasks mentioned: t3c4d (Show stock left on the product page, Running)".into(), attachments: vec![] }),
         item(5, tool("Bash", serde_json::json!({"command": "tesselctl task change t3c4d \"use the cached stock count\""}))),
         item(6, ItemBody::Text { text: "Told t3c4d. Its agent picks it up after the step it's on.".into(), streaming: false }),
