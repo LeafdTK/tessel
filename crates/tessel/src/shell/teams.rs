@@ -113,6 +113,17 @@ fn clock(h: u32, m: u32) -> String {
     format!("{h}:{m:02}")
 }
 
+fn nth(n: u32) -> String {
+    let end = match (n % 100, n % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{n}{end}")
+}
+
 pub(crate) fn cron_words(at: &str) -> String {
     let parts: Vec<&str> = at.split_whitespace().collect();
     let [min, hour, dom, month, dow] = parts.as_slice() else { return "On a schedule".into() };
@@ -122,7 +133,7 @@ pub(crate) fn cron_words(at: &str) -> String {
         ("*", "*", "*", Some(t)) => format!("Every day at {t}"),
         ("*", "*", "1-5" | "MON-FRI" | "mon-fri", Some(t)) => format!("Weekdays at {t}"),
         ("*", "*", d, Some(t)) if day(d).is_some() => format!("{} at {t}", day(d).unwrap_or_default()),
-        (d, "*", "*", Some(t)) if d.parse::<u32>().is_ok() => format!("On day {d} of the month at {t}"),
+        (d, "*", "*", Some(t)) if d.parse::<u32>().is_ok() => format!("Monthly on the {} at {t}", nth(d.parse().unwrap_or_default())),
         ("*", "*", "*", None) if *hour == "*" => match (min.parse::<u32>().ok(), min.strip_prefix("*/")) {
             (Some(0), _) => "Every hour".into(),
             (Some(m), _) => format!("Every hour at {m} past"),
@@ -1282,7 +1293,13 @@ mod tests {
             ("0 8 * * 1-5", "Weekdays at 8:00"),
             ("30 18 * * *", "Every day at 18:30"),
             ("0 9 * * 1", "Mondays at 9:00"),
-            ("5 6 1 * *", "On day 1 of the month at 6:05"),
+            ("5 6 1 * *", "Monthly on the 1st at 6:05"),
+            ("0 7 2 * *", "Monthly on the 2nd at 7:00"),
+            ("0 7 3 * *", "Monthly on the 3rd at 7:00"),
+            ("0 7 11 * *", "Monthly on the 11th at 7:00"),
+            ("0 7 13 * *", "Monthly on the 13th at 7:00"),
+            ("0 7 21 * *", "Monthly on the 21st at 7:00"),
+            ("0 7 30 * *", "Monthly on the 30th at 7:00"),
             ("0 * * * *", "Every hour"),
             ("*/15 * * * *", "Every 15 minutes"),
             ("0 8 * 1,6 2", "On a schedule"),
