@@ -428,7 +428,12 @@ impl Shell {
         let ending = tasks.iter().filter(|t| self.task_live(t) && !self.is_goal(t)).count();
         let ending = (ending > 0).then(|| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("{ending} finishing")));
         if let Some(until) = self.resting().filter(|_| !self.factory_paused()) {
-            col = col.child(frame::band(&p, Some(lead(Icon::empty().path("icons/moon.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), until, None).id("now-resting").test_support().children(ending));
+            col = col.child(frame::band(&p, Some(lead(Icon::empty().path("icons/moon.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), until, None).id("now-resting").test_support().children(ending).child(
+                theme::button(&p, "now-limit", "Change limit", None, theme::ButtonKind::Secondary).h(theme::z(26.)).test_support().on_click(cx.listener(|this, _, _, cx| {
+                    this.settings_section = "factory";
+                    this.open_settings(cx);
+                })),
+            ));
         } else if self.factory_paused() {
             col = col.child(
                 frame::band(&p, Some(lead(Icon::empty().path("icons/pause.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), "Paused", None)

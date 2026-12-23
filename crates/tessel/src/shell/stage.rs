@@ -292,7 +292,8 @@ impl Shell {
         let w = self.usage.iter().find(|w| w.name == "seven_day")?;
         let fresh = w.resets_at.is_some_and(|r| r <= (super::now_ms() / 1000) as i64);
         let rests = !fresh && self.week_cap().is_some_and(|c| w.used >= c);
-        rests.then(|| w.resets_at.map_or_else(|| "Resting".to_owned(), |r| format!("Resting until {}", super::composer::resets(r).trim_start_matches("at "))))
+        let limit = self.week_cap().filter(|c| *c < 1.0).map_or_else(|| "Weekly limit reached".to_owned(), |c| format!("Weekly limit of {:.0}% reached", c * 100.0));
+        rests.then(|| w.resets_at.map_or_else(|| limit.clone(), |r| format!("{limit}, back {}", super::composer::resets(r))))
     }
 
     fn in_goal(&self, t: &Task) -> bool {
@@ -308,7 +309,7 @@ impl Shell {
         let rests = cap.is_some_and(|c| used >= c);
         let tone = if used >= 0.9 { p.failed } else if rests || used >= 0.75 { p.label } else { p.secondary };
         let title = "Weekly usage";
-        let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage. Tasks rest at {:.0}%", c * 100.0));
+        let hint = cap.map_or_else(|| "Claude usage".to_owned(), |c| format!("Claude usage this week. The mark is your limit: tasks stop at {:.0}%", c * 100.0));
         Some(
             v_flex()
                 .id("usage-line")
