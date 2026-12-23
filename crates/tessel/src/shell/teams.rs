@@ -733,14 +733,18 @@ impl Shell {
         })
     }
 
-    fn needs_block(&self, s: &State, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn needs_block(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         let needs: Vec<&Job> = s.jobs.iter().filter(|j| j.mark == Mark::Needs).collect();
         if needs.is_empty() {
             return None;
         }
         let ask = theme::needs(&p);
-        Some(
+        let key = format!("team-{}-needs", t.id);
+        let open = self.stage_open.contains(&key);
+        let over = needs.len().saturating_sub(LISTED);
+        let more = (over > 0).then(|| self.goal_more(key, open, format!("Show {over} more"), "Show fewer", cx));
+        let card =
             v_flex()
                 .id("team-needs")
                 .test_support()
@@ -749,7 +753,7 @@ impl Shell {
                 .border_1()
                 .border_color(ask.opacity(0.45))
                 .bg(ask.opacity(0.07))
-                .children(needs.into_iter().take(LISTED).enumerate().map(|(i, j)| {
+                .children(needs.into_iter().take(if open { usize::MAX } else { LISTED }).enumerate().map(|(i, j)| {
                     let does = j.does.clone();
                     let key = match &j.does {
                         Doing::Run(s) => s.to_string(),
@@ -780,8 +784,8 @@ impl Shell {
                         }))
                         .when(j.asks.is_none(), |d| d.child(theme::button(&p, SharedString::from(format!("team-open-{key}")), "Answer", None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.open_job(&does, cx))).test_support()))
                 }))
-                .into_any_element(),
-        )
+                .into_any_element();
+        Some(v_flex().w_full().gap(theme::z(8.)).child(card).children(more).into_any_element())
     }
 
     pub(crate) fn open_job(&mut self, does: &Doing, cx: &mut Context<Self>) {
@@ -909,7 +913,7 @@ impl Shell {
         if broken {
             under.push(self.broken(t, cx));
         } else if room == Room::Work {
-            under.extend(self.needs_block(&s, cx));
+            under.extend(self.needs_block(t, &s, cx));
             under.push(self.ask_box(cx));
             under.extend(self.start_buttons(t, cx));
         }
@@ -919,7 +923,8 @@ impl Shell {
                 cx.notify();
             }))
         };
-        let tabs = (!broken).then(|| h_flex().gap(theme::z(20.)).child(tab("room-work", "Work", (!s.jobs.is_empty()).then(|| s.jobs.len().to_string()), Room::Work, cx)).child(tab("room-chat", "Chat", None, Room::Chat, cx)).into_any_element());
+        let listed = s.jobs.iter().filter(|j| j.mark != Mark::Needs).count();
+        let tabs = (!broken).then(|| h_flex().gap(theme::z(20.)).child(tab("room-work", "Work", (listed > 0).then(|| listed.to_string()), Room::Work, cx)).child(tab("room-chat", "Chat", None, Room::Chat, cx)).into_any_element());
         let head = Head { mark: mark(kind, s.working > 0 && kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, goal: Some(if t.goal.is_empty() { t.about.clone() } else { t.goal.clone() }), says: String::new(), under, tabs };
         let body = if room == Room::Chat && !broken { Body::Fills(self.room_chat(t, cx)) } else { Body::Scrolls(self.room_work(t, &s, cx)) };
         self.detail(format!("room-{}", t.id), head, false, body, self.room_rail(t, &s, cx))
