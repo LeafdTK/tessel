@@ -9,6 +9,7 @@ const RAIL: f32 = 300.;
 const MAT: f32 = theme::R_CARD;
 const MAT_PAD: f32 = 12.;
 const SHOT_H: f32 = 480.;
+const SHOT_WAIT_H: f32 = 96.;
 
 pub(crate) enum Focus<'a> {
     Now,
@@ -502,6 +503,7 @@ impl Shell {
                 .h(theme::z(24.))
                 .px(theme::z(8.))
                 .when(!on, |b| b.text_color(p.secondary))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(format!("In a window {w} wide")).build(window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.stage_shot = Some(i);
                     cx.notify();
@@ -523,13 +525,14 @@ impl Shell {
                 .id("stage-shot")
                 .test_support()
                 .w_full()
-                .h(theme::z(SHOT_H))
+                .h(theme::z(if shot.is_some() { SHOT_H } else { SHOT_WAIT_H }))
                 .relative()
                 .rounded(theme::z(MAT))
                 .overflow_hidden()
                 .bg(p.fill)
-                .child(div().absolute().inset_0().child(self.mat_el(MAT, cx)))
-                .child(
+                .when(shot.is_none(), |d| d.flex().items_center().justify_center().set(Type::Subheadline).text_color(p.secondary).child("Loading…"))
+                .when(shot.is_some(), |d| d.child(div().absolute().inset_0().child(self.mat_el(MAT, cx))))
+                .children(shot.map(|src| {
                     div().absolute().inset_0().flex().items_center().justify_center().p(theme::z(MAT_PAD)).child(
                         div()
                             .relative()
@@ -542,12 +545,9 @@ impl Shell {
                             .overflow_hidden()
                             .bg(p.window)
                             .shadow_md()
-                            .map(|d| match shot {
-                                Some(src) => d.child(div().absolute().inset_0().child(img(src).size_full().object_fit(ObjectFit::Contain))),
-                                None => d.flex().items_center().justify_center().set(Type::Body).text_color(p.secondary).child("Loading…"),
-                            }),
-                    ),
-                ),
+                            .child(div().absolute().inset_0().child(img(src).size_full().object_fit(ObjectFit::Contain))),
+                    )
+                })),
         );
         if screens.len() > 1 {
             let mut strip = h_flex().id("stage-strip").w_full().gap(theme::z(8.)).items_start().overflow_x_scroll();
