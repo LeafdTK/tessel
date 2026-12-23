@@ -591,22 +591,31 @@ impl Shell {
 
     fn stage_checks(&self, t: &Task, p: &Palette) -> Option<Piece> {
         let proof = t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.proof.as_ref());
-        let named = |name: String, command: &str| {
-            let command = command.to_owned();
-            v_flex().gap(theme::z(4.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name)).child(div().min_w_0().set(Type::Code).text_color(p.secondary).child(command))
+        let headed = |name: String| v_flex().gap(theme::z(4.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(name));
+        let code = |text: &str| div().min_w_0().set(Type::Code).text_color(p.secondary).child(text.to_owned());
+        let named = |name: String, command: &str, why: &str| {
+            let why = Some(why.trim()).filter(|w| !w.is_empty() && super::stage::new_tests(command).is_some());
+            headed(name)
+                .children(why.map(|w| div().id("task-check-why").test_support().set(Type::Body).line_height(theme::z(18.)).text_color(p.failed).child(sentence(w))))
+                .child(code(super::stage::new_tests(command).unwrap_or(command)))
         };
         let mut rows: Vec<Div> = Vec::new();
         if proof.is_none() {
-            rows.extend(failing_check(t).map(|c| named(check_name(&c, None), &c)));
+            rows.extend(failing_check(t).map(|c| named(check_name(&c, None), &c, "")));
         }
         for v in proof.iter().flat_map(|x| &x.verify).filter(|v| !v.ok) {
+            let head = named(check_name(&v.command, v.rule.as_deref()), &v.command, &v.output);
+            if super::stage::new_tests(&v.command).is_some() {
+                rows.push(head);
+                continue;
+            }
             let tail: Vec<&str> = v.output.lines().filter(|l| !l.trim().is_empty()).rev().take(6).collect();
             let none = !tail.iter().any(|l| tells_failure(l));
-            rows.push(named(check_name(&v.command, v.rule.as_deref()), &v.command).children(tail.into_iter().enumerate().rev().map(|(i, l)| div().min_w_0().set(Type::Code).text_color(if tells_failure(l) || (none && i == 0) { p.failed } else { p.secondary }).child(l.to_owned()))));
+            rows.push(head.children(tail.into_iter().enumerate().rev().map(|(i, l)| div().min_w_0().set(Type::Code).text_color(if tells_failure(l) || (none && i == 0) { p.failed } else { p.secondary }).child(l.to_owned()))));
         }
         for tr in proof.iter().flat_map(|x| &x.tried).filter(|t| !t.ok) {
             let said = tr.said.trim().to_owned();
-            rows.push(v_flex().gap(theme::z(4.)).child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(tr.title.clone())).when(!said.is_empty(), |d| d.child(div().set(Type::Body).line_height(theme::z(18.)).text_color(p.secondary).child(said))));
+            rows.push(headed(tr.title.clone()).when(!said.is_empty(), |d| d.child(div().set(Type::Body).line_height(theme::z(18.)).text_color(p.secondary).child(said))));
         }
         if rows.is_empty() {
             return None;

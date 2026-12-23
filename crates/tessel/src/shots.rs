@@ -345,7 +345,7 @@ fn failing_chat() -> SessionSummary {
         verify: vec![
             ran("bun run typecheck", true, ""),
             ran("bun run lint", true, ""),
-            ran("the new tests fail without the change (apps/server/test/engine-guard.test.ts)", false, "132 pass\n0 fail\nRan 132 tests across 1 file.\nThe new tests pass on the base commit too."),
+            ran("the new tests fail without the change (apps/server/test/engine-guard.test.ts)", false, "they pass on the commit this started from too, so they don't test this change: make them fail without the fix, pass with it"),
             ran("bun test apps/server", true, ""),
         ],
         tried: Vec::new(),

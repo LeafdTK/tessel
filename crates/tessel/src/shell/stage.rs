@@ -568,13 +568,19 @@ pub(crate) fn first_sentences(text: &str, most: usize) -> String {
     cut.trim().to_owned()
 }
 
+const NEW_TESTS: &str = "the new tests fail without the change";
+
+pub(crate) fn new_tests(command: &str) -> Option<&str> {
+    command.strip_prefix(NEW_TESTS)?.trim().strip_prefix('(')?.strip_suffix(')')
+}
+
 pub(crate) fn check_name(command: &str, rule: Option<&str>) -> String {
     if let Some(r) = rule {
         return super::sentence(&r.replace(['-', '_'], " "));
     }
     let c = command.to_ascii_lowercase();
     let named = [
-        ("the new tests fail without the change", "New tests fail first"),
+        (NEW_TESTS, "New tests fail first"),
         ("generate", "Generated files"),
         ("format", "Format"),
         ("fmt", "Format"),
@@ -1332,6 +1338,8 @@ mod tests {
         assert_eq!(check_name("before=$(git status --porcelain); pnpm --filter docs generate >/dev/null", None), "Generated files");
         assert_eq!(check_name("cd apps/cli && go test ./cmd/", None), "CLI parity");
         assert_eq!(check_name("the new tests fail without the change (a.test.ts)", None), "New tests fail first");
+        assert_eq!(super::new_tests("the new tests fail without the change (a.test.ts, b.test.ts)"), Some("a.test.ts, b.test.ts"));
+        assert_eq!(super::new_tests("cargo test"), None);
         assert_eq!(check_name("pnpm format:check", None), "Format");
         assert_eq!(check_name("make it", Some("no-comments")), "No comments");
     }
