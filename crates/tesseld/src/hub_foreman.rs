@@ -43,7 +43,7 @@ fn told(brief: &str) -> u64 {
 
 impl Hub {
     fn foreman_brief(&self) -> String {
-        format!("\n\n{FOREMAN}\n\n{}{}{}", crate::board::machines(std::path::Path::new("/")), self.projects_brief(), crate::board::taste_brief(&self.cfg.paths.home))
+        format!("\n\n{FOREMAN}\n\n{}{}{}", crate::board::machines(std::path::Path::new("/")), format!("{}{}", self.projects_brief(), self.designs_brief()), crate::board::taste_brief(&self.cfg.paths.home))
     }
 
     pub(super) fn foreman_note(&mut self, session: SessionId) -> String {
@@ -68,6 +68,17 @@ impl Hub {
                 l.restart_when_idle = true;
             }
         }
+    }
+
+    fn designs_brief(&self) -> String {
+        let home = &self.cfg.paths.home;
+        let default = crate::design::default(home);
+        let mut out = String::from("\n\nDesigns a new app can have (how it looks, and the patterns its screens are made of), for op repo with design:");
+        for d in crate::design::all(home) {
+            out.push_str(&format!("\n- {}{}: {}", d.slug, if default.as_deref() == Some(d.slug.as_str()) { " (used unless you name another)" } else { "" }, if d.about.is_empty() { d.name } else { d.about }));
+        }
+        out.push_str("\n- none: the app gets a look of its own");
+        out
     }
 
     fn projects_brief(&self) -> String {

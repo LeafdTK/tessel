@@ -154,14 +154,37 @@ impl Hub {
         }
     }
 
-    pub(super) fn repo_create(&mut self, client: ClientId, id: u64, name: String, owner: Option<String>) {
+    pub(super) fn repo_create(&mut self, client: ClientId, id: u64, name: String, owner: Option<String>, design: Option<String>) {
         let slug = repo_slug(&name);
+        let kept = self.cfg.paths.home.clone();
+        let design = match design.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+            Some("none") => None,
+            Some(d) => Some(d.to_owned()),
+            None => crate::design::default(&kept),
+        };
         let tx = self.tx.clone();
         let env = self.sign_in_env();
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         tokio::spawn(async move {
-            let result = make_repo(&home, &slug, owner.as_deref(), &env).await.map_err(|e| RpcError::new(ErrorCode::Internal, e));
+            let result = make_repo(&home, &slug, owner.as_deref(), design.as_deref().map(|d| (kept.as_path(), d)), &env).await.map_err(|e| RpcError::new(ErrorCode::Internal, e));
             let _ = tx.send(HubMsg::RepoMade { client, id, name: slug, result });
+        });
+    }
+
+    pub(super) fn designs(&self, added: Option<String>) -> Response {
+        let home = &self.cfg.paths.home;
+        let repos: std::collections::BTreeSet<&String> = self.settings.groups.iter().flat_map(|g| &g.repos).collect();
+        let used = repos.into_iter().filter_map(|r| crate::design::of(std::path::Path::new(r)).map(|d| tessel_proto::design::DesignUse { repo: r.clone(), name: d.name })).collect();
+        Response::Designs { designs: crate::design::all(home), default: crate::design::default(home), used, added }
+    }
+
+    pub(super) fn design_use(&mut self, client: ClientId, id: u64, repo: String, slug: String) {
+        let (home, tx) = (self.cfg.paths.home.clone(), self.tx.clone());
+        let token = self.sign_in_env().into_iter().find(|(k, _)| k == "GH_TOKEN").map(|(_, v)| v);
+        let known = self.settings.groups.iter().any(|g| g.repos.contains(&repo));
+        tokio::spawn(async move {
+            let result = if known { use_design(&home, std::path::Path::new(&repo), &slug, token.as_deref()).await } else { Err(format!("{repo} isn't one of your projects")) };
+            let _ = tx.send(HubMsg::DesignPut { client, id, result });
         });
     }
 
@@ -181,13 +204,37 @@ impl Hub {
     }
 }
 
+async fn use_design(home: &std::path::Path, repo: &std::path::Path, slug: &str, token: Option<&str>) -> Result<(), String> {
+    let own = crate::board::factory(repo).decides_itself;
+    if own && crate::board::git(repo, &["symbolic-ref", "-q", "HEAD"]).is_none() {
+        return Err(format!("{} isn't on a branch right now, so the design can't be committed there", repo.display()));
+    }
+    let name = crate::design::put(home, slug, repo)?;
+    if !own {
+        return Ok(());
+    }
+    let subject = format!("chore: use the {name} design");
+    for args in [vec!["add", crate::design::DIR], vec!["-c", "user.name=tessel", "-c", "user.email=tessel@users.noreply.github.com", "commit", "-qm", subject.as_str(), "--", crate::design::DIR]] {
+        let out = tokio::process::Command::new("git").arg("-C").arg(repo).args(&args).output().await.map_err(|e| e.to_string())?;
+        let same = String::from_utf8_lossy(&out.stdout).contains("nothing to commit") || String::from_utf8_lossy(&out.stdout).contains("nothing added to commit");
+        if !out.status.success() && !same {
+            return Err(format!("git {}: {}", args[0], String::from_utf8_lossy(&out.stderr).trim()));
+        }
+    }
+    bring_up_to_date(repo, token).await
+}
+
 const GOAL_SETTINGS: &str = "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\nactions = \"off\"\n";
 
 const ACTIONS_OFF: [&str; 6] = ["api", "-X", "PUT", "repos/{owner}/{repo}/actions/permissions", "-F", "enabled=false"];
 
-async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env: &[(String, String)]) -> Result<(String, String), String> {
+async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, design: Option<(&std::path::Path, &str)>, env: &[(String, String)]) -> Result<(String, String), String> {
     if slug.is_empty() {
         return Err("the repository needs a name".into());
+    }
+    if let Some((kept, name)) = design.filter(|(kept, name)| !crate::design::all(kept).iter().any(|d| d.slug == crate::design::slug(name))) {
+        let have = crate::design::all(kept).into_iter().map(|d| d.slug).collect::<Vec<_>>().join(", ");
+        return Err(format!("there's no design called {name}. there are: {have}, or none"));
     }
     let apps = home.join("apps");
     std::fs::create_dir_all(&apps).map_err(|e| e.to_string())?;
@@ -222,7 +269,10 @@ async fn make_repo(home: &std::path::Path, slug: &str, owner: Option<&str>, env:
     let dir = path.join(".tessel");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("settings.toml"), GOAL_SETTINGS).map_err(|e| e.to_string())?;
-    for args in [vec!["add", ".tessel/settings.toml"], vec!["-c", "user.name=tessel", "-c", "user.email=tessel@users.noreply.github.com", "commit", "-qm", "chore: let tessel merge its proved work"], vec!["push", "-q", "origin", "HEAD"]] {
+    if let Some((kept, name)) = design {
+        crate::design::put(kept, name, &path)?;
+    }
+    for args in [vec!["add", ".tessel"], vec!["-c", "user.name=tessel", "-c", "user.email=tessel@users.noreply.github.com", "commit", "-qm", "chore: let tessel merge its proved work"], vec!["push", "-q", "origin", "HEAD"]] {
         let out = tokio::process::Command::new("git").arg("-C").arg(&path).args(&args).envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str()))).output().await.map_err(|e| e.to_string())?;
         if !out.status.success() {
             return Err(format!("setting it up: git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));

@@ -94,6 +94,11 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             tessel, never given to agents. Slack messages to you wait while
                                             you're in a meeting. your email tells it which ones you declined
   tesselctl calendar [--json]               today's events
+  tesselctl design [ls|show NAME] [--json]  how your apps look: colours, type, and the patterns screens are made of
+  tesselctl design add FROM                 one from a folder, an https link to a DESIGN.md or a GitHub repository
+  tesselctl design use NAME [REPO]          give a project (or this folder's) that design
+  tesselctl design default NAME|none        what new apps get
+  tesselctl design rm NAME
   tesselctl host run NAME -- COMMAND        run a shell command on a vercel box, and print what it says
   tesselctl host tailscale NAME [--key]     put a vercel box on your tailnet, with kubectl to your cluster
                                             (--key: pipe in a reusable, ephemeral auth key first)
@@ -1083,6 +1088,46 @@ async fn run() -> anyhow::Result<()> {
             }
             if messages.is_empty() {
                 println!("nobody said that in a chat");
+            }
+        }
+        "design" | "designs" => {
+            let rest = std::mem::take(&mut args.rest);
+            let (op, name) = (rest.first().map_or("ls", String::as_str), rest.get(1).cloned());
+            let named = || name.clone().ok_or_else(|| anyhow::anyhow!("usage: tesselctl design {op} {}", if op == "add" { "FROM" } else { "NAME" }));
+            let req = match op {
+                "ls" | "show" => Request::Designs,
+                "add" => {
+                    let from = named()?;
+                    let here = std::path::Path::new(&from).canonicalize().ok().map(|p| p.to_string_lossy().into_owned());
+                    Request::DesignAdd { from: here.unwrap_or(from) }
+                }
+                "use" => {
+                    let at = rest.get(2).map_or_else(std::env::current_dir, |r| Ok(std::path::PathBuf::from(r)))?;
+                    let at = at.canonicalize().map_err(|e| anyhow::anyhow!("{}: {e}", at.display()))?;
+                    Request::DesignUse { repo: at.to_string_lossy().into_owned(), slug: named()? }
+                }
+                "default" => Request::DesignDefault { slug: Some(named()?).filter(|n| n != "none") },
+                "rm" => Request::DesignRemove { slug: named()? },
+                other => bail!("design has no {other}: ls, show, add, use, default or rm"),
+            };
+            let Response::Designs { designs, default, used, added } = client.request(req).await? else { bail!("unexpected reply") };
+            if op == "show" {
+                let want = named()?.to_lowercase();
+                let d = designs.iter().find(|d| d.slug == want || d.name.to_lowercase() == want).ok_or_else(|| anyhow::anyhow!("there's no design called {want}"))?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(d)?);
+                } else {
+                    print!("{}", design_text(d));
+                }
+            } else if json {
+                println!("{}", serde_json::to_string_pretty(&designs)?);
+            } else {
+                for d in designs.iter().filter(|d| added.as_ref().is_none_or(|a| *a == d.slug)) {
+                    let apps = used.iter().filter(|u| u.name == d.name).count();
+                    let mark = if default.as_deref() == Some(d.slug.as_str()) { "  new apps get it" } else { "" };
+                    println!("{:<16} {} patterns  {} colours  used by {apps}{mark}  {}", d.slug, d.patterns.len(), d.colors.len(), d.about);
+                    d.problems.iter().for_each(|p| println!("  {p}"));
+                }
             }
         }
         "calendar" => {
@@ -2283,6 +2328,23 @@ fn task_detail(t: &tessel_proto::task::Task) -> Vec<String> {
     }
     if let Some(f) = t.failure {
         out.push(format!("failure  {}", f.word()));
+    }
+    out
+}
+
+fn design_text(d: &tessel_proto::design::Design) -> String {
+    let mut out = format!("{}  {}\n", d.name, d.about);
+    let tokens = |t: &[tessel_proto::design::Token]| t.iter().map(|t| format!("{} {}", t.name, t.value)).collect::<Vec<_>>().join("  ");
+    for (head, line) in [("colours", tokens(&d.colors)), ("corners", tokens(&d.rounded)), ("spacing", tokens(&d.spacing)), ("type", d.faces.iter().map(|f| format!("{} {} {} {}", f.name, f.family, f.size, f.weight)).collect::<Vec<_>>().join("  "))] {
+        if !line.is_empty() {
+            out.push_str(&format!("{head:<9}{line}\n"));
+        }
+    }
+    for p in &d.patterns {
+        out.push_str(&format!("\n{} ({}): {}\n", p.name, p.id, p.when));
+        for (head, lines) in [("holds", &p.holds), ("free", &p.free), ("never", &p.never)] {
+            lines.iter().for_each(|l| out.push_str(&format!("  {head:<6}{l}\n")));
+        }
     }
     out
 }

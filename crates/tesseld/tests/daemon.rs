@@ -4080,6 +4080,48 @@ async fn a_goal_held_up_by_a_leftover_pull_request_asks_its_planner_and_dropping
     assert!(moved.ask.unwrap().starts_with("None of its steps landed"), "it no longer waits on that pull request");
 }
 
+#[tokio::test]
+async fn a_design_added_from_a_folder_reaches_a_project_its_agents_and_its_reviewers() {
+    let d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let home = d.cfg.paths.home.clone();
+    let (repo, origin, theirs) = (home.join("ports"), home.join("origin.git"), home.join("theirs"));
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::create_dir_all(theirs.join("patterns")).unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\ndecide = \"self\"\n").unwrap();
+    git(&home, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["remote", "add", "origin", origin.to_str().unwrap()], &["add", "-A"], &["commit", "-q", "-m", "feat: start"], &["push", "-q", "-u", "origin", "main"]] {
+        git(&repo, args);
+    }
+    let at = repo.to_string_lossy().into_owned();
+    c.request(Request::SetSettings { patch: serde_json::json!({"groups": [{"name": "ports", "repos": [at]}]}) }).await.unwrap();
+
+    let Response::Designs { designs, default, used, .. } = c.request(Request::Designs).await.unwrap() else { panic!() };
+    assert!(designs.iter().all(|d| d.builtin) && designs.len() == 2 && default.as_deref() == Some("slate") && used.is_empty());
+    assert!(c.request(Request::DesignAdd { from: theirs.to_string_lossy().into_owned() }).await.unwrap_err().to_string().contains("no DESIGN.md"));
+    std::fs::write(theirs.join("DESIGN.md"), "---\nname: Night Shift\ncolors:\n  primary: \"#FF8800\"\n---\n").unwrap();
+    std::fs::write(theirs.join("patterns/timeline.md"), "---\nname: Timeline\nwhen: Things in time.\n---\n## Holds\n- Newest first.\n").unwrap();
+    let Response::Designs { designs, added, .. } = c.request(Request::DesignAdd { from: theirs.to_string_lossy().into_owned() }).await.unwrap() else { panic!() };
+    assert_eq!((designs.len(), added.as_deref()), (3, Some("night-shift")));
+
+    let Response::Designs { used, .. } = c.request(Request::DesignUse { repo: at.clone(), slug: "night-shift".into() }).await.unwrap() else { panic!() };
+    assert_eq!(used, [tessel_proto::design::DesignUse { repo: at.clone(), name: "Night Shift".into() }]);
+    assert!(git(&origin, &["ls-tree", "-r", "--name-only", "main"]).contains(".tessel/design/patterns/timeline.md"), "it's where cloud workers get it");
+    assert!(git(&repo, &["status", "--porcelain"]).is_empty());
+    assert!(c.request(Request::DesignUse { repo: home.to_string_lossy().into_owned(), slug: "slate".into() }).await.is_err(), "only a project gets one");
+
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: at, title: "Port list".into(), spec: "rows".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let id = task_until(&c, &task.id, "started", |t| t.session.is_some()).await.session.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("Night Shift") && l.contains("- timeline: Things in time.")) {
+        assert!(tokio::time::Instant::now() < deadline, "its agent is told the design and its patterns");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let Response::Rules { rulebook } = c.request(Request::Rules { session: id }).await.unwrap() else { panic!() };
+    assert!(rulebook.rules.iter().any(|r| r.id == "pattern-timeline"), "and what looks at its screens checks them");
+    c.request(Request::DesignRemove { slug: "night-shift".into() }).await.unwrap();
+}
+
 fn auto_repo(d: &Daemon) -> PathBuf {
     let repo = d.cfg.paths.home.join("mooring");
     std::fs::create_dir_all(repo.join(".tessel")).unwrap();

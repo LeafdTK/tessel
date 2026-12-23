@@ -131,6 +131,9 @@ pub fn load_with(workspace: &Path, root: &Path, holdouts: Option<&Path>) -> Rule
         dirs.push(workspace);
     }
     dirs.push(root);
+    if let Some(dir) = dirs.iter().find(|d| d.join(crate::design::DIR).join(crate::design::FILE).is_file()) {
+        rules.extend(crate::design::rules(dir).into_iter().map(|r| (r.id.clone(), r)));
+    }
     for dir in dirs {
         for (path, text) in md_files(&dir.join(RULES)) {
             match parse_rule(&stem(&path), &rel(dir, &path), &text) {

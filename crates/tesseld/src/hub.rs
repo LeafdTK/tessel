@@ -117,6 +117,8 @@ pub enum HubMsg {
     TaskNote { task: String, text: String },
     PrPicked { client: ClientId, id: u64, cmd_id: Uuid, session: SessionId, queue: bool, result: Result<(Vec<String>, String), RpcError> },
     PrFeedback { task: String, result: Result<Option<crate::prwatch::Feedback>, String> },
+    DesignAdded { client: ClientId, id: u64, result: Result<String, String> },
+    DesignPut { client: ClientId, id: u64, result: Result<(), String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
     Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
@@ -988,6 +990,14 @@ impl Hub {
             HubMsg::TaskNote { task, text } => {
                 self.note(&task, "tessel", text);
                 self.task_saved(&task);
+            }
+            HubMsg::DesignAdded { client, id, result } => {
+                let result = result.map(|slug| self.designs(Some(slug))).map_err(|e| RpcError::new(ErrorCode::Invalid, e));
+                self.respond(client, id, result);
+            }
+            HubMsg::DesignPut { client, id, result } => {
+                let result = result.map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e));
+                self.respond(client, id, result);
             }
             HubMsg::RepoMade { client, id, name, result } => self.repo_made(client, id, name, result),
             HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),
@@ -1918,8 +1928,23 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::SessionNotify { session, kind, text } => self.apply(session, Input::Notify { blocked: kind.trim() == "blocked", text }).map(|_| Response::Ack),
             Request::Presence => Ok(Response::Presence { here: self.here(), idle_ms: now_ms().saturating_sub(self.acted_ms) }),
             Request::Decided { id, text } => self.decided(&id, text),
-            Request::RepoCreate { name, owner } => {
-                self.repo_create(client, id, name, owner);
+            Request::RepoCreate { name, owner, design } => {
+                self.repo_create(client, id, name, owner, design);
+                return None;
+            }
+            Request::Designs => Ok(self.designs(None)),
+            Request::DesignAdd { from } => {
+                let (home, env, tx) = (self.cfg.paths.home.clone(), self.sign_in_env(), self.tx.clone());
+                tokio::spawn(async move {
+                    let result = crate::design::add(&home, &from, &env).await;
+                    let _ = tx.send(HubMsg::DesignAdded { client, id, result });
+                });
+                return None;
+            }
+            Request::DesignRemove { slug } => crate::design::remove(&self.cfg.paths.home, &slug).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
+            Request::DesignDefault { slug } => crate::design::set_default(&self.cfg.paths.home, slug.as_deref()).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
+            Request::DesignUse { repo, slug } => {
+                self.design_use(client, id, repo, slug);
                 return None;
             }
             Request::ClaudeToken { token, name } => self.set_claude_token(token, name),
@@ -2883,7 +2908,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             workspace_env.extend(crate::worktree::shared_build(Path::new(&cwd0), Path::new(&repo0)));
         }
         workspace_env.extend(egress_env);
-        let brief = self.foreman_note(session);
+        let tasked = self.tasks.values().any(|t| t.session == Some(session));
+        let brief = self.foreman_note(session) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
         if !Path::new(&cwd).is_dir() {

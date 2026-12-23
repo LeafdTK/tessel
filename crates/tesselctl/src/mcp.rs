@@ -103,11 +103,12 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Board tasks, ids by prefix. add (title, spec, repo, after, goal, ready, plan, accept), accept (items: a goal's list; id, accept: a step's), note (text, after), tell, decide, remember, outcome (text), choose (index), due (text), settings (patch), repo (title, owner), notify (kind, text)",
+            "description": "Tasks, ids by prefix. add (title, spec, repo, after, goal, ready, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text)",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
+                "design": {"type": "string"},
                 "kind": {"type": "string"},
                 "patch": {"type": "object"},
                 "index": {"type": "integer"},
@@ -516,7 +517,8 @@ impl Server {
                     }
                     "repo" => {
                         let owner = Some(s("owner")).filter(|o| !o.trim().is_empty());
-                        match self.ask(Request::RepoCreate { name: s("title"), owner }).await? {
+                        let design = Some(s("design")).filter(|d| !d.trim().is_empty());
+                        match self.ask(Request::RepoCreate { name: s("title"), owner, design }).await? {
                             Response::Repo { path, url } => format!("made {url}, checked out at {path}; it's a project now: add tasks with repo set to its name"),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }

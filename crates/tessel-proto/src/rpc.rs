@@ -368,6 +368,23 @@ pub enum Request {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        design: Option<String>,
+    },
+    Designs,
+    DesignAdd {
+        from: String,
+    },
+    DesignRemove {
+        slug: String,
+    },
+    DesignDefault {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slug: Option<String>,
+    },
+    DesignUse {
+        repo: String,
+        slug: String,
     },
     TaskEvents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1210,6 +1227,15 @@ pub enum Response {
         profile: crate::profile::Profile,
         #[serde(default)]
         found: Vec<crate::profile::FoundServer>,
+    },
+    Designs {
+        designs: Vec<crate::design::Design>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        used: Vec<crate::design::DesignUse>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        added: Option<String>,
     },
     Keys {
         keys: Vec<crate::keys::KeyInfo>,

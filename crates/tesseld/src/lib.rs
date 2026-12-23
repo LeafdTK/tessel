@@ -11,6 +11,7 @@ pub mod browser;
 pub mod land;
 pub mod lessons;
 pub mod checkpoint;
+pub mod design;
 pub mod checkup;
 pub mod calendar;
 pub mod ci;
