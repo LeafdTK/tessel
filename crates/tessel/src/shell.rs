@@ -57,7 +57,7 @@ mod notify;
 mod archive;
 mod overview;
 pub(crate) mod later;
-mod map;
+pub(crate) mod map;
 mod workflows;
 mod panes;
 pub(crate) mod projects;

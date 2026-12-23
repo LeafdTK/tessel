@@ -58,6 +58,7 @@ impl GoalView {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Lane {
+    Snoozed,
     Todo,
     Working,
     Checking,
@@ -66,11 +67,11 @@ pub(crate) enum Lane {
 }
 
 impl Lane {
-    pub(crate) const ALL: [Lane; 5] = [Lane::Todo, Lane::Working, Lane::Checking, Lane::Needs, Lane::Done];
+    pub(crate) const ALL: [Lane; 6] = [Lane::Snoozed, Lane::Todo, Lane::Working, Lane::Checking, Lane::Needs, Lane::Done];
 
     pub(crate) fn of(t: &Task) -> Lane {
         match t.state {
-            _ if super::later::asleep_task(t, now_ms()) => Lane::Todo,
+            _ if super::later::asleep_task(t, now_ms()) => Lane::Snoozed,
             TaskState::Running if limit_wait(t).is_some() => Lane::Todo,
             TaskState::Running | TaskState::Planned => Lane::Working,
             TaskState::Proving | TaskState::Landing | TaskState::Checking => Lane::Checking,
@@ -84,6 +85,7 @@ impl Lane {
     pub(crate) fn mark(self) -> super::frame::Mark {
         use super::frame::Mark;
         match self {
+            Lane::Snoozed => Mark::Snoozed,
             Lane::Todo => Mark::Queued,
             Lane::Working => Mark::Working,
             Lane::Checking => Mark::Checking,
@@ -98,6 +100,7 @@ impl Lane {
 
     pub(crate) fn id(self) -> &'static str {
         match self {
+            Lane::Snoozed => "snoozed",
             Lane::Todo => "todo",
             Lane::Working => "working",
             Lane::Checking => "checking",
@@ -818,15 +821,15 @@ impl Shell {
     pub(crate) fn goal_card_time(&self, t: &Task, now: u64) -> Option<String> {
         let started = t.session.is_some() || t.worker.is_some();
         match Lane::of(t) {
-            Lane::Todo | Lane::Needs => None,
+            Lane::Snoozed | Lane::Todo | Lane::Needs => None,
             Lane::Working if !started => None,
             _ => Some(super::stage::age_of(self.goal_since(t), now)),
         }
     }
 
-    pub(crate) fn goal_card_line(&self, t: &Task, now: u64) -> String {
+    pub(crate) fn goal_card_line(&self, t: &Task) -> String {
         match Lane::of(t) {
-            Lane::Todo if super::later::asleep_task(t, now) => sentence(&super::later::until_label(t.snoozed.as_ref().map_or(0, |z| z.until_ms), chrono::Local::now())),
+            Lane::Snoozed => sentence(&super::later::until_label(t.snoozed.as_ref().map_or(0, |z| z.until_ms), chrono::Local::now())),
             Lane::Todo if limit_wait(t).is_some() => limit_wait(t).unwrap_or_default(),
             Lane::Todo => {
                 let waits: Vec<&Task> = t.deps.iter().filter_map(|d| self.tasks.iter().find(|x| &x.id == d)).filter(|x| x.state != TaskState::Landed).collect();
@@ -867,7 +870,7 @@ impl Shell {
         for (i, t) in kids.into_iter().enumerate() {
             let id = t.id.clone();
             let agent = self.agent_of(t);
-            let line = self.goal_card_line(t, now_ms());
+            let line = self.goal_card_line(t);
             list = list.child(
                 page_row(&p, i)
                     .id(SharedString::from(format!("goal-card-{}", t.id)))

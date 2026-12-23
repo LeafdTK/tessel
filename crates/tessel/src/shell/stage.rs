@@ -983,7 +983,7 @@ impl Shell {
     pub(crate) fn runs_rows(&self, cx: &App) -> Vec<Listed> {
         let query = self.runs_query.read(cx).value().trim().to_lowercase();
         let hit = |title: &str, id: &str, repo: &str| query.is_empty() || title.to_lowercase().contains(&query) || id.to_lowercase().starts_with(&query) || super::projects::folder_name(repo).to_lowercase().contains(&query);
-        let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (self.mark_of(t), Listed::Task(t.id.clone())));
+        let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (self.mark_of(t).band(), Listed::Task(t.id.clone())));
         let chats = self
             .run_chats()
             .filter(|s| self.in_board(super::map::chat_repo(s)) && self.runs_keeps_chat(s, self.runs_filter) && hit(&s.goal, &s.id.to_string(), super::map::chat_repo(s)))
@@ -1048,7 +1048,6 @@ impl Shell {
         let wide = |v: f32| w >= f32::from(theme::z(v));
         let now_text = match t.state {
             TaskState::Review => super::now::lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0.replace('`', ""),
-            TaskState::Draft => String::new(),
             TaskState::Landed | TaskState::Dropped => self.outcome(t),
             TaskState::Ready if !t.deps.is_empty() => format!("After {}", self.names_of(&t.deps)),
             TaskState::Ready => self.file_wait(t).map(|(o, path)| format!("Waits for {}: both change {path}", self.names_of(&[o]))).unwrap_or_default(),

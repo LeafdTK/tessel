@@ -1,7 +1,7 @@
 use super::board::limit_wait;
 use super::face::{Mood, face};
 use super::goal::Lane;
-use super::map::{Agent, TEAM, counts};
+use super::map::{Agent, TEAM, Tally, counts};
 use super::stage::{asks, blocked, lacks, stuck};
 use super::*;
 use tessel_proto::task::{Task, TaskAct, TaskState};
@@ -160,7 +160,7 @@ impl Shell {
         match self.chat_mark(s) {
             Mark::Needs => Lane::Needs,
             Mark::Working => Lane::Working,
-            Mark::Snoozed => Lane::Todo,
+            Mark::Snoozed => Lane::Snoozed,
             _ => Lane::Done,
         }
     }
@@ -198,7 +198,7 @@ impl Shell {
         let (mood, line) = match lane {
             Lane::Needs => (Mood::Needs, s.activity.clone().filter(|_| s.asking.is_some()).or_else(|| s.attention.as_ref().and_then(|a| a.note.clone()))),
             Lane::Working => (Mood::Working, s.activity.as_deref().map(sentence)),
-            Lane::Todo => (Mood::Waiting, Some("Snoozed".to_owned())),
+            Lane::Snoozed => (Mood::Waiting, None),
             _ => (Mood::Done, None),
         };
         self.card_shell(format!("work-chat-{id}"), s.goal.clone(), &id.to_string(), mood, "Chat".into(), matches!(lane, Lane::Working | Lane::Done).then(|| super::stage::age_of(s.updated_ms, now_ms())))
@@ -241,7 +241,7 @@ impl Shell {
         let line = match lane {
             Lane::Needs => None,
             _ if limit_wait(t).is_some() => limit_wait(t),
-            _ => Some(self.goal_card_line(t, now_ms())).filter(|l| !l.is_empty()),
+            _ => Some(self.goal_card_line(t)).filter(|l| !l.is_empty()),
         };
         self.card_shell(format!("goal-card-{}", t.id), t.title.clone(), &agent.key, agent.mood, agent.role, self.goal_card_time(t, now_ms()))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -399,9 +399,7 @@ impl Shell {
     }
 
     pub(crate) fn team_counts(&self, repo: &str) -> AnyElement {
-        let agents = self.team_agents(&self.team_named(repo));
-        let of = |m: Mood| agents.iter().filter(|a| a.mood == m).count();
-        counts(of(Mood::Working), of(Mood::Needs), &self.palette.get()).into_any_element()
+        counts(Tally::of(&self.team_agents(&self.team_named(repo))), &self.palette.get()).into_any_element()
     }
 
     pub(crate) fn team_page(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -413,7 +411,7 @@ impl Shell {
             let past: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.walk && !self.is_goal(t) && t.state.finished()).collect();
             self.goal_tasks("Earlier", &past, cx).map(|x| super::task_page::pieces(&self.palette.get(), vec![x]).into_any_element()).unwrap_or_else(|| super::board::page_note(&self.palette.get(), "No tasks yet".into()))
         });
-        self.work_page("team-page", Work { rail, kids: team.tasks.clone(), chats: team.chats.clone(), machines: self.team_machines(&team), quiet }, cx)
+        self.work_page("team-page", Work { rail, kids: self.planners(&team).chain(team.tasks.iter().copied()).collect(), chats: team.chats.clone(), machines: self.team_machines(&team), quiet }, cx)
     }
 
     pub(crate) fn team_machines<'a>(&self, team: &super::map::Team<'a>) -> Vec<&'a Task> {

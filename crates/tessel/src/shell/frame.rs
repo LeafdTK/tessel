@@ -47,6 +47,10 @@ impl Mark {
         }
     }
 
+    pub(crate) fn band(self) -> Mark {
+        if self == Mark::Draft { Mark::Queued } else { self }
+    }
+
     fn ink(self, p: &Palette) -> Hsla {
         match self {
             Mark::Needs | Mark::Fix => theme::needs(p),
@@ -337,6 +341,7 @@ impl Shell {
                 Lane::Working | Lane::Checking if self.factory_paused() => Mark::Paused,
                 Lane::Checking => Mark::Checking,
                 Lane::Working => Mark::Working,
+                Lane::Snoozed => Mark::Snoozed,
                 Lane::Todo => Mark::Queued,
             },
         }

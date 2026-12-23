@@ -3532,6 +3532,7 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
         t("big", TaskState::Planned, None), t("k1", TaskState::Landed, Some("big")), t("k2", TaskState::Running, Some("big")),
         t("draft", TaskState::Draft, None), t("rev", TaskState::Review, None),
     ] }) }]);
+    assert!(rig.exists(cx, "stage-task-draft"), "a draft is to do on every page");
     assert!(rig.exists(cx, "stage-task-big") && !rig.exists(cx, "stage-task-k2"), "Now shows a plan as one line with how far it got, not every step");
     assert_eq!(rig.shell.read_with(cx, |s, _| s.tasks.iter().filter(|x| x.parent.as_deref() == Some("big")).count()), 2);
     rig.asked();
@@ -3891,6 +3892,11 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     assert!(rig.exists(cx, "map-you"), "{}", pick(&rig, cx));
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "shop"})).unwrap();
     assert!(rig.exists(cx, "team-page"));
+    rig.shell.read_with(cx, |s, _| {
+        let sum = crate::shell::map::Tally::of(&s.team_agents(&s.team_named(&s.tasks[0].repo)));
+        assert_eq!((sum.working, sum.checking, sum.asking), (2, 1, 1), "as many as its columns hold");
+        assert_eq!((sum.busy_words(false).as_str(), sum.busy_words(true).as_str()), ("2 working · 1 checking", "3 active"));
+    });
     rig.click(cx, "work-new");
     assert!(!rig.exists(cx, "team-page"));
     rig.click(cx, "work-back");

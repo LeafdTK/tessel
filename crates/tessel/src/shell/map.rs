@@ -33,8 +33,44 @@ pub(crate) struct Agent {
     pub on: String,
     pub doing: String,
     pub mood: Mood,
+    pub checking: bool,
     pub opens: Opens,
     pub at_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tally {
+    pub working: usize,
+    pub checking: usize,
+    pub asking: usize,
+}
+
+impl Tally {
+    pub(crate) fn of<'a>(agents: impl IntoIterator<Item = &'a Agent>) -> Self {
+        agents.into_iter().fold(Self::default(), |t, a| match a.mood {
+            Mood::Working if a.checking => Self { checking: t.checking + 1, ..t },
+            Mood::Working => Self { working: t.working + 1, ..t },
+            Mood::Needs => Self { asking: t.asking + 1, ..t },
+            _ => t,
+        })
+    }
+
+    pub(crate) fn and(self, other: Self) -> Self {
+        Self { working: self.working + other.working, checking: self.checking + other.checking, asking: self.asking + other.asking }
+    }
+
+    pub(crate) fn busy(self) -> usize {
+        self.working + self.checking
+    }
+
+    pub(crate) fn busy_words(self, tight: bool) -> String {
+        match (self.working, self.checking) {
+            (n, 0) => format!("{n} working"),
+            (0, n) => format!("{n} checking"),
+            _ if tight => format!("{} active", self.busy()),
+            (w, c) => format!("{w} working · {c} checking"),
+        }
+    }
 }
 
 pub(crate) struct Team<'a> {
@@ -130,7 +166,7 @@ impl Shell {
                 d => d,
             }),
         };
-        Agent { key: t.id.clone(), role, on: t.title.clone(), doing, mood, opens: Opens::Task(t.id.clone()), at_ms: t.updated_ms }
+        Agent { key: t.id.clone(), role, on: t.title.clone(), doing, checking: mood == Mood::Working && Lane::of(t) == Lane::Checking, mood, opens: Opens::Task(t.id.clone()), at_ms: t.updated_ms }
     }
 
     fn chat_agent(&self, s: &SessionSummary) -> Agent {
@@ -146,12 +182,15 @@ impl Shell {
             Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
         };
-        Agent { key: s.id.to_string(), role: "Chat".into(), on: s.goal.clone(), doing, mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms }
+        Agent { key: s.id.to_string(), role: "Chat".into(), on: s.goal.clone(), doing, checking: false, mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms }
+    }
+
+    pub(crate) fn planners<'a>(&self, team: &Team<'a>) -> impl Iterator<Item = &'a Task> {
+        team.goals.iter().copied().filter(|g| self.wants_you(g) || (g.state == TaskState::Running && self.task_live(g)))
     }
 
     pub(crate) fn team_agents(&self, team: &Team<'_>) -> Vec<Agent> {
-        let planners = team.goals.iter().filter(|g| self.wants_you(g) || (g.state == TaskState::Running && self.task_live(g)));
-        planners.chain(team.tasks.iter()).map(|t| self.agent_of(t)).chain(team.chats.iter().map(|s| self.chat_agent(s))).collect()
+        self.planners(team).chain(team.tasks.iter().copied()).map(|t| self.agent_of(t)).chain(team.chats.iter().map(|s| self.chat_agent(s))).collect()
     }
 
     pub(crate) fn open_agent(&mut self, opens: Opens, cx: &mut Context<Self>) {
@@ -247,9 +286,8 @@ impl Shell {
         let all = || agents.iter().flatten();
         let states: Vec<super::teams::State> = crews.iter().map(|t| self.crew_state(t)).collect();
         let own: Vec<Vec<&super::teams::Job>> = states.iter().map(|s| s.jobs.iter().filter(|j| self.job_apart(j)).collect()).collect();
-        let going = |want: &[super::frame::Mark]| own.iter().flatten().filter(|j| want.contains(&j.mark)).count();
-        let working = all().filter(|a| a.mood == Mood::Working).count() + going(&[super::frame::Mark::Working, super::frame::Mark::Checking]);
-        let asking = all().filter(|a| a.mood == Mood::Needs).count() + going(&[super::frame::Mark::Needs]);
+        let going = |want: super::frame::Mark| own.iter().flatten().filter(|j| j.mark == want).count();
+        let sum = Tally::of(all()).and(Tally { working: going(super::frame::Mark::Working), checking: going(super::frame::Mark::Checking), asking: going(super::frame::Mark::Needs) });
         let drawn: Vec<_> = calls.into_iter().filter(|c| crews.iter().any(|t| t.id == c.to) && crews.iter().any(|t| t.id == c.from)).collect();
 
         let mut columns: Vec<(f32, Div)> = (0..across).map(|_| (0., v_flex().w(px(each)).flex_shrink_0())).collect();
@@ -313,7 +351,7 @@ impl Shell {
                     .flex_shrink_0()
                     .pt(theme::z(28.))
                     .when(!scrolls, |d| d.items_center())
-                    .child(div().when(scrolls, |d| d.pl(px((room - you) / 2.))).child(self.you_card(working, asking, px(you), cx)))
+                    .child(div().when(scrolls, |d| d.pl(px((room - you) / 2.))).child(self.you_card(sum, px(you), cx)))
                     .child(bus)
                     .child(h_flex().relative().items_start().gap(px(gap)).children(columns.into_iter().map(|(_, c)| c)).children((!drawn.is_empty()).then(|| calls_drawn(self.map_places.clone(), from, drawn, &p))))
                     .when(none, |d| d.child(div().pt(theme::z(24.)).set(Type::Body).text_color(p.secondary).child("Nothing has run today")))
@@ -378,7 +416,7 @@ impl Shell {
         h_flex().w_full().h(theme::z(LINK)).justify_center().child(div().w(px(1.)).h_full().bg(p.tertiary.opacity(0.45)))
     }
 
-    fn you_card(&self, working: usize, asking: usize, w: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    fn you_card(&self, sum: Tally, w: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let task = self.tasks.iter().filter(|t| self.wants_you(t) && self.in_board(&t.repo)).max_by_key(|t| t.updated_ms).map(|t| t.title.clone());
         let chat = || self.model.sessions.iter().filter(|s| self.chat_wants(s) && self.in_board(chat_repo(s))).max_by_key(|s| s.updated_ms).map(|s| self.model.sessions.iter().find(|r| Some(r.id) == s.parent && r.run.is_some()).unwrap_or(s).goal.clone());
@@ -405,7 +443,7 @@ impl Shell {
                     .items_center()
                     .child(super::avatar::tile(f32::from(theme::z(28.)), f32::from(theme::z(7.)), &p).child(Icon::empty().path("icons/user.svg").size(theme::z(14.)).text_color(p.secondary)))
                     .child(div().flex_1().set(Type::Headline).text_color(p.label).child("You"))
-                    .child(counts(working, 0, &p)),
+                    .child(counts(Tally { asking: 0, ..sum }, &p)),
             )
             .child(div().h(px(1.)).w_full().bg(p.separator))
             .child(match first {
@@ -415,7 +453,7 @@ impl Shell {
                     .items_center()
                     .child(super::frame::mark(super::frame::Mark::Needs, false, &p))
                     .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(title))
-                    .when(asking > 1, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(theme::needs(&p)).child(format!("+{}", asking - 1)))),
+                    .when(sum.asking > 1, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(theme::needs(&p)).child(format!("+{}", sum.asking - 1)))),
                 None => h_flex().set(Type::Body).text_color(p.secondary).child("Nothing needs you"),
             })
             .into_any_element()
@@ -425,8 +463,8 @@ impl Shell {
         let p = self.palette.get();
         let name = super::projects::folder_name(&team.repo);
         let key = format!("{TEAM}{}", team.repo);
-        let working = agents.iter().filter(|a| a.mood == Mood::Working).count();
-        let asking = agents.iter().filter(|a| a.mood == Mood::Needs).count();
+        let sum = Tally::of(agents);
+        let asking = sum.asking;
         let done = team.tasks.iter().filter(|t| t.state == TaskState::Landed && self.goal_since(t) >= super::now::today_from(now_ms())).count();
         let mut shown: Vec<&Agent> = agents.iter().collect();
         shown.sort_by_key(|a| match a.mood {
@@ -480,7 +518,7 @@ impl Shell {
                     .children(shown.iter().take(faces).map(|a| face(&a.key, theme::z(20.), a.mood, &p)))
                     .when(over > 0, |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("+{over}")))),
             )
-            .child(counts(working, asking, &p))
+            .child(counts(sum, &p))
             .when(!busy.is_empty() || done > 0, |d| {
                 let under = !busy.is_empty();
                 d.child(div().h(px(1.)).w_full().bg(p.separator)).child(
@@ -645,7 +683,7 @@ fn quiet_names(names: &[String]) -> String {
     }
 }
 
-pub(crate) fn counts(working: usize, asking: usize, p: &Palette) -> Div {
+pub(crate) fn counts(sum: Tally, p: &Palette) -> Div {
     let one = |n: usize, word: &str, tone: super::frame::Mark, ink: Hsla| {
         (n > 0).then(|| h_flex().gap(theme::z(6.)).items_center().child(super::frame::mark(tone, false, p)).child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(ink).child(format!("{n} {word}"))))
     };
@@ -654,7 +692,8 @@ pub(crate) fn counts(working: usize, asking: usize, p: &Palette) -> Div {
         .gap_x(theme::z(14.))
         .gap_y(theme::z(4.))
         .items_center()
-        .children(one(working, "working", super::frame::Mark::Working, p.secondary))
-        .children(one(asking, if asking == 1 { "needs you" } else { "need you" }, super::frame::Mark::Needs, p.label))
-        .when(working + asking == 0, |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child("Nothing running")))
+        .children(one(sum.working, "working", super::frame::Mark::Working, p.secondary))
+        .children(one(sum.checking, "checking", super::frame::Mark::Checking, p.secondary))
+        .children(one(sum.asking, if sum.asking == 1 { "needs you" } else { "need you" }, super::frame::Mark::Needs, p.label))
+        .when(sum == Tally::default(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child("Nothing running")))
 }

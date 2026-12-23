@@ -1,7 +1,7 @@
 use super::board::page;
 use super::face::{Mood, face};
 use super::frame::{Mark, mark};
-use super::map::plural;
+use super::map::{Tally, plural};
 use super::stage::{asks, blocked, lacks};
 use super::task_page::{Body, Head, detail_tab, pieces};
 use super::team::rail_part;
@@ -96,8 +96,15 @@ pub(crate) struct OnMap {
 pub(crate) struct State {
     pub jobs: Vec<Job>,
     pub working: usize,
+    pub checking: usize,
     pub needs: usize,
     pub done: usize,
+}
+
+impl State {
+    pub(crate) fn tally(&self) -> Tally {
+        Tally { working: self.working - self.checking, checking: self.checking, asking: self.needs }
+    }
 }
 
 fn clock(h: u32, m: u32) -> String {
@@ -401,7 +408,7 @@ impl Shell {
         let of = |m: &[Mark]| jobs.iter().filter(|j| m.contains(&j.mark)).count();
         let since = now_ms().saturating_sub(WEEK_MS);
         let done = jobs.iter().filter(|j| j.mark == Mark::Done && j.at_ms >= since).count();
-        State { working: of(&[Mark::Working, Mark::Checking]), needs: of(&[Mark::Needs]) + usize::from(!t.problems.is_empty()), done, jobs }
+        State { working: of(&[Mark::Working, Mark::Checking]), checking: of(&[Mark::Checking]), needs: of(&[Mark::Needs]) + usize::from(!t.problems.is_empty()), done, jobs }
     }
 
     fn mood_of(&self, m: &Member, s: &State) -> Mood {
@@ -525,7 +532,7 @@ impl Shell {
                     .set(Type::Subheadline)
                     .font_features(theme::tabular())
                     .when(s.needs > 0, |d| d.child(div().text_color(theme::needs(&p)).child(if s.needs == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.needs) })))
-                    .when(s.working > 0, |d| d.child(div().text_color(theme::working(&p)).child(format!("{} working", s.working))))
+                    .when(s.working > 0, |d| d.child(div().text_color(theme::working(&p)).child(s.tally().busy_words(tight || s.needs > 0))))
                     .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(s.needs + s.working > 0, |d| d.text_right()).child(if tight && (s.done == 0 || s.needs * s.working > 0) { String::new() } else if tight { format!("{} finished", s.done) } else if s.done > 0 { format!("{} finished this week", s.done) } else if s.needs + s.working > 0 { String::new() } else { "Nothing finished this week".into() })),
             )
             .into_any_element()
@@ -648,7 +655,7 @@ impl Shell {
     pub(crate) fn teams_said(&self) -> Option<AnyElement> {
         let p = self.palette.get();
         let states: Vec<State> = self.crews().iter().map(|t| self.crew_state(t)).collect();
-        (!states.is_empty()).then(|| super::map::counts(states.iter().map(|s| s.working).sum(), states.iter().map(|s| s.needs).sum(), &p).into_any_element())
+        (!states.is_empty()).then(|| super::map::counts(states.iter().fold(Tally::default(), |all, s| all.and(s.tally())), &p).into_any_element())
     }
 
     pub(crate) fn room_acts(&self, t: &Crew, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -918,7 +925,7 @@ impl Shell {
         } else if s.needs > 0 {
             (Mark::Needs, if s.needs == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.needs) })
         } else if s.working > 0 {
-            (Mark::Working, format!("{} working", s.working))
+            (Mark::Working, s.tally().busy_words(false))
         } else {
             (Mark::Rest, "Nothing running".to_owned())
         };

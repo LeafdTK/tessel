@@ -495,7 +495,7 @@ impl Shell {
         }
         let mut going = stopped.len();
         for mark in [Mark::Working, Mark::Checking, Mark::Queued] {
-            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t) == mark && !under_plan(t) && !stopped.iter().any(|x| x.id == t.id)).collect();
+            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t).band() == mark && !under_plan(t) && !stopped.iter().any(|x| x.id == t.id)).collect();
             let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_mark(s) == mark).collect();
             let total = mine.len() + talks.len();
             if total == 0 {

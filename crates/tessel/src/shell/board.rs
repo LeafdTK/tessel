@@ -520,6 +520,7 @@ impl Shell {
                     format!("{done} of {steps} done")
                 }
             }
+            TaskState::Draft => "Draft".into(),
             TaskState::Ready if !t.deps.is_empty() => "Waiting for another task".into(),
             TaskState::Ready => match self.file_wait(t) {
                 Some((other, path)) => format!("Waits for {}: both change {path}", super::stage::short_id(&other)),
