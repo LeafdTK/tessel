@@ -355,7 +355,7 @@ pub struct Shell {
     pub(crate) bringing_github: bool,
     making: bool,
     project_name: Entity<InputState>,
-    project_parent: Entity<InputState>,
+    pub(crate) project_parent: Entity<InputState>,
     pub(crate) task_title: Entity<gpui_kit::component::input::TextareaState>,
     pub(crate) board_attachments: Vec<Attachment>,
     pub(crate) board_files: Vec<String>,
@@ -736,6 +736,13 @@ impl Shell {
                     this.rename_session(id, cx);
                     // the menu closes once the name is in.
                     window.focus(&this.root_focus, cx);
+                }
+            }),
+            cx.subscribe_in(&project_parent, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev
+                    && this.sheet == Some(projects::Sheet::Folder)
+                {
+                    this.browse_typed(cx);
                 }
             }),
             // what a project will be called shows as it is typed.

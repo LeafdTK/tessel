@@ -189,6 +189,16 @@ impl Shell {
         self.cmd(Cmd::Ask { tag: "project.folders", req: tessel_proto::Request::Folders { path } });
     }
 
+    pub(crate) fn browse_typed(&mut self, cx: &mut Context<Self>) {
+        let path = self.project_parent.read(cx).value().trim().to_owned();
+        self.browse_host(if path.is_empty() { "~".into() } else { path });
+        cx.notify();
+    }
+
+    fn on_a_repo(&self) -> bool {
+        matches!(&self.host_folders, Some(Ok((_, _, true))))
+    }
+
     /// the last clone failed for want of a GitHub sign-in, on a dev box.
     fn wants_github(&self) -> bool {
         self.hosts.list.current.is_some() && (self.bringing_github || self.sheet_error.as_deref().is_some_and(|e| e.starts_with("GitHub wants a sign-in")))
@@ -553,10 +563,10 @@ impl Shell {
                                         (_, true) => "Working…",
                                         (Sheet::Create, false) => "Create",
                                         (Sheet::Clone, false) => "Clone",
-                                        (Sheet::Folder, false) => "Open",
+                                        (Sheet::Folder, false) => "Open this folder",
                                     },
                                     None,
-                                    theme::when(!self.making && self.sheet_ready(sheet, cx), theme::ButtonKind::Primary),
+                                    if sheet == Sheet::Folder && !self.on_a_repo() { theme::ButtonKind::Secondary } else { theme::when(!self.making && self.sheet_ready(sheet, cx), theme::ButtonKind::Primary) },
                                 )
                                 .test_support()
                                     .on_click(cx.listener(|this, _, _, cx| this.make(cx))),
@@ -568,14 +578,7 @@ impl Shell {
     /// a folder on the dev box: where it is (typed, or gone to), and the folders in it.
     fn host_folder_browser(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
-        let path = h_flex()
-            .gap_2()
-            .child(div().flex_1().child(super::cards::input(&p, &self.project_parent, "host-folder-path")))
-            .child(theme::button(&p, "host-folder-go", "Go", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| {
-                let path = this.project_parent.read(cx).value().trim().to_owned();
-                this.browse_host(if path.is_empty() { "~".into() } else { path });
-                cx.notify();
-            })));
+        let path = super::cards::input(&p, &self.project_parent, "host-folder-path");
         let mut list = v_flex().id("host-folders").h(px(28. * 8. + 10.)).overflow_y_scroll().rounded(px(theme::R_CARD)).border_1().border_color(p.separator).bg(p.window).py_1();
         match &self.host_folders {
             None => list = list.child(div().p_3().set(Type::Callout).text_color(p.tertiary).child("Looking…")),
