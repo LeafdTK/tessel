@@ -601,9 +601,16 @@ impl Shell {
                     .when(inv.claude, |d| d.child(act("flow-sign-in", "Sign in", main).on_click(cx.listener(|this, _, window, cx| this.flow_sign_in(window, cx)))))
                     .into_any_element()
             }
-            SignIn::Waiting { wants_code, .. } => v_flex()
+            SignIn::Waiting { wants_code, url } => v_flex()
                 .gap_2()
-                .child(h_flex().gap_2().child(words("Claude sign-in", if *wants_code { "Approve it in your browser, then paste the code it shows." } else { "Opening your browser…" }.into())).child(skip(cx)))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(words("Claude sign-in", if *wants_code { "Approve it in your browser, then paste the code it shows." } else { "Opening your browser…" }.into()))
+                        .child(skip(cx))
+                        .when(*wants_code, |d| d.child(act("flow-paste-token", "Paste a token", theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, window, cx| this.flow_paste_open(window, cx)))))
+                        .children(url.clone().map(|u| act("flow-open-again", "Open again", theme::ButtonKind::Secondary).on_click(move |_, _, cx| super::open_url(cx, &u)))),
+                )
                 .when(*wants_code, |d| {
                     d.child(
                         h_flex()

@@ -1379,7 +1379,7 @@ pub(crate) fn set_up_box(s: &mut Shell, step: &str) {
         f.step = Step::Bring;
         match step {
             "bring-skipped" => f.sign_in = SignIn::Later,
-            "bring-code" => f.sign_in = SignIn::Waiting { url: None, wants_code: true },
+            "bring-code" => f.sign_in = SignIn::Waiting { url: Some("https://claude.ai/oauth/authorize".into()), wants_code: true },
             _ => {}
         }
         return;
