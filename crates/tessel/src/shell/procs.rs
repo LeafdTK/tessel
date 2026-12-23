@@ -249,7 +249,7 @@ impl Shell {
                     )
                     .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(what.join(" · "))),
             )
-            .child(if left { h_flex().flex_shrink_0().child(stop) } else { h_flex().absolute().top_0().bottom_0().right(z(6.)).items_center().child(stop) })
+            .child(h_flex().w(z(64.)).flex_shrink_0().justify_end().child(stop))
             .into_any_element()
     }
 }
