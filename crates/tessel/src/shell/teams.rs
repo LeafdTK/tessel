@@ -283,11 +283,11 @@ impl Shell {
                 }
             }
         }
-        let going = self.model.sessions.iter().filter_map(|s| s.run.as_ref()).filter(|r| !r.done() && r.failed.is_none());
-        for (from, to) in going.filter_map(|r| Some((self.crew_behind(r.caller?)?.id.clone(), r.team()?.to_owned()))) {
+        let going = self.model.sessions.iter().filter_map(|s| Some((s, s.run.as_ref()?))).filter(|(_, r)| !r.done() && r.failed.is_none());
+        for (from, to, live) in going.filter_map(|(s, r)| Some((self.crew_behind(r.caller?)?.id.clone(), r.team()?.to_owned(), self.chat_mark(s) == Mark::Working))) {
             match out.iter_mut().find(|c| c.from == from && c.to == to) {
-                Some(c) => c.live = true,
-                None if from != to && self.crew(&to).is_some() => out.push(Call { from, to, live: true }),
+                Some(c) => c.live |= live,
+                None if from != to && self.crew(&to).is_some() => out.push(Call { from, to, live }),
                 None => {}
             }
         }

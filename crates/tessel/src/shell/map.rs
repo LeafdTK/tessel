@@ -701,7 +701,7 @@ impl Shell {
                     .child(div().flex_1().min_w_0().truncate().text_color(if live { p.secondary } else { p.label }).child(state.name()))
                     .when(!steps.is_empty(), |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.secondary).child(self.goal_left(g).filter(|_| over).unwrap_or_else(|| format!("{done} of {}", steps.len()))))),
             )
-            .when(!steps.is_empty() && !over && !g.state.finished(), |d| d.child(div().w_full().h(theme::z(3.)).rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(theme::working(&p)).w(relative(share)))))
+            .when(!steps.is_empty() && !over && !g.state.finished(), |d| d.child(div().w_full().h(theme::z(3.)).rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(p.secondary).w(relative(share)))))
             .into_any_element()
     }
 

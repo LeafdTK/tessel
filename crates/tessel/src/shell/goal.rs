@@ -632,7 +632,7 @@ impl Shell {
         let mut facts = v_flex().w_full();
         if all > 0 {
             let count = if over { all.to_string() } else { format!("{done} of {all}") };
-            facts = facts.child(fact(&p, "Tasks", h_flex().gap(theme::z(8.)).items_center().when(!over, |d| d.child(super::frame::portion(self.goal_share(goal), theme::working(&p)))).child(count).into_any_element()));
+            facts = facts.child(fact(&p, "Tasks", h_flex().gap(theme::z(8.)).items_center().when(!over, |d| d.child(super::frame::portion(self.goal_share(goal), p.secondary))).child(count).into_any_element()));
         }
         if let Some(due) = goal.due_ms.filter(|_| !goal.state.finished()) {
             facts = facts.child(fact(&p, "Due", told_text(&p, due_text(due, now_ms()).trim_start_matches("Due ").to_owned())));
