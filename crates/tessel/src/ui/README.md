@@ -444,7 +444,7 @@ from a terminal, an agent, or (later) another machine. Events a window publishes
 | `daemon.set` | Agents: let them use tessel |  | agent_tools?: true|false. tessel's tools for agents, as each next starts |
 | `theme.use` | Use a theme |  | name: one of theme.list, or a file in ~/.tessel/themes |
 | `theme.list` | Every theme |  |  |
-| `theme.density` | Density: Islands |  | density: islands|compact |
+| `theme.density` | Density: Roomy |  | density: islands|compact |
 | `theme.material` | Material: Solid |  | material: solid|glass|felt |
 | `theme.glow` | Glow under glass |  | on?: true or false (default: the other way). with the glass material, an agent's work glows as light under the glass |
 | `workspace.run` | Run the workspace's script |  | script?: its name (the default one if not given) |

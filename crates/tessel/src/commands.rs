@@ -119,7 +119,7 @@ pub static COMMANDS: &[Spec] = &[
     q("theme.accent", "Set the accent color", "hex: #rrggbb, or null for the theme's own"),
     q("theme.use", "Use a theme", "name: one of theme.list, or a file in ~/.tessel/themes"),
     q("theme.list", "Every theme", ""),
-    c("theme.density", "Density: Islands", "layout-grid", None, r#"{"density":"islands"}"#, "density: islands|compact"),
+    c("theme.density", "Density: Roomy", "layout-grid", None, r#"{"density":"islands"}"#, "density: islands|compact"),
     c("theme.density", "Density: Compact", "layout-panel-left", None, r#"{"density":"compact"}"#, ""),
     c("theme.material", "Material: Solid", "square", None, r#"{"material":"solid"}"#, "material: solid|glass|felt"),
     c("theme.material", "Material: Glass", "app-window", None, r#"{"material":"glass"}"#, ""),

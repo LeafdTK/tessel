@@ -232,7 +232,7 @@ impl Shell {
             .child(self.picture_row(
                 "Density",
                 "",
-                self.pictures("density", &[("islands", "Islands", pic_islands), ("compact", "Compact", pic_compact)], density, cx, |this, v, w, cx| {
+                self.pictures("density", &[("islands", "Roomy", pic_islands), ("compact", "Compact", pic_compact)], density, cx, |this, v, w, cx| {
                     this.run_key("theme.density", json!({"density": v}), w, cx);
                 }),
             ));
