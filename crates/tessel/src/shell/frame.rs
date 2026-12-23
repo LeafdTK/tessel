@@ -254,6 +254,20 @@ pub(crate) fn chip(p: &Palette, lead: Option<Div>, text: impl Into<SharedString>
         .child(text.into())
 }
 
+pub(crate) fn search(p: &Palette, state: &Entity<InputState>, id: &'static str) -> Div {
+    h_flex()
+        .w(theme::z(200.))
+        .flex_shrink_0()
+        .h(theme::z(28.))
+        .px(theme::z(8.))
+        .gap(theme::z(6.))
+        .items_center()
+        .rounded(theme::z(theme::R_TILE))
+        .bg(p.fill)
+        .child(Icon::empty().path("icons/search.svg").size(theme::z(13.)).text_color(p.secondary))
+        .child(div().flex_1().min_w_0().ml(theme::z(-10.)).set(Type::Body).child(Input::new(state).id(id).appearance(false)))
+}
+
 pub(crate) fn glyph(p: &Palette, icon: &str) -> Div {
     div().flex_shrink_0().child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(13.)).text_color(p.secondary))
 }

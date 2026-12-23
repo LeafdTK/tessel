@@ -178,7 +178,7 @@ impl Shell {
 
     pub(crate) fn new_team_button(&self, tight: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        theme::button(&p, "team-new", if tight { "" } else { "New team" }, Some("plus"), theme::ButtonKind::Primary)
+        theme::button(&p, "team-new", if tight { "" } else { "New team" }, Some("plus"), theme::ButtonKind::Secondary)
             .aria_label("New team")
             .when(tight, |b| b.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("New team").build(w, cx)))
             .on_click(cx.listener(|this, _, window, cx| this.open_team_form(None, window, cx)))

@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::Icon;
 use tessel_proto::Request;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 
@@ -932,17 +931,7 @@ impl Shell {
                     .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(n.to_string())),
             );
         }
-        let search = h_flex()
-            .w(theme::z(200.))
-            .flex_shrink_0()
-            .h(theme::z(28.))
-            .px(theme::z(8.))
-            .gap(theme::z(6.))
-            .items_center()
-            .rounded(theme::z(theme::R_TILE))
-            .bg(p.fill)
-            .child(Icon::empty().path("icons/search.svg").size(theme::z(13.)).text_color(p.secondary))
-            .child(div().flex_1().min_w_0().ml(theme::z(-10.)).set(Type::Body).child(Input::new(&self.runs_query).id("runs-search").appearance(false)));
+        let search = super::frame::search(&p, &self.runs_query, "runs-search");
         self.view_bar().child(tabs).child(search).into_any_element()
     }
 

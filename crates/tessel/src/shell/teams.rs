@@ -625,7 +625,7 @@ impl Shell {
         for k in kinds {
             tabs = tabs.child(tab(k.clone(), Some(k), cx));
         }
-        Some(h_flex().gap(theme::z(8.)).items_center().child(tabs).child(div().w(theme::z(200.)).child(super::cards::input(&p, &self.teams_page.search, "shelf-search"))).into_any_element())
+        Some(h_flex().gap(theme::z(8.)).items_center().child(tabs).child(super::frame::search(&p, &self.teams_page.search, "shelf-search")).into_any_element())
     }
 
     fn notice_line(&self, text: String) -> AnyElement {
