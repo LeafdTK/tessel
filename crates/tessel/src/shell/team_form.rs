@@ -287,7 +287,7 @@ impl Shell {
                 }))
                 .test_support()
         };
-        let tray = theme::tray(&p).child(segment("team-reach-folder", "Its own folder", Reach::Folder, cx)).child(segment("team-reach-web", "Its folder and the web", Reach::Web, cx)).child(segment("team-reach-any", "Like any chat", Reach::Any, cx));
+        let tray = theme::tray(&p).child(segment("team-reach-folder", "Its own folder", Reach::Folder, cx)).child(segment("team-reach-web", "Its folder and the web", Reach::Web, cx)).child(segment("team-reach-any", super::teams::ANY_REACH, Reach::Any, cx));
         let kept: Vec<String> = f
             .of
             .as_ref()

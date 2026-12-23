@@ -159,7 +159,7 @@ fn homely(path: &str, t: &Crew) -> String {
 }
 
 pub(crate) fn reach(t: &Crew) -> Vec<(bool, String)> {
-    let Some(a) = &t.access else { return vec![(true, "Files, commands and the web, like any chat".into())] };
+    let Some(a) = &t.access else { return vec![(true, ANY_REACH.into())] };
     let mut out = vec![(true, "Its own folder".to_owned())];
     out.extend(a.folders.iter().map(|f| (true, homely(f, t))));
     out.extend(a.servers.iter().map(|(s, tools)| (true, if tools.is_empty() { s.clone() } else { format!("{s}: {}", joined(&tools.iter().map(|t| t.replace('_', " ")).collect::<Vec<_>>())) })));
@@ -226,6 +226,8 @@ pub(crate) fn tile(t: &Crew, size: f32, p: &Palette) -> Div {
     let s = f32::from(theme::z(size));
     super::avatar::tile(s, s * 0.25, p).child(Icon::empty().path(format!("icons/{}.svg", t.icon.as_deref().unwrap_or("users"))).size(px(s * 0.52)).text_color(p.label))
 }
+
+pub(crate) const ANY_REACH: &str = "Files, commands and the web, like any chat";
 
 pub(crate) fn face_key(t: &Crew, m: &Member) -> String {
     format!("{}/{}", t.id, m.name)
