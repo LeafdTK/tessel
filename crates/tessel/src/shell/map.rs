@@ -395,10 +395,8 @@ impl Shell {
             wires.push(Wire { from: c.from.clone(), to: c.to.clone(), live: c.live, lane: n, way: b.cmp(&a), edge: leads(if a < b { &c.from } else { &c.to }) });
         }
 
-        if m.rows.len() > 1 {
-            let under = self.teams_page.under.as_deref();
-            wires.retain(|w| under.is_some_and(|t| w.from == t || w.to == t));
-        }
+        let under = self.teams_page.under.as_deref();
+        wires.retain(|w| shown(w, under));
 
         let line = || div().absolute().bg(p.tertiary.opacity(0.45));
         let trunk = -f32::from(theme::z(TRUNK));
@@ -789,14 +787,26 @@ fn in_rows(cols: &[usize], most: usize) -> Vec<Vec<usize>> {
     rows
 }
 
+fn shown(w: &Wire, under: Option<&str>) -> bool {
+    w.live || under.is_some_and(|t| w.from == t || w.to == t)
+}
+
+fn label_leg(legs: &[(f32, f32, f32)], wide: f32) -> Option<(f32, f32, f32)> {
+    let long = |l: &(f32, f32, f32)| (l.1 - l.0).abs();
+    let fits = legs.iter().filter(|l| long(l) >= wide).min_by(|a, b| long(a).total_cmp(&long(b)));
+    fits.or_else(|| legs.iter().max_by(|a, b| long(a).total_cmp(&long(b)))).copied()
+}
+
 fn calls_drawn(places: Places, wires: Vec<Wire>, p: &Palette) -> impl IntoElement {
     use std::cmp::Ordering;
-    let (quiet, live) = (p.tertiary, theme::working(p));
+    let (quiet, live, words, page) = (p.tertiary, theme::working(p), p.secondary, p.window);
+    let (letters, tall, pad) = (theme::z(11.), theme::z(14.), theme::z(5.));
     let (lane, gutter) = (f32::from(theme::z(LANE)), f32::from(theme::z(GAP)) / 2.);
     canvas(
         |_, _, _| (),
-        move |_, (), window, _| {
+        move |_, (), window, cx| {
             let places = places.borrow();
+            let mut said: Vec<(&str, bool, Vec<(f32, f32, f32)>)> = Vec::new();
             let at = |kind: &str, id: &str| places.get(&format!("{kind}{id}")).map(|b| [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from));
             for c in &wires {
                 let (Some(a), Some(b)) = (at(super::teams::CREW, &c.from), at(super::teams::CREW, &c.to)) else { continue };
@@ -824,6 +834,11 @@ fn calls_drawn(places: Places, wires: Vec<Wire>, p: &Palette) -> impl IntoElemen
                         vec![(out, a[1]), (out, y), (x, y), (x, half), (side, half)]
                     }
                 };
+                let flat = path.windows(2).filter(|l| l[0].1 == l[1].1).map(|l| (l[0].0, l[1].0, l[0].1));
+                match said.iter_mut().find(|s| (s.0, s.1) == (c.from.as_str(), c.live)) {
+                    Some(s) => s.2.extend(flat),
+                    None => said.push((&c.from, c.live, flat.collect())),
+                }
                 let (ink, w) = if c.live { (live, 1.5) } else { (quiet, 1.) };
                 for (n, leg) in path.windows(2).enumerate() {
                     let ends = n + 2 == path.len();
@@ -854,6 +869,16 @@ fn calls_drawn(places: Places, wires: Vec<Wire>, p: &Palette) -> impl IntoElemen
                 if let Ok(path) = head.build() {
                     window.paint_path(path, ink);
                 }
+            }
+            for (_, on, legs) in &said {
+                let word = if *on { "calling" } else { "can call" };
+                let style = gpui_kit::TextStyle { color: if *on { live } else { words }, ..window.text_style() };
+                let line = window.text_system().shape_line(word.into(), letters, &[style.to_run(word.len())], None);
+                let wide = line.width() + pad * 2.;
+                let Some((x0, x1, y)) = label_leg(legs, f32::from(wide) + 8.) else { continue };
+                let from = point(px((x0 + x1) / 2.) - wide / 2., px(y) - tall / 2.);
+                window.paint_quad(gpui_kit::fill(Bounds::new(from, size(wide, tall)), page));
+                let _ = line.paint(point(from.x + pad, from.y), tall, gpui_kit::TextAlign::Left, None, window, cx);
             }
         },
     )
@@ -892,7 +917,22 @@ pub(crate) fn counts(sum: Tally, p: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Agent, Mood, Opens, in_rows, listed};
+    use super::{Agent, Mood, Opens, Wire, in_rows, label_leg, listed, shown};
+
+    #[test]
+    fn who_can_call_whom_shows_only_under_the_pointer() {
+        let w = |live| Wire { from: "deadlines".into(), to: "gdpr".into(), live, lane: 0, way: std::cmp::Ordering::Equal, edge: false };
+        assert!(!shown(&w(false), None) && !shown(&w(false), Some("general")));
+        assert!(shown(&w(false), Some("deadlines")) && shown(&w(false), Some("gdpr")));
+        assert!(shown(&w(true), None), "a call that runs now is news");
+    }
+
+    #[test]
+    fn a_link_is_named_where_the_words_fit() {
+        assert_eq!(label_leg(&[(10., 210., 5.), (90., 10., 5.), (0., 20., 9.)], 60.), Some((90., 10., 5.)));
+        assert_eq!(label_leg(&[(0., 20., 9.), (0., 30., 9.)], 60.), Some((0., 30., 9.)));
+        assert_eq!(label_leg(&[], 60.), None);
+    }
 
     #[test]
     fn teams_that_dont_fit_go_to_the_next_row() {
