@@ -326,29 +326,19 @@ impl Shell {
                     this.setup_scripts_with_ai(cx);
                 }))
                 .into_any_element(),
-            super::cards::add_button(&p, "script-add", "Add")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let first = this.scripts_form.as_ref().is_some_and(|f| f.rows.is_empty());
-                    let row = Self::script_row("", "", None, first, window, cx);
-                    if let Some(f) = this.scripts_form.as_mut() {
-                        f.rows.push(row);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
         ]
     }
 
     pub(crate) fn scripts_settings(&self, cx: &mut Context<Self>) -> gpui_kit::Div {
-        use super::cards::{code_input, icon_button, input};
+        use super::cards::{code_input, frame, icon_button, input};
         use gpui_kit::component::v_flex;
         let p = self.palette.get();
         let note = |t: String| div().px_4().py_3().set(Type::Callout).text_color(p.secondary).child(t);
         let Some(summary) = self.model.open_summary() else {
-            return v_flex().child(note("Open a chat in a repository to set up its scripts.".into()));
+            return frame(&p).child(note("Open a chat in a repository to set up its scripts.".into()));
         };
         let Some(f) = self.scripts_form.as_ref().filter(|f| f.cwd == summary.cwd) else {
-            return v_flex().child(note("Reading this workspace's scripts…".into()));
+            return frame(&p).child(note("Reading this workspace's scripts…".into()));
         };
         let port = self.open_scripts().map_or(0, |(_, p)| *p);
         let mut rows = v_flex().gap(theme::z(8.)).w_full();
@@ -395,7 +385,15 @@ impl Shell {
             );
         }
         let mode = if f.concurrent { "together" } else { "alone" };
-        v_flex()
+        let add = super::cards::add_button(&p, "script-add", "Add").on_click(cx.listener(|this, _, window, cx| {
+            let first = this.scripts_form.as_ref().is_some_and(|f| f.rows.is_empty());
+            let row = Self::script_row("", "", None, first, window, cx);
+            if let Some(f) = this.scripts_form.as_mut() {
+                f.rows.push(row);
+            }
+            cx.notify();
+        }));
+        let form = v_flex()
             .child(self.setting_row("Setup", "", div().w(theme::z(300.)).child(code_input(&p, &f.setup, "scripts-setup"))))
             .child(
                 v_flex()
@@ -404,7 +402,7 @@ impl Shell {
                     .gap(theme::z(8.))
                     .border_t_1()
                     .border_color(p.separator)
-                    .child(h_flex().gap(theme::z(8.)).child(div().flex_1().set(Type::Body).child("Run")).child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("Ports {port} to {}, as $TESSEL_PORT", port + 9))))
+                    .child(h_flex().gap(theme::z(8.)).child(div().flex_1().set(Type::Body).child("Run")).child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("Ports {port} to {}, as $TESSEL_PORT", port + 9))).child(add))
                     .child(rows),
             )
             .child(self.setting_row("Clean up when removed", "", div().w(theme::z(300.)).child(code_input(&p, &f.archive, "scripts-archive"))))
@@ -418,12 +416,15 @@ impl Shell {
                     }
                     cx.notify();
                 }),
-            ))
-            .child(self.setting_row(
-                "Save for",
-                "",
+            ));
+        v_flex()
+            .gap(theme::z(12.))
+            .child(frame(&p).child(super::cards::rows(form)))
+            .child(
                 h_flex()
+                    .justify_end()
                     .gap(theme::z(12.))
+                    .child(div().set(Type::Body).text_color(p.secondary).child("Save for"))
                     .child(self.segmented("scripts-for", &[("mac", "This Mac"), ("team", "Team")], if f.team { "team" } else { "mac" }, cx, |this, v, _, cx| {
                         if let Some(f) = this.scripts_form.as_mut() {
                             f.team = v == "team";
@@ -434,7 +435,7 @@ impl Shell {
                         let local = this.scripts_form.as_ref().is_some_and(|f| !f.team);
                         this.save_scripts(local, cx)
                     }))),
-            ))
-            .children(f.said.clone().map(note))
+            )
+            .children(f.said.clone().map(|t| div().px(theme::z(16.)).set(Type::Callout).text_color(p.secondary).child(t)))
     }
 }

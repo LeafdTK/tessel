@@ -541,7 +541,7 @@ impl Shell {
                                         .when(!title_end.is_empty(), |d| d.child(h_flex().flex_shrink_0().gap(theme::z(8.)).mr(theme::z(-17.)).children(title_end))),
                                 )
                                 // a page that lays out cards of its own (hosts) gets no card around it.
-                                .child(if matches!(current, "hosts" | "you" | "keys" | "design" | "factory" | "agents" | "notifications" | "shortcuts") {
+                                .child(if matches!(current, "hosts" | "scripts" | "you" | "keys" | "design" | "factory" | "agents" | "notifications" | "shortcuts") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     super::cards::frame(&p).child(super::cards::rows(rows)).into_any_element()
