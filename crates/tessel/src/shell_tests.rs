@@ -4184,7 +4184,7 @@ fn every_failing_check_is_something_to_fix_and_the_chat_is_not_done(cx: &mut Tes
     let p = crate::theme::Palette::dark();
     assert!(matches!(crate::shell::state_mark(&chat, &p), crate::shell::Mark::Check(_)));
     chat.pr = Some(tessel_proto::PrWatch { url: "https://example.com/pr/42".into(), number: 42, standing: tessel_proto::PrStanding::Failed, failed: vec!["lint".into()], merge: false });
-    assert_eq!(crate::model::wants(&chat), Some(crate::model::Want::Failing));
+    assert_eq!(crate::model::wants(&chat), Some(crate::model::Want::Blocked));
     let mut read = chat.clone();
     read.attention = None;
     let mut merged = chat.clone();
@@ -4193,9 +4193,9 @@ fn every_failing_check_is_something_to_fix_and_the_chat_is_not_done(cx: &mut Tes
     }
     let mut rig = Rig::with_sessions(cx, chat.clone(), vec![]);
     rig.shell.read_with(cx, |s, _| {
-        assert_eq!(s.with_fixes(&chat, "Done".into()), "1 to fix");
-        assert!([&chat, &read].iter().all(|c| matches!(s.chat_state(c, &p), crate::shell::Mark::Fix(_))), "read or not, there's something to fix");
-        assert_eq!(s.model.waiting_on_you(), 0, "quieter than a chat that waits on you");
+        assert_eq!(s.fix_count(chat.id), 1);
+        assert!([&chat, &read].iter().all(|c| matches!(s.chat_state(c, &p), crate::shell::Mark::Diamond(_))), "read or not, it waits on you");
+        assert_eq!(s.model.waiting_on_you(), 1);
     });
     rig.feed(cx, vec![UiEvent::Session(merged.clone())]);
     assert!(rig.shell.read_with(cx, |s, _| matches!(s.chat_state(&merged, &p), crate::shell::Mark::Check(_))), "merged, nothing is left");

@@ -330,7 +330,7 @@ impl Shell {
 
     pub(crate) fn chat_mark(&self, s: &SessionSummary) -> Mark {
         use tessel_proto::RunState;
-        if s.asking.is_some() || super::now::told_you(s) {
+        if s.asking.is_some() || super::now::told_you(s) || crate::model::pr_broken(s) {
             return if super::later::asleep_session(s, super::now_ms()) { Mark::Snoozed } else { Mark::Needs };
         }
         if let Some(run) = s.run.as_ref().filter(|r| !r.done() && r.failed.is_none()) {

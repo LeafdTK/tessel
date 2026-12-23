@@ -3387,6 +3387,7 @@ pub(crate) fn state_mark(s: &SessionSummary, p: &Palette) -> Mark {
         _ if s.asking.is_some() => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Blocked)) => Mark::Diamond(theme::needs(p)),
         _ if working_below(s) => Mark::Working(theme::working(p)),
+        _ if crate::model::pr_broken(s) => Mark::Diamond(theme::needs(p)),
         (_, Some(AttentionReason::Finished)) => Mark::Check(p.finished),
         (RunState::Working | RunState::Starting, _) => Mark::Working(theme::working(p)),
         (RunState::Stalled, _) => Mark::Diamond(theme::needs(p)),

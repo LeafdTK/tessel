@@ -245,13 +245,20 @@ pub fn wants(s: &SessionSummary) -> Option<Want> {
     if s.run_state == RunState::NeedsInput || reason == Some(AttentionReason::NeedsInput) {
         return Some(Want::Question);
     }
-    if reason == Some(AttentionReason::Blocked) {
+    if reason == Some(AttentionReason::Blocked) || pr_broken(s) {
         return Some(Want::Blocked);
     }
     if reason == Some(AttentionReason::Finished) && !crate::shell::working_below(s) && failing(s) {
         return Some(Want::Failing);
     }
     (s.run_state == RunState::Stalled).then_some(Want::Stuck)
+}
+
+pub fn pr_broken(s: &SessionSummary) -> bool {
+    s.run_state == tessel_proto::RunState::Idle
+        && s.waiting.is_none()
+        && !crate::shell::working_below(s)
+        && s.pr.as_ref().is_some_and(|w| matches!(w.standing, tessel_proto::PrStanding::Failed | tessel_proto::PrStanding::Conflicts))
 }
 
 pub fn failing(s: &SessionSummary) -> bool {
