@@ -782,7 +782,7 @@ impl Shell {
             .child(
                 div()
                     .p(theme::z(OPTION_RING - 2.))
-                    .rounded(theme::z(theme::R_CARD + OPTION_RING - 2.))
+                    .rounded(theme::z(TILE_R))
                     .border_2()
                     .border_color(if on { p.accent } else { gpui_kit::transparent_black() })
                     .child(div().w_full().h(theme::z(PICTURE_H)).rounded(theme::z(theme::R_CARD)).overflow_hidden().border_1().border_color(p.separator).child(picture)),
@@ -843,6 +843,7 @@ pub(crate) const PICTURE_R: f32 = theme::R_CARD - 1.;
 const PICTURE_W: f32 = 118.;
 const PICTURE_H: f32 = 74.;
 const OPTION_RING: f32 = 5.;
+pub(crate) const TILE_R: f32 = theme::R_CARD + OPTION_RING - 2.;
 
 /// a small drawing of what a setting does.
 type Picture = fn(&theme::Palette) -> Div;
