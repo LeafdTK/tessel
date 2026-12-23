@@ -3294,7 +3294,7 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
         t("t4", TaskState::Dropped, &[], None),
         Task { options: vec![tessel_proto::task::TaskOption { label: "Keep it".into(), ..Default::default() }, tessel_proto::task::TaskOption { label: "Drop the flag".into(), ..Default::default() }], ..t("t5", TaskState::Review, &[], None) },
     ] }) }]);
-    assert!(rig.exists(cx, "now") && rig.exists(cx, "stage-task-t1") && rig.exists(cx, "stage-task-t5") && !rig.exists(cx, "stage-task-t2") && !rig.exists(cx, "stage-task-t4"), "Now opens on what needs you; drafts and dropped ones aren't there");
+    assert!(rig.exists(cx, "now") && rig.exists(cx, "stage-task-t1") && rig.exists(cx, "stage-task-t5") && rig.exists(cx, "stage-task-t2") && !rig.exists(cx, "stage-task-t4"), "Now opens on what needs you, and a draft is to do; dropped ones aren't there");
     assert!(rig.exists(cx, "task-land-t1") && rig.exists(cx, "task-choose-t5-0"), "and each can be answered from there");
     rig.click(cx, "stage-all");
     assert!(rig.exists(cx, "board-row-t2") && rig.exists(cx, "board-row-t3"), "every task is under Runs");
