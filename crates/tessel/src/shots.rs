@@ -197,7 +197,7 @@ pub(crate) fn tasks(swatches: bool) -> Vec<Task> {
         coupons,
         task("t3c4d", "Show stock left on the product page", TaskState::Running, Some(2), None, None, None, None),
         {
-            let mut t = task("t5e6f", "Retry failed webhooks with backoff", TaskState::Checking, Some(3), Some("Opened a pull request into main. Waiting for its checks."), Some(Risk::Low), None, Some("https://github.com/you/shop/pull/42"));
+            let mut t = task("t5e6f", "Retry failed webhooks with backoff", TaskState::Checking, Some(3), Some("Opened a pull request into main. Waiting for its checks."), Some(Risk::Low), None, Some("https://github.com/you/shop/pull/47"));
             t.notes.push(TaskNote { at_ms: now() - 40 * 60_000, by: "decided".into(), text: "Retries back off from 30s, doubling, capped at `5m`, for a day: the spec didn't say, and the provider keeps an event for 24 hours.".into() });
             t
         },
