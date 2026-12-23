@@ -31,7 +31,7 @@ fn answer(req: &Request) -> Option<Response> {
         Request::GitLog { .. } => {
             let c = |sha: &str, parents: &[&str], refs: &[&str], author: &str, ago_min: u64, subject: &str| json!({"sha": format!("{sha}0000000000000000000000000000000000"), "parents": parents.iter().map(|p| format!("{p}0000000000000000000000000000000000")).collect::<Vec<_>>(), "refs": refs, "author": author, "time_ms": t - ago_min * 60_000, "subject": subject});
             json!({"kind": "git_log", "log": {"more": false, "commits": [
-                c("a1b2c3", &["d4e5f6"], &["HEAD -> coupons"], "Sam", 4, "feat: coupons apply after the sale price"),
+                c("a1b2c3", &["d4e5f6"], &["HEAD -> coupons"], "Sam", 4, "feat: a coupon field in the cart"),
                 c("d4e5f6", &["778899", "abcdef"], &[], "Sam", 32, "Merge branch 'stock'"),
                 c("abcdef", &["112233"], &["stock"], "Ana", 58, "feat: show stock left on the product page"),
                 c("778899", &["112233"], &["origin/main", "main"], "Ana", 300, "fix: totals round half up"),
@@ -39,7 +39,7 @@ fn answer(req: &Request) -> Option<Response> {
                 c("445566", &[], &[], "Sam", 4000, "feat: start")
             ]}})
         }
-        Request::GitWorkTree { .. } => json!({"kind": "work_tree", "tree": {"is_repo": true, "staged": [changes()[0]], "unstaged": [changes()[1], changes()[2], changes()[3]]}}),
+        Request::GitWorkTree { .. } => json!({"kind": "work_tree", "tree": {"is_repo": true, "staged": [{"path": "src/money.rs", "status": "modified", "added": 2, "removed": 1}], "unstaged": [{"path": "README.md", "status": "modified", "added": 1, "removed": 0}]}}),
         Request::Processes => json!({"kind": "processes", "procs": [
             {"pid": 4021, "ppid": 1, "session": super::sid(2), "name": "vite", "command": "node node_modules/.bin/vite --port 5173", "kind": "command", "age_secs": 5400, "rss_bytes": 183_000_000u64, "cpu": 1.4, "ports": [5173], "children": 2, "left_behind": true},
             {"pid": 4090, "ppid": 800, "session": super::sid(2), "name": "cargo", "command": "cargo test -q product::stock --workspace --all-features", "kind": "command", "age_secs": 42, "rss_bytes": 912_000_000u64, "cpu": 312.0, "children": 9},
@@ -75,8 +75,8 @@ fn answer(req: &Request) -> Option<Response> {
             "guidance": ["CLAUDE.md"], "verify": ["cargo test -q", "cargo clippy -q -- -D warnings"], "problems": []
         }}),
         Request::Learned { .. } | Request::LearnedRemove { .. } => json!({"kind": "learned", "learned": [
-            {"id": "l1", "at_ms": t - 86_400_000, "goal": "Refunds", "repo": "/work/shop", "when": "changing a page that shows a list", "lesson": "Try it with no rows, one row and a name of 60 letters before calling it done", "steps": ["t1"], "words": ["list"], "seen": 3},
-            {"id": "l2", "at_ms": t - 172_800_000, "goal": "Refunds", "repo": "/work/shop", "when": "running the checkout tests", "lesson": "Start the payment stub first, or every test waits for a minute", "steps": ["t2"], "words": ["checkout"], "here": true, "seen": 1}
+            {"id": "l1", "at_ms": t - 86_400_000, "goal": "Refunds", "repo": "/Users/you/code/shop", "when": "changing a page that shows a list", "lesson": "Try it with no rows, one row and a name of 60 letters before calling it done", "steps": ["t1"], "words": ["list"], "seen": 3},
+            {"id": "l2", "at_ms": t - 172_800_000, "goal": "Refunds", "repo": "/Users/you/code/shop", "when": "running the checkout tests", "lesson": "Start the payment stub first, or every test waits for a minute", "steps": ["t2"], "words": ["checkout"], "here": true, "seen": 1}
         ]}),
         Request::SlackPeople { ids } => json!({"kind": "slack_people", "names": ids.iter().map(|id| (id.clone(), json!("Sam Ortiz"))).collect::<serde_json::Map<_, _>>()}),
         Request::TaskEvents { .. } => json!({"kind": "task_events", "events": []}),
@@ -227,8 +227,8 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
 
 pub(super) fn found(text: &str) -> serde_json::Value {
     json!({"kind": "in_files", "text": text, "more": false, "files": [
-            {"path": "src/cart/coupon.rs", "lines": [{"line": 3, "text": "pub struct Coupon {"}, {"line": 9, "text": "impl Coupon {"}, {"line": 10, "text": "    pub fn apply(&self, line: &Line) -> Money {"}]},
-            {"path": "tests/coupon_expiry_and_rounding_across_currencies.rs", "lines": [{"line": 8, "text": "let coupon = Coupon::percent(20).expires(yesterday());"}]},
+            {"path": "src/cart/coupon.rs", "lines": [{"line": 3, "text": "pub struct Coupon {"}, {"line": 9, "text": "impl Coupon {"}]},
+            {"path": "tests/coupon_stacks_with_sale_and_never_goes_below_zero.rs", "lines": [{"line": 8, "text": "let coupon = Coupon::percent(20).expires(yesterday());"}]},
             {"path": "src/cart/view.rs", "lines": [{"line": 77, "text": "field(\"Coupon code\", &mut self.coupon)"}]},
             {"path": "README.md", "lines": [{"line": 19, "text": "Coupons apply after the sale price."}]}
         ]})
@@ -240,18 +240,19 @@ pub(super) fn starts() -> tessel_proto::Starts {
     let pull = |number: u64, title: &str, branch: &str, author: &str, minutes: u64| tessel_proto::PullInfo { number, title: title.into(), branch: branch.into(), base: "main".into(), author: author.into(), updated_ms: ago(minutes), ..Default::default() };
     let issue = |number: u64, title: &str, labels: &[&str]| tessel_proto::task::IssueInfo { number, title: title.into(), url: format!("https://github.com/acme/shop/issues/{number}"), labels: labels.iter().map(|l| (*l).to_owned()).collect() };
     tessel_proto::Starts {
-        repo: "/work/shop".into(),
+        repo: "/Users/you/code/shop".into(),
         branches: vec![
-            tessel_proto::BranchInfo { default: true, checked_out: Some("/work/shop".into()), ..branch("main", 12, "Ada Park", "Round totals down to the cent") },
+            tessel_proto::BranchInfo { default: true, checked_out: Some("/Users/you/code/shop".into()), ..branch("main", 12, "Ada Park", "Round totals down to the cent") },
             branch("checkout/express-pay-with-saved-cards-and-gift-balance", 95, "Sam Ortiz", "Keep the gift balance when a saved card is declined at checkout"),
-            tessel_proto::BranchInfo { checked_out: Some("/work/spaces/coupons-at-checkout".into()), ..branch("tessel/coupons-at-checkout", 180, "Ada Park", "Refuse expired codes") },
-            branch("sitemap", 1700, "Kim Lee", "Add a sitemap"),
+            tessel_proto::BranchInfo { checked_out: Some("/Users/you/code/shop-1".into()), ..branch("coupons", 180, "Ada Park", "Refuse expired codes") },
+            branch("footer-links", 1700, "Kim Lee", "List every product in the footer"),
             branch("deps/december", 4300, "renovate", "Update the payment client to 14.2"),
             branch("stock-left", 9000, "Sam Ortiz", "Show how many are left on the product page"),
         ],
         prs: vec![
             pull(214, "Express pay with saved cards and gift balance, for returning customers", "checkout/express-pay-with-saved-cards-and-gift-balance", "samortiz", 95),
-            tessel_proto::PullInfo { draft: true, ..pull(211, "Add a sitemap", "sitemap", "kimlee", 1700) },
+            pull(42, "Coupons at checkout", "coupons", "sam", 180),
+            tessel_proto::PullInfo { draft: true, ..pull(211, "List every product in the footer", "footer-links", "kimlee", 1700) },
             tessel_proto::PullInfo { fork: Some("helpful-stranger".into()), edits_off: true, ..pull(208, "Fix a typo in the refund email", "patch-1", "helpful-stranger", 2900) },
         ],
         issues: vec![issue(219, "Refunding half an order sends the customer two emails", &["bug", "payments"]), issue(216, "Let people save more than one delivery address", &["feature"]), issue(190, "Dark mode for order emails", &[])],

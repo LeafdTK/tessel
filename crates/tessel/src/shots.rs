@@ -485,7 +485,7 @@ fn profile() -> tessel_proto::profile::Profile {
     serde_json::from_value(serde_json::json!({
         "about": "I run a small platform team. We ship a hosting product on Kubernetes, hosted and self-hosted. Real fixes over workarounds; check both deploy shapes.",
         "links": [{"name": "Platform docs", "url": "https://docs.example.com", "note": "the API and the CLI"}, {"name": "Runbooks", "url": "https://github.com/acme/runbooks"}],
-        "github_askers": ["LeafdTK", "ana-dev"],
+        "github_askers": ["samortiz", "ana-dev"],
         "slack_askers": ["U07UBCSSQH3"],
         "mcp": [{"name": "linear", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer x"}}, {"name": "docs", "command": "npx", "args": ["-y", "@acme/docs-mcp"]}]
     }))
@@ -845,7 +845,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
-    let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), groups: if screen.name.starts_with("settings-design") { ["/Users/sam/code/shop", "/Users/sam/code/api", "/Users/sam/tessel/projects/inventory-sync-for-the-warehouse"].map(|r| tessel_proto::Group { name: r.rsplit('/').next().unwrap_or(r).to_owned(), repos: vec![r.to_owned()], links: Vec::new() }).to_vec() } else { Vec::new() }, ..DaemonSettings::default() };
+    let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), groups: if screen.name.starts_with("settings-design") { ["/Users/you/code/shop", "/Users/you/code/api", "/Users/you/tessel/projects/inventory-sync-for-the-warehouse"].map(|r| tessel_proto::Group { name: r.rsplit('/').next().unwrap_or(r).to_owned(), repos: vec![r.to_owned()], links: Vec::new() }).to_vec() } else { Vec::new() }, ..DaemonSettings::default() };
     for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if teams::scene(screen.name) && real_tasks().is_none() { sessions(shot).into_iter().chain(teams::sessions(screen.name)).filter(|_| screen.name != "teams-empty").collect() } else if screen.name == "board-empty" || real_tasks().is_some() { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
         let _ = events.send(ev);
     }
@@ -861,7 +861,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             result: Ok(Response::Tasks {
                 tasks: if let Some(real) = real_tasks() {
                     real
-                } else if screen.name.ends_with("-empty") {
+                } else if screen.name == "chat-pr-ready" {
+                    tasks(false).into_iter().filter(|t| t.session != Some(sid(1))).collect()
+                } else if screen.name.ends_with("-empty") && !screen.name.starts_with("settings") {
                     Vec::new()
                 } else if let Some(scene) = goal_scene(screen.name) {
                     tasks(false).into_iter().chain(goal::family(scene)).collect()
@@ -1133,7 +1135,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     }
     if screen.name.starts_with("settings-agents") {
         let rule = |id: &str, repo: &str, rule: &str| tessel_proto::Allowed { id: id.into(), repo: repo.into(), rule: tessel_proto::AllowRule { tool: "Bash".into(), rule: rule.into() }, since_ms: now() };
-        let allowed = vec![rule("a1", "/work/shop", "cargo test *"), rule("a2", "/work/shop", "kubectl get pods *"), rule("a3", "/work/billing", "pnpm run lint")];
+        let allowed = vec![rule("a1", "/Users/you/code/shop", "cargo test *"), rule("a2", "/Users/you/code/shop", "kubectl get pods *"), rule("a3", "/Users/you/code/billing", "pnpm run lint")];
         let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
     }
     let to_fix = screen.name.starts_with("chat-to-fix");
@@ -1162,6 +1164,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                 failed: if failed { demo::FAILED.map(str::to_owned).to_vec() } else { Vec::new() },
                 merge: !failed,
             });
+            if !failed {
+                s.proof = None;
+            }
             s.attention = failed.then(|| tessel_proto::Attention { reason: tessel_proto::AttentionReason::Blocked, since_ms: now() - 60_000, seq: 9, note: Some(format!("2 checks failed on #42: {}", demo::FAILED.join(", "))) });
         }
         let _ = events.send(UiEvent::Sessions(all));
@@ -1256,9 +1261,10 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             "folder" => Sheet::Folder,
             _ => Sheet::Create,
         };
-        let _ = window.update(cx, |s, _, cx| {
+        let _ = window.update(cx, |s, window, cx| {
             s.open_sheet(sheet, cx);
             if which == "folder" {
+                s.project_parent.update(cx, |i, cx| i.set_value("/Users/you/code", window, cx));
                 s.browse_host("/Users/you/code".into());
             }
         });
@@ -1320,7 +1326,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = window.update(cx, |s, _, _| s.ui_error = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).err());
     }
     if screen.name.ends_with("-notice") {
-        let _ = window.update(cx, |s, _, _| s.failed_in((!screen.name.starts_with("board")).then(|| sid(1)), format!("{}Couldn't open the pull request: GitHub says this branch has no commits that main doesn't already have.", if screen.name.starts_with("board") { "Show stock left on the product page: " } else { "" })));
+        let _ = window.update(cx, |s, _, _| s.failed_in((!screen.name.starts_with("board")).then(|| sid(1)), format!("{}Couldn't open the pull request: GitHub isn't answering. Try again in a minute.", if screen.name.starts_with("board") { "Show stock left on the product page: " } else { "" })));
     }
     if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
         settle(cx, &window);

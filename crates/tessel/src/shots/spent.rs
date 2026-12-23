@@ -2,10 +2,10 @@ use chrono::{Days, NaiveDate};
 use tessel_proto::{Response, Spent, TurnUsage};
 
 const PROJECTS: [(&str, u64); 9] = [
-    ("/Users/you/code/harbor", 38),
+    ("/Users/you/code/shop", 38),
     ("/Users/you/code/orchard-dashboard-and-billing-service", 21),
     ("team:engineering", 14),
-    ("/Users/you/code/tessel", 11),
+    ("/Users/you/code/lantern", 11),
     ("/Users/you/code/ports", 7),
     ("team:gdpr", 4),
     ("/Users/you/code/site", 3),
