@@ -1,8 +1,8 @@
-use super::{now, sid, task};
+use super::{now, sid, spent, task};
 use tessel_proto::Request;
 use tessel_proto::proof::{How, Tried};
 use tessel_proto::task::{Accept, Lesson, Task, TaskEvent, TaskEventKind as Kind, TaskLook, TaskState};
-use tessel_proto::{Response, TurnUsage};
+use tessel_proto::Response;
 
 const MIN: u64 = 60_000;
 
@@ -72,7 +72,7 @@ fn goal(scene: &str, title: &str, state: TaskState) -> Task {
     g.changes.clear();
     g.accept = LIST.iter().map(|(id, title, expect)| Accept { id: (*id).into(), title: (*title).into(), steps: String::new(), expect: (*expect).into(), ..Default::default() }).collect();
     g.spec = "A Mac app for reading Kubernetes logs, fast enough to leave open all day. It should open on the cluster I already use, follow a pod live, and search a whole deployment at once. I want to hand a colleague a file they can open in Numbers when something breaks.\n\nNo telemetry. It has to work with our self-hosted clusters, which sit behind a proxy and use exec credentials.".into();
-    g.tokens = Some(TurnUsage { input: 210_000, output: 64_000, ..Default::default() });
+    g.tokens = Some(spent(scene, 400_000));
     g
 }
 
@@ -100,7 +100,7 @@ fn steps(scene: &str, from: &[Step]) -> Vec<Task> {
             if s.state == TaskState::Landed {
                 t.tried = s.items.iter().map(|i| tried(i, true, if *i == "wrap" { How::StandIn } else { How::Real }, if *i == "wrap" { "Only checked against a saved log file, not a pod that writes lines this long." } else { "Five new lines showed up within a second." })).collect();
             }
-            t.tokens = matches!(s.state, TaskState::Landed | TaskState::Running | TaskState::Proving | TaskState::Review).then(|| TurnUsage { input: 380_000, output: 71_000, ..Default::default() });
+            t.tokens = matches!(s.state, TaskState::Landed | TaskState::Running | TaskState::Proving | TaskState::Review).then(|| spent(s.id, 900_000));
             t.worker = matches!(s.state, TaskState::Running | TaskState::Proving).then(|| format!("w-{}", s.id));
             t.created_ms = now() - (began(scene) - 10 - i as u64) * MIN;
             t

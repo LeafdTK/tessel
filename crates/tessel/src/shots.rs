@@ -140,13 +140,19 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         filed_by: None,
         link: None,
         failure: None,
-        tokens: (!matches!(state, TaskState::Draft | TaskState::Ready)).then(|| tessel_proto::task::TokenUse { input: 0, output: id.bytes().map(|b| u64::from(b) * 1_900).sum(), ..Default::default() }),
+        tokens: (!matches!(state, TaskState::Draft | TaskState::Ready)).then(|| spent(id, if state == TaskState::Running && session.is_none() { 4_000 } else { 900_000 })),
         week_share: None,
         also: Vec::new(),
             outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
         created_ms: now() - 3_600_000,
         updated_ms: now() - 60_000,
     }
+}
+
+pub(crate) fn spent(id: &str, most: u64) -> tessel_proto::task::TokenUse {
+    let n = id.bytes().fold(17u64, |h, b| (h * 131 + u64::from(b)) % 1_000_003);
+    let all = most / 5 + n * 7_919 % (most * 4 / 5);
+    tessel_proto::task::TokenUse { input: all * 3 / 4, output: all / 4, ..Default::default() }
 }
 
 fn did(id: &str) -> (Option<&'static str>, &'static [&'static str], Option<&'static str>) {
@@ -218,6 +224,7 @@ pub(crate) fn tasks(swatches: bool) -> Vec<Task> {
 
 fn limited() -> Task {
     let mut t = task("tl1m1", "Add order history to the account page", TaskState::Running, None, None, None, None, None);
+    t.tokens = Some(spent("tl1m1", 900_000));
     t.notes.push(TaskNote { at_ms: now() - 5 * 60_000, by: "tessel".into(), text: "Waiting for the usage limit to reset: it picks up again in 2 h 14 min".into() });
     t
 }
@@ -872,7 +879,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                 } else if screen.name.starts_with("board-many") {
                     many()
                 } else if screen.name.ends_with("-disk") {
-                    tasks(false).into_iter().map(|t| if t.id == "tf1d2" { Task { state: TaskState::Ready, ..t } } else { t }).collect()
+                    tasks(false).into_iter().map(|t| if t.id == "tf1d2" { Task { state: TaskState::Ready, tokens: None, ..t } } else { t }).collect()
                 } else if screen.name == "board-decided" {
                     tasks(false).into_iter().filter(|t| t.state != TaskState::Review).collect()
                 } else {
