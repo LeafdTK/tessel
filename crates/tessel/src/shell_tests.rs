@@ -4483,3 +4483,19 @@ fn the_map_has_teams_with_their_work_under_them(cx: &mut TestAppContext) {
     rig.click(cx, SharedString::from(format!("map-run-{}", crate::shots::sid(70))));
     assert!(!rig.exists(cx, "map-you"), "a run opens");
 }
+
+#[gpui_kit::test]
+fn a_run_that_ended_early_on_purpose_is_finished(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    let mut sessions = crate::shots::teams::sessions("teams");
+    let state = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| { let c = s.crew_state(s.crew("general").unwrap()); (c.working, c.done) });
+    let before = state(&rig, cx);
+    let run = sessions[0].run.as_mut().unwrap();
+    run.steps[1].state = tessel_proto::StepState::Done;
+    run.steps[2].state = tessel_proto::StepState::Skipped;
+    run.at = run.steps.len();
+    run.finished_ms = Some(crate::shell::now_ms());
+    sessions[0].run_state = RunState::Idle;
+    rig.feed(cx, vec![UiEvent::Sessions(sessions)]);
+    assert_eq!(state(&rig, cx), (before.0 - 1, before.1 + 1));
+}

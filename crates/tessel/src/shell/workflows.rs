@@ -610,6 +610,7 @@ impl Shell {
                 StepState::Asking => Icon::empty().path("icons/circle-question-mark.svg").size(theme::z(13.)).text_color(theme::needs(&p)).into_any_element(),
                 StepState::Done => Icon::empty().path("icons/circle-check.svg").size(theme::z(13.)).text_color(p.finished).into_any_element(),
                 StepState::Failed => Icon::empty().path("icons/circle-x.svg").size(theme::z(13.)).text_color(p.failed).into_any_element(),
+                StepState::Skipped => Icon::empty().path("icons/minus.svg").size(theme::z(13.)).text_color(p.tertiary).into_any_element(),
                 _ => div().size(px(8.)).rounded_full().border_1().border_color(p.tertiary).into_any_element(),
             };
             let time = match (step.started_ms, step.finished_ms) {
@@ -626,10 +627,11 @@ impl Shell {
                     .px_2()
                     .h(px(26.))
                     .rounded(px(theme::R_TILE))
+                    .when(step.state == StepState::Skipped, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Skipped").build(w, cx)))
                     .when(step.state == StepState::Asking, |d| d.bg(theme::needs(&p).opacity(0.12)))
                     .hover(|d| d.bg(p.hover))
                     .child(div().size(px(14.)).flex().items_center().justify_center().child(mark))
-                    .child(div().set(Type::Callout).text_color(if step.state == StepState::Waiting { p.tertiary } else { p.label }).child(match step.state {
+                    .child(div().set(Type::Callout).text_color(if matches!(step.state, StepState::Waiting | StepState::Skipped) { p.tertiary } else { p.label }).child(match step.state {
                         StepState::Asking => format!("{}: waiting for you", step.name),
                         _ => step.name.clone(),
                     }))
