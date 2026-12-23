@@ -210,7 +210,7 @@ fn proven<'a>(id: &str, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Tried> 
 
 fn proven_word(t: Option<&Tried>, p: &Palette) -> (&'static str, Hsla) {
     match t {
-        Some(t) if t.how == Some(How::StandIn) => ("Partly checked", theme::needs(p)),
+        Some(t) if t.how == Some(How::StandIn) => ("Partly checked", p.secondary),
         Some(t) if t.how == Some(How::NotRun) || (t.broken && !t.ok) => ("Not run", p.tertiary),
         Some(t) if !t.ok => ("Doesn't work", p.failed),
         Some(t) if t.how == Some(How::Real) => ("Works", p.finished),
@@ -476,7 +476,7 @@ impl Shell {
             let mut below: Vec<AnyElement> = [self.goal_list(goal, &kids, cx), self.goal_timeline(goal, &kids, cx), self.goal_asked(goal, cx)].into_iter().flatten().collect();
             if !goal.shots.is_empty() {
                 let p = self.palette.get();
-                below.push(self.stage_pictures(&goal.shots, None, &p, cx).into_any_element());
+                below.extend(self.stage_pictures(&goal.shots, None, &p, cx));
             }
             let head = self.goal_needs(goal, cx);
             return self.work_page("goal-page", super::team::Work { head, rail, machines: self.goal_machines(goal), kids, chats: Vec::new(), quiet: None, below }, cx);
@@ -502,7 +502,7 @@ impl Shell {
                     .gap(theme::z(24.))
                     .child(measure)
                     .children(self.goal_needs(goal, cx))
-                    .when(!goal.shots.is_empty(), |d| d.child(self.stage_pictures(&goal.shots, None, &p, cx)))
+                    .children(self.stage_pictures(&goal.shots, None, &p, cx))
                     .children(self.computers(&self.goal_machines(goal), cx))
                     .child(h_flex().w_full().flex_wrap().items_start().gap(theme::z(24.)).children(if over { [right, left] } else { [left, right] }.into_iter().flatten()))
                     .children(self.goal_tasks("Tasks", &kids, cx)),
@@ -572,7 +572,7 @@ impl Shell {
             TaskState::Landed => out.push(act("clear", "Hide", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
             TaskState::Dropped => out.push(act("revive", "Start again", theme::ButtonKind::Secondary, TaskAct::Ready, cx)),
             _ => {
-                for (name, label, dropping) in [("goal-change", "Change", false), ("goal-drop", "Drop", true)] {
+                for (name, label, dropping) in [("goal-change", "Ask for changes", false), ("goal-drop", "Drop", true)].into_iter().filter(|(_, _, dropping)| *dropping || goal.state != TaskState::Review) {
                     let id = goal.id.clone();
                     out.push(theme::button(&p, name, label, None, if dropping { theme::ButtonKind::Ghost } else { theme::ButtonKind::Secondary }).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&id, dropping, window, cx))).test_support().into_any_element());
                 }
@@ -916,7 +916,7 @@ impl Shell {
             let what = format!("{} · {}", l.title, if l.dropped { "dropped" } else { "sent back" });
             list = list.child(page_row(&p, i).items_start().py(theme::z(14.)).child(v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().w_full().set(Type::Body).text_color(p.label).child(sentence(&l.why))).child(div().w_full().set(Type::Subheadline).text_color(p.secondary).child(what))));
         }
-        Some(section(&p, "Lessons", None, list).into_any_element())
+        Some(section(&p, "Memory", None, list).into_any_element())
     }
 
     fn goal_asked(&self, goal: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {

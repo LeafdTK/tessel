@@ -270,6 +270,10 @@ impl Shell {
     pub(crate) fn shot_answer(&mut self, result: Result<tessel_proto::Response, String>) {
         use base64::Engine as _;
         if let Ok(tessel_proto::Response::Shot { path, png }) = result {
+            if png.is_empty() {
+                self.shots_gone.insert(path);
+                return;
+            }
             let image = base64::engine::general_purpose::STANDARD.decode(png).ok().map(|b| std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, b)));
             self.shots.insert(path, image);
         }

@@ -51,7 +51,7 @@ fn answer(req: &Request) -> Option<Response> {
         Request::FsSearch { text, .. } => found(text),
         Request::FsRead { path, .. } => json!({"kind": "file", "file": {"path": path, "text": CODE, "binary": false, "truncated": false, "size": CODE.len()}}),
         Request::GitDiff { path, .. } => json!({"kind": "diff", "diff": {"path": path, "unified": super::demo_diff(path)}}),
-        Request::Scripts { .. } | Request::ScriptsSave { .. } => json!({"kind": "scripts", "port": 5170, "scripts": {"setup": "npm ci", "actions": [{"id": "dev", "command": "npm run dev -- --port $PORT", "icon": "globe", "default": true}, {"id": "test", "command": "cargo test --workspace", "icon": "flask-conical"}]}}),
+        Request::Scripts { .. } | Request::ScriptsSave { .. } => json!({"kind": "scripts", "port": 5170, "scripts": {"setup": "npm ci", "actions": [{"id": "dev", "command": "npm run dev -- --port $TESSEL_PORT", "icon": "globe", "default": true}, {"id": "test", "command": "cargo test --workspace", "icon": "flask-conical"}]}}),
         Request::DeletedSessions => json!({"kind": "deleted", "sessions": [
             {"id": super::sid(41), "goal": "Try a two-column checkout", "cwd": "/Users/you/tessel/workspaces/shop/two-column", "created_ms": t - 90_000_000, "deleted_ms": t - 7_200_000, "workspace_removed": true, "kept_work": true}
         ]}),

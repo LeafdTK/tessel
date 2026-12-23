@@ -3519,7 +3519,7 @@ fn the_factory_board_lists_the_work_and_its_actions_run_from_the_palette(cx: &mu
     assert!(!rig.exists(cx, "board-need-rev1"), "what waits on you isn't repeated above the table");
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
     rig.settle(cx);
-    assert!(rig.exists(cx, "stage-task-rev1") && rig.exists(cx, "stage-task-run1") && !rig.exists(cx, "stage-task-que1"), "Now has what waits on you and what's running");
+    assert!(rig.exists(cx, "stage-task-rev1") && rig.exists(cx, "stage-task-run1") && rig.exists(cx, "stage-task-que1"), "Now has what waits on you, what's running and what's next");
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
     rig.settle(cx);
     rig.click(cx, "board-row-run1");

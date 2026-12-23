@@ -384,7 +384,7 @@ impl Shell {
             main = main.child(v_flex().w_full().gap(theme::z(10.)).child(label(&p, "Now")).child(div().w_full().p(theme::z(16.)).rounded(theme::z(theme::R_CARD)).bg(p.raised).border_1().border_color(p.separator).child(feed)));
         }
         if !pictures.is_empty() {
-            main = main.child(self.stage_pictures(&pictures, swatched.then(|| t.options[shown].label.as_str()), &p, cx));
+            main = main.children(self.stage_pictures(&pictures, swatched.then(|| t.options[shown].label.as_str()), &p, cx));
         }
         if !found.trim().is_empty() {
             let key = format!("found-{}", t.id);
@@ -465,7 +465,12 @@ impl Shell {
         }
     }
 
-    pub(super) fn stage_pictures(&self, pictures: &[String], caption: Option<&str>, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn stage_pictures(&self, pictures: &[String], caption: Option<&str>, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pictures: Vec<String> = pictures.iter().filter(|s| !self.shots_gone.contains(*s)).cloned().collect();
+        let pictures = pictures.as_slice();
+        if pictures.is_empty() {
+            return None;
+        }
         let screens = screens_of(pictures);
         let at = self.stage_shot.filter(|i| *i < pictures.len()).or(screens.first().copied()).unwrap_or(0);
         let shot = self.shot_src(&pictures[at]);
@@ -507,7 +512,10 @@ impl Shell {
                 .overflow_hidden()
                 .bg(p.fill)
                 .child(div().absolute().inset_0().child(self.mat_el(MAT, cx)))
-                .child(div().relative().size_full().p(theme::z(MAT_PAD)).child(div().size_full().rounded(theme::z(theme::nested(MAT, MAT_PAD))).overflow_hidden().bg(p.window).shadow_md().when_some(shot, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Contain))))),
+                .child(div().relative().size_full().p(theme::z(MAT_PAD)).child(div().size_full().rounded(theme::z(theme::nested(MAT, MAT_PAD))).overflow_hidden().bg(p.window).shadow_md().map(|d| match shot {
+                    Some(src) => d.child(img(src).size_full().object_fit(ObjectFit::Contain)),
+                    None => d.flex().items_center().justify_center().set(Type::Body).text_color(p.secondary).child("Loading…"),
+                }))),
         );
         if screens.len() > 1 {
             let mut strip = h_flex().id("stage-strip").w_full().gap(theme::z(8.)).items_start().overflow_x_scroll();
@@ -543,7 +551,7 @@ impl Shell {
             }
             sec = sec.child(strip);
         }
-        sec.into_any_element()
+        Some(sec.into_any_element())
     }
 
     fn stage_checks(&self, t: &Task, p: &Palette) -> Option<AnyElement> {
@@ -947,6 +955,63 @@ pub(crate) fn check_name(command: &str, rule: Option<&str>) -> String {
     if first.chars().count() > 24 { first.chars().take(24).collect::<String>() + "…" } else { first }
 }
 
+fn told_history(notes: &[tessel_proto::task::TaskNote]) -> Vec<(&tessel_proto::task::TaskNote, String)> {
+    let mut out: Vec<(&tessel_proto::task::TaskNote, String)> = Vec::new();
+    for n in notes {
+        let Some(said) = (if n.by == "tessel" { told(&n.text) } else { Some(super::sentence(&n.text)) }) else { continue };
+        if out.last().is_none_or(|(_, last)| *last != said) {
+            out.push((n, said));
+        }
+    }
+    out
+}
+
+fn told(text: &str) -> Option<String> {
+    const CHATTER: [&str; 13] = [
+        "its sandbox ",
+        "making a worker for it",
+        "in final review",
+        "in its sandbox",
+        "running in its own sandbox",
+        "its work from the sandbox is kept",
+        "its checks passed: merging",
+        "its pull request is green",
+        "GitHub runs no checks here",
+        "couldn't ask GitHub",
+        "couldn't pass that on",
+        "asked GitHub to merge it",
+        "Updated its open pull request",
+    ];
+    const SAID: [(&str, &str); 8] = [
+        ("sent back by the reviewer: ", "Sent back: "),
+        ("started again in a fresh sandbox after its checks dropped it: ", "Started again: "),
+        ("started again in a fresh sandbox: ", "Started again: "),
+        ("set aside for you: ", "Waiting on you: "),
+        ("the tie-breaker is deciding: ", "Deciding by itself: "),
+        ("stopped it to report what it found: ", "Stopped to report: "),
+        ("Opened a pull request into ", "Opened a pull request"),
+        ("its pull request is ready", "Its pull request is ready"),
+    ];
+    let text = text.trim();
+    if CHATTER.iter().any(|c| text.starts_with(c)) {
+        return None;
+    }
+    if let Some((_, what)) = text.split_once(": sent back to fix") {
+        let what = what.split_once("): ").map(|(_, w)| w.trim_end_matches('.'));
+        return Some(what.map_or_else(|| "Sent back to fix its checks".to_owned(), |w| format!("Sent back: {w}")));
+    }
+    if let Some(name) = text.strip_prefix("stopped ").filter(|t| t.contains("this computer's memory")).and_then(|t| t.split(" at ").next()) {
+        return Some(format!("Stopped {name}, which was using too much memory"));
+    }
+    for (start, word) in SAID {
+        if let Some(rest) = text.strip_prefix(start) {
+            return Some(if word.ends_with(": ") { format!("{word}{}", rest.trim_end_matches('.')) } else { word.to_owned() });
+        }
+    }
+    let one = text.trim_end_matches('.');
+    Some(super::sentence(if one.contains(". ") { text } else { one }))
+}
+
 fn answer_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, small: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
     if !small {
         return stage_button(p, id, label, kind, false, on_click).into_any_element();
@@ -1134,17 +1199,19 @@ pub(crate) enum RunsFilter {
     Active,
     Needs,
     Done,
+    Dropped,
     All,
 }
 
 impl RunsFilter {
-    pub(crate) const ALL: [RunsFilter; 4] = [RunsFilter::Active, RunsFilter::Needs, RunsFilter::Done, RunsFilter::All];
+    pub(crate) const ALL: [RunsFilter; 5] = [RunsFilter::Active, RunsFilter::Needs, RunsFilter::Done, RunsFilter::Dropped, RunsFilter::All];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             RunsFilter::Active => "Active",
             RunsFilter::Needs => "Needs you",
             RunsFilter::Done => "Done",
+            RunsFilter::Dropped => "Dropped",
             RunsFilter::All => "All",
         }
     }
@@ -1154,6 +1221,7 @@ impl RunsFilter {
             RunsFilter::Active => "active",
             RunsFilter::Needs => "needs",
             RunsFilter::Done => "done",
+            RunsFilter::Dropped => "dropped",
             RunsFilter::All => "all",
         }
     }
@@ -1301,6 +1369,7 @@ impl Shell {
             RunsFilter::Active => !t.state.finished() || self.wants_you(t),
             RunsFilter::Needs => self.mark_of(t) == Mark::Needs,
             RunsFilter::Done => self.mark_of(t) == Mark::Done,
+            RunsFilter::Dropped => self.mark_of(t) == Mark::Dropped,
             RunsFilter::All => true,
         }
     }
@@ -1312,6 +1381,7 @@ impl Shell {
             RunsFilter::Active => mark != Mark::Done,
             RunsFilter::Needs => mark == Mark::Needs,
             RunsFilter::Done => mark == Mark::Done,
+            RunsFilter::Dropped => mark == Mark::Dropped,
             RunsFilter::All => true,
         }
     }
@@ -1367,7 +1437,9 @@ impl Shell {
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
                     .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
-            .when(wide(900.), |d| d.child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary)))
+            .children((mark == Mark::Needs).then(|| self.chat_answer(s, "board", cx)))
+            .when(wide(1000.), |d| d.child(div().w(theme::z(76.)).flex_shrink_0()))
+            .when(wide(900.), |d| d.child(h_flex().w(theme::z(if wide(1000.) { 92. } else { 76. })).flex_shrink_0().justify_end().child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary))))
             .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
             .child(frame::time(&p, age(s.attention.as_ref().map(|a| a.since_ms).or(s.activity_since_ms).unwrap_or(s.updated_ms), now)))
             .into_any_element()
@@ -1405,6 +1477,7 @@ impl Shell {
                     super::open_url(cx, &url);
                 })
         });
+        let answer = (self.mark_of(t) == frame::Mark::Needs).then(|| self.need_answer(t, "board", cx));
         frame::row(&p, format!("board-row-{}", t.id))
             .h(theme::z(frame::BAND_H))
             .min_h(theme::z(frame::BAND_H))
@@ -1424,6 +1497,7 @@ impl Shell {
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
                     .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text))),
             )
+            .children(answer)
             .when(wide(760.), |d| d.children(link))
             .when(wide(900.), |d| d.children(goal.map(|g| div().w(theme::z(150.)).flex_shrink_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(g))))
             .when(wide(900.), |d| d.children(from.map(|h| frame::chip(&p, Some(frame::glyph(&p, h.icon)), h.label).text_color(p.secondary))))
@@ -1689,13 +1763,13 @@ impl Shell {
         }
         if !t.notes.is_empty() {
             let mut history = v_flex().w_full().gap(theme::z(8.)).child(label(&p, "History"));
-            for n in t.notes.iter().rev().take(14) {
+            for (n, said) in told_history(&t.notes).into_iter().rev().take(14) {
                 history = history.child(
                     h_flex()
                         .gap(theme::z(10.))
                         .items_start()
                         .child(div().w(theme::z(40.)).flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(clock(n.at_ms)))
-                        .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(if n.by == "you" { p.label } else { p.secondary }).child(first_sentences(&super::sentence(&n.text), 160))),
+                        .child(div().flex_1().min_w_0().set(Type::Subheadline).text_color(if n.by == "you" { p.label } else { p.secondary }).child(self.by_name(&first_sentences(&said, 160)))),
                 );
             }
             rail = rail.child(history);
@@ -1717,6 +1791,23 @@ mod tests {
         assert_eq!(check_name("the new tests fail without the change (a.test.ts)", None), "New tests fail first");
         assert_eq!(check_name("pnpm format:check", None), "Format");
         assert_eq!(check_name("make it", Some("no-comments")), "No comments");
+    }
+
+    #[test]
+    fn a_tasks_history_says_what_happened_not_how_the_machines_got_on() {
+        use super::told;
+        for quiet in ["its sandbox w-t9b6ff is deleted: the work is in https://x/pull/1", "making a worker for it from warm-ports-1c93b5f", "in final review", "GitHub runs no checks here, and this repository makes its own calls"] {
+            assert_eq!(told(quiet), None, "{quiet}");
+        }
+        assert_eq!(told("failed, 1 blocking: sent back to fix (1 of 3): `scripts/look.sh` fails").as_deref(), Some("Sent back: `scripts/look.sh` fails"));
+        assert_eq!(told("failed, 2 blocking: sent back to fix (1 of 3)").as_deref(), Some("Sent back to fix its checks"));
+        assert_eq!(told("sent back by the reviewer: The table leaves out two keys.").as_deref(), Some("Sent back: The table leaves out two keys"));
+        assert_eq!(told("stopped python3 at 13.2 GB: it was about to use up this computer's memory").as_deref(), Some("Stopped python3, which was using too much memory"));
+        assert_eq!(told("Opened a pull request into main. Waiting for its checks.").as_deref(), Some("Opened a pull request"));
+        assert_eq!(told("Merged its pull request.").as_deref(), Some("Merged its pull request"));
+        let note = |at_ms, text: &str| tessel_proto::task::TaskNote { at_ms, by: "tessel".into(), text: text.into() };
+        let twice = [note(1, "stopped python3 at 13.2 GB: it was about to use up this computer's memory"), note(2, "stopped python3 at 13.4 GB: it was about to use up this computer's memory"), note(3, "in final review")];
+        assert_eq!(super::told_history(&twice).len(), 1, "the same thing over and over is said once");
     }
 
     #[test]

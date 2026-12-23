@@ -402,6 +402,7 @@ pub struct Shell {
     pub(crate) changing_task: Option<String>,
     pub(crate) dropping_task: bool,
     pub(crate) metrics: Option<tessel_proto::views::Metrics>,
+    pub(crate) shots_gone: std::collections::HashSet<String>,
     pub(crate) shots: std::collections::HashMap<String, Option<std::sync::Arc<gpui_kit::Image>>>,
     /// a folder on a dev box, being browsed: where, its folders, whether it's a repository.
     pub(crate) host_folders: Option<Result<(String, Vec<String>, bool), String>>,
@@ -986,6 +987,7 @@ impl Shell {
             board_rules: None,
             board_teach,
             shots: Default::default(),
+            shots_gone: Default::default(),
             host_folders: None,
             github_repo,
             template: projects::Template::default(),
@@ -1793,7 +1795,7 @@ impl Shell {
                 })
             };
             let (deny, allow) = (on(false), on(true));
-            return Some(row.child(small("deny", "Deny", theme::ButtonKind::Ghost).on_click(deny)).child(small("allow", "Allow", theme::ButtonKind::Secondary).on_click(allow)).into_any_element());
+            return Some(row.child(small("deny", "Deny", theme::ButtonKind::Secondary).on_click(deny)).child(small("allow", "Allow", theme::ButtonKind::Secondary).on_click(allow)).into_any_element());
         }
         let (label, kind) = match want {
             Want::Permission => ("Review", theme::ButtonKind::Secondary),

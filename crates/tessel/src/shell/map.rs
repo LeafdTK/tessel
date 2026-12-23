@@ -340,7 +340,7 @@ impl Shell {
             Mood::Done => 3,
         });
         let over = shown.len().saturating_sub(FACES);
-        let mut busy: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Working).collect();
+        let mut busy: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Working && !team.goals.iter().any(|g| g.id == a.key)).collect();
         busy.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
         busy.truncate(BUSY);
         let open = key.clone();

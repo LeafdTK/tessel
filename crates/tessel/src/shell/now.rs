@@ -186,20 +186,24 @@ impl Shell {
         lead.replace('`', "")
     }
 
+    pub(crate) fn need_answer(&self, t: &Task, at: &str, cx: &mut Context<Self>) -> AnyElement {
+        if !self.plan_stalled(t) {
+            return self.row_answer(t, cx);
+        }
+        let drafts: Vec<String> = self.plan_steps(t).into_iter().filter(|k| k.state == TaskState::Draft).map(|k| k.id.clone()).collect();
+        let start = move |this: &mut Shell, _: &mut Window, cx: &mut Context<Shell>| {
+            for k in &drafts {
+                this.act_task(k, TaskAct::Ready, cx);
+            }
+        };
+        self.act_button(format!("{at}-plan-start-{}", t.id), "Start", start, cx)
+    }
+
     fn task_need(&self, t: &Task, roomy: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
-        let (lead, answer) = if self.plan_stalled(t) {
-            let drafts: Vec<String> = self.plan_steps(t).into_iter().filter(|k| k.state == TaskState::Draft).map(|k| k.id.clone()).collect();
-            let start = move |this: &mut Shell, _: &mut Window, cx: &mut Context<Shell>| {
-                for k in &drafts {
-                    this.act_task(k, TaskAct::Ready, cx);
-                }
-            };
-            (self.doing(t), self.act_button(format!("now-plan-start-{}", t.id), "Start", start, cx))
-        } else {
-            (self.need_lead(t, roomy), self.row_answer(t, cx))
-        };
+        let lead = if self.plan_stalled(t) { self.doing(t) } else { self.need_lead(t, roomy) };
+        let answer = self.need_answer(t, "now", cx);
         self.need_row(format!("stage-task-{}", t.id), &t.id, &t.title, &lead, false, roomy)
             .child(answer)
             .child(self.later_el(Later::Task(t.id.clone()), &t.id, cx))
@@ -210,6 +214,9 @@ impl Shell {
 
     pub(crate) fn chat_answer(&self, s: &SessionSummary, at: &str, cx: &mut Context<Self>) -> AnyElement {
         let id = s.id;
+        if s.asking.is_some() {
+            return self.act_button(format!("{at}-answer-{id}"), "Answer", move |this, window, cx| this.open_chat(id, window, cx), cx);
+        }
         if s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
             return if s.pr.as_ref().and_then(super::following::trouble).is_some() {
                 self.act_button(format!("{at}-fix-{id}"), "Fix", move |this, _, cx| this.fix_pr(id, cx), cx)
@@ -355,21 +362,26 @@ impl Shell {
                             .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(t.title.clone()))
                             .child(
                                 div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(match notes.len() {
-                                    1 => decision_line(&last.text),
-                                    n => format!("{} (and {} more)", super::stage::clip(&decision_line(&last.text), 1, DECIDED_CHARS), n - 1),
+                                    1 => self.by_name(&decision_line(&last.text)),
+                                    n => format!("{} (and {} more)", super::stage::clip(&self.by_name(&decision_line(&last.text)), 1, DECIDED_CHARS), n - 1),
                                 }),
                             ),
                     )
-                    .child(self.act_button(format!("now-change-{}", t.id), "Change", move |this, window, cx| this.answer_task(&change, false, window, cx), cx))
-                    .child(self.act_button(
-                        format!("now-keep-{}", t.id),
-                        "Keep",
-                        move |this, _, cx| {
-                            this.keep_decisions(keys.clone());
-                            cx.notify();
-                        },
-                        cx,
-                    ))
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap(theme::z(8.))
+                            .child(self.act_button(format!("now-change-{}", t.id), "Change", move |this, window, cx| this.answer_task(&change, false, window, cx), cx))
+                            .child(self.act_button(
+                                format!("now-keep-{}", t.id),
+                                "Keep",
+                                move |this, _, cx| {
+                                    this.keep_decisions(keys.clone());
+                                    cx.notify();
+                                },
+                                cx,
+                            )),
+                    )
                     .child(div().w(theme::z(theme::CONTROL_H)).flex_shrink_0())
                     .child(frame::time(&p, super::stage::age_of(last.at_ms, now))),
             );
@@ -450,9 +462,11 @@ impl Shell {
         }
         let mut going = 0usize;
         let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|g| tasks.iter().any(|x| &x.id == g && self.mark_of(x) == Mark::Working));
+        let held = self.factory_paused();
         for mark in [Mark::Working, Mark::Checking, Mark::Queued] {
-            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t) == mark && !under_plan(t) && (mark != Mark::Queued || super::board::limit_wait(t).is_some())).collect();
+            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t) == mark && !under_plan(t)).collect();
             let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_mark(s) == mark).collect();
+            let still = held && talks.is_empty();
             let total = mine.len() + talks.len();
             if total == 0 {
                 continue;
@@ -461,14 +475,14 @@ impl Shell {
             let mut rows: Vec<AnyElement> = Vec::new();
             for t in mine.into_iter().take(RUNNING_SHOWN) {
                 let id = t.id.clone();
-                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), self.stage_doing(t), self.goal_since(t), if self.factory_paused() { Mark::Rest } else { mark }, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), if held && mark != Mark::Queued { "Paused".to_owned() } else { self.stage_doing(t) }, self.goal_since(t), if held { Mark::Rest } else { mark }, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
             }
             for s in talks.into_iter().take(RUNNING_SHOWN - rows.len()) {
                 let open = s.id;
                 let doing = super::sentence(s.activity.as_deref().unwrap_or("Working"));
                 rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), &s.goal, self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
             }
-            col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), Some(total))).children(rows);
+            col = col.child(head(mark.name(), frame::mark(if still { Mark::Rest } else { mark }, false, &p).into_any_element(), Some(total))).children(rows);
             if total > RUNNING_SHOWN {
                 let id = if mark == Mark::Working { "now-more-running" } else { "now-more-checking" };
                 col = col.child(more_row(id, format!("Show {} more", total - RUNNING_SHOWN)).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Active, cx))));
@@ -532,7 +546,12 @@ pub(crate) fn decision_line(text: &str) -> String {
     let said = said.split_once(", so it's yours").map_or(said, |(head, _)| head).trim_start_matches("- ");
     let end = said.match_indices(". ").map(|(i, _)| i).find(|i| *i > 12).unwrap_or(said.len());
     let line = super::sentence(said[..end].trim_end_matches('.'));
-    if own.is_some() { format!("Went ahead by itself. {line}") } else { line }
+    if own.is_none() {
+        return line;
+    }
+    let mut rest = line.chars();
+    let first = rest.next().map(|c| c.to_lowercase().collect::<String>()).unwrap_or_default();
+    format!("Went ahead without asking: {first}{}", rest.as_str())
 }
 
 pub(crate) fn lead_of(text: &str) -> (String, String) {
@@ -604,9 +623,9 @@ mod tests {
     #[test]
     fn a_decision_reads_as_one_short_line() {
         let own = "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to merge. The reviewer says: The palette works.”. Keep it, or tell it what to change.";
-        assert_eq!(decision_line(own), "Went ahead by itself. It touches risky code (auth, secrets, migrations or infra)");
+        assert_eq!(decision_line(own), "Went ahead without asking: it touches risky code (auth, secrets, migrations or infra)");
         let away = "You were away, so it decided for itself: “couldn't merge: `gh` said no”. Keep it, or tell it what to change.";
-        assert_eq!(decision_line(away), "Went ahead by itself. Couldn't merge: gh said no");
+        assert_eq!(decision_line(away), "Went ahead without asking: couldn't merge: gh said no");
         assert_eq!(decision_line("UI in GPUI (Zed's framework): drawn natively. Chose it over iced."), "UI in GPUI (Zed's framework): drawn natively");
         assert_eq!(decision_line("Decisions:\n- **Proof is local only.** No Mac"), "Decisions: - Proof is local only");
     }
