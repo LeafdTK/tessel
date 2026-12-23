@@ -5397,6 +5397,109 @@ async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
     w.stop().await;
 }
 
+const WANTS_TO: &str = r#"{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf build"},"tool_use_id":"toolu_1"}}"#;
+
+#[tokio::test]
+async fn an_agent_cant_answer_what_it_asked_or_loosen_its_guard() {
+    let w = Working::start(|_| {}).await;
+    let c = w.person().await;
+    let cwd = w.cfg.paths.home.to_string_lossy().into_owned();
+    let (s, other) = (create(&c, &cwd, Some("tidy up")).await.id, create(&c, &cwd, Some("look around")).await.id);
+    for id in [s, other] {
+        until(&c, id, "its agent", |s| s.warm).await;
+    }
+    w.give(s, "says", &format!("{WANTS_TO}\n"));
+    let req = asked(&c, s).await;
+    let (win, mut win_ev, _) = Client::connect(&w.cfg.paths.socket(), "tessel").await.unwrap();
+    win.request(Request::UiRegister { name: "main".into() }).await.unwrap();
+
+    let refused = "only a person can";
+    let allow = Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: s, request_id: req.request_id.clone(), decision: PermissionDecision::Allow { updated_input: None } };
+    let mode = |mode: &str| Request::SessionSetMode { cmd_id: Uuid::new_v4(), session: s, mode: mode.into() };
+    let window = |cmd: &str, args: serde_json::Value| Request::UiExec { window: None, cmd: cmd.into(), args };
+    let set = |patch: serde_json::Value| Request::SetSettings { patch };
+    let before = match c.request(Request::Settings).await.unwrap() {
+        Response::Settings { settings } => settings,
+        other => panic!("{other:?}"),
+    };
+    let mut got_through = Vec::new();
+    for (what, req) in [
+        ("its mode", mode("bypassPermissions")),
+        ("its mode through the window", window("session.mode", serde_json::json!({"mode": "auto"}))),
+        ("settings through the window", window("daemon.set", serde_json::json!({"autonomy": "full"}))),
+        ("allowing through the window", window("session.allow", serde_json::json!({}))),
+        ("settings", set(serde_json::json!({"autonomy": "full"}))),
+        ("its own request", allow.clone()),
+    ] {
+        let said = tokio::time::timeout(Duration::from_secs(8), w.asks(s, &req)).await.unwrap_or_else(|_| "it went to the window".into());
+        if !said.contains(refused) {
+            got_through.push(format!("{what}: {said}"));
+        }
+    }
+    assert!(got_through.is_empty(), "{got_through:#?}");
+    for (who, client, before) in [(s, "tessel", "env -u TESSEL_SESSION"), (other, "tesselctl-mcp", ""), (other, "tessel", "")] {
+        let said = w.asks_with(who, client, before, &allow).await;
+        assert!(said.contains(refused), "as {client}, {before}: {said}");
+    }
+    while let Ok(e) = win_ev.try_recv() {
+        assert!(!matches!(e, Event::UiCall { .. }), "the window was asked: {e:?}");
+    }
+    assert_eq!(snapshot(&c, s).await.pending.len(), 1, "it still waits for the person");
+    let Response::Settings { settings } = c.request(Request::Settings).await.unwrap() else { panic!() };
+    assert_eq!(settings, before);
+    assert_eq!(w.asks(s, &Request::Settings).await, "yes", "it can still read them");
+
+    c.request(mode("plan")).await.unwrap();
+    c.request(set(serde_json::json!({"autonomy": "ui", "agent_tools": true}))).await.unwrap();
+    c.request(allow).await.unwrap();
+    until(&c, s, "answered", |s| s.run_state != RunState::NeedsPermission).await;
+    let asking = tokio::spawn(async move { c.request(Request::UiExec { window: None, cmd: "session.allow".into(), args: serde_json::json!({}) }).await });
+    let Event::UiCall { call, cmd, .. } = next_ui(&mut win_ev).await else { panic!("the person's own command reaches the window") };
+    assert_eq!(cmd, "session.allow");
+    win.request(Request::UiAnswer { call, ok: Some(serde_json::Value::Null), err: None }).await.unwrap();
+    asking.await.unwrap().unwrap();
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn the_foreman_changes_the_settings_its_told_about_and_no_others() {
+    let w = Working::start(|_| {}).await;
+    let c = w.person().await;
+    let repo = w.cfg.paths.home.join("shop");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let cwd = repo.to_string_lossy().into_owned();
+    let Response::Foreman { session: Some(foreman) } = c.request(Request::Foreman { repo: cwd.clone(), text: "hi".into() }).await.unwrap() else { panic!() };
+    let worker = create(&c, &cwd, Some("work")).await.id;
+    for id in [foreman, worker] {
+        until(&c, id, "its agent", |s| s.warm).await;
+    }
+    let set = |patch: serde_json::Value| Request::SetSettings { patch };
+    let told = [
+        serde_json::json!({"land": "main"}),
+        serde_json::json!({"autonomy": "custom", "bother": "it changes billing"}),
+        serde_json::json!({"auto_merge": true}),
+        serde_json::json!({"paused": true}),
+        serde_json::json!({"paused": false}),
+        serde_json::json!({"groups": [{"name": "Shop", "repos": [cwd]}]}),
+    ];
+    for patch in told {
+        assert_eq!(w.asks(foreman, &set(patch.clone())).await, "yes", "{patch}");
+    }
+    let Response::Settings { settings } = c.request(Request::Settings).await.unwrap() else { panic!() };
+    assert_eq!((settings.land.as_str(), settings.autonomy.as_str(), settings.auto_merge, settings.groups.len()), ("main", "custom", true, 1));
+
+    for patch in [serde_json::json!({"agent_tools": true}), serde_json::json!({"week_cap": 100}), serde_json::json!({"autonomy": "me", "week_cap": 100})] {
+        let said = w.asks(foreman, &set(patch.clone())).await;
+        assert!(said.contains("only a person can"), "{patch}: {said}");
+    }
+    let said = w.asks_with(worker, "tesselctl-mcp", &format!("TESSEL_SESSION={foreman}"), &set(serde_json::json!({"autonomy": "full"}))).await;
+    assert!(said.contains("only a person can"), "an agent that says it's the foreman: {said}");
+    let Response::Settings { settings: after } = c.request(Request::Settings).await.unwrap() else { panic!() };
+    assert_eq!(after, settings);
+    w.stop().await;
+}
+
 fn write_team(home: &Path, id: &str, team: &str, flows: &[(&str, &str)]) {
     let at = home.join("teams").join(id);
     std::fs::create_dir_all(at.join("workflows")).unwrap();

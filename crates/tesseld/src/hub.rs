@@ -1223,7 +1223,7 @@ impl Hub {
         if !ready && !matches!(req, Request::Hello { .. }) {
             return Some(Err(RpcError::new(ErrorCode::NotReady, "say hello first")));
         }
-        if let Err(e) = self.support_may(client, &req).and_then(|()| self.team_may(client, &req)) {
+        if let Err(e) = self.support_may(client, &req).and_then(|()| self.team_may(client, &req)).and_then(|()| self.agent_may(client, &req)) {
             return Some(Err(e));
         }
         if self.clients.get(&client).is_some_and(|c| c.window.is_some()) && acted(&req) {

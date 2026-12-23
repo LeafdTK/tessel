@@ -55,6 +55,11 @@ impl Hub {
         brief
     }
 
+    pub(super) fn asks_as_foreman(&self, client: ClientId) -> bool {
+        let Some(crate::peer::Chat::Under(s)) = self.clients.get(&client).and_then(|c| c.chat) else { return false };
+        load_foremen(&self.cfg.paths.home).values().any(|f| *f == s)
+    }
+
     pub(super) fn foremen_current(&mut self) {
         let running: Vec<SessionId> = load_foremen(&self.cfg.paths.home).into_values().filter(|s| self.sessions.get(s).is_some_and(|l| l.agent.is_some())).collect();
         if running.is_empty() {

@@ -2,6 +2,9 @@ use super::*;
 use crate::peer::{Chat, Who};
 use tessel_proto::{AllowRule, Allowed};
 
+const FOR_A_PERSON: [&str; 3] = ["session.allow", "session.mode", "daemon.set"];
+const FOREMAN_SETS: [&str; 6] = ["land", "autonomy", "bother", "auto_merge", "paused", "groups"];
+
 fn path(home: &Path) -> std::path::PathBuf {
     home.join("allowed.json")
 }
@@ -56,6 +59,16 @@ impl Hub {
             return Ok(());
         }
         Err(RpcError::new(ErrorCode::Conflict, "only a person can change this: use the app, or a terminal no agent has typed in"))
+    }
+
+    pub(super) fn agent_may(&self, client: ClientId, req: &Request) -> Result<(), RpcError> {
+        let may = match req {
+            Request::PermissionRespond { .. } | Request::SessionSetMode { .. } => false,
+            Request::UiExec { cmd, .. } => !FOR_A_PERSON.contains(&cmd.trim()),
+            Request::SetSettings { patch } => self.asks_as_foreman(client) && patch.as_object().is_none_or(|p| p.keys().all(|k| FOREMAN_SETS.contains(&k.as_str()))),
+            _ => true,
+        };
+        if may { Ok(()) } else { self.only_a_person(client) }
     }
 
     fn repo_of(&self, session: SessionId) -> Option<String> {
