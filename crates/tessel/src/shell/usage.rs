@@ -30,6 +30,10 @@ impl Spending {
         (0..DAYS).map(|i| since + Days::new(i)).map(|d| (d, self.week().filter(|(at, _)| *at == d).map(|(_, s)| s.tokens.weighed()).sum())).collect()
     }
 
+    fn by_team(&self) -> bool {
+        self.week().any(|(_, s)| s.project.starts_with("team:"))
+    }
+
     pub(crate) fn by(&self, name: impl Fn(&Spent) -> String) -> Vec<(String, u64)> {
         let mut sums: HashMap<String, u64> = HashMap::new();
         for (_, s) in self.week() {
@@ -89,7 +93,7 @@ impl Shell {
                 let projects = s.by(|s| self.spent_on(&s.project));
                 let models = s.by(|s| if s.model.is_empty() { "Checks and workers".into() } else { super::composer::pretty_model(&s.model).unwrap_or_else(|| s.model.clone()) });
                 d.child(days_card(&p, s))
-                    .child(shares_card(&p, "usage-projects", "Projects", &projects))
+                    .child(shares_card(&p, "usage-projects", if s.by_team() { "Projects and teams" } else { "Projects" }, &projects))
                     .child(shares_card(&p, "usage-models", "Models", &models))
             })
             .when(nothing, |d| d.child(frame(&p).px(theme::z(16.)).pt(theme::z(12.)).child(empty(&p, "Nothing counted yet."))))

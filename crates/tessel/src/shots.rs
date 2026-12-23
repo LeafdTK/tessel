@@ -944,6 +944,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     } {
         let _ = window.update(cx, |s, _, _| s.settings_adding = Some(form));
     }
+    if screen.name.starts_with("settings-usage") {
+        let _ = events.send(UiEvent::Answer { tag: "teams", result: Ok(teams::answer(screen.name)) });
+    }
     if teams::scene(screen.name) {
         let _ = events.send(UiEvent::Answer { tag: "teams", result: Ok(teams::answer(screen.name)) });
         settle(cx, &window);
