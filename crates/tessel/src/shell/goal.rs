@@ -639,7 +639,7 @@ impl Shell {
         if let Some(due) = goal.due_ms.filter(|_| !goal.state.finished()) {
             facts = facts.child(fact(&p, "Due", told_text(&p, due_text(due, now_ms()).trim_start_matches("Due ").to_owned())));
         }
-        let took = if over { ("Took", super::stage::age(goal.created_ms, kids.iter().map(|k| self.goal_since(k)).max().unwrap_or_else(|| self.goal_since(goal)))) } else { ("Started", format!("{} ago", super::stage::age(goal.created_ms, now_ms()))) };
+        let took = self.how_long(goal, over.then(|| kids.iter().map(|k| self.goal_since(k)).max().unwrap_or_else(|| self.goal_since(goal))));
         facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
         if let Some(used) = self.goal_usage(goal, &kids) {
             facts = facts.child(fact(&p, "Usage", told_text(&p, used)));
@@ -819,6 +819,20 @@ impl Shell {
 
     pub(crate) fn goal_since(&self, t: &Task) -> u64 {
         self.goal.log.values().rev().find(|e| e.task_id == t.id && e.from != Some(e.to)).map_or(t.updated_ms, |e| e.at_ms)
+    }
+
+    pub(crate) fn began(&self, t: &Task) -> Option<u64> {
+        self.goal.log.values().chain(&self.task_events).filter(|e| e.task_id == t.id && e.kind == Kind::Dispatched).map(|e| e.at_ms).min()
+    }
+
+    pub(crate) fn how_long(&self, t: &Task, end: Option<u64>) -> (&'static str, String) {
+        use super::stage::age;
+        let waits = matches!(t.state, TaskState::Draft | TaskState::Ready) && t.session.is_none() && t.worker.is_none();
+        match (end, self.began(t).filter(|_| !waits)) {
+            (Some(end), from) => ("Took", age(from.unwrap_or(t.created_ms), end)),
+            (None, Some(from)) => ("Started", format!("{} ago", age(from, now_ms()))),
+            (None, None) => ("Added", format!("{} ago", age(t.created_ms, now_ms()))),
+        }
     }
 
     pub(crate) fn goal_card_time(&self, t: &Task, now: u64) -> Option<String> {

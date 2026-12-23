@@ -483,7 +483,6 @@ impl Shell {
         use tessel_proto::task::TaskEventKind;
         let p = self.palette.get();
         let agent = self.agent_of(t);
-        let waits = t.session.is_none() && t.worker.is_none() && matches!(t.state, TaskState::Draft | TaskState::Ready | TaskState::Dropped);
         let mut facts = v_flex().w_full().child(fact(&p, "Agent", h_flex().gap(theme::z(8.)).items_center().child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p)).child(div().min_w_0().truncate().child(agent.role)).into_any_element()));
         if let Some(url) = t.pr.clone() {
             let ci: Vec<&tessel_proto::task::TaskEvent> = self.task_events.iter().filter(|e| e.task_id == t.id && matches!(e.kind, TaskEventKind::Ci | TaskEventKind::OpenedPr | TaskEventKind::Merging | TaskEventKind::Merged)).collect();
@@ -522,7 +521,7 @@ impl Shell {
         if !t.also.is_empty() {
             facts = facts.child(fact(&p, "Also in", told_text(&p, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "))));
         }
-        let took = if t.state.finished() { ("Took", age(t.created_ms, self.goal_since(t))) } else { (if waits { "Added" } else { "Started" }, format!("{} ago", age(t.created_ms, super::now_ms()))) };
+        let took = self.how_long(t, t.state.finished().then(|| self.goal_since(t)));
         facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
         if let Some(used) = self.used_text(std::iter::once(t)) {
             facts = facts.child(fact(&p, "Usage", told_text(&p, used)));

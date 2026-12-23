@@ -4974,6 +4974,19 @@ fn a_link_is_live_only_while_the_call_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_task_started_when_its_agent_did(cx: &mut TestAppContext) {
+    use crate::shell::now_ms;
+    let mut rig = watching(cx, "busy");
+    let how = |rig: &Rig, cx: &TestAppContext, id: &str| rig.shell.read_with(cx, |s, _| s.how_long(s.tasks.iter().find(|t| t.id == id).unwrap(), None));
+    assert_eq!(how(&rig, cx, "gb05").0, "Added", "nobody said when it began");
+    answer_goal(&mut rig, cx);
+    let began = rig.shell.read_with(cx, |s, _| s.began(s.tasks.iter().find(|t| t.id == "gb05").unwrap())).unwrap();
+    assert_eq!((now_ms() - began) / 60_000, 118);
+    assert_eq!(how(&rig, cx, "gb05"), ("Started", format!("{} ago", crate::shell::stage::age(began, now_ms()))));
+    assert_eq!(how(&rig, cx, "gb09").0, "Added", "it still waits for two others");
+}
+
+#[gpui_kit::test]
 fn a_goal_is_changed_and_dropped_from_the_bar_in_every_state(cx: &mut TestAppContext) {
     for scene in ["busy", "needs", "new"] {
         let mut rig = watching(cx, scene);
