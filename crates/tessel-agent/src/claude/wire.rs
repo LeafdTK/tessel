@@ -50,7 +50,7 @@ pub const TOOLS_NOTE: &str = "\n\nThis app is tessel, and you have its tools. Us
 - The person reads only your last message of a turn, so make it the answer. When they need to look (something to review) or you're blocked on them, call tessel_task op notify once with kind review or blocked and one line saying what.\n\
 A one-line answer stays a line.";
 
-pub const TASK_NOTE: &str = "\n\nThis chat is a task from the board, in a workspace of its own. Make the whole change, commit it with a message in the repository's style, then stop with one line saying what you did. tessel checks your work when you stop (don't run tessel_prove yourself) and lands it after review.";
+pub const TASK_NOTE: &str = "\n\nThis chat is a task from the board, in a workspace of its own. Make the whole change, commit it with a message in the repository's style, then stop with one plain line saying what someone can do now or what no longer goes wrong, for the whole task and not only your last round. tessel checks your work when you stop (don't run tessel_prove yourself) and lands it after review.";
 
 pub const NO_COMMENTS_NOTE: &str = "\n- Don't write code comments: no inline comments, doc comments, docstrings or explanatory notes in code. Clear names carry the meaning, and the commit message carries the why. Leave existing comments as they are unless you're changing that code.";
 pub const PROVE_NOTE: &str = "\n- This repository has house rules (.tessel/rules): when a change is finished, check it with tessel_prove, fix the real findings, and check again (twice at most).";
