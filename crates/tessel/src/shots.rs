@@ -986,9 +986,12 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             on(19, 19, "Round down here");
         });
     }
+    if screen.name.starts_with("new") {
+        crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = window.update(cx, |_, _, cx| cx.notify());
+    }
     if let Some(what) = screen.name.strip_prefix("new-from-") {
         use crate::shell::starts::{Listed, Shelf};
-        crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = window.update(cx, |s, _, _| {
             if let Some(repo) = s.new_folder() {
                 s.starts.lists.insert(repo, Listed::Here(demo::starts()));

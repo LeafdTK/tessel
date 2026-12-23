@@ -104,12 +104,12 @@ fn when(ms: u64) -> String {
 }
 
 fn branch_row(b: &BranchInfo) -> Row {
-    let held = b.checked_out.as_deref().map(|at| format!("Open in {}", projects::tilde(at)));
+    let held = b.checked_out.as_deref().map(|at| format!("In use in {}", projects::tilde(at)));
     Row { id: format!("start-branch-{}", b.name), from: Origin::Branch(b.name.clone()), title: b.name.clone(), detail: joined(&[when(b.updated_ms), b.author.clone(), b.subject.clone()]), held }
 }
 
 fn pull_row(p: &PullInfo) -> Row {
-    let held = p.checked_out.as_deref().map(|at| format!("Open in {}", projects::tilde(at)));
+    let held = p.checked_out.as_deref().map(|at| format!("In use in {}", projects::tilde(at)));
     let detail = joined(&[if p.draft { "Draft".into() } else { String::new() }, when(p.updated_ms), p.author.clone(), p.branch.clone()]);
     Row { id: format!("start-pr-{}", p.number), from: Origin::Pull(p.clone()), title: format!("#{} {}", p.number, p.title), detail, held }
 }
@@ -174,8 +174,9 @@ impl Shell {
                 .id("start-from-waiting")
                 .h(theme::z(theme::CONTROL_H))
                 .px(theme::z(8.))
-                .opacity(0.6)
-                .child(super::composer::pick_face(&p, Icon::empty().path("icons/git-branch.svg").size(theme::z(14.)).text_color(p.secondary), "New branch", false))
+                .gap(theme::z(6.))
+                .child(div().flex().flex_shrink_0().size(theme::z(16.)).items_center().justify_center().child(Icon::empty().path("icons/git-branch.svg").size(theme::z(14.)).text_color(p.secondary)))
+                .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child("New branch"))
                 .when(connected && self.new_folder().is_some(), |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Restart the daemon to start from another branch").build(w, cx)))
                 .into_any_element();
         }
@@ -320,6 +321,6 @@ mod tests {
         assert_eq!(ids(Shelf::Branches, "login sam"), ["start-branch-fix/login"]);
         assert_eq!(ids(Shelf::Pulls, "#42 ada"), ["start-pr-42"]);
         assert!(ids(Shelf::Pulls, "login").is_empty());
-        assert_eq!(rows(&starts, Shelf::Branches, "main")[0].held.as_deref(), Some("Open in /work/api"));
+        assert_eq!(rows(&starts, Shelf::Branches, "main")[0].held.as_deref(), Some("In use in /work/api"));
     }
 }
