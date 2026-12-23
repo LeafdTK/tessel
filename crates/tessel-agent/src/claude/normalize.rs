@@ -115,6 +115,7 @@ impl ClaudeNormalizer {
                     tool_item: str_at(v, "tool_use_id").map(ItemId::from),
                     description: str_at(v, "description").unwrap_or_default().to_owned(),
                     background: v.get("is_backgrounded").and_then(Value::as_bool).unwrap_or(false),
+                    helper: matches!(str_at(v, "task_type"), Some("local_agent" | "remote_agent" | "local_workflow")),
                 }],
                 None => Vec::new(),
             },

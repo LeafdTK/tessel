@@ -3239,12 +3239,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     fn apply(&mut self, session: SessionId, input: Input) -> Result<(), RpcError> {
         let now = now_ms();
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
-        let was_open = live.state.turn_open();
+        let (was_open, was_settled) = (live.state.turn_open(), live.state.settled());
         if matches!(input, Input::Agent(AgentEvent::TurnFinished { .. })) {
             live.interrupt_deadline = None;
         }
         let fx = live.state.apply(input, now);
         let ended = !live.state.turn_open();
+        let done = !was_settled && live.state.settled();
         if ended {
             live.interrupt_deadline = None;
         }
@@ -3253,14 +3254,14 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             self.let_go_of_asks(session, None, "the turn ended before it was answered");
         }
         if self.asked_by.contains_key(&session) {
-            self.support_progress(session, was_open && ended);
+            self.support_progress(session, done);
             self.support_permits(session);
-        } else if was_open && ended {
+        } else if (was_open && ended) || done {
             let held = self.turn_met_limit(session);
             if !held && self.deliver_queued(session) {
                 return Ok(());
             }
-            if !self.task_turn_ended(session) && !held {
+            if done && !self.task_turn_ended(session) && !held {
                 self.maybe_auto_prove(session);
             }
         }
@@ -3702,7 +3703,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             return;
         }
         let Some(live) = self.sessions.get(&session) else { return };
-        let busy = live.state.turn_open() || !live.state.pending().is_empty() || live.state.tasks_running() > 0;
+        let busy = !live.state.settled() || !live.state.pending().is_empty() || live.state.tasks_running() > 0;
         let mut due = Vec::new();
         for (id, rl) in self.runs.iter_mut() {
             let Some(step) = rl.run.steps.get(rl.run.at) else { continue };
@@ -3733,7 +3734,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             return;
         };
         let state = &live.state;
-        if state.turn_open() || !state.pending().is_empty() || state.tasks_running() > 0 || self.carries_on(session) {
+        if !state.settled() || !state.pending().is_empty() || state.tasks_running() > 0 || self.carries_on(session) {
             return;
         }
         let since = state.items().get(rl.from..).unwrap_or_default();
@@ -3922,6 +3923,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let done = self.done_for_now();
         let ids: Vec<SessionId> = self.sessions.keys().copied().collect();
         for id in ids {
+            if self.sessions.get(&id).is_some_and(|l| l.state.overslept(now)) {
+                let _ = self.apply(id, Input::Overslept);
+            }
             // time alone changes a summary: silence becomes "stalled".
             self.publish_summary(id, now);
             let Some(live) = self.sessions.get_mut(&id) else { continue };
@@ -3933,7 +3937,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 continue;
             }
             let s = &live.state;
-            let idle = !s.turn_open() && s.pending().is_empty() && s.summary(now).background_tasks == 0;
+            let idle = s.settled() && s.pending().is_empty() && s.summary(now).background_tasks == 0;
             if idle && (live.restart_when_idle || done.contains(&id) || now.saturating_sub(s.updated_ms) >= reap_after) {
                 agent.kill();
             }

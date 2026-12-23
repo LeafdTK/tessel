@@ -64,6 +64,7 @@ pub enum AgentEvent {
         tool_item: Option<ItemId>,
         description: String,
         background: bool,
+        helper: bool,
     },
     TaskProgress {
         task_id: String,

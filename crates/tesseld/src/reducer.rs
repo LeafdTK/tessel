@@ -61,6 +61,7 @@ pub enum Input {
     Agent(AgentEvent),
     /// the agent wrote something we don't turn into an event. still proof of life.
     Alive,
+    Overslept,
     /// the daemon came up and found this session in its store. whatever was
     /// running when it went down is gone.
     Recovered,
@@ -70,6 +71,8 @@ pub enum Input {
     /// what this process had cost so far, already in the stored total.
     Adopted { cost_process: f64, carried: Option<Carried> },
 }
+
+const WAKES_WITHIN: Millis = 20_000;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Carried {
@@ -124,6 +127,8 @@ struct Task {
     tool_item: Option<ItemId>,
     description: String,
     background: bool,
+    #[serde(default)]
+    helper: bool,
     since_ms: Millis,
 }
 
@@ -142,6 +147,7 @@ pub struct SessionState {
     unechoed: VecDeque<ItemId>,
     tasks: Vec<Task>,
     turn_open: bool,
+    waking: Option<Millis>,
     idle_owed: bool,
     taking_next: Option<TurnOutcome>,
     starting: bool,
@@ -219,6 +225,7 @@ impl SessionState {
             denied: HashSet::new(),
             unechoed: VecDeque::new(),
             tasks: Vec::new(),
+            waking: None,
             turn_open: false,
             idle_owed: false,
             taking_next: None,
@@ -292,7 +299,7 @@ impl SessionState {
             context_window: self.context_window,
             agent_session_id: self.agent_session_id.clone(),
             cost_usd: self.cost_usd(),
-            turn_open: self.turn_open,
+            turn_open: self.turn_open || self.helped(),
             updated_ms: self.updated_ms,
             mcp: self.mcp.clone(),
         }
@@ -333,6 +340,18 @@ impl SessionState {
 
     pub fn turn_open(&self) -> bool {
         self.turn_open
+    }
+
+    fn helped(&self) -> bool {
+        self.tasks.iter().any(|t| t.background && t.helper)
+    }
+
+    pub fn settled(&self) -> bool {
+        !self.turn_open && !self.helped() && self.waking.is_none()
+    }
+
+    pub fn overslept(&self, now: Millis) -> bool {
+        !self.turn_open && !self.helped() && self.waking.is_some_and(|t| now.saturating_sub(t) >= WAKES_WITHIN)
     }
 
     pub fn last_output_ms(&self) -> Millis {
@@ -722,6 +741,12 @@ impl SessionState {
                     fx.summary_changed = true;
                 }
             }
+            Input::Overslept => {
+                if self.waking.take().is_some() && !self.turn_open {
+                    self.raise(AttentionReason::Finished, now);
+                    fx.summary_changed = true;
+                }
+            }
             Input::Recovered => self.process_gone(now, &mut fx),
             Input::Agent(ev) => self.agent(ev, now, &mut fx),
         }
@@ -912,9 +937,9 @@ impl SessionState {
                     self.sync_blocked_attention(now);
                 }
             }
-            AgentEvent::TaskStarted { task_id, tool_item, description, background } => {
+            AgentEvent::TaskStarted { task_id, tool_item, description, background, helper } => {
                 if !self.tasks.iter().any(|t| t.id == task_id) {
-                    self.tasks.push(Task { id: task_id, tool_item, description, background, since_ms: now });
+                    self.tasks.push(Task { id: task_id, tool_item, description, background, helper, since_ms: now });
                     fx.summary_changed = true;
                 }
             }
@@ -928,9 +953,13 @@ impl SessionState {
                 }
             }
             AgentEvent::TaskFinished { task_id, .. } => {
+                let helper = self.tasks.iter().any(|t| t.id == task_id && t.background && t.helper);
                 let n = self.tasks.len();
                 self.tasks.retain(|t| t.id != task_id);
                 fx.summary_changed |= self.tasks.len() != n;
+                if helper && !self.turn_open {
+                    self.waking = Some(now);
+                }
             }
             AgentEvent::TurnFinished { outcome, cost_usd, duration_ms, usage } => {
                 // the agent reports what its process has cost so far; the turn is the step.
@@ -965,6 +994,7 @@ impl SessionState {
 
     fn begin_turn(&mut self, now: Millis) {
         self.turn_open = true;
+        self.waking = None;
         self.errored = false;
         self.notified = false;
         if matches!(self.attention, Some(Attention { reason: AttentionReason::Blocked, .. })) {
@@ -989,6 +1019,7 @@ impl SessionState {
         // leaving a cut-off session with no flag at all.
         self.sync_blocked_attention(now);
         match outcome {
+            Some(TurnOutcome::Completed) if self.helped() => {}
             Some(TurnOutcome::Completed) => self.raise(AttentionReason::Finished, now),
             Some(TurnOutcome::Interrupted) => {
                 self.notice(NoticeLevel::Info, "interrupted".into(), now, fx);
@@ -1016,11 +1047,11 @@ impl SessionState {
         self.cost_base += self.cost_process;
         self.cost_process = 0.0;
         self.unechoed.clear();
-        if !self.tasks.is_empty() {
-            self.tasks.clear();
-        }
+        let cut = !self.settled();
+        self.waking = None;
+        self.tasks.clear();
         fx.summary_changed = true;
-        if self.turn_open || self.has_open_items() || !self.pending.is_empty() {
+        if cut || self.has_open_items() || !self.pending.is_empty() {
             self.end_turn(Some(TurnOutcome::Aborted), now, fx);
         }
     }

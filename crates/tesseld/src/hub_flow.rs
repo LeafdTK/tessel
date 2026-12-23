@@ -512,7 +512,7 @@ impl Hub {
             self.redispatch(id, "tessel restarted while it ran, and its workspace is gone: starting it again in a fresh one");
             return;
         };
-        if self.sessions.get(&s).is_some_and(|l| l.state.turn_open()) {
+        if self.sessions.get(&s).is_some_and(|l| !l.state.settled()) {
             self.record(id, Kind::Recovered, "tessel restarted while it ran: its agent is still at work");
             return;
         }

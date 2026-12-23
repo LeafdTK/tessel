@@ -72,11 +72,11 @@
 {"item_id":"toolu_01AkDnUJKjohQXBQ9fHqhx23","text":" it succeeded.","type":"delta"}
 {"item_id":"toolu_01AkDnUJKjohQXBQ9fHqhx23","text":"\", \"subagent_type\": \"general-","type":"delta"}
 {"item_id":"toolu_01AkDnUJKjohQXBQ9fHqhx23","text":"purpose","type":"delta"}
-{"background":false,"description":"Write a.txt via echo","task_id":"a770eb84e58af5a7f","tool_item":"toolu_01VyRAbjrhL1UocGbPbrDGSv","type":"task_started"}
+{"background":false,"description":"Write a.txt via echo","helper":true,"task_id":"a770eb84e58af5a7f","tool_item":"toolu_01VyRAbjrhL1UocGbPbrDGSv","type":"task_started"}
 {"item_id":"toolu_01AkDnUJKjohQXBQ9fHqhx23","text":"\", \"run_in_background\": false","type":"delta"}
 {"item_id":"toolu_01AkDnUJKjohQXBQ9fHqhx23","text":"}","type":"delta"}
 {"input":{"description":"Write b.txt via echo","prompt":"Use the Bash tool to run exactly this command and nothing else: echo b > b.txt\nThen report whether it succeeded.","run_in_background":false,"subagent_type":"general-purpose"},"item_id":"toolu_01AkDnUJKjohQXBQ9fHqhx23","parent":null,"tool":"Agent","type":"tool_call"}
-{"background":false,"description":"Write b.txt via echo","task_id":"a4b229b81cbc5100b","tool_item":"toolu_01AkDnUJKjohQXBQ9fHqhx23","type":"task_started"}
+{"background":false,"description":"Write b.txt via echo","helper":true,"task_id":"a4b229b81cbc5100b","tool_item":"toolu_01AkDnUJKjohQXBQ9fHqhx23","type":"task_started"}
 {"item_id":"msg_011CguwoPzijGbMHWxUVsEnj/0","parent":"toolu_01VyRAbjrhL1UocGbPbrDGSv","text":"I'm going to run the Bash command `echo a > a.txt` exactly as given, in the primary working directory, so the file gets written there.\n\n","type":"thinking"}
 {"description":"Running Run echo a > a.txt in the current directory","task_id":"a770eb84e58af5a7f","type":"task_progress"}
 {"input":{"command":"echo a > a.txt","description":"Run echo a > a.txt in the current directory"},"item_id":"toolu_01UECv54LmPsN1akpv88nHW6","parent":"toolu_01VyRAbjrhL1UocGbPbrDGSv","tool":"Bash","type":"tool_call"}

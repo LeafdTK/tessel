@@ -35,7 +35,7 @@
 {"input":{"description":"Write a.txt with echo","prompt":"Use the Bash tool to run exactly this command, from the working directory /private/tmp/tessel-spike/repo:\n\necho a > a.txt\n\nDo not run any other commands and do not modify anything else. Reply with a one-line confirmation when it finishes.","run_in_background":false,"subagent_type":"general-purpose"},"item_id":"toolu_019TdGPhEfCu5wfUC46N2nw6","parent":null,"tool":"Agent","type":"tool_call"}
 {"block":{"kind":"tool","tool":"Agent"},"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","parent":null,"type":"block_started"}
 {"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","text":"{\"description\": \"Write","type":"delta"}
-{"background":false,"description":"Write a.txt with echo","task_id":"acfc22590815bec03","tool_item":"toolu_019TdGPhEfCu5wfUC46N2nw6","type":"task_started"}
+{"background":false,"description":"Write a.txt with echo","helper":true,"task_id":"acfc22590815bec03","tool_item":"toolu_019TdGPhEfCu5wfUC46N2nw6","type":"task_started"}
 {"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","text":" b.txt with echo","type":"delta"}
 {"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","text":"\", \"prompt\": \"Use the","type":"delta"}
 {"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","text":" Bash tool to run ex","type":"delta"}
@@ -53,7 +53,7 @@
 {"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","text":"\", \"run_in_background\": false","type":"delta"}
 {"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","text":"}","type":"delta"}
 {"input":{"description":"Write b.txt with echo","prompt":"Use the Bash tool to run exactly this command, from the working directory /private/tmp/tessel-spike/repo:\n\necho b > b.txt\n\nDo not run any other commands and do not modify anything else. Reply with a one-line confirmation when it finishes.","run_in_background":false,"subagent_type":"general-purpose"},"item_id":"toolu_015MdhmRSTgtCx4vjDMvXBAd","parent":null,"tool":"Agent","type":"tool_call"}
-{"background":false,"description":"Write b.txt with echo","task_id":"a117621181f6f754c","tool_item":"toolu_015MdhmRSTgtCx4vjDMvXBAd","type":"task_started"}
+{"background":false,"description":"Write b.txt with echo","helper":true,"task_id":"a117621181f6f754c","tool_item":"toolu_015MdhmRSTgtCx4vjDMvXBAd","type":"task_started"}
 {"description":"Running Write \"a\" into a.txt in the repo directory","task_id":"acfc22590815bec03","type":"task_progress"}
 {"input":{"command":"echo a > a.txt","description":"Write \"a\" into a.txt in the repo directory"},"item_id":"toolu_01NwsXKKBzYtaRR8eVHXNXku","parent":"toolu_019TdGPhEfCu5wfUC46N2nw6","tool":"Bash","type":"tool_call"}
 {"phase":"requires_action","type":"phase"}

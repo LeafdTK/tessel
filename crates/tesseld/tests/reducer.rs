@@ -338,7 +338,7 @@ fn a_tool_server_call_that_never_answers_is_stuck_after_minutes() {
 fn a_turn_can_start_by_itself_and_still_reports_when_done() {
     // a background task finishing wakes the agent with nobody asking.
     let mut s = SessionState::new(meta());
-    s.apply(Input::Agent(AgentEvent::TaskStarted { task_id: "bg".into(), tool_item: None, description: "run the dev server".into(), background: true }), T0);
+    s.apply(Input::Agent(AgentEvent::TaskStarted { task_id: "bg".into(), tool_item: None, description: "run the dev server".into(), background: true, helper: false }), T0);
     assert_eq!(s.run_state(T0), RunState::Idle);
     assert_eq!(s.summary(T0).background_tasks, 1);
     assert_eq!(s.activity().unwrap().0, "background: run the dev server");
@@ -346,6 +346,63 @@ fn a_turn_can_start_by_itself_and_still_reports_when_done() {
     assert_eq!(s.run_state(T0 + 5_000), RunState::Working);
     s.apply(Input::Agent(AgentEvent::TurnFinished { outcome: TurnOutcome::Completed, cost_usd: Some(0.5), duration_ms: None, usage: None }), T0 + 6_000);
     assert_eq!(s.attention.as_ref().unwrap().reason, AttentionReason::Finished);
+}
+
+fn hands_off(s: &mut SessionState, at: u64) {
+    s.apply(Input::Agent(AgentEvent::Phase { phase: AgentPhase::Running }), at);
+    s.apply(Input::Agent(AgentEvent::TaskStarted { task_id: "h".into(), tool_item: None, description: "read the law".into(), background: true, helper: true }), at + 1);
+    s.apply(Input::Agent(AgentEvent::TurnFinished { outcome: TurnOutcome::Completed, cost_usd: None, duration_ms: None, usage: None }), at + 2);
+}
+
+fn helper_back(s: &mut SessionState, at: u64) {
+    s.apply(Input::Agent(AgentEvent::TaskFinished { task_id: "h".into(), status: "completed".into(), summary: None }), at);
+}
+
+#[test]
+fn an_agent_waiting_for_its_helper_is_not_done_until_it_has_read_what_came_back() {
+    let mut s = SessionState::new(meta());
+    hands_off(&mut s, T0);
+    assert!(!s.turn_open() && !s.settled());
+    assert!(s.attention.is_none(), "it isn't finished yet");
+    helper_back(&mut s, T0 + 1_000);
+    assert!(!s.settled() && !s.overslept(T0 + 1_001), "it's about to wake up");
+    s.apply(Input::Agent(AgentEvent::Phase { phase: AgentPhase::Running }), T0 + 1_200);
+    assert!(!s.settled());
+    s.apply(Input::Agent(AgentEvent::TurnFinished { outcome: TurnOutcome::Completed, cost_usd: None, duration_ms: None, usage: None }), T0 + 5_000);
+    assert!(s.settled());
+    assert_eq!(s.attention.as_ref().unwrap().reason, AttentionReason::Finished);
+}
+
+#[test]
+fn an_agent_that_never_wakes_for_its_helper_is_done_after_a_while() {
+    let mut s = SessionState::new(meta());
+    hands_off(&mut s, T0);
+    helper_back(&mut s, T0 + 1_000);
+    assert!(s.overslept(T0 + 21_000));
+    s.apply(Input::Overslept, T0 + 21_000);
+    assert!(s.settled());
+    assert_eq!(s.attention.as_ref().unwrap().reason, AttentionReason::Finished);
+}
+
+#[test]
+fn a_restart_while_a_helper_works_counts_as_cut_off() {
+    let mut s = SessionState::new(meta());
+    hands_off(&mut s, T0);
+    let mut back = SessionState::restore(s.persisted(), s.items().to_vec());
+    back.apply(Input::Recovered, T0 + 9_000);
+    assert!(back.settled());
+    assert_eq!(back.attention.as_ref().unwrap().reason, AttentionReason::Errored);
+}
+
+#[test]
+fn a_server_left_running_does_not_keep_an_agent_from_being_done() {
+    let mut s = SessionState::new(meta());
+    s.apply(Input::Agent(AgentEvent::Phase { phase: AgentPhase::Running }), T0);
+    s.apply(Input::Agent(AgentEvent::TaskStarted { task_id: "bg".into(), tool_item: None, description: "npm run dev".into(), background: true, helper: false }), T0 + 1);
+    s.apply(Input::Agent(AgentEvent::TurnFinished { outcome: TurnOutcome::Completed, cost_usd: None, duration_ms: None, usage: None }), T0 + 2);
+    assert!(s.settled());
+    s.apply(Input::Agent(AgentEvent::TaskFinished { task_id: "bg".into(), status: "completed".into(), summary: None }), T0 + 3);
+    assert!(s.settled());
 }
 
 #[test]

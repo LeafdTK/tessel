@@ -60,6 +60,32 @@ fn fixture(name: &str) -> Vec<RecLine> {
             })
             .collect();
     }
+    if name == "helper" {
+        let says = |text: &str, n: &str| -> Vec<RecLine> {
+            let mut recs = fixture(&format!("say:{text}"));
+            for r in &mut recs {
+                if let Some(l) = r.line.as_str() {
+                    r.line = l.replace("msg_", &format!("msg_{n}_")).into();
+                }
+            }
+            recs
+        };
+        let at = |t: u64, v: serde_json::Value| RecLine { dir: Dir::Out, t, line: v.to_string().into() };
+        let mut recs = says("Still reading: I'll write it when it comes back.", "a");
+        for r in &mut recs {
+            r.t = 0;
+        }
+        let result = recs.iter().position(|r| r.text().is_some_and(|l| l.contains("\"type\":\"result\""))).unwrap();
+        recs.insert(result, at(0, serde_json::json!({"type": "system", "subtype": "task_started", "task_id": "h1", "description": "Read the law", "is_backgrounded": true, "task_type": "local_agent"})));
+        recs.push(at(200, serde_json::json!({"type": "system", "subtype": "task_updated", "task_id": "h1", "patch": {"status": "completed"}})));
+        let mut woken = says("One month, says article 12.", "b");
+        woken.retain(|r| !r.text().is_some_and(|l| l.contains("\"type\":\"user\"")));
+        for r in &mut woken {
+            r.t = 400;
+        }
+        recs.extend(woken);
+        return recs;
+    }
     if let Some(text) = name.strip_prefix("say:") {
         let quoted = |t: &str| serde_json::to_string(t).unwrap().trim_matches('"').to_owned();
         return fixture("plain")
@@ -102,7 +128,10 @@ impl Daemon {
     /// (re)start the daemon on the same home with a fresh stand-in agent.
     async fn boot(&mut self, fixtures: &[&str]) {
         let again = fixtures.iter().any(|f| f.ends_with('+'));
-        let replay = ReplayBackend::new(fixtures.iter().map(|f| fixture(f.trim_end_matches('+'))).collect());
+        let mut replay = ReplayBackend::new(fixtures.iter().map(|f| fixture(f.trim_end_matches(['+', '~']))).collect());
+        if fixtures.iter().any(|f| f.ends_with('~')) {
+            replay = replay.paced(Duration::from_millis(300));
+        }
         self.backend = Arc::new(if again { replay.again() } else { replay });
         // a daemon that has just stopped can still hold its lock for a moment;
         // a restart waits for it, as a client starting one does.
@@ -5591,6 +5620,35 @@ async fn a_team_s_members_each_do_their_part_in_the_team_s_folder() {
     assert_eq!(again, Some(lead), "one chat with the team");
     let Response::Teams { teams, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
     assert_eq!(teams[0].lead, Some(lead));
+}
+
+#[tokio::test]
+async fn a_step_waits_for_what_its_agent_sent_a_helper_to_find() {
+    let d = Daemon::start(&["helper~"]).await;
+    write_team(&d.cfg.paths.home, "desk", "name: Desk", &[("look", "name: Look\nsteps:\n  - {prompt: Find out, doc: true}\n")]);
+    let (c, _) = d.client().await;
+    let head = run_team(&c, "desk/look").await;
+    let run = run_of(&c, head, "the run to finish", |r| r.done()).await;
+    assert_eq!(run.failed, None);
+    let doc = std::fs::read_to_string(run.doc.expect("a doc")).unwrap();
+    assert!(doc.contains("article 12") && !doc.contains("Still reading"), "{doc}");
+}
+
+#[tokio::test]
+async fn a_task_isnt_proved_while_its_agent_waits_for_a_helper() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["helper~"]).await;
+    let repo = d.cfg.paths.home.join("repo");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[proof]\nverify = \"true\"\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    let (c, _) = d.client().await;
+    let make = Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Look it up".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let Response::Task { task } = c.request(make).await.unwrap() else { panic!() };
+    let done = task_until(&c, &task.id, "worked", |t| !matches!(t.state, TaskState::Ready | TaskState::Running)).await;
+    assert_eq!(done.summary.as_deref(), Some("One month, says article 12."));
 }
 
 #[tokio::test]
