@@ -275,6 +275,14 @@ fn blocked() -> Task {
     t
 }
 
+fn metrics_for(name: &str) -> Metrics {
+    let mut m = metrics();
+    if name.ends_with("-disk") {
+        m.machine = m.machine.map(|x| tessel_proto::views::Machine { disk_free: 400_000_000, ..x });
+    }
+    m
+}
+
 fn metrics() -> Metrics {
     let g = |lens: &str, found: u32, refuted: u32, fixed: u32, ignored: u32| Graded { lens: lens.into(), found, refuted, fixed, ignored };
     Metrics {
@@ -578,6 +586,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-palette", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-paused", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-resting", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-disk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-notice", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "chat-notice", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "pane-notice", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("pane.split", "{}"), ("pane.show", r#"{"module": "changes"}"#)] },
@@ -852,7 +861,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                 },
             }),
         },
-        UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
+        UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics_for(screen.name) }) },
         UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
         UiEvent::Answer { tag: "keys", result: Ok(keys()) },
         UiEvent::Answer { tag: "usage.spent", result: Ok(spent::spent(screen.name == "settings-usage-new")) },

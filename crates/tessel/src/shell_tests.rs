@@ -5008,3 +5008,11 @@ fn a_request_reads_as_a_sentence_and_only_a_command_as_code() {
     s.activity = None;
     assert_eq!(crate::shell::request(&s), Some(("Needs your OK to go on".to_owned(), false)));
 }
+
+#[test]
+fn a_nearly_full_disk_is_told_by_its_size() {
+    let m = |free: u64, total: u64| tessel_proto::views::Machine { disk_free: free, disk_total: total, ..Default::default() };
+    assert!(m(400_000_000, 32_000_000_000).tight() && !m(2_000_000_000, 32_000_000_000).tight());
+    assert!(m(2_900_000_000, 494_000_000_000).tight() && !m(20_000_000_000, 494_000_000_000).tight(), "a big disk isn't full at a twentieth");
+    assert!(!m(0, 0).tight(), "a machine that can't say has space");
+}

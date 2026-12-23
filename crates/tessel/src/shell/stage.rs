@@ -283,6 +283,11 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn disk_left(&self) -> Option<String> {
+        let m = self.metrics.as_ref()?.machine.as_ref().filter(|m| m.tight())?;
+        Some(format!("{:.1} GB", m.disk_free as f64 / 1e9))
+    }
+
     pub(crate) fn resting(&self) -> Option<String> {
         let w = self.usage.iter().find(|w| w.name == "seven_day")?;
         let fresh = w.resets_at.is_some_and(|r| r <= (super::now_ms() / 1000) as i64);
