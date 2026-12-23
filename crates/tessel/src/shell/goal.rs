@@ -501,16 +501,15 @@ impl Shell {
             Part::Activity => all.extend(self.goal_timeline(goal, &kids, cx)),
             Part::Brief => all.extend([asked, list].into_iter().flatten()),
             _ => {
-                let why = if goal.state == TaskState::Review { super::task_page::asked(goal.ask.as_deref().unwrap_or_default()).1 } else { String::new() };
-                if !why.trim().is_empty() {
-                    let (side, body) = self.told_long(goal, "why", &why, None, cx);
-                    all.push(("Details".into(), side, body));
+                let led = self.goal_led(goal, &kids);
+                if let Some(t) = led {
+                    all.extend(self.long_why(t, cx));
                 }
                 if over {
                     all.extend([self.goal_pictures(goal, cx), list, self.goal_tasks("Tasks", &kids, cx), self.goal_lessons(), asked].into_iter().flatten());
                 } else {
                     if split {
-                        all.push(("Tasks".into(), None, self.lanes(&kids, &[], cx)));
+                        all.push(("Tasks".into(), None, self.lanes(&kids, &[], led.map(|t| t.id.as_str()), cx)));
                     }
                     all.extend([self.computers(&self.goal_machines(goal), cx), self.goal_pictures(goal, cx)].into_iter().flatten());
                     if parts.iter().all(|(x, _)| *x != Part::Brief) {
@@ -532,20 +531,32 @@ impl Shell {
         self.detail("goal-page".into(), Head { tabs, ..head }, true, Body::Scrolls(body), rail)
     }
 
+    pub(crate) fn goal_led<'a>(&self, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Task> {
+        if self.changing_task.as_deref() == Some(goal.id.as_str()) {
+            return None;
+        }
+        if goal.state == TaskState::Review {
+            return Some(goal);
+        }
+        let mut waiting = kids.iter().copied().filter(|k| self.wants_you(k));
+        waiting.next().filter(|_| !goal.state.finished() && waiting.next().is_none())
+    }
+
     fn goal_head(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Head {
         let p = self.palette.get();
         let (state, live) = self.goal_state(goal, kids);
         let over = settled(goal, kids);
         let waiting: Vec<&Task> = kids.iter().copied().filter(|k| self.wants_you(k)).collect();
         let changing = self.changing_task.as_deref() == Some(goal.id.as_str());
+        let led = self.goal_led(goal, kids);
         let says = match goal.state {
-            TaskState::Review => sentence(&super::task_page::asked(goal.ask.as_deref().unwrap_or("It waits for you.")).0),
             TaskState::Dropped => String::new(),
             _ if over => walked(&goal.tried).map_or_else(|| "Finished".to_owned(), |w| format!("{} things work", w.trim_end_matches(" work"))),
-            _ if waiting.len() == 1 => self.task_says(waiting[0]),
+            _ if led.is_some_and(|t| t.ask.is_some() || t.id != goal.id) => led.map(|t| self.task_says(t)).unwrap_or_default(),
             _ => goal.title.clone(),
         };
         let word = match waiting.len() {
+            _ if let Some(t) = led.filter(|t| t.id != goal.id) => status_line(state.name(), &t.title),
             n if n > 1 && goal.state != TaskState::Review => format!("{n} tasks need you"),
             _ if goal.state == TaskState::Running => status_line(state.name(), &self.stage_doing(goal)),
             _ => state.name().to_owned(),
@@ -553,8 +564,8 @@ impl Shell {
         let mut under = Vec::new();
         if changing {
             under.push(self.answer_box(goal, cx));
-        } else if goal.state == TaskState::Review {
-            under.extend(self.stage_answers(goal, 0, false, true, cx));
+        } else if let Some(t) = led.filter(|t| t.id == goal.id || t.options.iter().all(|o| o.shots.is_empty())) {
+            under.extend(self.asking(t, cx));
         } else if !goal.state.finished() {
             let mut row = h_flex().w_full().flex_wrap().gap(theme::z(8.)).items_center();
             let act = |name: &'static str, label: &'static str, kind: theme::ButtonKind| theme::button(&p, name, label, None, kind);
@@ -562,9 +573,9 @@ impl Shell {
                 let id = goal.id.clone();
                 row = row.child(act("goal-start", "Start", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Ready, cx))).test_support());
             }
-            if let [one] = waiting.as_slice() {
+            if let Some(one) = led {
                 let id = one.id.clone();
-                row = row.child(act("goal-answer", "Answer", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&id, false, window, cx))).test_support());
+                row = row.child(act("goal-answer", "Choose", theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).test_support());
             }
             for (name, label, dropping) in [("goal-change", "Ask for changes", false), ("goal-drop", "Drop", true)] {
                 let id = goal.id.clone();
@@ -635,6 +646,12 @@ impl Shell {
             theme::button(&p, format!("goal-{name}"), label, None, kind).on_click(cx.listener(move |this, _, _, cx| this.act_task(&id, act.clone(), cx))).test_support().into_any_element()
         };
         let mut out = Vec::new();
+        if let Some(t) = self.goal_led(goal, &self.plan_steps(goal)).filter(|t| t.id == goal.id || t.options.iter().all(|o| o.shots.is_empty())) {
+            for (name, label, dropping) in [("goal-change", "Change the goal", false), ("goal-drop", "Drop the goal", true)].into_iter().filter(|x| x.2 || t.id != goal.id) {
+                let id = goal.id.clone();
+                out.push(theme::button(&p, name, label, None, theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&id, dropping, window, cx))).test_support().into_any_element());
+            }
+        }
         if let Some(url) = self.tasks.iter().filter(|t| t.parent.as_deref() == Some(goal.id.as_str())).find_map(|t| t.pr.as_deref().and_then(repo_page)) {
             out.push(theme::button(&p, "goal-github", "GitHub", None, theme::ButtonKind::Secondary).on_click(move |_, _, cx| super::open_url(cx, &url)).test_support().into_any_element());
         }

@@ -69,7 +69,7 @@ impl Shell {
         let (w, _) = self.stage_size();
         let side = w >= f32::from(theme::z(RAIL_FROM));
         let Work { rail, kids, chats, machines, quiet } = work;
-        let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, cx));
+        let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, None, cx));
         let computers = self.computers(&machines, cx).map(|c| super::task_page::pieces(&p, vec![c]).pt(theme::z(24.)).border_t_1().border_color(p.separator));
         let split = |rail: Vec<AnyElement>| rail.into_iter().enumerate().map(|(i, r)| div().w_full().when(i > 0, |d| d.pt(theme::z(18.)).border_t_1().border_color(p.separator)).child(r)).collect::<Vec<_>>();
         let (beside, under) = if side { (rail, Vec::new()) } else { (Vec::new(), rail) };
@@ -96,7 +96,7 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], led: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let mut row = h_flex().id("goal-board").test_support().w_full().min_h(theme::z(LANES_H)).items_stretch().gap(theme::z(10.));
         for lane in Lane::ALL {
@@ -116,7 +116,7 @@ impl Shell {
             let most = if lane == Lane::Done { DONE } else { CARDS };
             let long = !hot && total > most + 1;
             let shown = if long && !open { most } else { usize::MAX };
-            let mut cards: Vec<AnyElement> = mine.into_iter().take(shown).map(|t| self.lane_card(t, lane, cx)).collect();
+            let mut cards: Vec<AnyElement> = mine.into_iter().take(shown).map(|t| self.lane_card(t, lane, led == Some(t.id.as_str()), cx)).collect();
             for s in talks.into_iter().take(shown.saturating_sub(cards.len())) {
                 cards.push(self.chat_card(s, lane, cx));
             }
@@ -232,11 +232,11 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(crate) fn lane_card(&self, t: &Task, lane: Lane, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn lane_card(&self, t: &Task, lane: Lane, led: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
         let agent = self.agent_of(t);
-        let ask = (t.state == TaskState::Review).then(|| sentence(&self.need_lead(t, false)));
+        let ask = (t.state == TaskState::Review && !led).then(|| sentence(&self.need_lead(t, false)));
         let line = match lane {
             Lane::Needs => None,
             _ if limit_wait(t).is_some() => limit_wait(t),
@@ -249,7 +249,7 @@ impl Shell {
             }))
             .children(line.map(|l| div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(l)))
             .children(ask.map(|a| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(p.label).child(a)))
-            .when(t.state == TaskState::Review, |d| d.children(self.lane_answers(t, cx).map(|a| div().id(SharedString::from(format!("goal-card-{}-answers", t.id))).w_full().pt(theme::z(4.)).on_click(|_, _, cx| cx.stop_propagation()).child(a))))
+            .when(t.state == TaskState::Review && !led, |d| d.children(self.lane_answers(t, cx).map(|a| div().id(SharedString::from(format!("goal-card-{}-answers", t.id))).w_full().pt(theme::z(4.)).on_click(|_, _, cx| cx.stop_propagation()).child(a))))
             .into_any_element()
     }
 

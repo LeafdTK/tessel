@@ -3912,16 +3912,41 @@ fn a_question_can_be_answered_as_soon_as_its_task_opens(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn a_question_is_answered_from_its_lane(cx: &mut TestAppContext) {
+fn a_goal_s_only_question_is_answered_at_the_top_and_said_once(cx: &mut TestAppContext) {
+    use tessel_proto::task::TaskAct;
     let mut rig = watching(cx, "busy");
     answer_goal(&mut rig, cx);
-    assert!(rig.exists(cx, "task-change-gb08") && !rig.exists(cx, "task-land-gb08"), "a question isn't something to land");
+    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "goal-card-gb08") && !rig.exists(cx, "task-change-gb08") && !rig.exists(cx, "task-drop-gb08"));
     rig.asked();
     rig.click(cx, "task-decide-gb08");
     assert!(rig.exists(cx, "goal-page"), "answering stays on the page");
-    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::TaskAct { id, act: tessel_proto::task::TaskAct::Decide, .. }, .. } if id == "gb08")));
-    rig.click(cx, "task-change-gb08");
-    assert_eq!(rig.shell.read_with(cx, |s, _| s.changing_task.clone()).as_deref(), Some("gb08"));
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::TaskAct { id, act: TaskAct::Decide, .. }, .. } if id == "gb08")));
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("one hour", window, cx)))).unwrap();
+    rig.click(cx, "task-change-send");
+    assert!(rig.exists(cx, "goal-page"));
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::TaskAct { id, act: TaskAct::Change { text }, .. }, .. } if id == "gb08" && text == "one hour")), "the answer goes to the task that asked");
+    rig.click(cx, "goal-change");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.changing_task.clone()).as_deref(), Some("goal-busy"));
+    rig.click(cx, "task-change-cancel");
+    let mut all = crate::shots::goal::family("busy");
+    if let Some(t) = all.iter_mut().find(|t| t.id == "gb07") {
+        t.state = tessel_proto::task::TaskState::Review;
+        t.ask = Some("Should the gap show how long it was?".into());
+    }
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: all }) }]);
+    assert!(!rig.exists(cx, "task-change") && rig.exists(cx, "task-change-gb08") && rig.exists(cx, "task-change-gb07"), "with several, each is answered from its card");
+}
+
+#[gpui_kit::test]
+fn a_goal_that_asks_is_answered_on_its_page(cx: &mut TestAppContext) {
+    use tessel_proto::task::TaskAct;
+    let mut rig = watching(cx, "needs");
+    answer_goal(&mut rig, cx);
+    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "task-change") && !rig.exists(cx, "task-change-goal-needs"));
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("it is in the vault", window, cx)))).unwrap();
+    rig.asked();
+    rig.click(cx, "task-change-send");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::TaskAct { id, act: TaskAct::Change { text }, .. }, .. } if id == "goal-needs" && text == "it is in the vault")));
 }
 
 #[gpui_kit::test]

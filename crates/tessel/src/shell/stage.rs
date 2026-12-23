@@ -430,7 +430,7 @@ impl Shell {
                 row = row.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
             }
         }
-        if !t.state.finished() && !self.is_goal(t) {
+        if !t.state.finished() && !self.is_goal(t) && matches!(self.stage_focus(), Focus::Task(x) if x.id == t.id) {
             let i = id.clone();
             row = row.child(answer_button(&p, SharedString::from(format!("task-drop-{id}")), "Drop", theme::ButtonKind::Ghost, small, cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))));
         }

@@ -162,14 +162,13 @@ impl Shell {
     }
 
     pub(crate) fn asks_you(&self, t: &Task) -> bool {
-        t.state == TaskState::Review && t.options.is_empty() && !self.is_goal(t) && (asks(t) || blocked(t) || lacks(t) || (t.changes.is_empty() && t.shots.is_empty()))
+        t.state == TaskState::Review && t.options.is_empty() && (asks(t) || blocked(t) || lacks(t) || (t.changes.is_empty() && t.shots.is_empty()))
     }
 
     pub(crate) fn open_question(&self) -> Option<String> {
-        match self.stage_focus() {
-            Focus::Task(t) if self.asks_you(t) => Some(t.id.clone()),
-            _ => None,
-        }
+        let Focus::Task(t) = self.stage_focus() else { return None };
+        let asking = if self.is_goal(t) { self.goal_led(t, &self.plan_steps(t))? } else { t };
+        self.asks_you(asking).then(|| asking.id.clone())
     }
 
     pub(crate) fn draft_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -209,20 +208,37 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn stage_task(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn asking(&self, t: &Task, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette.get();
         let changing = self.changing_task.as_deref() == Some(t.id.as_str());
         let open = self.asks_you(t);
-        if super::live::busy(t.state) {
-            self.goal_watching();
-        }
         let mut under = Vec::new();
+        if !changing && let Some(why) = short_why(t) {
+            under.push(div().max_w(theme::z(READ_W + 40.)).set(Type::Prose).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("task-reason-{}", t.id)), why).selectable(true).style(theme::prose(&p))).into_any_element());
+        }
         if open || changing {
             under.push(self.answer_box(t, cx));
         }
-        if !changing {
+        let own = !self.is_goal(t) && matches!(self.stage_focus(), Focus::Task(x) if x.id == t.id);
+        if !changing && (own || !open || blocked(t) || !lacks(t)) {
             under.extend(self.stage_answers(t, self.look_shown(t), open, true, cx));
         }
+        under
+    }
+
+    pub(crate) fn long_why(&self, t: &Task, cx: &mut Context<Self>) -> Option<Piece> {
+        let why = why_of(t).filter(|w| !brief(w))?;
+        let (side, body) = self.told_long(t, "why", &why, None, cx);
+        Some(("Details".into(), side, body))
+    }
+
+    pub(super) fn stage_task(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let changing = self.changing_task.as_deref() == Some(t.id.as_str());
+        if super::live::busy(t.state) {
+            self.goal_watching();
+        }
+        let mut under = self.asking(t, cx);
         let over = t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t);
         if over && !changing {
             under.clear();
@@ -373,12 +389,9 @@ impl Shell {
         if swatched && t.state == TaskState::Review {
             all.push(("Options".into(), None, self.stage_looks(t, shown, cx)));
         }
-        let why = if t.state == TaskState::Review { asked(t.ask.as_deref().unwrap_or_default()).1 } else { String::new() };
-        let led = !why.trim().is_empty();
-        if led {
-            let (side, body) = self.told_long(t, "why", &why, None, cx);
-            all.push(("Details".into(), side, body));
-        }
+        let why = why_of(t).unwrap_or_default();
+        let led = !why.is_empty();
+        all.extend(self.long_why(t, cx));
         let busy = super::live::busy(t.state);
         if busy && let Some(view) = self.machine_view(t) {
             all.push(("Its computer".into(), None, view));
@@ -735,6 +748,19 @@ pub(crate) fn asked(ask: &str) -> (String, String) {
     let more = head.strip_prefix(lead.trim_end_matches('…')).filter(|_| !lead.ends_with('…')).map_or_else(|| if lead.ends_with('…') { head.clone() } else { String::new() }, |m| m.trim().to_owned());
     let why = [more, rest].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
     (lead, why)
+}
+
+fn why_of(t: &Task) -> Option<String> {
+    let why = asked(t.ask.as_deref().filter(|_| t.state == TaskState::Review)?).1;
+    Some(why.trim().to_owned()).filter(|w| !w.is_empty())
+}
+
+fn brief(why: &str) -> bool {
+    why.chars().count() <= 320 && why.lines().count() <= 3 && !why.contains("```")
+}
+
+fn short_why(t: &Task) -> Option<String> {
+    why_of(t).filter(|w| brief(w))
 }
 
 fn headline(summary: &str) -> Option<(String, String)> {
