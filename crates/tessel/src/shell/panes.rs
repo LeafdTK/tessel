@@ -1543,15 +1543,23 @@ impl Shell {
                     return d.child(title(name));
                 }
                 if tight {
-                    return d.child(mark(self.chat_state(s, &p))).child(title(s.goal.clone())).child(self.tab_new(cx));
+                    return d.child(self.chat_lead(s)).child(title(s.goal.clone())).child(self.tab_new(cx));
                 }
                 d.child(div().flex_shrink(12.0).min_w_0().max_w(theme::z(140.)).truncate().set(Type::Body).text_color(p.secondary).child(name))
                     .child(Icon::empty().path("icons/chevron-right.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
-                    .child(mark(self.chat_state(s, &p)))
+                    .child(self.chat_lead(s))
                     .child(title(s.goal.clone()))
                     .child(self.tab_new(cx))
             })
             .into_any_element()
+    }
+
+    fn chat_lead(&self, s: &SessionSummary) -> AnyElement {
+        let p = self.palette.get();
+        match s.archived_ms {
+            Some(_) => Icon::empty().path("icons/archive.svg").size(theme::z(14.)).flex_shrink_0().text_color(p.secondary).into_any_element(),
+            None => mark(self.chat_state(s, &p)).into_any_element(),
+        }
     }
 
     /// the workspace's tabs, over the conversation: what each is doing, the one
@@ -1619,7 +1627,7 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
                     // a middle click closes, as it does a browser's tab.
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tab(id, cx)))
-                    .child(mark(self.chat_state(s, &p)))
+                    .child(self.chat_lead(s))
                     .child(div().max_w(theme::z(180.)).truncate().set(Type::Callout).text_color(if on { p.label } else { p.secondary }).child(s.goal.clone()))
                     .child(close),
             );
