@@ -1131,7 +1131,7 @@ impl Shell {
             if over >= 2 {
                 rows.push(self.goal_more(key, open, format!("Show {over} more"), "Show fewer", cx));
             }
-            out.push(rail_part(&p, "Remembers", None, rows));
+            out.push(rail_part(&p, "Memory", None, rows));
         }
         out
     }
