@@ -532,11 +532,11 @@ impl Shell {
             }
             going += total;
             let mut rows: Vec<AnyElement> = Vec::new();
-            for (x, _) in mine.into_iter().take(RUNNING_SHOWN) {
+            for (x, own) in mine.into_iter().take(RUNNING_SHOWN) {
                 let s = match x {
                     frame::Thing::Task(t) => {
                         let id = t.id.clone();
-                        rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                        rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), self.stage_doing(t), self.goal_since(t), own, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
                         continue;
                     }
                     frame::Thing::Chat(s) => s,

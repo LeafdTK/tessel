@@ -1027,7 +1027,7 @@ impl Shell {
             TaskState::Review => super::now::lead_of(&needs_split(&t.ask.clone().unwrap_or_else(|| self.outcome(t))).0).0.replace('`', ""),
             TaskState::Landed | TaskState::Dropped => self.outcome(t),
             TaskState::Ready if !t.deps.is_empty() => format!("After {}", self.names_of(&t.deps)),
-            TaskState::Ready => self.file_wait(t).map(|(o, path)| format!("Waits for {}: both change {path}", self.names_of(&[o]))).unwrap_or_default(),
+            TaskState::Ready => self.file_wait(t).map(|(o, path)| format!("Waits for {}: both change {path}", self.names_of(&[o]))).unwrap_or_else(|| "Queued".into()),
             _ => self.stage_doing(t),
         };
         let (added, removed) = t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed));
