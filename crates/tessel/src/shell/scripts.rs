@@ -408,9 +408,9 @@ impl Shell {
             .child(self.setting_row("Clean up when removed", "", div().w(theme::z(300.)).child(code_input(&p, &f.archive, "scripts-archive"))))
             .child(self.setting_row("Files to copy", "", div().w(theme::z(300.)).child(code_input(&p, &f.copy, "scripts-copy"))))
             .child(self.setting_row(
-                "In several workspaces",
+                "Run in several workspaces",
                 "",
-                self.segmented("scripts-mode", &[("together", "Together"), ("alone", "One at a time")], mode, cx, |this, v, _, cx| {
+                self.segmented("scripts-mode", &[("together", "At once"), ("alone", "One at a time")], mode, cx, |this, v, _, cx| {
                     if let Some(f) = this.scripts_form.as_mut() {
                         f.concurrent = v == "together";
                     }
