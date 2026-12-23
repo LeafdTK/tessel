@@ -38,7 +38,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl send SESSION [--queue] text...  send a message: a working agent takes it after the step it's on.
                                             --queue: once its turn ends, or the usage limit resets
   tesselctl queue SESSION [--json]          what's queued
-  tesselctl queue SESSION now|rm [N]        send number N now (default: the first), or take it back
+  tesselctl queue SESSION now|up|down|rm [N]  send number N now (default: the first), move it, or take it back
   tesselctl events SESSION [--follow] [--json]   show the transcript, then live events
   tesselctl watch [--json]                  live summary of every session
   tesselctl ask [--repo DIR] text...        talk to the factory agent: it answers, files work, builds goals
@@ -658,7 +658,9 @@ async fn run() -> anyhow::Result<()> {
             let (req, said) = match what.as_str() {
                 "now" => (Request::SessionSendNow { cmd_id: Uuid::new_v4(), session, index, text: text.clone() }, "sent"),
                 "rm" => (Request::SessionUnqueue { session, index, text: text.clone() }, "taken back"),
-                other => bail!("now or rm, not {other}"),
+                "up" => (Request::SessionQueueMove { session, index, text: text.clone(), to: index.saturating_sub(1) }, "moved up"),
+                "down" => (Request::SessionQueueMove { session, index, text: text.clone(), to: index + 1 }, "moved down"),
+                other => bail!("now, up, down or rm, not {other}"),
             };
             client.request(req).await?;
             println!("{said}: {}", one_line(&text, 200));

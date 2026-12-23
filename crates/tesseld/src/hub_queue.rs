@@ -45,6 +45,17 @@ impl Hub {
         q.remove(at).map(|m| (at, m))
     }
 
+    pub(super) fn move_queued(&mut self, session: SessionId, index: usize, text: &str, to: usize) -> Result<Response, RpcError> {
+        let Some((_, m)) = self.take_queued(session, index, text) else {
+            return Err(RpcError::new(ErrorCode::NotFound, "that message isn't in the queue any more"));
+        };
+        let q = self.queued.entry(session).or_default();
+        q.insert(to.min(q.len()), m);
+        self.save_queue();
+        self.publish_summary(session, now_ms());
+        Ok(Response::Ack)
+    }
+
     pub(super) fn send_now(&mut self, cmd_id: Uuid, session: SessionId, index: usize, text: &str) -> Result<(), RpcError> {
         if !self.sessions.contains_key(&session) {
             return Err(not_found(session));

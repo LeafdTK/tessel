@@ -87,6 +87,12 @@ pub enum Request {
         index: usize,
         text: String,
     },
+    SessionQueueMove {
+        session: SessionId,
+        index: usize,
+        text: String,
+        to: usize,
+    },
     SessionSendNow {
         cmd_id: Uuid,
         session: SessionId,

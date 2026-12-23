@@ -1943,6 +1943,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.unqueue(session, index, &text);
                 Ok(Response::Ack)
             }
+            Request::SessionQueueMove { session, index, text, to } => self.move_queued(session, index, &text, to),
             Request::SessionSendNow { cmd_id, session, index, text } => {
                 if self.done.contains_key(&cmd_id) {
                     return Some(Ok(Response::Ack));

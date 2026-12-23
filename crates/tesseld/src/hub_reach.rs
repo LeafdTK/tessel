@@ -123,6 +123,7 @@ impl Hub {
             Request::TermOpen { session, .. } => session.iter().map(|s| (*s, Work)).collect(),
             Request::SessionSend { session, .. }
             | Request::SessionUnqueue { session, .. }
+            | Request::SessionQueueMove { session, .. }
             | Request::SessionSendNow { session, .. }
             | Request::SessionSnooze { session, .. }
             | Request::SessionCarryOn { session, .. }

@@ -3552,6 +3552,13 @@ async fn what_you_send_while_it_works_waits_its_turn_and_can_be_taken_back() {
     let users = |snap: &SessionSnapshot| snap.items.iter().filter_map(|i| match &i.body { ItemBody::User { text, .. } => Some(text.clone()), _ => None }).collect::<Vec<_>>();
     assert_eq!(users(&snapshot(&c, s.id).await), ["please write the file"], "nothing reaches the agent mid-turn");
 
+    let shift = |index, text: &str, to| c.request(Request::SessionQueueMove { session: s.id, index, text: text.into(), to });
+    shift(2, "then say done", 0).await.unwrap();
+    until(&c, s.id, "the last one first", |s| s.queued == ["then say done", "keep it short", "drop this one"]).await;
+    shift(2, "then say done", 9).await.unwrap();
+    until(&c, s.id, "and last again, wherever it was", |s| s.queued == ["keep it short", "drop this one", "then say done"]).await;
+    assert!(shift(0, "never said", 1).await.is_err());
+
     c.request(Request::SessionUnqueue { session: s.id, index: 0, text: "drop this one".into() }).await.unwrap();
     until(&c, s.id, "one taken back", |s| s.queued == ["keep it short", "then say done"]).await;
     let queued = std::fs::read_to_string(d.cfg.paths.home.join("queued.json")).unwrap();
