@@ -4719,7 +4719,7 @@ fn the_map_has_teams_with_their_work_under_them(cx: &mut TestAppContext) {
     assert!(!rig.exists(cx, "map-team-general") && !rig.exists(cx, "stage-project-general"), "a team's own folder isn't a project");
     let calls = rig.shell.read_with(cx, |s, _| s.crew_calls());
     let live = |from: &str, to: &str| calls.iter().find(|c| c.from == from && c.to == to).map(|c| c.live);
-    assert_eq!((live("deadlines", "gdpr"), live("deadlines", "general"), live("engineering", "general")), (Some(true), Some(false), Some(false)));
+    assert_eq!((live("deadlines", "gdpr"), live("deadlines", "general"), live("engineering", "general")), (Some(false), Some(false), Some(false)));
     assert_eq!(live("general", "gdpr"), None);
     rig.click(cx, SharedString::from("map-crew-general"));
     std::thread::sleep(Duration::from_millis(900));
@@ -4846,6 +4846,78 @@ fn equally_old_work_keeps_its_place_on_every_page(cx: &mut TestAppContext) {
         seen.push(now.into_iter().map(|(_, id)| id).collect());
     }
     assert!(seen.iter().all(|s| s == &["c", "a", "b", "d"]), "the newest made first, then by id, drafts last: {seen:?}");
+}
+
+#[gpui_kit::test]
+fn a_tasks_chat_has_the_state_of_the_task(cx: &mut TestAppContext) {
+    use crate::shell::Mark;
+    use crate::shell::frame::Mark as Kind;
+    use tessel_proto::task::TaskState;
+    let p = crate::theme::Palette::dark();
+    let done = session(1, "Retry failed webhooks", RunState::Idle, Some(AttentionReason::Finished));
+    let mut rig = Rig::with_sessions(cx, done.clone(), vec![]);
+    let said = |rig: &mut Rig, cx: &mut TestAppContext, state: TaskState, chat: &SessionSummary| {
+        let t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Retry failed webhooks", "repo": "/w/shop", "state": state, "session": chat.id, "created_ms": 1, "updated_ms": 2})).unwrap();
+        rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(tessel_proto::Response::Tasks { tasks: vec![t] }) }]);
+        rig.shell.read_with(cx, |s, _| {
+            let mark = s.chat_state(chat, &p);
+            if let Mark::Task(kind) = mark {
+                assert_eq!(kind, s.mark_of(&s.tasks[0]), "one function for both");
+            }
+            (mark, s.with_fixes(chat, "Done".into()))
+        })
+    };
+    assert_eq!(said(&mut rig, cx, TaskState::Checking, &done), (Mark::Task(Kind::Checking), "Checking".into()));
+    assert_eq!(said(&mut rig, cx, TaskState::Review, &done), (Mark::Task(Kind::Needs), "Needs you".into()));
+    let mut asks = done.clone();
+    asks.asking = Some("p1".into());
+    asks.attention = None;
+    assert!(matches!(said(&mut rig, cx, TaskState::Checking, &asks).0, Mark::Diamond(_)), "its own question comes first");
+    let busy = session(1, "Retry failed webhooks", RunState::Working, None);
+    assert!(matches!(said(&mut rig, cx, TaskState::Landed, &busy).0, Mark::Working(_)), "you went on in it after the task was done");
+}
+
+#[gpui_kit::test]
+fn a_link_is_live_only_while_the_call_runs(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "map-teams");
+    let mut sessions = crate::shots::teams::sessions("map-teams");
+    let live = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.crew_calls().iter().find(|c| c.from == "deadlines" && c.to == "gdpr").map(|c| c.live));
+    assert_eq!(live(&rig, cx), Some(false), "it waits for you");
+    let run = sessions.iter_mut().find(|s| s.id == crate::shots::sid(78)).unwrap();
+    run.asking = None;
+    run.run_state = RunState::Working;
+    rig.feed(cx, vec![UiEvent::Sessions(sessions)]);
+    assert_eq!(live(&rig, cx), Some(true));
+}
+
+#[gpui_kit::test]
+fn a_goal_is_changed_and_dropped_from_the_bar_in_every_state(cx: &mut TestAppContext) {
+    for scene in ["busy", "needs", "new"] {
+        let mut rig = watching(cx, scene);
+        let id = crate::shots::goal::id(scene);
+        rig.shell.update(cx, |s, cx| {
+            s.stage_pick = Some(id.clone());
+            cx.notify();
+        });
+        rig.settle(cx);
+        assert!(rig.exists(cx, "goal-change") && rig.exists(cx, "goal-drop"), "{scene}");
+        assert!(!rig.exists(cx, SharedString::from(format!("task-change-{id}"))), "{scene}: one name for one thing");
+    }
+}
+
+#[gpui_kit::test]
+fn the_palette_merges_in_the_pages_words(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let word = |rig: &mut Rig, cx: &mut TestAppContext, more: serde_json::Value| {
+        let mut v = serde_json::json!({"id": "t1", "title": "Coupons", "repo": "/w/shop", "state": "review", "created_ms": 1, "updated_ms": 2, "changes": [{"path": "a.rs", "added": 1, "removed": 0}]});
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(tessel_proto::Response::Tasks { tasks: vec![serde_json::from_value(v).unwrap()] }) }]);
+        rig.shell.read_with(cx, |s, _| s.land_word(&s.tasks[0]))
+    };
+    assert_eq!(word(&mut rig, cx, serde_json::json!({})), Some("Merge"));
+    assert_eq!(word(&mut rig, cx, serde_json::json!({"ask": "Should it stack?"})), Some("Merge anyway"));
+    assert_eq!(word(&mut rig, cx, serde_json::json!({"ask": "Needs a token."})), None);
+    assert_eq!(word(&mut rig, cx, serde_json::json!({"changes": []})), None);
 }
 
 #[gpui_kit::test]
