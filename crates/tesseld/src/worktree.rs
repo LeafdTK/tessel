@@ -234,7 +234,7 @@ pub async fn keep_work(path: &str, session: &str) -> Result<Option<String>, Stri
         return Ok(None);
     }
     let head = git(dir, &["rev-parse", "HEAD"], QUICK).await?;
-    let index = std::env::temp_dir().join(format!("tessel-keep-{session}"));
+    let index = std::env::temp_dir().join(format!("tessel-keep-{}", uuid::Uuid::new_v4().simple()));
     let index_path = index.to_string_lossy().into_owned();
     let apart = [("GIT_INDEX_FILE", index_path.as_str())];
     let kept = async {
@@ -495,7 +495,14 @@ mod tests {
         std::fs::write(ws.join("new.txt"), "fresh\n").unwrap();
         git(ws, &["add", "a.txt"], QUICK).await.unwrap();
         let staged_before = git(ws, &["diff", "--cached", "--name-only"], QUICK).await.unwrap();
-        let kept = keep_work(&made.path, "s1").await.unwrap().expect("the work is kept");
+        let (kept, twice) = tokio::join!(keep_work(&made.path, "s1"), keep_work(&made.path, "s1"));
+        let whole = |k: &str| ["a.txt", "new.txt"].map(|f| format!("{k}:{f}"));
+        for k in [&kept, &twice].into_iter().filter_map(|k| k.as_ref().ok().cloned().flatten()) {
+            for f in whole(&k) {
+                git(&src, &["cat-file", "-e", &f], QUICK).await.expect("asked twice at once, all of it is still kept");
+            }
+        }
+        let kept = kept.unwrap().or(twice.unwrap()).expect("the work is kept");
         assert_eq!(git(ws, &["diff", "--cached", "--name-only"], QUICK).await.unwrap(), staged_before, "the real index is left alone");
         assert_eq!(git(&src, &["stash", "list"], QUICK).await.unwrap(), "", "and so is the stash");
 
