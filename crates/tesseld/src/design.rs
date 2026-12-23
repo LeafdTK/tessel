@@ -220,6 +220,12 @@ fn faces(v: Option<&Yaml>, at: &str, depth: usize, out: &mut Vec<Face>) {
     }
 }
 
+fn first_words(body: &str) -> String {
+    let said = body.lines().map(str::trim).skip_while(|l| l.is_empty() || l.starts_with(['#', '`', '|', '-', '<', '!'])).take_while(|l| !l.is_empty()).collect::<Vec<_>>().join(" ").replace(['*', '`'], "");
+    let whole = said.find(". ").map_or(said.as_str(), |at| &said[..=at]);
+    whole.chars().take(240).collect()
+}
+
 fn describe(slug: &str, files: &Files, from: &str, builtin: bool) -> Design {
     let mut d = Design { slug: slug.to_owned(), name: sentence(&slug.replace('-', " ")), from: from.to_owned(), builtin, ..Default::default() };
     match tokens(&files.look) {
@@ -228,7 +234,7 @@ fn describe(slug: &str, files: &Files, from: &str, builtin: bool) -> Design {
             if let Some(n) = get("name").and_then(scalar) {
                 d.name = n.chars().take(60).collect();
             }
-            d.about = get("description").and_then(scalar).unwrap_or_default();
+            d.about = get("description").and_then(scalar).unwrap_or_else(|| first_words(crate::rules::front(&files.look).1));
             flat(get("colors"), "", 0, &mut d.colors);
             flat(get("rounded"), "", 0, &mut d.rounded);
             flat(get("spacing"), "", 0, &mut d.spacing);
