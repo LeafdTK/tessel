@@ -85,6 +85,24 @@ fn weight(v: &str) -> FontWeight {
     }
 }
 
+const SAME_INK: f32 = 0.07;
+
+fn distinct(inks: impl Iterator<Item = (Hsla, String)>) -> Vec<(Hsla, Vec<String>)> {
+    let mut out: Vec<(Hsla, Vec<String>)> = Vec::new();
+    for (ink, name) in inks {
+        let c = ink.to_rgb();
+        let near = |o: &Hsla| {
+            let o = o.to_rgb();
+            (o.r - c.r).abs().max((o.g - c.g).abs()).max((o.b - c.b).abs()) < SAME_INK
+        };
+        match out.iter_mut().find(|(o, _)| near(o)) {
+            Some((_, names)) => names.push(name),
+            None => out.push((ink, vec![name])),
+        }
+    }
+    out
+}
+
 fn title(id: &str) -> String {
     let words = id.replace(['-', '_', '.'], " ");
     let mut letters = words.chars();
@@ -271,9 +289,8 @@ impl Shell {
         let both = d.colors.iter().any(|t| t.name.starts_with("dark.")) && d.colors.iter().any(|t| t.name.starts_with("light."));
         let samples = if both { vec![sample(d, false, 2), sample(d, true, 2)] } else { vec![sample(d, p.dark, 1)] };
         let mut swatches = h_flex().flex_wrap().gap(theme::z(4.));
-        for (i, t) in d.colors.iter().enumerate() {
-            let Some(ink) = hex(&t.value) else { continue };
-            let tip = SharedString::from(format!("{} {}", title(&t.name), t.value));
+        for (i, (ink, names)) in distinct(d.colors.iter().filter_map(|t| Some((hex(&t.value)?, format!("{} {}", title(&t.name), t.value))))).into_iter().enumerate() {
+            let tip = SharedString::from(names.join(", "));
             swatches = swatches.child(
                 div()
                     .id(SharedString::from(format!("design-colour-{i}")))
