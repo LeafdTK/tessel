@@ -150,6 +150,19 @@ pub(crate) fn joined(all: &[String]) -> String {
     }
 }
 
+pub(crate) fn problem_words(said: &str) -> String {
+    let called = said.split_once(": it calls ").and_then(|(flow, to)| Some((flow, to.strip_suffix(NOT_CALLED)?)));
+    called.map_or_else(|| sentence(said), |(flow, to)| format!("{} calls {to}, but this team can't call it", sentence(flow)))
+}
+
+pub(crate) fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn in_its_team(said: &str) -> bool {
+    said.ends_with(NOT_CALLED) || said.ends_with(", who isn't in the team")
+}
+
 fn homely(path: &str, t: &Crew) -> String {
     let home = t.folder.strip_suffix(&format!("/tessel/teams/{}", t.id)).filter(|h| !h.is_empty());
     match home.and_then(|h| path.strip_prefix(h)).filter(|rest| rest.is_empty() || rest.starts_with('/')) {
@@ -226,6 +239,8 @@ pub(crate) fn tile(t: &Crew, size: f32, p: &Palette) -> Div {
     let s = f32::from(theme::z(size));
     super::avatar::tile(s, s * 0.25, p).child(Icon::empty().path(format!("icons/{}.svg", t.icon.as_deref().unwrap_or("users"))).size(px(s * 0.52)).text_color(p.label))
 }
+
+const NOT_CALLED: &str = ", which isn't in the team's calls";
 
 pub(crate) const ANY_REACH: &str = "Files, commands and the web, like any chat";
 
@@ -928,11 +943,11 @@ impl Shell {
             .test_support()
             .w_full()
             .gap(theme::z(12.))
-            .child(v_flex().w_full().gap(theme::z(8.)).children(t.problems.iter().map(|x| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(1.)).child(mark(Mark::Needs, false, &p))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(sentence(x))))))
+            .child(v_flex().w_full().gap(theme::z(8.)).children(t.problems.iter().map(|x| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(1.)).child(mark(Mark::Needs, false, &p))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(problem_words(x))))))
             .child(if here {
                 h_flex()
                     .gap(theme::z(8.))
-                    .child(theme::button(&p, "team-edit", "Edit its file", Some("pencil"), theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, _| this.edit_workflow_file(&path))).test_support())
+                    .child(theme::button(&p, "team-edit", format!("Open {}", file_name(&file)), None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, _, _| this.edit_workflow_file(&path))).test_support())
                     .child(
                         theme::button(&p, "team-reload", "Check again", None, theme::ButtonKind::Secondary)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -949,7 +964,7 @@ impl Shell {
     }
 
     pub(crate) fn crew_file(&self, t: &Crew) -> String {
-        let named = t.problems.iter().find_map(|x| t.workflows.iter().find(|w| x.starts_with(&format!("{}: ", w.name)) && !w.path.is_empty()));
+        let named = t.problems.iter().filter(|x| !in_its_team(x)).find_map(|x| t.workflows.iter().find(|w| x.starts_with(&format!("{}: ", w.name)) && !w.path.is_empty()));
         if let Some(w) = named {
             return w.path.clone();
         }
@@ -1077,6 +1092,9 @@ impl Shell {
             out.push(self.rail_projects(t, cx));
         }
         let calls = t.calls_teams();
+        if calls.is_empty() && t.problems.iter().any(|x| x.ends_with(NOT_CALLED)) {
+            out.push(rail_part(&p, "Can call", None, [div().id("team-calls-none").test_support().set(Type::Body).text_color(p.secondary).child("No other team").into_any_element()]));
+        }
         if !calls.is_empty() {
             let rows = calls.into_iter().map(|id| {
                 let to = self.crew(id);
@@ -1272,6 +1290,13 @@ mod tests {
         ] {
             assert_eq!(cron_words(at), said, "{at}");
         }
+    }
+
+    #[test]
+    fn what_is_wrong_is_said_as_this_team_s_own() {
+        assert_eq!(problem_words("Welcome a partner: it calls legal/contract, which isn't in the team's calls"), "Welcome a partner calls legal/contract, but this team can't call it");
+        assert_eq!(problem_words("it can't be read: line 3"), "It can't be read: line 3");
+        assert_eq!(problem_words("Letters: step \"A\" is for Writer, who isn't in the team"), "Letters: step \"A\" is for Writer, who isn't in the team");
     }
 
     #[test]

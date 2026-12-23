@@ -187,7 +187,7 @@ impl Shell {
         several.then(|| div().w(theme::z(112.)).flex_shrink_0().text_right().truncate().set(Type::Subheadline).text_color(self.palette.get().secondary).child(super::projects::folder_name(repo)).into_any_element())
     }
 
-    fn act_button(&self, id: String, label: &'static str, on: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+    fn act_button(&self, id: String, label: impl Into<SharedString>, on: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         theme::button(&self.palette.get(), SharedString::from(id), label, None, theme::ButtonKind::Secondary)
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
@@ -297,7 +297,7 @@ impl Shell {
     fn team_need(&self, t: &tessel_proto::team::Team, roomy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
-        let lead = t.problems.first().map(|x| super::sentence(x)).unwrap_or_default();
+        let lead = t.problems.first().map(|x| super::teams::problem_words(x)).unwrap_or_default();
         self.need_row(format!("now-team-{}", t.id), super::teams::tile(t, 22., &p).into_any_element(), &t.name, &lead, false, roomy)
             .child(self.need_act(&frame::Thing::Team(t), "now", false, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))
@@ -310,7 +310,7 @@ impl Shell {
             return self.act_button(format!("{at}-team-open-{id}"), "Open", move |this, _, cx| this.open_room(&id, cx), cx);
         }
         let file = self.crew_file(t);
-        self.act_button(format!("{at}-team-edit-{}", t.id), "Edit its file", move |this, _, _| this.edit_workflow_file(&file), cx)
+        self.act_button(format!("{at}-team-edit-{}", t.id), format!("Open {}", super::teams::file_name(&file)), move |this, _, _| this.edit_workflow_file(&file), cx)
     }
 
     fn going_row(&self, id: String, who: &str, title: &str, repo: &str, hops: Vec<Hop>, doing: String, since: u64, mark: frame::Mark, live: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {

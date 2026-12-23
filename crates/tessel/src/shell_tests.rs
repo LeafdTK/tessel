@@ -4749,6 +4749,8 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "partners"})).unwrap();
     assert!(rig.exists(cx, "team-problems") && rig.exists(cx, "team-edit") && !rig.exists(cx, "team-send"));
     assert!(rig.exists(cx, "team-form-open"), "the workflow is what's wrong, so who is in it can still be changed");
+    assert!(rig.exists(cx, "team-calls-none"), "who it can call is what's missing");
+    assert!(rig.shell.read_with(cx, |s, _| s.crew_file(s.crew("partners").unwrap()).ends_with("teams/partners/TEAM.yaml")), "who is in it and who it calls are in the team's own file");
     team_asks(&mut rig);
     rig.click(cx, "team-reload");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
