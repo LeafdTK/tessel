@@ -378,7 +378,15 @@ impl Shell {
                                 this.run_in_terminal("claude /mcp".into(), crate::ui::Module::Terminal, window, cx);
                             }))
                             .into_any_element(),
-                        "failed" => theme::badge("Couldn't connect", p.failed).into_any_element(),
+                        "failed" => h_flex()
+                            .flex_shrink_0()
+                            .gap(theme::z(8.))
+                            .child(theme::badge("Couldn't connect", p.failed))
+                            .child(theme::button(&p, SharedString::from(format!("claude-server-{i}-reconnect")), "Reconnect", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| {
+                                this.close_settings(cx);
+                                this.run_in_terminal("claude /mcp".into(), crate::ui::Module::Terminal, window, cx);
+                            })))
+                            .into_any_element(),
                         "pending" => badge(&p, "Connecting").into_any_element(),
                         "disabled" => badge(&p, "Off").into_any_element(),
                         _ => badge(&p, "Connected").into_any_element(),

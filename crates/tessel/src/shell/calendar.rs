@@ -177,7 +177,7 @@ impl Shell {
             None => {}
         }
         let act = (!adding && !trouble.is_some_and(|(_, needs_link)| needs_link)).then(|| {
-            button(&p, "calendar-new", if key.is_some() { "Replace" } else { "Add" }, key.is_none().then_some("plus"), theme::ButtonKind::Secondary)
+            button(&p, "calendar-new", if key.is_some() { "Replace" } else { "Connect" }, None, theme::ButtonKind::Secondary)
                 .on_click(cx.listener(|this, _, window, cx| this.open_calendar_form(window, cx)))
                 .into_any_element()
         });
