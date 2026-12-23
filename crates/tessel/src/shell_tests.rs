@@ -4824,6 +4824,31 @@ fn a_team_of_your_own_is_made_and_its_room_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn equally_old_work_keeps_its_place_on_every_page(cx: &mut TestAppContext) {
+    use tessel_proto::task::TaskState;
+    let ids = ["a", "b", "c", "d"];
+    let at = crate::shell::now_ms() - 120_000;
+    let t = |id: &str, state: TaskState| -> tessel_proto::task::Task {
+        let made = if id == "c" { 2 } else { 1 };
+        serde_json::from_value(serde_json::json!({"id": id, "title": id, "repo": "/w/shop", "state": state, "created_ms": made, "updated_ms": at})).unwrap()
+    };
+    let mut rig = watching(cx, "busy");
+    rig.shell.update(cx, |s, _| s.stage_pick = None);
+    let mut seen: Vec<Vec<String>> = Vec::new();
+    for turn in 0..ids.len() {
+        let mut tasks: Vec<_> = ids.iter().map(|id| t(id, if *id == "d" { TaskState::Draft } else { TaskState::Ready })).collect();
+        tasks.rotate_left(turn);
+        rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(tessel_proto::Response::Tasks { tasks }) }]);
+        let runs: Vec<String> = rig.shell.read_with(cx, |s, cx| s.runs_rows(cx).into_iter().filter_map(|l| if let crate::shell::stage::Listed::Task(id) = l { Some(id) } else { None }).collect());
+        let mut now: Vec<(gpui_kit::Pixels, String)> = ids.iter().map(|id| (cx.update_window(rig.window, |_, window, _| window.find(ElementId::Name(format!("stage-task-{id}").into())).bounds().origin.y).unwrap(), (*id).to_owned())).collect();
+        now.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        seen.push(runs);
+        seen.push(now.into_iter().map(|(_, id)| id).collect());
+    }
+    assert!(seen.iter().all(|s| s == &["c", "a", "b", "d"]), "the newest made first, then by id, drafts last: {seen:?}");
+}
+
+#[gpui_kit::test]
 fn editing_a_team_keeps_what_the_form_doesnt_show(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     rig.click(cx, "stage-team-gdpr");

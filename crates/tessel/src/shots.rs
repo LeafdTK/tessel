@@ -18,8 +18,12 @@ mod spent;
 pub(crate) mod goal;
 pub(crate) mod teams;
 
+thread_local! {
+    static SCENE_AT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SCENE_AT.get().unwrap_or_else(crate::shell::now_ms)
 }
 
 pub(crate) fn sid(n: u128) -> SessionId {
@@ -803,6 +807,7 @@ fn chosen(scene: &str) -> Notify {
 }
 
 fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path>, dark: bool) -> Result<Scene, String> {
+    SCENE_AT.set(Some(crate::shell::now_ms()));
     for told in [&crate::bridge::STARTS_FROM, &crate::bridge::MOVES_QUEUED] {
         told.store(true, std::sync::atomic::Ordering::Relaxed);
     }

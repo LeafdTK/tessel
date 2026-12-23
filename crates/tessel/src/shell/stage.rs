@@ -837,19 +837,9 @@ pub(crate) enum Listed {
 
 impl Shell {
     pub(crate) fn board_tasks(&self) -> Vec<&Task> {
-        let rank = |s: TaskState| match s {
-            TaskState::Review => 0,
-            TaskState::Running | TaskState::Planned => 1,
-            TaskState::Proving | TaskState::Landing | TaskState::Checking => 2,
-            TaskState::Ready => 3,
-            TaskState::Draft => 4,
-            TaskState::Landed => 5,
-            TaskState::Dropped => 6,
-            _ => 7,
-        };
         let now = super::now_ms();
         let mut v: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).filter(|t| t.state != TaskState::Dropped || now.saturating_sub(t.updated_ms) < 86_400_000).collect();
-        v.sort_by_key(|t| (rank(t.state), std::cmp::Reverse(t.updated_ms)));
+        v.sort_by_cached_key(|t| self.order_of(&super::frame::Thing::Task(t), self.mark_of(t)));
         v
     }
 
@@ -936,19 +926,7 @@ impl Shell {
     }
 
     fn runs_pool(&self) -> Vec<&Task> {
-        let rank = |s: TaskState| match s {
-            TaskState::Review => 0,
-            TaskState::Running | TaskState::Planned => 1,
-            TaskState::Proving | TaskState::Landing | TaskState::Checking => 2,
-            TaskState::Ready => 3,
-            TaskState::Draft => 4,
-            TaskState::Landed => 5,
-            TaskState::Dropped => 6,
-            _ => 7,
-        };
-        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).collect();
-        v.sort_by_key(|t| (rank(t.state), std::cmp::Reverse(t.updated_ms)));
-        v
+        self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).collect()
     }
 
     fn runs_keeps(&self, t: &Task, f: RunsFilter) -> bool {
@@ -975,19 +953,23 @@ impl Shell {
     }
 
     pub(crate) fn runs_rows(&self, cx: &App) -> Vec<Listed> {
+        use super::frame::Thing;
         let query = self.runs_query.read(cx).value().trim().to_lowercase();
         let hit = |title: &str, id: &str, repo: &str| query.is_empty() || title.to_lowercase().contains(&query) || id.to_lowercase().starts_with(&query) || super::projects::folder_name(repo).to_lowercase().contains(&query);
-        let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (self.mark_of(t).band(), Listed::Task(t.id.clone())));
+        let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (Thing::Task(t), self.mark_of(t)));
         let chats = self
             .run_chats()
             .filter(|s| self.chat_on_board(s) && self.runs_keeps_chat(s, self.runs_filter) && hit(self.chat_title(s), &s.id.to_string(), super::map::chat_repo(s)))
-            .map(|s| (self.chat_mark(s), Listed::Chat(s.id)));
-        let mut marked: Vec<(super::frame::Mark, Listed)> = tasks.chain(chats).collect();
-        marked.sort_by_key(|(m, _)| *m);
+            .map(|s| (Thing::Chat(s), self.chat_mark(s)));
+        let marked = self.sorted(tasks.chain(chats).collect());
         let mut out = Vec::with_capacity(marked.len() + 7);
-        for part in marked.chunk_by(|a, b| a.0 == b.0) {
-            out.push(Listed::Band(part[0].0, part.len()));
-            out.extend(part.iter().map(|(_, l)| l.clone()));
+        for part in marked.chunk_by(|a, b| a.1.band() == b.1.band()) {
+            out.push(Listed::Band(part[0].1.band(), part.len()));
+            out.extend(part.iter().filter_map(|(x, _)| match x {
+                Thing::Task(t) => Some(Listed::Task(t.id.clone())),
+                Thing::Chat(s) => Some(Listed::Chat(s.id)),
+                Thing::Team(_) => None,
+            }));
         }
         out
     }
@@ -1031,7 +1013,7 @@ impl Shell {
             .when(wide(840.), |d| d.child(div().w(theme::z(76.)).flex_shrink_0()))
             .when(wide(1000.), |d| d.child(div().w(theme::z(92.)).flex_shrink_0()))
             .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
-            .child(frame::time(&p, age(s.attention.as_ref().map(|a| a.since_ms).or(s.activity_since_ms).unwrap_or(s.updated_ms), now)))
+            .child(frame::time(&p, age(frame::chat_since(s), now)))
             .into_any_element()
     }
 

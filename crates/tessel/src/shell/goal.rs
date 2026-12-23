@@ -859,7 +859,7 @@ impl Shell {
         if kids.is_empty() {
             return None;
         }
-        kids.sort_by_key(|t| std::cmp::Reverse(self.goal_since(t)));
+        kids.sort_by_cached_key(|t| super::frame::newest(self.goal_since(t), t.created_ms, &t.id));
         let p = self.palette.get();
         let key = "goal-tasks".to_owned();
         let open = self.stage_open.contains(&key);

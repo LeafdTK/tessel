@@ -150,7 +150,7 @@ impl Shell {
         let mine: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.cleared && t.state != TaskState::Dropped).collect();
         let going = |id: &str| self.tasks.iter().any(|g| g.id == id && !g.state.finished());
         let mut goals: Vec<&Task> = mine.iter().copied().filter(|t| self.is_goal(t) && (!t.state.finished() || today(t))).collect();
-        goals.sort_by_key(|t| (t.state.finished(), t.created_ms));
+        goals.sort_by_key(|t| (t.state.finished(), t.created_ms, t.id.clone()));
         let mut tasks: Vec<&Task> = mine.iter().copied().filter(|t| !self.is_goal(t) && (!t.state.finished() || today(t) || t.parent.as_deref().is_some_and(going))).collect();
         tasks.sort_by_key(|t| (t.created_ms, t.id.clone()));
         let mut chats: Vec<&SessionSummary> = self.run_chats().filter(|s| chat_repo(s) == repo).collect();
@@ -551,8 +551,8 @@ impl Shell {
 
     fn you_card(&self, sum: Tally, w: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let task = self.tasks.iter().filter(|t| self.wants_you(t) && self.in_board(&t.repo)).max_by_key(|t| t.updated_ms).map(|t| t.title.clone());
-        let chat = || self.run_chats().filter(|s| self.chat_wants(s) && self.chat_on_board(s)).max_by_key(|s| s.updated_ms).map(|s| self.chat_title(s).to_owned());
+        let task = self.tasks.iter().filter(|t| self.wants_you(t) && self.in_board(&t.repo)).min_by_key(|t| self.order_of(&super::frame::Thing::Task(t), super::frame::Mark::Needs)).map(|t| t.title.clone());
+        let chat = || self.run_chats().filter(|s| self.chat_wants(s) && self.chat_on_board(s)).min_by_key(|s| self.order_of(&super::frame::Thing::Chat(s), super::frame::Mark::Needs)).map(|s| self.chat_title(s).to_owned());
         let broken = || self.map_crews().into_iter().find(|t| !t.problems.is_empty()).map(|t| t.name.clone());
         let first = task.or_else(chat).or_else(broken);
         v_flex()
@@ -836,7 +836,7 @@ fn calls_drawn(places: Places, wires: Vec<Wire>, p: &Palette) -> impl IntoElemen
 
 fn listed<'a>(agents: &'a [Agent], goals: &[&str]) -> Vec<&'a Agent> {
     let mut out: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Needs || (a.mood == Mood::Working && !goals.contains(&a.key.as_str()))).collect();
-    out.sort_by_key(|a| (a.mood != Mood::Needs, std::cmp::Reverse(a.at_ms)));
+    out.sort_by_cached_key(|a| (a.mood != Mood::Needs, super::frame::newest(a.at_ms, 0, &a.key)));
     out.truncate(BUSY);
     out
 }

@@ -338,10 +338,10 @@ impl Shell {
         let more_row = |id: &'static str, text: String| frame::row(&p, id).cursor_pointer().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(frame::lead(div())).child(text);
 
         let mut tasks: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).collect();
-        tasks.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
-        let chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.chat_on_board(s)).collect();
-        let mut asks: Vec<&Task> = tasks.iter().copied().filter(|t| self.wants_you(t)).collect();
-        asks.sort_by_key(|t| (t.state != TaskState::Review, t.state == TaskState::Landed));
+        tasks.sort_by_cached_key(|t| self.order_of(&frame::Thing::Task(t), self.mark_of(t)));
+        let mut chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.chat_on_board(s)).collect();
+        chats.sort_by_cached_key(|s| self.order_of(&frame::Thing::Chat(s), self.chat_mark(s)));
+        let asks: Vec<&Task> = tasks.iter().copied().filter(|t| self.wants_you(t)).collect();
         let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_wants(s)).collect();
         let broken: Vec<&tessel_proto::team::Team> = self.crews().iter().filter(|t| !t.problems.is_empty() && self.on_board(&frame::Thing::Team(t))).collect();
         let needs_total = broken.len() + asks.len() + talks.len();
@@ -522,22 +522,28 @@ impl Shell {
         }
         let mut going = stopped.len();
         for mark in [Mark::Working, Mark::Checking, Mark::Queued] {
-            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t).band() == mark && !under_plan(t) && !stopped.iter().any(|x| x.id == t.id)).collect();
-            let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_mark(s) == mark).collect();
-            let total = mine.len() + talks.len();
+            let mine = tasks.iter().copied().filter(|t| !under_plan(t) && !stopped.iter().any(|x| x.id == t.id)).map(|t| (frame::Thing::Task(t), self.mark_of(t)));
+            let talks = chats.iter().copied().map(|s| (frame::Thing::Chat(s), self.chat_mark(s)));
+            let mine = self.sorted(mine.chain(talks).filter(|(_, m)| m.band() == mark).collect());
+            let total = mine.len();
             if total == 0 {
                 continue;
             }
             going += total;
             let mut rows: Vec<AnyElement> = Vec::new();
-            for t in mine.into_iter().take(RUNNING_SHOWN) {
-                let id = t.id.clone();
-                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
-            }
-            for s in talks.into_iter().take(RUNNING_SHOWN - rows.len()) {
+            for (x, _) in mine.into_iter().take(RUNNING_SHOWN) {
+                let s = match x {
+                    frame::Thing::Task(t) => {
+                        let id = t.id.clone();
+                        rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                        continue;
+                    }
+                    frame::Thing::Chat(s) => s,
+                    frame::Thing::Team(_) => continue,
+                };
                 let open = s.id;
                 let doing = super::sentence(s.activity.as_deref().unwrap_or("Working"));
-                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), self.chat_title(s), super::map::chat_repo(s), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), self.chat_title(s), super::map::chat_repo(s), self.session_hops(s), doing, frame::chat_since(s), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
             }
             col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), Some(total))).children(rows);
             if total > RUNNING_SHOWN {

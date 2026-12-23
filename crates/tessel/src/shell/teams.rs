@@ -76,6 +76,16 @@ pub(crate) struct Job {
     pub who: Option<String>,
     pub line: String,
     pub at_ms: u64,
+    pub made_ms: u64,
+}
+
+impl Job {
+    fn age(&self) -> super::frame::Newest {
+        match &self.does {
+            Doing::Run(s) => super::frame::newest(self.at_ms, self.made_ms, s),
+            Doing::Task(t) => super::frame::newest(self.at_ms, self.made_ms, t),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -361,8 +371,8 @@ impl Shell {
             Mark::Working => step.map(|x| x.name.clone()).or_else(|| s.activity.as_deref().map(sentence)).unwrap_or_default(),
             _ => String::new(),
         };
-        let at_ms = run.map_or(s.updated_ms, |r| r.finished_ms.unwrap_or_else(|| r.started_ms.max(s.updated_ms)));
-        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms }
+        let at_ms = run.and_then(|r| r.finished_ms).unwrap_or_else(|| super::frame::chat_since(s));
+        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms }
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {
@@ -384,7 +394,7 @@ impl Shell {
             Mark::Working | Mark::Checking | Mark::Paused => self.goal_doing(t),
             _ => String::new(),
         };
-        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, at_ms: t.updated_ms }
+        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, at_ms: self.goal_since(t), made_ms: t.created_ms }
     }
 
     pub(crate) fn crew_has(&self, t: &Crew, repos: &[String], x: &Thing<'_>) -> bool {
@@ -417,7 +427,7 @@ impl Shell {
                 jobs.push(self.chat_job(t, s, Mark::Done));
             }
         }
-        jobs.sort_by_key(|j| (job_order(j.mark), std::cmp::Reverse(j.at_ms)));
+        jobs.sort_by_cached_key(|j| (job_order(j.mark), j.age()));
         let since = now_ms().saturating_sub(WEEK_MS);
         let done = jobs.iter().filter(|j| j.mark == Mark::Done && j.at_ms >= since).count();
         State { tally, done, jobs }
@@ -977,7 +987,7 @@ impl Shell {
         let (now, checking) = (of(&|m| m == Mark::Working), of(&|m| m == Mark::Checking));
         let next = of(&|m| matches!(m, Mark::Paused | Mark::Queued | Mark::Draft | Mark::Snoozed));
         let mut over = of(&|m| matches!(m, Mark::Done | Mark::Failed | Mark::Rest | Mark::Dropped));
-        over.sort_by_key(|j| std::cmp::Reverse(j.at_ms));
+        over.sort_by_cached_key(|j| j.age());
         let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Finished", &over, cx)].into_iter().flatten().collect();
         if all.is_empty() {
             return super::board::page_note(&p, if s.jobs.iter().any(|j| j.mark == Mark::Needs) { "Nothing else is going on" } else { "No work yet" }.into());

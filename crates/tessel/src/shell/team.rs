@@ -90,13 +90,19 @@ impl Shell {
         let mut row = h_flex().id("goal-board").test_support().w_full().min_h(theme::z(LANES_H)).items_stretch().gap(theme::z(10.));
         for lane in Lane::ALL {
             let mut mine: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped && Lane::of(t) == lane).collect();
-            let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_lane(s) == lane).collect();
+            let mut talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_lane(s) == lane).collect();
             if mine.is_empty() && talks.is_empty() {
                 continue;
             }
             match lane {
-                Lane::Done => mine.sort_by_key(|t| std::cmp::Reverse(self.goal_since(t))),
-                _ => mine.sort_by_key(|t| (t.created_ms, t.id.clone())),
+                Lane::Done => {
+                    mine.sort_by_cached_key(|t| super::frame::newest(self.goal_since(t), t.created_ms, &t.id));
+                    talks.sort_by_cached_key(|s| super::frame::newest(super::frame::chat_since(s), s.created_ms, s.id));
+                }
+                _ => {
+                    mine.sort_by_key(|t| (t.created_ms, t.id.clone()));
+                    talks.sort_by_key(|s| (s.created_ms, s.id));
+                }
             }
             let hot = lane == Lane::Needs;
             let total = mine.len() + talks.len();
