@@ -102,3 +102,6 @@ tesselctl team remember invoices "we invoice in euros"
 ```
 
 Only you can add, change or remove a team. An agent that tries is told so.
+
+What a team buys you over one agent, and what it costs, is measured in
+[benchmark.md](benchmark.md).
