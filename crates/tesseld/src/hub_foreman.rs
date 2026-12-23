@@ -43,7 +43,7 @@ fn told(brief: &str) -> u64 {
 
 impl Hub {
     fn foreman_brief(&self) -> String {
-        format!("\n\n{FOREMAN}\n\n{}{}{}", crate::board::machines(std::path::Path::new("/")), format!("{}{}", self.projects_brief(), self.designs_brief()), crate::board::taste_brief(&self.cfg.paths.home))
+        format!("\n\n{FOREMAN}\n\n{}{}{}{}", crate::board::machines(std::path::Path::new("/")), self.projects_brief(), self.designs_brief(), crate::board::taste_brief(&self.cfg.paths.home))
     }
 
     pub(super) fn foreman_note(&mut self, session: SessionId) -> String {
