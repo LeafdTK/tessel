@@ -526,6 +526,14 @@ impl Shell {
         }
     }
 
+    pub(crate) fn used_whole(&self, t: &Task) -> Option<String> {
+        if self.is_goal(t) { self.goal_usage(t, &self.plan_steps(t)) } else { self.used_text(std::iter::once(t)) }
+    }
+
+    pub(crate) fn goal_left(&self, goal: &Task) -> Option<String> {
+        self.tasks.iter().filter(|t| t.walk && t.parent.as_deref() == Some(goal.id.as_str()) && !t.tried.is_empty()).max_by_key(|t| t.created_ms).and_then(|t| walked(&t.tried))
+    }
+
     fn goal_usage(&self, goal: &Task, kids: &[&Task]) -> Option<String> {
         self.used_text(std::iter::once(goal).chain(kids.iter().copied()))
     }

@@ -402,6 +402,7 @@ impl Shell {
         let (state, live) = self.goal_state(g, &kids);
         let steps: Vec<&&Task> = kids.iter().filter(|k| k.state != TaskState::Dropped).collect();
         let done = steps.iter().filter(|k| Lane::of(k) == Lane::Done).count();
+        let over = done == steps.len();
         let share = if steps.is_empty() { 0. } else { done as f32 / steps.len() as f32 };
         let key = format!("goal:{}", g.id);
         let (open, id) = (key.clone(), g.id.clone());
@@ -430,9 +431,9 @@ impl Shell {
                     .set(Type::Subheadline)
                     .child(super::frame::mark(state, live, &p))
                     .child(div().flex_1().min_w_0().truncate().text_color(if live { p.secondary } else { p.label }).child(state.name()))
-                    .when(!steps.is_empty(), |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.secondary).child(format!("{done} of {}", steps.len())))),
+                    .when(!steps.is_empty(), |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.secondary).child(self.goal_left(g).filter(|_| over).unwrap_or_else(|| format!("{done} of {}", steps.len()))))),
             )
-            .when(!steps.is_empty() && !g.state.finished(), |d| d.child(div().w_full().h(theme::z(3.)).rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(theme::working(&p)).w(relative(share)))))
+            .when(!steps.is_empty() && !over && !g.state.finished(), |d| d.child(div().w_full().h(theme::z(3.)).rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(theme::working(&p)).w(relative(share)))))
             .into_any_element()
     }
 
