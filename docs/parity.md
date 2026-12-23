@@ -20,10 +20,10 @@ tessel has ordinary **chats**, and a **software factory** (tasks, goals, issues,
 | Start from a GitHub issue | Equal | Not checked | Equal |
 | Start from a branch or PR | Equal | Equal | Not checked |
 | Several agents side by side | Equal | Equal | Equal |
-| Queue messages | Worse | Equal | Equal |
+| Queue messages | Equal | Equal | Equal |
 | Steer a working agent | Equal | Equal | Not checked |
 | Stop and resume | Equal | Equal | Not checked |
-| Permissions | Worse | Worse | Equal |
+| Permissions | Equal | Equal | Equal |
 | Plan review | Equal | Not checked | Not checked |
 | Review a diff | Equal | Equal | Not checked |
 | Comment on lines | Equal | Equal | Not checked |
@@ -52,13 +52,11 @@ tessel has ordinary **chats**, and a **software factory** (tasks, goals, issues,
 Each of these is behind at least one "worse". Ordered by how much an everyday user would miss it.
 
 1. **Pull requests**: no written description and no page for the PR.
-2. **Permissions**: "Always allow" covers shell commands only, not MCP or web tools.
-3. **Queue**: messages can't be reordered.
-4. **Other integrations**: no Linear, Jira or GitLab, except through MCP.
-5. **MCP**: some servers need `/mcp` in Claude Code to sign in.
-6. **Usage limits**: no usage by model or workspace, and no choice to go on with credits or an API key.
-7. **Notifications**: no pause, and no choice for a single chat.
-8. **Attachments**: images stop at 5 MB.
+2. **Other integrations**: no Linear, Jira or GitLab, except through MCP.
+3. **MCP**: some servers need `/mcp` in Claude Code to sign in.
+4. **Usage limits**: no usage by model or workspace, and no choice to go on with credits or an API key.
+5. **Notifications**: no pause, and no choice for a single chat.
+6. **Attachments**: images stop at 5 MB.
 
 Not planned for now, by the owner's decision:
 
@@ -78,7 +76,7 @@ Not planned for now, by the owner's decision:
 
 | Flow | tessel | Conductor | T3 Code | Agently |
 | --- | --- | --- | --- | --- |
-| **Queue** | Messages wait in rows above the box. Click one to edit it, send it now, or remove it (`tessel/src/shell/composer.rs:383,403,417`). The queue survives a restart and waits out a usage limit (`tesseld/src/hub_queue.rs:21`, `tesseld/src/hub.rs:3072`). No reordering. | Send, edit, delete ([0.54](https://www.conductor.build/changelog/0.54.0-new-queue-diff-diffs)) and reorder ([0.106](https://www.conductor.build/changelog/0.106.0-remote-control)). | Send now, edit, remove ([composer](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md)). | In cloud chats, up to three messages run at once and the next waits. Rooms and agents on a Mac take one at a time ([runs at once](https://agently.dev/help/app/runs-at-once.md)). |
+| **Queue** | Messages wait in rows above the box. Click one to edit it, send it now, or remove it (`tessel/src/shell/composer.rs:383,403,417`). The queue survives a restart and waits out a usage limit (`tesseld/src/hub_queue.rs:21`, `tesseld/src/hub.rs:3072`). They can change places, by dragging or with `tesselctl queue SESSION up\|down N`. | Send, edit, delete ([0.54](https://www.conductor.build/changelog/0.54.0-new-queue-diff-diffs)) and reorder ([0.106](https://www.conductor.build/changelog/0.106.0-remote-control)). | Send now, edit, remove ([composer](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md)). | In cloud chats, up to three messages run at once and the next waits. Rooms and agents on a Mac take one at a time ([runs at once](https://agently.dev/help/app/runs-at-once.md)). |
 | **Steer** | Return queues. ⌘↩ sends what you've typed into the running turn, and each queued message has "Send now" (`tessel/src/shell/standing.rs:29,34`, `tessel/src/shell.rs:1755`). No setting to steer by default. | A steering setting ([0.50](https://www.conductor.build/changelog/0.50.0-steering)). | Queue or steer, with a default for each user ([composer](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md)). | Couldn't confirm sending into a run that's under way. |
 | **Stop and resume** | ⌘. stops, and the next message carries on (`tessel/src/commands.rs:52`). Retry, fork and rewind (`tessel/src/commands.rs:62,63`, `tessel/src/shell/ship.rs:44`). A stuck chat offers Restart and Nudge (`tessel/src/shell/panes.rs:848`). | Go back to an earlier turn with checkpoints ([0.44](https://www.conductor.build/changelog/0.44.0-new-sidebar-rebuilt-composer-codex-checkpoints)). | Stop and "Resume thread" ([source](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/ComposerPrimaryActions.tsx)). | Stop cancels a waiting message ([runs at once](https://agently.dev/help/app/runs-at-once.md)). Couldn't confirm the rest. |
 | **Permissions** | Four modes: Ask first, Accept edits, Auto, Plan (`tessel/src/shell/composer.rs:14`). Cards have Allow, Deny and "Always allow", which holds for that repository and can be removed in Settings > Agents (`tessel/src/shell/standing.rs:98,108`). "Always" covers narrow shell commands, one exact connected (MCP) tool, one site to read and web search, never a whole server or every site (`tessel-agent/src/claude/always.rs`). | Approvals, and a permanent allow for MCP and web tools ([security](https://www.conductor.build/docs/reference/security-and-permissions), [0.44](https://www.conductor.build/changelog/0.44.0-new-sidebar-rebuilt-composer-codex-checkpoints)). | Four modes, full access by default. Built-in tools can always be allowed in a project ([modes](https://github.com/pingdotgg/t3code/blob/main/docs/user/permission-modes.md)). | Allow once, in this chat, or always for a project script in a folder ([command cards](https://agently.dev/help/app/mac-command-cards.md)). |
