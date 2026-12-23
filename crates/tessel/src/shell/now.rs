@@ -236,6 +236,15 @@ impl Shell {
         )
     }
 
+    pub(crate) fn allow_or_deny(&self, id: tessel_proto::SessionId, at: &str, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .flex_shrink_0()
+            .gap(theme::z(8.))
+            .child(self.act_button(format!("{at}-deny-{id}"), "Deny", move |this, _, cx| this.now_answer(id, false, cx), cx))
+            .child(self.act_button(format!("{at}-allow-{id}"), "Allow", move |this, _, cx| this.now_answer(id, true, cx), cx))
+            .into_any_element()
+    }
+
     fn chat_need(&self, s: &SessionSummary, roomy: bool, now: u64, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = s.id;
@@ -248,20 +257,10 @@ impl Shell {
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
         };
         let row = self.need_row(format!("now-open-{id}"), &id.to_string(), &s.goal, &lead, asking, roomy);
-        let quiet = |id: String, label: &'static str, on: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>| theme::button(&p, SharedString::from(id), label, None, theme::ButtonKind::Secondary).on_click(on).test_support();
         let row = if asking && lead.chars().count() > ALLOW_IN_A_ROW {
             row.child(self.act_button(format!("now-read-{id}"), "Read it all", open, cx))
         } else if asking {
-            row.child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap(theme::z(8.))
-                    .child(quiet(format!("now-deny-{id}"), "Deny", Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.now_answer(id, false, cx);
-                    }))))
-                    .child(self.act_button(format!("now-allow-{id}"), "Allow", move |this, _, cx| this.now_answer(id, true, cx), cx)),
-            )
+            row.child(self.allow_or_deny(id, "now", cx))
         } else {
             row.child(self.chat_answer(s, "now", cx))
         };
@@ -584,7 +583,7 @@ pub(crate) fn inline(text: &str, p: &Palette) -> StyledText {
 
 const NEEDS_SHOWN: usize = 6;
 const ROOMY_UNTIL: usize = 3;
-const ALLOW_IN_A_ROW: usize = 90;
+pub(crate) const ALLOW_IN_A_ROW: usize = 90;
 const DECIDED_SHOWN: usize = 5;
 const DECIDED_CHARS: usize = 120;
 const DECIDED_FOR_MS: u64 = 7 * 24 * 3600 * 1000;

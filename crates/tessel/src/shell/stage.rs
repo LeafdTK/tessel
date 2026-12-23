@@ -1516,7 +1516,7 @@ impl Shell {
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
                     .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
-            .children((mark == Mark::Needs).then(|| self.chat_answer(s, "board", cx)))
+            .children((mark == Mark::Needs).then(|| if s.asking.is_some() && wide(900.) && said.chars().count() <= super::now::ALLOW_IN_A_ROW { self.allow_or_deny(id, "board", cx) } else { self.chat_answer(s, "board", cx) }))
             .when(wide(1000.), |d| d.child(div().w(theme::z(76.)).flex_shrink_0()))
             .when(wide(900.), |d| d.child(h_flex().w(theme::z(if wide(1000.) { 92. } else { 76. })).flex_shrink_0().justify_end().child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary))))
             .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
