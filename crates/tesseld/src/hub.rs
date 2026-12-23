@@ -2965,9 +2965,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let team = self.team_of(session)?;
         let limits = team.as_ref().and_then(|(t, _)| t.access.clone());
         let guard = self.support_guard(session).or_else(|| team.as_ref().and_then(|(t, by)| crate::team::guard(t, by.as_deref())));
+        let light = guard.is_none() && team.as_ref().is_some_and(|(t, _)| t.light);
         let lean = match &guard {
             Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: limits.as_ref().is_none_or(|l| l.web), subagents: false, talks: false }),
-            None if team.as_ref().is_some_and(|(t, _)| t.light) => Some(tessel_proto::LeanSetup { effort: None, web: true, subagents: true, talks: true }),
+            None if light => Some(tessel_proto::LeanSetup { effort: None, web: true, subagents: true, talks: true }),
             None => self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" })),
         };
         if self.support_guard(session).is_some() && let Some(k) = self.support_kubeconfig() {
@@ -3044,6 +3045,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             raw_log: Some(self.cfg.paths.raw_log(&session)),
             tools: self.cfg.tools_bin.as_ref().filter(|_| self.settings.agent_tools).map(|bin| {
                 let profile = crate::profile::load(&self.cfg.paths.home);
+                let profile = if light { tessel_proto::profile::Profile { mcp: Vec::new(), claude_servers: false, ..profile } } else { profile };
                 let own = if profile.claude_servers { self.own_fresh().or_else(|| self.own_stale()).unwrap_or_default() } else { Vec::new() };
                 self.want_own();
                 tessel_agent::backend::AgentTools {

@@ -5753,8 +5753,9 @@ async fn a_restart_doesnt_ask_another_team_twice() {
 
 #[tokio::test]
 async fn a_light_team_starts_without_your_own_setup_and_others_with_it() {
-    let d = Daemon::start(&["plain+"]).await;
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
     let home = d.cfg.paths.home.clone();
+    std::fs::write(home.join("profile.json"), r#"{"mcp": [{"name": "Tickets", "url": "https://tickets.test/mcp"}]}"#).unwrap();
     for (id, light) in [("desk", ""), ("quick", "\nlight: true")] {
         write_team(&home, id, &format!("name: {id}{light}"), &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
     }
@@ -5765,6 +5766,7 @@ async fn a_light_team_starts_without_your_own_setup_and_others_with_it() {
         let spawned = d.backend.spawned.lock().unwrap();
         let lean = spawned.last().unwrap().lean.clone();
         assert_eq!(lean.is_some(), light, "{team}");
+        assert_eq!(spawned.last().unwrap().tools.as_ref().unwrap().servers.is_empty(), light, "{team}: connected tools");
         assert!(lean.is_none_or(|l| l.web && l.subagents && l.talks), "everything Claude Code has itself");
     }
 }

@@ -39,6 +39,17 @@ pub fn dropped_env() -> &'static [&'static str] {
     &DROPPED_ENV
 }
 
+pub fn left_out() -> Vec<String> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let mut out: Vec<String> = config_dir().into_iter().chain(home).map(|d| d.join("CLAUDE.md").to_string_lossy().into_owned()).collect();
+    out.dedup();
+    out
+}
+
+fn config_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude")))
+}
+
 pub fn settings(user: &Value, settings: &mut Value) {
     let Some(out) = settings.as_object_mut() else { return };
     if let Some(user) = user.as_object() {
@@ -65,6 +76,5 @@ fn env_values() -> Vec<(String, Value)> {
 }
 
 pub fn user_settings() -> Value {
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude")));
-    dir.and_then(|d| std::fs::read(d.join("settings.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+    config_dir().and_then(|d| std::fs::read(d.join("settings.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }

@@ -240,6 +240,9 @@ impl ClaudeBackend {
             super::lean::settings(user, &mut settings);
         }
         let guard = opts.tools.as_ref().and_then(|t| t.guard.as_ref());
+        if lean.is_some_and(|l| l.talks || guard.is_some()) {
+            settings["claudeMdExcludes"] = serde_json::json!(super::lean::left_out());
+        }
         if let Some(g) = guard {
             settings["permissions"] = serde_json::json!({"defaultMode": if g.strict { "default" } else { "auto" }, "allow": g.allow, "ask": g.ask, "deny": g.deny});
         }
@@ -1110,8 +1113,11 @@ mod tests {
         let chosen = ClaudeBackend::args_with(&SpawnOpts { lean: Some(build), effort: Some("high".into()), ..chat_opts() }, &user);
         assert_eq!(value_of(&chosen, "--effort"), Some("high"), "an effort set on the session wins");
 
+        assert!(settings_of(&args).get("claudeMdExcludes").is_none(), "a builder keeps the person's rules where its project is under them");
         let talks = tessel_proto::LeanSetup { web: true, subagents: true, talks: true, ..Default::default() };
         let light = ClaudeBackend::args_with(&SpawnOpts { lean: Some(talks), ..chat_opts() }, &user);
+        let left_out = settings_of(&light)["claudeMdExcludes"].as_array().unwrap().iter().filter_map(|v| v.as_str()).map(str::to_owned).collect::<Vec<_>>();
+        assert!(left_out.len() >= 2 && left_out.iter().all(|p| p.starts_with('/') && p.ends_with("/CLAUDE.md")), "{left_out:?}");
         assert!(light.iter().any(|a| a == "--strict-mcp-config") && light.iter().any(|a| a.starts_with(wire::HOST_NOTE)), "a clean start, for somebody who answers");
         let plan = ClaudeBackend::args_with(&SpawnOpts { lean: tessel_proto::DaemonSettings::default().lean_for("plan"), ..chat_opts() }, &user);
         let denied: Vec<&str> = value_of(&plan, "--disallowedTools").unwrap().split(',').collect();
