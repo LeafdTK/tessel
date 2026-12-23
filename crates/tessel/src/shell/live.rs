@@ -36,6 +36,11 @@ impl Shell {
         {
             out.push(s);
         }
+        if let Some(s) = self.stage_pick.as_deref().and_then(|p| p.strip_prefix(super::teams::CREW)).and_then(|id| self.crew(id)).and_then(|t| t.lead)
+            && !out.contains(&s)
+        {
+            out.push(s);
+        }
         out
     }
 

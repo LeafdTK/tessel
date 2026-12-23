@@ -2938,7 +2938,7 @@ fn typing_what_a_workflow_does_offers_it_and_its_form_runs_it(cx: &mut TestAppCo
             tessel_proto::Input { id: "exam".into(), label: "Exam".into(), kind: tessel_proto::InputKind::Select, optional: false, options: Some(tessel_proto::Options::Tool { server: "canvas".into(), tool: "list_assignments".into(), args: serde_json::json!({"course_id": "{{course}}"}), label: None, value: None, keep_secs: None }), placeholder: None, default: None },
             tessel_proto::Input { id: "focus".into(), label: "Focus".into(), kind: tessel_proto::InputKind::Text, optional: true, options: None, placeholder: None, default: None },
         ],
-        steps: vec![tessel_proto::Step { id: "step1".into(), name: "Write it".into(), does: tessel_proto::StepDoes::Prompt("Write it".into()), fresh: false, doc: true, model: None, effort: None, repo: None, spec: None, by: None, with: Default::default() }],
+        steps: vec![tessel_proto::Step { id: "step1".into(), name: "Write it".into(), does: tessel_proto::StepDoes::Prompt("Write it".into()), fresh: false, doc: true, model: None, effort: None, repo: None, spec: None, by: None, with: Default::default(), enough: None }],
         ..Default::default()
     };
     rig.feed(cx, vec![UiEvent::Answer { tag: "workflows", result: Ok(tessel_proto::Response::Workflows { workflows: vec![w] }) }]);
@@ -4312,4 +4312,155 @@ fn every_editing_key_of_the_text_fields_is_kept_from_shortcuts(cx: &mut TestAppC
     for keys in editing {
         assert!(shortcuts.refusal(at, &keys).is_some(), "{keys} edits text");
     }
+}
+
+fn with_teams(cx: &mut TestAppContext, scene: &str) -> Rig {
+    let mut rig = watching(cx, "busy");
+    rig.feed(cx, vec![UiEvent::Sessions(crate::shots::teams::sessions(scene)), UiEvent::Answer { tag: "teams", result: Ok(crate::shots::teams::answer(scene)) }]);
+    rig.asked();
+    rig
+}
+
+fn team_asks(rig: &mut Rig) -> Vec<Request> {
+    rig.asked()
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::Ask { tag: "teams" | "crew.say", req } => Some(req),
+            _ => None,
+        })
+        .collect()
+}
+
+fn picked(rig: &Rig, cx: &TestAppContext) -> String {
+    rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).unwrap_or_default()
+}
+
+fn type_for_team(rig: &mut Rig, cx: &mut TestAppContext, text: &str) {
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.teams_page.ask.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx)))).unwrap();
+    rig.settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_ready_made_team_is_added_and_its_room_opens(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams-few");
+    rig.click(cx, "stage-teams");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]), "opening the page looks again");
+    assert!(rig.exists(cx, "team-engineering") && rig.exists(cx, "shelf-gdpr") && !rig.exists(cx, "shelf-search"));
+    rig.click(cx, "team-add-gdpr");
+    rig.click(cx, "team-add-gdpr");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamAdd { id }] if id == "gdpr"), "a second click while it's being added does nothing");
+    let Response::Teams { teams, shelf, .. } = crate::shots::teams::answer("teams") else { panic!() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf, added: Some("gdpr".into()) }) }]);
+    assert_eq!(picked(&rig, cx), "crew:gdpr");
+    assert!(rig.exists(cx, "room-gdpr") && rig.exists(cx, "stage-team-gdpr"));
+}
+
+#[gpui_kit::test]
+fn a_long_shelf_can_be_searched_and_filtered(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams-many");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "teams"})).unwrap();
+    assert!(rig.exists(cx, "shelf-kind-Money") && rig.exists(cx, "shelf-inbox"));
+    rig.click(cx, "shelf-kind-Money");
+    assert!(rig.exists(cx, "shelf-invoices") && !rig.exists(cx, "shelf-inbox"));
+    rig.click(cx, "shelf-kind-all");
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.teams_page.search.update(cx, |i, cx| i.set_value("alert", window, cx)))).unwrap();
+    rig.settle(cx);
+    assert!(rig.exists(cx, "shelf-incidents") && !rig.exists(cx, "shelf-invoices"));
+}
+
+#[gpui_kit::test]
+fn a_team_that_wont_add_says_why(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams-few");
+    rig.click(cx, "stage-teams");
+    rig.click(cx, "team-add-gdpr");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Err("the disk is full".into()) }]);
+    assert!(rig.exists(cx, "teams-wrong") && rig.exists(cx, "team-engineering"), "what's here stays here");
+    team_asks(&mut rig);
+    rig.click(cx, "team-add-gdpr");
+    assert_eq!(team_asks(&mut rig).len(), 1, "and it can be tried again");
+}
+
+#[gpui_kit::test]
+fn a_room_talks_to_its_lead_and_keeps_what_you_were_writing(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    let says = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, cx| s.teams_page.ask.read(cx).value().to_string());
+    rig.click(cx, "stage-team-general");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Follow(ids) if ids.contains(&crate::shots::sid(91)))), "the lead's chat is loaded while its room is open");
+    type_for_team(&mut rig, cx, "find us a queue");
+    rig.click(cx, "stage-team-deadlines");
+    assert_eq!(says(&rig, cx), "", "what was typed for one team never goes to another");
+    rig.click(cx, "stage-team-general");
+    assert_eq!(says(&rig, cx), "find us a queue");
+    team_asks(&mut rig);
+    rig.click(cx, "team-send");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamSay { id, text }] if id == "general" && text == "find us a queue"));
+    assert_eq!(says(&rig, cx), "");
+    assert!(rig.exists(cx, "room-talk"), "you see the chat you just wrote in");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "crew.say", result: Ok(Response::Foreman { session: Some(crate::shots::sid(91)) }) }]);
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
+    rig.click(cx, "room-work");
+    assert!(!rig.exists(cx, "room-talk"));
+}
+
+#[gpui_kit::test]
+fn a_teams_workflow_runs_from_its_room_and_you_stay_there(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    rig.click(cx, "stage-team-general");
+    rig.click(cx, "team-run-general/look-into");
+    assert!(rig.exists(cx, "workflow-sheet"));
+    rig.asked();
+    rig.click(cx, "workflow-run");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "workflow.run", req: Request::WorkflowRun { workflow, .. } } if workflow == "general/look-into")));
+    let summary = crate::shots::teams::sessions("teams").remove(0);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "workflow.run", result: Ok(Response::Session { summary }) }]);
+    assert!(!rig.exists(cx, "workflow-sheet") && rig.exists(cx, "room-general"));
+}
+
+#[gpui_kit::test]
+fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    let s = crate::shots::sid(78);
+    rig.click(cx, "stage-teams");
+    rig.click(cx, "team-gdpr");
+    assert!(rig.exists(cx, "team-needs"));
+    rig.asked();
+    rig.click(cx, SharedString::from(format!("team-allow-{s}")));
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Answer { session, decision: PermissionDecision::Allow { .. }, .. } if *session == s)));
+    rig.click(cx, SharedString::from(format!("team-deny-{s}")));
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Answer { session, decision: PermissionDecision::Deny { .. }, .. } if *session == s)));
+}
+
+#[gpui_kit::test]
+fn a_room_changes_what_its_team_has(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    rig.click(cx, "stage-team-engineering");
+    team_asks(&mut rig);
+    rig.click(cx, "team-forget-0");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamRemember { id, text, forget: true }] if id == "engineering" && text.starts_with("Migrations")));
+    rig.click(cx, "team-project-out-0");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamSave { id, yaml }] if id == "engineering" && yaml.contains("projects: [\"lantern\"]")));
+    rig.click(cx, "team-calls-general");
+    assert_eq!(picked(&rig, cx), "crew:general");
+    team_asks(&mut rig);
+    rig.click(cx, "team-remove");
+    assert!(team_asks(&mut rig).is_empty(), "it asks first");
+    rig.click(cx, "team-keep");
+    assert!(!rig.exists(cx, "team-remove-yes"));
+    rig.click(cx, "team-remove");
+    rig.click(cx, "team-remove-yes");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamRemove { id }] if id == "general"));
+    let Response::Teams { mut teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
+    teams.retain(|t| t.id != "general");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf: vec![], added: None }) }]);
+    assert_eq!(picked(&rig, cx), "teams", "the room of a team that's gone closes");
+}
+
+#[gpui_kit::test]
+fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams-broken");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "partners"})).unwrap();
+    assert!(rig.exists(cx, "team-problems") && rig.exists(cx, "team-edit") && !rig.exists(cx, "team-send"));
+    team_asks(&mut rig);
+    rig.click(cx, "team-reload");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
 }

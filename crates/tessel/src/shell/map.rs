@@ -53,7 +53,7 @@ pub(crate) fn chat_repo(s: &SessionSummary) -> &str {
     s.worktree.as_ref().map_or(&s.cwd, |w| &w.repo)
 }
 
-fn plural(n: usize, one: &str) -> String {
+pub(crate) fn plural(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 

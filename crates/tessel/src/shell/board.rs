@@ -795,6 +795,7 @@ impl Shell {
                 all.push(t.repo.clone());
             }
         }
+        all.retain(|r| self.crew_at(r).is_none());
         all
     }
 

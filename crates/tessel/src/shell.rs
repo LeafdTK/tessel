@@ -69,6 +69,7 @@ mod visual;
 mod sidebar;
 mod surface;
 pub(crate) mod team;
+pub(crate) mod teams;
 mod terminal;
 
 pub(crate) use compose::{Drawer, TranscriptOpts};
@@ -389,6 +390,7 @@ pub struct Shell {
     pub(crate) task_change: Entity<InputState>,
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
     pub(crate) account: Option<tessel_proto::Account>,
+    pub(crate) teams_page: teams::Teams,
     pub(crate) talk_input: Entity<InputState>,
     pub(crate) runs_query: Entity<InputState>,
     pub(crate) runs_filter: stage::RunsFilter,
@@ -585,6 +587,7 @@ impl Shell {
         let profile_inputs = profile::ProfileForm::new(window, cx);
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
+        let teams_page = teams::Teams::new(window, cx);
         let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask tessel to build, fix or find something"));
         let runs_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
 
@@ -643,6 +646,16 @@ impl Shell {
                 InputEvent::PressEnter { .. } => this.design_add(cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
+            }),
+            cx.subscribe_in(&teams_page.ask, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.crew_say(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+            cx.subscribe_in(&teams_page.search, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
@@ -967,6 +980,7 @@ impl Shell {
             task_change,
             checkup: None,
             account: None,
+            teams_page,
             talk_input,
             runs_query,
             runs_filter: stage::RunsFilter::Active,
@@ -1218,6 +1232,7 @@ impl Shell {
                 if self.factory_on() {
                     self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 300 } });
                     self.ask_foreman(String::new());
+                    self.ask_teams();
                 }
                 self.ask_deleted();
                 self.ask_workflows();
@@ -1482,6 +1497,7 @@ impl Shell {
             }
             UiEvent::Answer { tag: "tasks", result } => self.tasks_answer(result),
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
+            UiEvent::Answer { tag: tag @ ("teams" | "crew.say"), result } => self.teams_answer(tag, result, cx),
             UiEvent::Answer { tag: "designs", result } => self.designs_answer(result),
             UiEvent::Answer { tag: "calendar", result } => self.calendar_answer(result),
             UiEvent::Calendar(calendar) => self.calendar = calendar,
@@ -2970,6 +2986,7 @@ impl Shell {
         self.ensure_host_form(window, cx);
         self.fill_profile(window, cx);
         self.draft_follows(window, cx);
+        self.crew_draft_follows(window, cx);
         if std::mem::take(&mut self.visual_panes_next) {
             self.show_visual_panes(window, cx);
         }
@@ -3791,6 +3808,11 @@ pub(crate) fn tool_parts(tool: &str, input: &serde_json::Value) -> (&'static str
         "Task" | "Agent" => ("users", "Task".into(), s("description").map(line).unwrap_or_default(), false),
         "TodoWrite" => ("list-checks", "To-dos".into(), String::new(), false),
         "ToolSearch" => ("wrench", "Tool".into(), "loading one".into(), false),
+        "mcp__tessel__tessel_team" => match (s("op"), s("workflow")) {
+            (Some("call"), Some(w)) => ("users", "Handed over".into(), sentence(&w.replace('/', ": ").replace('-', " ")), false),
+            (Some("remember"), _) => ("users", "Remembered".into(), s("text").map(line).unwrap_or_default(), false),
+            _ => ("users", "Looked at".into(), "what it handed over".into(), false),
+        },
         t if t.starts_with("mcp__") => {
             let mut parts = t.trim_start_matches("mcp__").splitn(2, "__");
             let server = parts.next().unwrap_or_default().to_owned();

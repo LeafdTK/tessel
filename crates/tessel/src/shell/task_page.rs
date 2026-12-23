@@ -77,7 +77,7 @@ fn band(p: &Palette, wide: bool, h: Head) -> Div {
     )
 }
 
-fn tab(p: &Palette, id: &'static str, name: &'static str, side: Option<String>, on: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+pub(crate) fn detail_tab(p: &Palette, id: &'static str, name: &'static str, side: Option<String>, on: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
     h_flex()
         .id(id)
         .test_support()
@@ -236,7 +236,7 @@ impl Shell {
             h_flex()
                 .gap(theme::z(20.))
                 .children(parts.into_iter().map(|(x, side)| {
-                    tab(&p, x.id(), x.name(), side, x == part).on_click(cx.listener(move |this, _, _, cx| {
+                    detail_tab(&p, x.id(), x.name(), side, x == part).on_click(cx.listener(move |this, _, _, cx| {
                         this.stage_part = x;
                         cx.notify();
                     }))

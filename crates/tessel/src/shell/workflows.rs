@@ -72,11 +72,16 @@ impl Shell {
             ("workflows", Ok(tessel_proto::Response::Workflows { workflows })) => self.workflows = workflows,
             ("workflows", _) => self.workflows.clear(),
             ("workflow.run", Ok(tessel_proto::Response::Session { summary })) => {
+                let team = self.wf_form.as_ref().and_then(|f| tessel_proto::team::split(&f.workflow.id)).map(|(t, _)| t.to_owned());
                 if let Some(f) = self.wf_form.take() {
                     self.wf_last.insert(f.workflow.id.clone(), f.picked);
                 }
                 self.model.update_session(summary.clone());
                 self.reflow_sidebar();
+                if team.is_some_and(|t| self.crew(&t).is_some()) {
+                    cx.notify();
+                    return;
+                }
                 self.clear_new_prompt = true;
                 self.open(summary.id, cx);
             }
@@ -96,7 +101,7 @@ impl Shell {
     }
 
     pub(crate) fn open_workflow(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let w = self.workflows.iter().find(|w| w.id == id || w.name.eq_ignore_ascii_case(id)).cloned().ok_or_else(|| format!("there's no workflow {id}"))?;
+        let w = self.crew_workflow(id).or_else(|| self.workflows.iter().find(|w| w.id == id || w.name.eq_ignore_ascii_case(id))).cloned().ok_or_else(|| format!("there's no workflow {id}"))?;
         if !w.problems.is_empty() {
             return Err(format!("{} needs fixing first: {}", w.name, w.problems.join("; ")));
         }
@@ -403,7 +408,7 @@ impl Shell {
                     .child(super::cards::dialog_head(
                         &p,
                         w.name.clone(),
-                        (!self.on_host()).then(|| {
+                        (!self.on_host() && !w.path.is_empty()).then(|| {
                             let path = w.path.clone();
                             super::cards::icon_button(&p, "workflow-edit".into(), "pencil")
                                 .aria_label("Edit its file")

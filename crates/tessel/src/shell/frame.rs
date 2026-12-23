@@ -424,6 +424,8 @@ impl Shell {
             Focus::Rules => Place { acts: vec![self.scope(cx)], ..Place::named("Rules") },
             Focus::New => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }], ..Place::named("New task") },
             Focus::Talk => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Now".into(), go: to("now") }], side: self.talk_said(), ..Place::named("Chat") },
+            Focus::Teams => Place { side: self.teams_said(), ..Place::named("Teams") },
+            Focus::Room(t) => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Teams".into(), go: to("teams") }], lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);
                 let lead = super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p).into_any_element();

@@ -15,12 +15,13 @@ use tokio::sync::mpsc;
 pub mod clicks;
 pub(crate) mod demo;
 pub(crate) mod goal;
+pub(crate) mod teams;
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-fn sid(n: u128) -> SessionId {
+pub(crate) fn sid(n: u128) -> SessionId {
     SessionId(uuid::Uuid::from_u128(n))
 }
 
@@ -507,6 +508,18 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "teams", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-few", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-broken", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-working", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-private", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-idle", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-chat", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-broken", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "map-teams", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-zoom", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -750,7 +763,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
     let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), groups: if screen.name.starts_with("settings-design") { ["/Users/sam/code/shop", "/Users/sam/code/api", "/Users/sam/tessel/projects/inventory-sync-for-the-warehouse"].map(|r| tessel_proto::Group { name: r.rsplit('/').next().unwrap_or(r).to_owned(), repos: vec![r.to_owned()], links: Vec::new() }).to_vec() } else { Vec::new() }, ..DaemonSettings::default() };
-    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if screen.name == "board-empty" || real_tasks().is_some() { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
+    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if teams::scene(screen.name) && real_tasks().is_none() { sessions(shot).into_iter().chain(teams::sessions(screen.name)).filter(|_| screen.name != "teams-empty").collect() } else if screen.name == "board-empty" || real_tasks().is_some() { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
         let _ = events.send(ev);
     }
     fill(cx, &window, &mut cmds, &events);
@@ -769,7 +782,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                     Vec::new()
                 } else if let Some(scene) = goal_scene(screen.name) {
                     tasks(false).into_iter().chain(goal::family(scene)).collect()
-                } else if matches!(screen.name, "board-map" | "board-team" | "board-zoom") {
+                } else if matches!(screen.name, "board-map" | "board-team" | "board-zoom") || teams::scene(screen.name) {
                     teams()
                 } else if screen.name.starts_with("board-many") {
                     many()
@@ -826,6 +839,19 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         _ => None,
     } {
         let _ = window.update(cx, |s, _, _| s.settings_adding = Some(form));
+    }
+    if teams::scene(screen.name) {
+        let _ = events.send(UiEvent::Answer { tag: "teams", result: Ok(teams::answer(screen.name)) });
+        settle(cx, &window);
+        if let Some(room) = teams::room(screen.name) {
+            let _ = events.send(UiEvent::Snapshot(Box::new(teams::lead())));
+            let _ = window.update(cx, |s, _, cx| {
+                s.open_room(room, cx);
+                if screen.name == "room-chat" {
+                    s.teams_page.room = crate::shell::teams::Room::Chat;
+                }
+            });
+        }
     }
     if let Some(scene) = goal_scene(screen.name) {
         let open = screen.name.ends_with("-open");

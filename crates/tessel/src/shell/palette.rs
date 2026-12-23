@@ -187,9 +187,11 @@ impl Shell {
             item("Factory: All work".into(), None, "layout-grid", "factory.show", json!({"view": "all"})),
             item("Factory: New task".into(), None, "square-pen", "factory.show", json!({"view": "new"})),
             item("Factory: Talk to the factory agent".into(), None, "message-square", "factory.show", json!({"view": "talk"})),
+            item("Factory: Teams".into(), None, "users", "factory.show", json!({"view": "teams"})),
             item("Factory: Issues".into(), None, "circle-dot", "factory.show", json!({"view": "issues"})),
             item("Factory: Rules".into(), None, "book-open", "factory.show", json!({"view": "rules"})),
         ];
+        items.extend(self.crews().iter().map(|t| item(format!("Team: {}", t.name), None, "users", "factory.show", json!({"view": t.id}))));
         let tasks = self.board_tasks();
         if tasks.iter().any(|t| t.state == tessel_proto::task::TaskState::Review) {
             items.push(item("Let it decide everything that waits on you".into(), None, "sparkles", "task.act", json!({"task": "all", "act": "decide"})));

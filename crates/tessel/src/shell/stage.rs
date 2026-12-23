@@ -17,6 +17,8 @@ pub(crate) enum Focus<'a> {
     Issues,
     Rules,
     Talk,
+    Teams,
+    Room(&'a tessel_proto::team::Team),
 }
 
 fn said_el(text: &str) -> Div {
@@ -34,6 +36,8 @@ impl Shell {
             Some("issues") => return Focus::Issues,
             Some("rules") => return Focus::Rules,
             Some("talk") => return Focus::Talk,
+            Some("teams") => return Focus::Teams,
+            Some(id) if id.starts_with(super::teams::CREW) => return self.crew(&id[super::teams::CREW.len()..]).map_or(Focus::Teams, Focus::Room),
             Some(id) if id.starts_with(super::map::TEAM) => return Focus::Team(&id[super::map::TEAM.len()..]),
             Some(id) => {
                 if let Some(t) = self.tasks.iter().find(|t| t.id == id) {
@@ -143,6 +147,11 @@ impl Shell {
             Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(px(self.transcript_opts.width - 2. * self.transcript_opts.gutter)).mx_auto().gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
             Focus::Issues => (None, false, self.issues_tab(cx)),
             Focus::Rules => (None, false, self.rules_tab(cx)),
+            Focus::Teams => (None, false, self.teams_el(cx)),
+            Focus::Room(t) => {
+                let page = self.room_el(t, cx);
+                (None, true, self.stage_whole(page, cx))
+            }
         };
         let body = if whole {
             div().flex_1().min_h_0().w_full().min_w_0().overflow_hidden().child(page).into_any_element()
@@ -218,6 +227,8 @@ impl Shell {
             Focus::Issues => "issues".into(),
             Focus::Rules => "rules".into(),
             Focus::Talk => "now".into(),
+            Focus::Teams => "teams".into(),
+            Focus::Room(_) => "room".into(),
         };
         let pick = |pick: &'static str, cx: &mut Context<Self>| -> Click {
             Box::new(cx.listener(move |this: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
@@ -226,6 +237,7 @@ impl Shell {
                     "issues" => this.ask_issues(),
                     "rules" => this.ask_rules(),
                     "talk" => this.talk_focus = true,
+                    "teams" => this.ask_teams(),
                     _ => {}
                 }
                 cx.notify();
@@ -244,6 +256,7 @@ impl Shell {
             .child(div().mx(theme::z(theme::SIDE_INSET)).mb(theme::z(6.)).child(self.host_picker(cx)))
             .child(nav_row("stage-now", "clock", "Now".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
             .child(nav_row("stage-all", "list", "Runs".into(), focus_id == "all").on_click(pick("all", cx)).test_support())
+            .child(nav_row("stage-teams", "users", "Teams".into(), focus_id == "teams").on_click(pick("teams", cx)).test_support())
             .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support())
             .child(nav_row("board-tab-issues", "circle-dot", "Issues".into(), focus_id == "issues").on_click(pick("issues", cx)).test_support())
             .child(nav_row("board-tab-rules", "book-open", "Rules".into(), focus_id == "rules").on_click(pick("rules", cx)).test_support())
@@ -254,12 +267,16 @@ impl Shell {
             _ => None,
         };
 
+        let room = match self.stage_focus() {
+            Focus::Room(t) => Some(t.id.clone()),
+            _ => None,
+        };
+
         v_flex()
             .id("stage-rail")
             .size_full()
             .child(nav)
-            .children(self.project_rows(on.as_deref(), cx))
-            .child(div().flex_1())
+            .child(div().id("stage-places").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().children(self.crew_rows(room.as_deref(), cx)).children(self.project_rows(on.as_deref(), cx)))
             .children(self.usage_line())
             .test_support()
             .into_any_element()
@@ -1129,10 +1146,9 @@ impl Shell {
         div().id("board-list").test_support().relative().size_full().child(width_of(self.runs_w.clone())).child(body).into_any_element()
     }
 
-    fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn talk_log(&self, items: &[tessel_proto::Item]) -> Div {
         use tessel_proto::item::ItemBody;
         let p = self.palette.get();
-        let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
         let plain = foreman_plain;
         let t = self.transcript_opts;
         let mut log = v_flex().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).py(theme::z(20.)).gap(theme::z(16.));
@@ -1167,6 +1183,14 @@ impl Shell {
                 _ => {}
             }
         }
+        log
+    }
+
+    fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
+        let t = self.transcript_opts;
+        let log = self.talk_log(&items);
         let field = h_flex()
             .w_full()
             .h(theme::z(44.))
