@@ -130,7 +130,7 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         land: None,
         ask: (state == TaskState::Review).then(|| "It changes how coupons stack with sales, which the task didn't say. Should a coupon apply on top of a sale price?".to_owned()),
         summary: Some("Added a coupon field to the cart. Codes are checked on the server; percent and fixed discounts apply before tax, and expired codes are refused with a message under the field.".to_owned()),
-        changes: if matches!(state, TaskState::Draft | TaskState::Ready) { vec![] } else { vec![tessel_proto::task::FileStat { path: "src/cart/coupon.rs".into(), added: 84, removed: 3 }, tessel_proto::task::FileStat { path: "src/cart/view.rs".into(), added: 22, removed: 9 }, tessel_proto::task::FileStat { path: "tests/coupon.rs".into(), added: 61, removed: 0 }] },
+        changes: if matches!(state, TaskState::Draft | TaskState::Ready) { vec![] } else { ["src/cart/coupon.rs", "src/cart/view.rs", "tests/coupon.rs"].map(changed).to_vec() },
         review: (state == TaskState::Landed).then(|| "Does what was asked, and the tests cover both kinds of discount.".to_owned()),
         cleared: false,
         shots: vec![],
@@ -1377,6 +1377,12 @@ fn setup_run(host: String, ready: bool) -> crate::shell::hosts::SetupRun {
         started: std::time::Instant::now() - Duration::from_secs(38),
         took: ready.then_some(Duration::from_secs(38)),
     }
+}
+
+fn changed(path: &str) -> tessel_proto::task::FileStat {
+    let diff = demo_diff(path);
+    let count = |sign: char| diff.lines().skip(3).filter(|l| l.starts_with(sign)).count() as u32;
+    tessel_proto::task::FileStat { path: path.into(), added: count('+'), removed: count('-') }
 }
 
 fn demo_diff(path: &str) -> String {
