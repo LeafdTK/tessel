@@ -252,7 +252,7 @@ impl Shell {
             }
         }
         if let Some(missing) = f.workflow.inputs.iter().find(|i| !i.optional && i.kind != InputKind::Toggle && !f.picked.contains_key(&i.id)) {
-            f.error = Some(format!("{} is needed", missing.label));
+            f.error = Some(format!("{} is required", missing.label));
             cx.notify();
             return;
         }
@@ -367,7 +367,7 @@ impl Shell {
                 .gap_1()
                 .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(i.label.clone()))
                 .when(i.optional, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Optional")))
-                .when(*needed, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Needed")));
+                .when(*needed, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Required")));
             let control: AnyElement = match i.kind {
                 InputKind::Text | InputKind::Long | InputKind::Date => match f.texts.get(&i.id) {
                     Some(state) if i.kind != InputKind::Long => super::cards::input(&p, state, format!("wf-field-{}", i.id)).into_any_element(),
