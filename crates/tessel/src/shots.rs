@@ -165,7 +165,7 @@ fn designs(adding: bool) -> Response {
     Response::Designs { designs: serde_json::from_value(all["designs"].take()).unwrap_or_default(), default: read(all["default"].take()), used: serde_json::from_value(all["used"].take()).unwrap_or_default(), added: None }
 }
 
-fn tasks(swatches: bool) -> Vec<Task> {
+pub(crate) fn tasks(swatches: bool) -> Vec<Task> {
     let mut coupons = task("t1a2b", "Coupons at checkout", TaskState::Review, Some(1), Some("passed its checks, with concerns"), Some(Risk::Medium), None, None);
     coupons.ask = Some("Should a coupon apply on top of a sale price?".into());
     coupons.spec = "A code field in the cart, percent or fixed amount, with an expiry. Expired codes say so under the field, and the total updates without a reload.".into();

@@ -346,14 +346,12 @@ impl Shell {
         let needs_total = broken.len() + asks.len() + talks.len();
         let roomy = needs_total <= ROOMY_UNTIL;
         let mut needs: Vec<AnyElement> = broken.into_iter().take(NEEDS_SHOWN).map(|t| self.team_need(t, roomy, cx)).collect();
-        for t in asks {
-            if needs.len() < NEEDS_SHOWN {
-                needs.push(self.task_need(t, roomy, now, cx));
-            }
-        }
-        for s in talks {
-            if needs.len() < NEEDS_SHOWN {
-                needs.push(self.chat_need(s, roomy, now, cx));
+        let waiting = self.sorted(asks.into_iter().map(frame::Thing::Task).chain(talks.into_iter().map(frame::Thing::Chat)).map(|x| (x, Mark::Needs)).collect());
+        for (x, _) in waiting.into_iter().take(NEEDS_SHOWN - needs.len()) {
+            match x {
+                frame::Thing::Task(t) => needs.push(self.task_need(t, roomy, now, cx)),
+                frame::Thing::Chat(s) => needs.push(self.chat_need(s, roomy, now, cx)),
+                frame::Thing::Team(_) => {}
             }
         }
         let mut asleep: Vec<(Later, String, String, u64)> = Vec::new();

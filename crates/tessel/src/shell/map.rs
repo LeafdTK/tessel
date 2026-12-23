@@ -40,6 +40,7 @@ pub(crate) struct Agent {
     pub mood: Mood,
     pub opens: Opens,
     pub at_ms: u64,
+    pub made_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,7 +203,7 @@ impl Shell {
                 d => d,
             }),
         };
-        Agent { key: t.id.clone(), role, on: t.title.clone(), doing, mood, opens: Opens::Task(t.id.clone()), at_ms: t.updated_ms }
+        Agent { key: t.id.clone(), role, on: t.title.clone(), doing, mood, opens: Opens::Task(t.id.clone()), at_ms: self.goal_since(t), made_ms: t.created_ms }
     }
 
     fn chat_agent(&self, s: &SessionSummary) -> Agent {
@@ -219,7 +220,7 @@ impl Shell {
             Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
         };
-        Agent { key: s.id.to_string(), role: "Chat".into(), on: self.chat_title(s).to_owned(), doing, mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms }
+        Agent { key: s.id.to_string(), role: "Chat".into(), on: self.chat_title(s).to_owned(), doing, mood, opens: Opens::Chat(s.id), at_ms: super::frame::chat_since(s), made_ms: s.created_ms }
     }
 
     pub(crate) fn planners<'a>(&self, team: &Team<'a>) -> impl Iterator<Item = &'a Task> {
@@ -576,10 +577,15 @@ impl Shell {
 
     fn you_card(&self, sum: Tally, w: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let task = self.tasks.iter().filter(|t| self.wants_you(t) && self.in_board(&t.repo)).min_by_key(|t| self.order_of(&super::frame::Thing::Task(t), super::frame::Mark::Needs)).map(|t| t.title.clone());
-        let chat = || self.run_chats().filter(|s| self.chat_wants(s) && self.chat_on_board(s)).min_by_key(|s| self.order_of(&super::frame::Thing::Chat(s), super::frame::Mark::Needs)).map(|s| self.chat_title(s).to_owned());
-        let broken = || self.map_crews().into_iter().find(|t| !t.problems.is_empty()).map(|t| t.name.clone());
-        let first = task.or_else(chat).or_else(broken);
+        let broken = self.map_crews().into_iter().find(|t| !t.problems.is_empty()).map(|t| t.name.clone());
+        let tasks = self.tasks.iter().filter(|t| self.wants_you(t) && self.in_board(&t.repo)).map(super::frame::Thing::Task);
+        let chats = self.run_chats().filter(|s| self.chat_wants(s) && self.chat_on_board(s)).map(super::frame::Thing::Chat);
+        let longest = tasks.chain(chats).min_by_key(|x| self.order_of(x, super::frame::Mark::Needs)).and_then(|x| match x {
+            super::frame::Thing::Task(t) => Some(t.title.clone()),
+            super::frame::Thing::Chat(s) => Some(self.chat_title(s).to_owned()),
+            super::frame::Thing::Team(_) => None,
+        });
+        let first = broken.or(longest);
         v_flex()
             .id("map-you")
             .test_support()
@@ -861,7 +867,7 @@ fn calls_drawn(places: Places, wires: Vec<Wire>, p: &Palette) -> impl IntoElemen
 
 fn listed<'a>(agents: &'a [Agent], goals: &[&str]) -> Vec<&'a Agent> {
     let mut out: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Needs || (a.mood == Mood::Working && !goals.contains(&a.key.as_str()))).collect();
-    out.sort_by_cached_key(|a| (a.mood != Mood::Needs, super::frame::newest(a.at_ms, 0, &a.key)));
+    out.sort_by_cached_key(|a| if a.mood == Mood::Needs { (0, super::frame::longest(a.at_ms, a.made_ms, &a.key)) } else { (1, super::frame::newest(a.at_ms, a.made_ms, &a.key)) });
     out.truncate(BUSY);
     out
 }
@@ -902,7 +908,7 @@ mod tests {
 
     #[test]
     fn a_project_lists_what_needs_you_before_what_is_working() {
-        let agent = |key: &str, mood: Mood, at_ms: u64| Agent { key: key.into(), role: String::new(), on: String::new(), doing: String::new(), mood, opens: Opens::Task(key.into()), at_ms };
+        let agent = |key: &str, mood: Mood, at_ms: u64| Agent { key: key.into(), role: String::new(), on: String::new(), doing: String::new(), mood, opens: Opens::Task(key.into()), at_ms, made_ms: 0 };
         let all = [agent("old", Mood::Working, 1), agent("ask", Mood::Needs, 0), agent("new", Mood::Working, 5), agent("goal", Mood::Working, 9), agent("done", Mood::Done, 9)];
         assert_eq!(listed(&all, &["goal"]).iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["ask", "new", "old"]);
     }

@@ -317,6 +317,10 @@ pub(crate) fn newest(at_ms: u64, made_ms: u64, id: impl std::fmt::Display) -> Ne
     (std::cmp::Reverse(at_ms), std::cmp::Reverse(made_ms), id.to_string())
 }
 
+pub(crate) fn longest(since_ms: u64, made_ms: u64, id: impl std::fmt::Display) -> Newest {
+    newest(u64::MAX - since_ms, u64::MAX - made_ms, id)
+}
+
 pub(crate) fn chat_since(s: &SessionSummary) -> u64 {
     s.attention.as_ref().map(|a| a.since_ms).or(s.activity_since_ms).unwrap_or(s.updated_ms)
 }
@@ -327,20 +331,12 @@ fn part_asks(s: &SessionSummary) -> bool {
 
 impl Shell {
     pub(crate) fn order_of(&self, x: &Thing<'_>, m: Mark) -> (Mark, u8, Newest) {
-        let kind = match x {
-            _ if m != Mark::Needs => 0,
-            Thing::Team(_) => 0,
-            Thing::Task(t) if t.state == TaskState::Review => 1,
-            Thing::Task(t) if t.state != TaskState::Landed => 2,
-            Thing::Task(_) => 3,
-            Thing::Chat(_) => 4,
-        };
-        let age = match x {
-            Thing::Task(t) => newest(self.goal_since(t), t.created_ms, &t.id),
-            Thing::Chat(s) => newest(chat_since(s), s.created_ms, s.id),
-            Thing::Team(t) => newest(0, 0, &t.id),
-        };
-        (m, kind, age)
+        let by = |since: u64, made: u64, id: &dyn std::fmt::Display| if m == Mark::Needs { longest(since, made, id) } else { newest(since, made, id) };
+        match x {
+            Thing::Team(t) => (m, 0, newest(0, 0, &t.id)),
+            Thing::Task(t) => (m, 1, by(self.goal_since(t), t.created_ms, &t.id)),
+            Thing::Chat(s) => (m, 1, by(chat_since(s), s.created_ms, &s.id)),
+        }
     }
 
     pub(crate) fn sorted<'a>(&self, mut all: Vec<(Thing<'a>, Mark)>) -> Vec<(Thing<'a>, Mark)> {

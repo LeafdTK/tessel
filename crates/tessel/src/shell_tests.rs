@@ -4936,6 +4936,35 @@ fn a_goal_is_changed_and_dropped_from_the_bar_in_every_state(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn now_and_runs_list_work_in_the_same_order(cx: &mut TestAppContext) {
+    use crate::shell::frame::Mark;
+    use crate::shell::stage::Listed;
+    let mut rig = watching(cx, "busy");
+    let mut tasks = crate::shots::tasks(false);
+    let now = crate::shell::now_ms();
+    for (t, ago) in tasks.iter_mut().zip([3u64, 9, 4, 5, 6, 7, 12, 8, 2, 1]) {
+        t.updated_ms = now - ago * 60_000;
+    }
+    rig.feed(cx, vec![UiEvent::Sessions(crate::shots::sessions(None)), UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks }) }]);
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    let mut band = Mark::Rest;
+    let runs: Vec<(Mark, String)> = rig.shell.read_with(cx, |s, cx| s.runs_rows(cx)).into_iter().filter_map(|l| match l {
+        Listed::Band(m, _) => {
+            band = m;
+            None
+        }
+        Listed::Task(id) => Some((band, format!("stage-task-{id}"))),
+        Listed::Chat(id) => Some((band, if band == Mark::Needs { format!("now-open-{id}") } else { format!("now-run-{id}") })),
+    }).collect();
+    let needs: Vec<&str> = runs.iter().filter(|(m, _)| *m == Mark::Needs).map(|(_, id)| id.as_str()).collect();
+    assert_eq!(needs.first(), Some(&"stage-task-tc8a5"), "twelve minutes is the longest wait");
+    let (stripe, coupons) = (format!("now-open-{}", crate::shots::sid(7)), "stage-task-t1a2b");
+    assert!(needs.iter().position(|x| *x == stripe) < needs.iter().position(|x| *x == coupons), "a chat that waited longer comes before a task: {needs:?}");
+    let shown: Vec<(gpui_kit::Pixels, usize)> = runs.iter().enumerate().map(|(i, (_, id))| (cx.update_window(rig.window, |_, window, _| window.find(ElementId::Name(id.clone().into())).bounds().origin.y).unwrap(), i)).collect();
+    assert!(shown.windows(2).all(|w| w[0].0 < w[1].0), "Now has the order of Runs: {runs:?} {shown:?}");
+}
+
+#[gpui_kit::test]
 fn the_palette_merges_in_the_pages_words(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     let word = |rig: &mut Rig, cx: &mut TestAppContext, more: serde_json::Value| {

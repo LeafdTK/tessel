@@ -61,11 +61,8 @@ fn breakable(title: &str) -> String {
 impl Shell {
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        use super::frame::Thing;
-        let Work { under, mut kids, mut chats, machines, quiet } = work;
-        kids.sort_by_cached_key(|t| self.order_of(&Thing::Task(t), self.mark_of(t)));
-        chats.sort_by_cached_key(|s| self.order_of(&Thing::Chat(s), self.chat_mark(s)));
-        let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, None, cx));
+        let Work { under, kids, chats, machines, quiet } = work;
+        let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, None, false, cx));
         let computers = self.computers(&machines, cx).map(|c| super::task_page::pieces(&p, vec![c]).pt(theme::z(24.)).border_t_1().border_color(p.separator));
         div()
             .id(id)
@@ -88,29 +85,40 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], led: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], led: Option<&str>, plan: bool, cx: &mut Context<Self>) -> AnyElement {
+        use super::frame::Thing;
         let p = self.palette.get();
         let mut row = h_flex().id("goal-board").test_support().w_full().min_h(theme::z(LANES_H)).items_stretch().gap(theme::z(10.));
         for lane in Lane::ALL {
-            let mut mine: Vec<&Task> = kids.iter().copied().filter(|t| t.state != TaskState::Dropped && Lane::of(t) == lane).collect();
-            let mut talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_lane(s) == lane).collect();
-            if mine.is_empty() && talks.is_empty() {
+            let mine = kids.iter().copied().filter(|t| t.state != TaskState::Dropped && Lane::of(t) == lane).map(Thing::Task);
+            let talks = chats.iter().copied().filter(|s| self.chat_lane(s) == lane).map(Thing::Chat);
+            let mut all: Vec<Thing<'_>> = mine.chain(talks).collect();
+            if all.is_empty() {
                 continue;
             }
-            if lane == Lane::Done {
-                mine.sort_by_cached_key(|t| super::frame::newest(self.goal_since(t), t.created_ms, &t.id));
-                talks.sort_by_cached_key(|s| super::frame::newest(super::frame::chat_since(s), s.created_ms, s.id));
+            if lane == Lane::Done || !plan {
+                all.sort_by_cached_key(|x| {
+                    let own = match x {
+                        Thing::Task(t) if lane == Lane::Todo => self.mark_of(t),
+                        _ => lane.mark(),
+                    };
+                    self.order_of(x, own)
+                });
             }
             let hot = lane == Lane::Needs;
-            let total = mine.len() + talks.len();
+            let total = all.len();
             let key = format!("goal-lane-{}", lane.id());
             let open = self.stage_open.contains(&key);
             let most = if lane == Lane::Done { DONE } else { CARDS };
             let long = !hot && total > most + 1;
             let shown = if long && !open { most } else { usize::MAX };
-            let mut cards: Vec<AnyElement> = mine.into_iter().take(shown).map(|t| self.lane_card(t, lane, led == Some(t.id.as_str()), cx)).collect();
-            for s in talks.into_iter().take(shown.saturating_sub(cards.len())) {
-                cards.push(self.chat_card(s, lane, cx));
+            let mut cards: Vec<AnyElement> = Vec::new();
+            for x in all.into_iter().take(shown) {
+                match x {
+                    Thing::Task(t) => cards.push(self.lane_card(t, lane, led == Some(t.id.as_str()), cx)),
+                    Thing::Chat(s) => cards.push(self.chat_card(s, lane, cx)),
+                    Thing::Team(_) => {}
+                }
             }
             let ask = theme::needs(&p);
             let kind = if self.factory_paused() && matches!(lane, Lane::Working | Lane::Checking) { super::frame::Mark::Paused } else { lane.mark() };
