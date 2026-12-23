@@ -161,7 +161,7 @@ impl Shell {
     }
 
     pub(crate) fn send_remarks(&mut self, about: &About, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remarks.writing.as_ref().is_some_and(|w| &w.about == about) {
+        if self.remarks.writing.as_ref().is_some_and(|w| &w.about == about && w.id.is_some()) {
             self.keep_remark(window, cx);
         }
         let Some(kept) = self.remarks.kept.remove(about).filter(|k| !k.is_empty()) else { return };
@@ -210,9 +210,7 @@ impl Shell {
     }
 
     pub(crate) fn remarks_bar(&self, about: About, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let being_written = self.remarks.writing.as_ref().is_some_and(|w| w.about == about && w.id.is_none()) && !self.remarks.input.read(cx).value().trim().is_empty();
-        let saved = self.remarks.of(&about).len();
-        let words = match saved + usize::from(being_written) {
+        let words = match self.remarks.of(&about).len() {
             0 => return None,
             1 => "1 comment".to_owned(),
             n => format!("{n} comments"),

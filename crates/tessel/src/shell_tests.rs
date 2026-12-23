@@ -881,11 +881,15 @@ fn comments_stay_on_their_lines_and_go_to_the_agent_together(cx: &mut TestAppCon
     rig.press(cx, "escape");
     assert!(!rig.exists(cx, "remark-writing"));
     assert!(rig.asked().is_empty(), "nothing goes until you send it");
+    on(&mut rig, cx, DiffSide::Modified, 3, 3);
+    rig.typed(cx, "still thinking");
     rig.click(cx, "remarks-send");
     let asked = rig.asked();
     let [Cmd::Send { text, queue: false, .. }] = asked.as_slice() else { panic!("{asked:?}") };
     assert_eq!(text, "`src/login.rs:1-2`\nName what it does\n\n`src/login.rs:2` (as it was before)\nThis was fine");
     assert!(!rig.exists(cx, "remarks-bar"), "and they're gone once sent");
+    assert!(rig.exists(cx, "remark-writing"), "what isn't added yet stays open");
+    assert_eq!(rig.shell.read_with(cx, |s, cx| s.remarks.input.read(cx).value().to_string()), "still thinking");
 }
 
 #[gpui_kit::test]
