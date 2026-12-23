@@ -235,7 +235,7 @@ impl Shell {
             let effort = self.model_info(model).and_then(|m| m.efforts.iter().find(|e| *e == "high").cloned());
             favs.push(FavoriteModel { model: model.to_owned(), effort, fast: false });
         } else {
-            self.say(format!("{MAX_FAVORITES} favorites at most: unstar one first."));
+            self.say(format!("{MAX_FAVORITES} starred models at most: unstar one first."));
             cx.notify();
             return;
         }
@@ -559,7 +559,7 @@ impl Shell {
                     .px_0()
                     .text_color(if starred { p.accent } else { p.tertiary })
                     .test_support()
-                    .aria_label(SharedString::from(if starred { format!("Remove {} from favorites", m.name) } else { format!("Add {} to favorites", m.name) }))
+                    .aria_label(SharedString::from(if starred { format!("Unstar {}", m.name) } else { format!("Star {}", m.name) }))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_favorite(&v, cx))),
             );
             col = col.child(row);
