@@ -92,8 +92,6 @@ pub(crate) fn tilde(path: &str) -> String {
     }
 }
 
-const OPEN_LETTERS: usize = 32;
-
 impl Shell {
     /// folders sessions have run in, the most recent first.
     pub(crate) fn recent_folders(&self, n: usize) -> Vec<String> {
@@ -552,10 +550,10 @@ impl Shell {
                                     &p,
                                     "project-make",
                                     match (sheet, self.making) {
-                                        (_, true) => "Working…".to_owned(),
-                                        (Sheet::Create, false) => "Create".to_owned(),
-                                        (Sheet::Clone, false) => "Clone".to_owned(),
-                                        (Sheet::Folder, false) => open_words(self.project_parent.read(cx).value().as_ref()),
+                                        (_, true) => "Working…",
+                                        (Sheet::Create, false) => "Create",
+                                        (Sheet::Clone, false) => "Clone",
+                                        (Sheet::Folder, false) => "Open",
                                     },
                                     None,
                                     theme::when(!self.making && self.sheet_ready(sheet, cx), theme::ButtonKind::Primary),
@@ -618,15 +616,6 @@ impl Shell {
             }
         }
         v_flex().gap_2().child(path).child(list)
-    }
-}
-
-fn open_words(folder: &str) -> String {
-    let name = folder_name(folder.trim());
-    match name.as_str() {
-        "/" | "~" => "Open".to_owned(),
-        n if n.chars().count() > OPEN_LETTERS => format!("Open {}…", n.chars().take(OPEN_LETTERS).collect::<String>()),
-        n => format!("Open {n}"),
     }
 }
 
