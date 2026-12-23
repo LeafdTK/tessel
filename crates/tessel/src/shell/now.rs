@@ -425,6 +425,9 @@ impl Shell {
             ));
 
         let mut col = v_flex().id("now").test_support().w_full().pb(theme::z(32.)).child(div().w_full().p(theme::z(frame::GUTTER)).child(self.ask_el(cx))).children(self.today_el());
+        let held = self.factory_paused();
+        let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|g| tasks.iter().any(|x| &x.id == g && self.mark_of(x) == Mark::Working));
+        let stopped: Vec<&Task> = tasks.iter().copied().filter(|t| held && matches!(self.mark_of(t), Mark::Working | Mark::Checking) && !under_plan(t)).collect();
         let ending = tasks.iter().filter(|t| self.task_live(t) && !self.is_goal(t)).count();
         let ending = (ending > 0).then(|| div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(format!("{ending} finishing")));
         if let Some(until) = self.resting().filter(|_| !self.factory_paused()) {
@@ -434,13 +437,22 @@ impl Shell {
                     this.open_settings(cx);
                 })),
             ));
-        } else if self.factory_paused() {
+        } else if held {
             col = col.child(
-                frame::band(&p, Some(lead(Icon::empty().path("icons/pause.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), "Paused", None)
+                frame::band(&p, Some(lead(Icon::empty().path("icons/pause.svg").size(theme::z(14.)).text_color(p.secondary).into_any_element())), "Paused", Some(stopped.len()).filter(|n| *n > 0))
                     .id("now-paused")
                     .test_support()
                     .child(theme::button(&p, "now-resume", "Resume", None, theme::ButtonKind::Primary).h(theme::z(26.)).test_support().on_click(cx.listener(|this, _, window, cx| this.set_paused(false, window, cx)))),
             );
+            let more = stopped.len().saturating_sub(RUNNING_SHOWN);
+            for t in stopped.iter().take(RUNNING_SHOWN) {
+                let id = t.id.clone();
+                let mark = self.mark_of(t);
+                col = col.child(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), mark.name().to_owned(), self.goal_since(t), mark, false).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))));
+            }
+            if more > 0 {
+                col = col.child(more_row("now-more-paused", format!("Show {more} more")).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Active, cx))));
+            }
         }
         if needs_total > 0 {
             col = col.child(head(Mark::Needs.name(), frame::mark(Mark::Needs, false, &p).into_any_element(), Some(needs_total)));
@@ -468,13 +480,10 @@ impl Shell {
                 )
                 .child(decided_card);
         }
-        let mut going = 0usize;
-        let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|g| tasks.iter().any(|x| &x.id == g && self.mark_of(x) == Mark::Working));
-        let held = self.factory_paused();
+        let mut going = stopped.len();
         for mark in [Mark::Working, Mark::Checking, Mark::Queued] {
-            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t) == mark && !under_plan(t)).collect();
+            let mine: Vec<&Task> = tasks.iter().copied().filter(|t| self.mark_of(t) == mark && !under_plan(t) && !stopped.iter().any(|x| x.id == t.id)).collect();
             let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_mark(s) == mark).collect();
-            let still = held && talks.is_empty();
             let total = mine.len() + talks.len();
             if total == 0 {
                 continue;
@@ -483,14 +492,14 @@ impl Shell {
             let mut rows: Vec<AnyElement> = Vec::new();
             for t in mine.into_iter().take(RUNNING_SHOWN) {
                 let id = t.id.clone();
-                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), if held && mark != Mark::Queued { "Paused".to_owned() } else { self.stage_doing(t) }, self.goal_since(t), if held { Mark::Rest } else { mark }, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
             }
             for s in talks.into_iter().take(RUNNING_SHOWN - rows.len()) {
                 let open = s.id;
                 let doing = super::sentence(s.activity.as_deref().unwrap_or("Working"));
                 rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), &s.goal, self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
             }
-            col = col.child(head(mark.name(), frame::mark(if still { Mark::Rest } else { mark }, false, &p).into_any_element(), Some(total))).children(rows);
+            col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), Some(total))).children(rows);
             if total > RUNNING_SHOWN {
                 let id = if mark == Mark::Working { "now-more-running" } else { "now-more-checking" };
                 col = col.child(more_row(id, format!("Show {} more", total - RUNNING_SHOWN)).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Active, cx))));
