@@ -352,13 +352,11 @@ impl Shell {
                 .justify_center()
                 .rounded(theme::z(theme::R_CONTROL))
                 .set(Type::Subheadline)
-                .cursor_pointer()
-                .when(r.default, |d| d.bg(p.fill).font_weight(FontWeight::MEDIUM))
-                .hover(|d| d.bg(p.hover))
+                .when(!r.default, |d| d.bg(p.fill).font_weight(FontWeight::MEDIUM).cursor_pointer().hover(|d| d.bg(p.hover)))
                 .child(if r.default { "Default" } else { "Set default" })
                 .aria_label(said)
                 .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(said).build(window, cx))
-                .text_color(if r.default { p.label } else { p.secondary })
+                .text_color(if r.default { p.secondary } else { p.label })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(f) = this.scripts_form.as_mut() {
                         for (j, r) in f.rows.iter_mut().enumerate() {
