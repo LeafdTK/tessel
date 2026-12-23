@@ -23,6 +23,7 @@ pub(super) enum About {
     Task { id: String, mark: String },
     Repo { repo: String },
     Week,
+    Disk,
 }
 
 impl About {
@@ -116,6 +117,7 @@ impl Hub {
             About::Task { id, mark } => self.tasks.get(id).is_some_and(|t| !t.cleared && snooze::task_mark(t) == *mark),
             About::Repo { repo } => self.stopped(repo),
             About::Week => self.rests(),
+            About::Disk => self.disk_tight,
         }
     }
 

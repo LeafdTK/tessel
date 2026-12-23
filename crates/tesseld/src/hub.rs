@@ -40,6 +40,7 @@ pub struct Config {
     /// session stays; its next message starts a new process that resumes it.
     pub idle_reap: Duration,
     pub room: fn(usize) -> bool,
+    pub disk: fn(&Path) -> (u64, u64),
     /// how long an interrupt gets before we stop the process outright.
     pub interrupt_grace: Duration,
     pub place_retry: Duration,
@@ -70,6 +71,7 @@ impl Config {
             build: env!("CARGO_PKG_VERSION").to_owned(),
             idle_reap: Duration::from_secs(15 * 60),
             room: crate::guard::room,
+            disk: crate::views::disk,
             interrupt_grace: Duration::from_secs(8),
             place_retry: Duration::from_secs(20),
             limit_margin: Duration::from_secs(60),
@@ -331,6 +333,8 @@ pub struct Hub {
     kept_current: Option<std::time::Instant>,
     kicked: HashMap<String, std::time::Instant>,
     resting: bool,
+    disk_tight: bool,
+    disk_told: Millis,
     warmed_at: HashMap<String, std::time::Instant>,
     queued: HashMap<SessionId, VecDeque<queue_state::Queued>>,
     limits: HashMap<SessionId, limit_state::Limit>,
@@ -514,6 +518,8 @@ impl Hub {
             kept_current: None,
             kicked: Default::default(),
             resting: false,
+            disk_tight: false,
+            disk_told: 0,
             warmed_at: Default::default(),
             queued: Default::default(),
             limits: Default::default(),
@@ -667,6 +673,7 @@ impl Hub {
             }
         }
         hub.waits_answered();
+        hub.sweep_tmp();
         let untitled: Vec<String> = hub.tasks.values().filter(|t| !t.cleared && crate::titles::wants_title(&t.title)).map(|t| t.id.clone()).collect();
         for id in untitled {
             if let Some(t) = hub.tasks.get_mut(&id)
@@ -3005,9 +3012,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         } else {
             workspace_env.extend(crate::worktree::shared_build(Path::new(&cwd0), Path::new(&repo0)));
         }
+        let tmp = if sandbox.is_none() { self.run_tmp(session) } else { None };
+        if let Some(tmp) = &tmp {
+            workspace_env.push(("TMPDIR".into(), tmp.to_string_lossy().into_owned()));
+        }
         workspace_env.extend(egress_env);
         let tasked = self.tasks.values().any(|t| t.session == Some(session));
-        let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
+        let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + tmp.map_or("", |_| rest::TMP_NOTE) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
         if !Path::new(&cwd).is_dir() {
@@ -3140,6 +3151,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 live.interrupt_deadline = None;
                 crate::orphans::clear(&self.cfg.paths.session_dir(&session));
                 let _ = self.apply(session, Input::Agent(AgentEvent::Exited { code }));
+                self.drop_tmp(session);
             }
         }
     }
@@ -3922,6 +3934,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         self.foremen_current();
         self.sweep_deleted(now);
+        self.disk_tick();
         self.start_held();
         let reap_after = self.reap_after();
         let done = self.done_for_now();

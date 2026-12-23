@@ -31,6 +31,16 @@ pub struct Machine {
     pub agents: u32,
 }
 
+impl Machine {
+    pub fn tight(&self) -> bool {
+        tight(self.disk_free, self.disk_total)
+    }
+}
+
+pub fn tight(disk_free: u64, disk_total: u64) -> bool {
+    disk_total > 0 && disk_free < (disk_total / 20).min(3_000_000_000)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Graded {
     pub lens: String,

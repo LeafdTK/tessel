@@ -93,7 +93,7 @@ impl Hub {
     }
 
     pub(super) fn rests(&self) -> bool {
-        self.settings.paused || self.week_spent().is_some()
+        self.settings.paused || self.disk_tight || self.week_spent().is_some()
     }
 
     pub(super) fn rest_tick(&mut self) {

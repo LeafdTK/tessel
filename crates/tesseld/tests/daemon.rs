@@ -5752,6 +5752,62 @@ async fn a_restart_doesnt_ask_another_team_twice() {
 }
 
 #[tokio::test]
+async fn a_run_has_its_own_temp_folder_until_it_is_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut d = Daemon::start(&["perm_allow", "plain+"]).await;
+    let home = d.cfg.paths.home.clone();
+    write_team(&home, "desk", "name: Desk\nmembers: [{name: Writer, does: Writes.}, {name: Checker, does: Checks.}]", &[("write", "name: Write\nsteps:\n  - {by: Writer, prompt: Draft}\n  - {by: Checker, prompt: Check}\n")]);
+    let (c, _) = d.client().await;
+    let head = run_team(&c, "desk/write").await;
+    let first = run_of(&c, head, "the draft", |r| r.steps[0].session.is_some()).await.steps[0].session.unwrap();
+    let asking = until(&c, first, "the writer to ask", |s| s.asking.is_some()).await;
+    let tmp = PathBuf::from(d.backend.spawned.lock().unwrap().last().unwrap().env.iter().find(|(k, _)| k == "TMPDIR").unwrap().1.clone());
+    assert!(tmp.starts_with(home.join("tmp")) && tmp.is_dir());
+    let shut = tmp.join("mod");
+    std::fs::create_dir(&shut).unwrap();
+    std::fs::write(shut.join("a.go"), "x").unwrap();
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o500)).unwrap();
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: first, request_id: asking.asking.unwrap(), decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    let run = run_of(&c, head, "the run to finish", |r| r.done()).await;
+    assert_eq!(run.failed, None);
+    for (_, env) in d.backend.spawned.lock().unwrap().iter().map(|o| ((), &o.env)) {
+        assert!(env.iter().any(|(k, v)| k == "TMPDIR" && Path::new(v) == tmp), "every member shares it");
+    }
+    for _ in 0..200 {
+        if !tmp.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!tmp.exists(), "it's cleared, folders shut to writing included");
+    let left = home.join("tmp").join("deadbeef");
+    std::fs::create_dir_all(&left).unwrap();
+    d.stop().await;
+    d.boot(&["plain+"]).await;
+    let (_c, _) = d.client().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!left.exists(), "what a crash left behind goes at the next start");
+}
+
+#[tokio::test]
+async fn nothing_new_starts_while_the_disk_is_nearly_full() {
+    static FREE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(500_000_000);
+    use std::sync::atomic::Ordering::SeqCst;
+    let d = Daemon::start_with(&["plain+"], |c| c.disk = |_| (FREE.load(SeqCst), 32_000_000_000)).await;
+    write_team(&d.cfg.paths.home, "desk", "name: Desk", &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    let (c, _) = d.client().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let head = run_team(&c, "desk/look").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let held = until(&c, head, "the run", |_| true).await.run.unwrap();
+    assert!(!held.done() && held.steps[0].state == tessel_proto::StepState::Waiting, "{held:?}");
+    let Response::Metrics { metrics } = c.request(Request::Metrics).await.unwrap() else { panic!() };
+    assert!(metrics.machine.is_some());
+    FREE.store(9_000_000_000, SeqCst);
+    assert_eq!(run_of(&c, head, "the run to finish", |r| r.done()).await.failed, None);
+}
+
+#[tokio::test]
 async fn a_light_team_starts_without_your_own_setup_and_others_with_it() {
     let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
     let home = d.cfg.paths.home.clone();
