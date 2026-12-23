@@ -9,7 +9,7 @@ const REMOVED: &str = ".removed";
 const FILE_MAX: u64 = 64 * 1024;
 const MEMORY_MAX: usize = 60;
 const LINE_MAX: usize = 300;
-const TOP: [&str; 11] = ["name", "about", "goal", "icon", "kind", "members", "projects", "calls", "access", "runs_a_day", "description"];
+const TOP: [&str; 12] = ["name", "about", "goal", "icon", "kind", "members", "projects", "calls", "access", "runs_a_day", "light", "description"];
 const MEMBER_KEYS: [&str; 4] = ["name", "does", "model", "role"];
 const ACCESS_KEYS: [&str; 4] = ["servers", "web", "folders", "private"];
 
@@ -160,7 +160,11 @@ pub fn parse(id: &str, yaml: &str) -> Result<Team, String> {
                 Some(n) => t.runs_a_day = Some(n as u32),
                 None => problems.push("runs_a_day is a number, 1 or more".into()),
             },
-            other => problems.push(format!("\"{other}\" isn't something a team has. it has: {}", TOP[..10].join(", "))),
+            "light" => match v.as_bool() {
+                Some(on) => t.light = on,
+                None => problems.push("light is true or false".into()),
+            },
+            other => problems.push(format!("\"{other}\" isn't something a team has. it has: {}", TOP[..11].join(", "))),
         }
     }
     if t.name.is_empty() {
@@ -514,6 +518,13 @@ mod tests {
         assert!(all.contains("runs a command"), "{all}");
         assert!(all.contains("calls gdpr/requests") && !all.contains("calls general/write"), "{all}");
         assert!(all.contains("is for B"), "{all}");
+    }
+
+    #[test]
+    fn a_light_team_says_so_with_true_or_false() {
+        assert!(parse("x", "name: X\nlight: true").unwrap().light);
+        assert!(!parse("x", "name: X").unwrap().light);
+        assert_eq!(parse("x", "name: X\nlight: a bit").unwrap().problems, ["light is true or false"]);
     }
 
     #[test]

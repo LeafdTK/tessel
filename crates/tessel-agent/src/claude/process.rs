@@ -264,8 +264,8 @@ impl ClaudeBackend {
         }
         let mut note = match (guard, lean) {
             (Some(g), _) => g.note.clone(),
-            (None, Some(_)) => super::lean::NOTE.to_owned(),
-            (None, None) => wire::HOST_NOTE.to_owned(),
+            (None, Some(l)) if !l.talks => super::lean::NOTE.to_owned(),
+            (None, _) => wire::HOST_NOTE.to_owned(),
         };
         if opts.tools.is_some() {
             // the server itself is added once it's running (see `first_lines`).
@@ -1110,6 +1110,9 @@ mod tests {
         let chosen = ClaudeBackend::args_with(&SpawnOpts { lean: Some(build), effort: Some("high".into()), ..chat_opts() }, &user);
         assert_eq!(value_of(&chosen, "--effort"), Some("high"), "an effort set on the session wins");
 
+        let talks = tessel_proto::LeanSetup { web: true, subagents: true, talks: true, ..Default::default() };
+        let light = ClaudeBackend::args_with(&SpawnOpts { lean: Some(talks), ..chat_opts() }, &user);
+        assert!(light.iter().any(|a| a == "--strict-mcp-config") && light.iter().any(|a| a.starts_with(wire::HOST_NOTE)), "a clean start, for somebody who answers");
         let plan = ClaudeBackend::args_with(&SpawnOpts { lean: tessel_proto::DaemonSettings::default().lean_for("plan"), ..chat_opts() }, &user);
         let denied: Vec<&str> = value_of(&plan, "--disallowedTools").unwrap().split(',').collect();
         assert!(!denied.contains(&"WebFetch") && !denied.contains(&"Task"), "a planner researches");

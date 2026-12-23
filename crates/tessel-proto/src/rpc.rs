@@ -961,15 +961,16 @@ pub struct LeanSetup {
     pub effort: Option<String>,
     pub web: bool,
     pub subagents: bool,
+    pub talks: bool,
 }
 
 pub fn lean_default(role: &str) -> LeanSetup {
     let low = Some("low".to_owned());
     match role {
-        "build" => LeanSetup { effort: low, web: false, subagents: false },
-        "plan" => LeanSetup { effort: None, web: true, subagents: true },
-        "look" => LeanSetup { effort: Some("medium".to_owned()), web: false, subagents: false },
-        "test" | "triage" => LeanSetup { effort: low, web: false, subagents: false },
+        "build" => LeanSetup { effort: low, web: false, subagents: false, talks: false },
+        "plan" => LeanSetup { effort: None, web: true, subagents: true, talks: false },
+        "look" => LeanSetup { effort: Some("medium".to_owned()), web: false, subagents: false, talks: false },
+        "test" | "triage" => LeanSetup { effort: low, web: false, subagents: false, talks: false },
         _ => LeanSetup::default(),
     }
 }

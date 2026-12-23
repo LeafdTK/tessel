@@ -193,6 +193,9 @@ pub(crate) fn as_yaml(t: &Crew) -> String {
     if let Some(n) = t.runs_a_day {
         out.push_str(&format!("runs_a_day: {n}\n"));
     }
+    if t.light {
+        out.push_str("light: true\n");
+    }
     out
 }
 
@@ -1260,11 +1263,12 @@ mod tests {
             calls: vec!["general/write".into()],
             access: Some(Access { private: true, ..Default::default() }),
             runs_a_day: Some(5),
+            light: true,
             ..Default::default()
         };
         assert_eq!(
             as_yaml(&t),
-            "name: \"GDPR: requests\"\ngoal: \"Nothing sent \\\"early\\\"\"\nmembers:\n  - name: \"Reader\"\n    does: \"Reads: all of it\"\n    model: \"opus\"\nprojects: [\"/code/shop\"]\ncalls: [\"general/write\"]\naccess: {\"private\":true}\nruns_a_day: 5\n"
+            "name: \"GDPR: requests\"\ngoal: \"Nothing sent \\\"early\\\"\"\nmembers:\n  - name: \"Reader\"\n    does: \"Reads: all of it\"\n    model: \"opus\"\nprojects: [\"/code/shop\"]\ncalls: [\"general/write\"]\naccess: {\"private\":true}\nruns_a_day: 5\nlight: true\n"
         );
     }
 }

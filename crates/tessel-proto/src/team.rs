@@ -24,6 +24,8 @@ pub struct Team {
     pub access: Option<Access>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_a_day: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub light: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workflows: Vec<Workflow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

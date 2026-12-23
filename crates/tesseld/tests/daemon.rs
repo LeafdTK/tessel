@@ -5752,6 +5752,24 @@ async fn a_restart_doesnt_ask_another_team_twice() {
 }
 
 #[tokio::test]
+async fn a_light_team_starts_without_your_own_setup_and_others_with_it() {
+    let d = Daemon::start(&["plain+"]).await;
+    let home = d.cfg.paths.home.clone();
+    for (id, light) in [("desk", ""), ("quick", "\nlight: true")] {
+        write_team(&home, id, &format!("name: {id}{light}"), &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    }
+    let (c, _) = d.client().await;
+    for (team, light) in [("desk", false), ("quick", true)] {
+        let run = run_team(&c, &format!("{team}/look")).await;
+        run_of(&c, run, "the look", |r| r.done()).await;
+        let spawned = d.backend.spawned.lock().unwrap();
+        let lean = spawned.last().unwrap().lean.clone();
+        assert_eq!(lean.is_some(), light, "{team}");
+        assert!(lean.is_none_or(|l| l.web && l.subagents && l.talks), "everything Claude Code has itself");
+    }
+}
+
+#[tokio::test]
 async fn a_step_hands_work_to_another_team_and_waits_for_it() {
     let d = Daemon::start(&["plain+"]).await;
     let home = d.cfg.paths.home.clone();

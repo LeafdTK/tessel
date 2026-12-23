@@ -2966,7 +2966,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let limits = team.as_ref().and_then(|(t, _)| t.access.clone());
         let guard = self.support_guard(session).or_else(|| team.as_ref().and_then(|(t, by)| crate::team::guard(t, by.as_deref())));
         let lean = match &guard {
-            Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: limits.as_ref().is_none_or(|l| l.web), subagents: false }),
+            Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: limits.as_ref().is_none_or(|l| l.web), subagents: false, talks: false }),
+            None if team.as_ref().is_some_and(|(t, _)| t.light) => Some(tessel_proto::LeanSetup { effort: None, web: true, subagents: true, talks: true }),
             None => self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" })),
         };
         if self.support_guard(session).is_some() && let Some(k) = self.support_kubeconfig() {

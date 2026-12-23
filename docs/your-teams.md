@@ -44,6 +44,7 @@ access:
 | `projects` | The repositories whose tasks are this team's |
 | `calls` | Which teams, or single pieces of their work, it may start |
 | `runs_a_day` | How often it may start in a day. 20 if you don't say |
+| `light` | `true` starts its agents without your skills, connected tools and own `CLAUDE.md`. Teams with limits always start that way |
 | `access` | Its limits. Leave it out and the team works like any other chat |
 
 With `access`, a team's agents get their own folder and nothing else until you
