@@ -97,6 +97,7 @@ pub enum HubMsg {
     Disconnected { client: ClientId },
     Agent { session: SessionId, generation: u64, output: AgentOutput },
     AgentDrained { session: SessionId, generation: u64 },
+    SealLost(String),
     /// the answer to a request that needed work off the main loop (git, files, the network).
     Reply { client: ClientId, id: u64, result: Result<Response, RpcError> },
     /// a worktree finished being made (or failed) for a pending create.
@@ -366,6 +367,7 @@ pub struct Hub {
     refused: HashMap<SessionId, (u32, Millis)>,
     heard_ts: VecDeque<String>,
     egress: Option<crate::egress::Egress>,
+    seal_down: Option<String>,
     triggers: triggers_state::State,
     asks: HashMap<(SessionId, String), (ClientId, u64)>,
     choices_kept: HashMap<String, (Millis, Vec<tessel_proto::Choice>)>,
@@ -546,6 +548,7 @@ impl Hub {
             refused: HashMap::new(),
             heard_ts: VecDeque::new(),
             egress: None,
+            seal_down: None,
             triggers: Default::default(),
             asks: HashMap::new(),
             choices_kept: HashMap::new(),
@@ -563,10 +566,15 @@ impl Hub {
         hub.usage = std::fs::read_to_string(hub.cfg.paths.home.join("usage.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         hub.settings = load_settings(&hub.cfg.paths.settings());
         hub.meter = crate::meter::load(&hub.cfg.paths.home);
-        hub.egress = match crate::egress::Egress::start(hub.cfg.paths.home.join("egress"), hub.agent_keys()).await {
+        let tx = hub.tx.clone();
+        let lost = move |why| {
+            let _ = tx.send(HubMsg::SealLost(why));
+        };
+        hub.egress = match crate::egress::Egress::start(hub.cfg.paths.home.join("egress"), hub.agent_keys(), lost).await {
             Ok(e) => Some(e),
             Err(e) => {
                 eprintln!("tesseld: keys won't reach agents: {e}");
+                hub.seal_down = Some(e.to_string());
                 None
             }
         };
@@ -804,11 +812,12 @@ impl Hub {
         let mut released = Vec::new();
         let ids: Vec<SessionId> = self.sessions.keys().copied().collect();
         for s in ids {
+            let sealed = self.is_sealed(s);
             let Some(live) = self.sessions.get_mut(&s) else { continue };
             let Some(agent) = live.agent.take() else { continue };
-            if live.state.mid_turn() && !agent.can_hand_over() {
+            if sealed || (live.state.mid_turn() && !agent.can_hand_over()) {
                 agent.kill();
-                cut_short += 1;
+                cut_short += u32::from(live.state.mid_turn());
                 continue;
             }
             let generation = live.generation;
@@ -970,6 +979,7 @@ impl Hub {
             }
             HubMsg::Agent { session, generation, output } => self.agent_output(session, generation, output),
             HubMsg::AgentDrained { .. } => {}
+            HubMsg::SealLost(why) => self.seal_lost(why),
             HubMsg::RecheckMcp { session, generation } => {
                 if let Some(live) = self.sessions.get(&session).filter(|l| l.generation == generation)
                     && let Some(agent) = &live.agent
@@ -1128,8 +1138,15 @@ impl Hub {
                 if let Some(task) = &task {
                     self.task_started(task, &result);
                 }
+                let shut = match &result {
+                    Ok(Response::Session { summary }) => self.chat_shut(summary.id).map(|why| (summary.id, why)),
+                    _ => None,
+                };
+                if let Some((session, why)) = &shut {
+                    self.hold_shut(*session, why);
+                }
                 // the new workspace's setup runs where you can watch it: a terminal of its own.
-                if let (Ok(Response::Session { summary }), Some(cmd)) = (&result, setup) {
+                if let (Ok(Response::Session { summary }), Some(cmd)) = (&result, setup.filter(|_| shut.is_none())) {
                     let (session, cwd) = (summary.id, summary.cwd.clone());
                     match self.open_term(Some(session), cwd, vec![cmd], 120, 32, false) {
                         Ok(info) => {
@@ -1287,6 +1304,11 @@ impl Hub {
                     Ok(t) => t,
                     Err(e) => return Some(Err(e)),
                 };
+                if (prompt.is_some() || !attachments.is_empty() || worktree.is_some())
+                    && let Some(why) = self.shut_at(&cwd)
+                {
+                    return Some(Err(RpcError::new(ErrorCode::Conflict, why)));
+                }
                 let create = Create { cmd_id, cwd: cwd.clone(), goal, prompt, attachments, model, parent, fork: None, task: None, linked: Vec::new(), team };
                 match worktree {
                     None => self.create_session(create, cwd, None),
@@ -1664,6 +1686,9 @@ impl Hub {
                 };
                 let create = Create { cmd_id, cwd: st.meta.cwd.clone(), goal: Some(format!("{} (fork)", st.meta.goal)), prompt: None, attachments: Vec::new(), model: st.model.clone(), parent: None, fork: Some(fork), task: None, linked: st.meta.linked_dirs.clone(), team: st.meta.team.clone() };
                 if workspace {
+                    if let Some(why) = self.chat_shut(session) {
+                        return Some(Err(RpcError::new(ErrorCode::Conflict, why)));
+                    }
                     // a worktree branched from where this one is now: its commit, not the repo's default.
                     let spec = WorktreeSpec { base: Some("HEAD".into()), name: None, ..Default::default() };
                     self.make_worktree(client, id, create, spec);
@@ -1903,6 +1928,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 }
                 if self.proving.contains(&session) {
                     return Some(Err(RpcError::new(ErrorCode::Conflict, "it's being proved already")));
+                }
+                if let Some(why) = self.chat_shut(session) {
+                    return Some(Err(RpcError::new(ErrorCode::Conflict, why)));
                 }
                 self.start_proof(session, anyway, false);
                 Ok(Response::Ack)
@@ -2947,7 +2975,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             workspace_env.push(("TESSEL_HOME".into(), self.cfg.paths.home.to_string_lossy().into_owned()));
         }
         let (cwd0, repo0) = self.sessions.get(&session).map(|l| (l.state.meta.cwd.clone(), l.state.meta.worktree.as_ref().map_or_else(|| l.state.meta.cwd.clone(), |w| w.repo.clone()))).ok_or_else(|| not_found(session))?;
-        let (egress_env, sandbox) = self.egress_for(session, &cwd0, &repo0);
+        let (egress_env, sandbox) = match self.egress_for(session, &cwd0, &repo0) {
+            Ok(way) => way,
+            Err(why) => {
+                self.say_in(session, &why);
+                return Err(RpcError::new(ErrorCode::Conflict, why));
+            }
+        };
         if self.tasks.values().any(|t| t.walk && t.session == Some(session)) {
             crate::worktree::own_target(Path::new(&cwd0), Path::new(&repo0));
         } else {
@@ -3094,6 +3128,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     // ---- state changes -----------------------------------------------------
 
     pub(super) fn start_proof(&mut self, session: SessionId, anyway: bool, only_if_changed: bool) {
+        if let Some(why) = self.chat_shut(session) {
+            self.hold_shut(session, &why);
+            return;
+        }
         let Some(live) = self.sessions.get(&session) else { return };
         let ws = std::path::PathBuf::from(&live.state.meta.cwd);
         let root = live.state.meta.worktree.as_ref().map_or_else(|| ws.clone(), |w| std::path::PathBuf::from(&w.repo));
@@ -4121,6 +4159,8 @@ mod rest;
 mod reach;
 #[path = "hub_hands.rs"]
 mod hands;
+#[path = "hub_seal.rs"]
+mod seal_state;
 
 #[path = "hub_teams.rs"]
 mod teams;

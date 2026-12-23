@@ -6241,3 +6241,81 @@ async fn a_sealed_agent_runs_nothing_outside_its_seal_through_tessel() {
     assert_eq!(r.w.asks(s, &r.ways_to_run(s)[0].1).await, "yes", "started again in a repository that isn't sealed any more");
     r.w.stop().await;
 }
+
+fn noticed(items: &[tessel_proto::Item], text: &str) -> usize {
+    items.iter().filter(|i| matches!(&i.body, ItemBody::Notice { text: t, .. } if t.contains(text))).count()
+}
+
+const SEALED: &str = "[sandbox]\nsealed = true\n[scripts]\nsetup = \"touch \\\"$TESSEL_ROOT_PATH/setup-ran\\\"\"\n";
+
+#[tokio::test]
+async fn nothing_starts_in_a_sealed_repository_when_its_way_out_cant_start() {
+    let mut d = Daemon::start_with(&["plain+"], |cfg| std::fs::write(cfg.paths.home.join("egress"), "in the way").unwrap()).await;
+    let (sealed, open) = (task_repo(&d, "vault", SEALED), task_repo(&d, "open", ""));
+    let c = d.client().await.0;
+    let says = |what: &str, e: String| assert!(e.contains("vault is sealed") && e.contains("tesselctl daemon restart"), "{what}: {e}");
+    let at = sealed.to_string_lossy().into_owned();
+    let new = |worktree: Option<WorktreeSpec>, prompt: Option<&str>| Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: at.clone(), worktree, goal: None, prompt: prompt.map(Into::into), model: None, parent: None, attachments: vec![] };
+    says("a chat", refused(c.request(new(None, Some("hi"))).await).message);
+    says("a workspace", refused(c.request(new(Some(WorktreeSpec::default()), None)).await).message);
+    let Response::Session { summary: chat } = c.request(new(None, None)).await.unwrap() else { panic!() };
+    let send = |text: &str| Request::SessionSend { cmd_id: Uuid::new_v4(), session: chat.id, text: text.into(), attachments: vec![], queue: false };
+    says("a message", refused(c.request(send("hi")).await).message);
+    says("the same again", refused(c.request(send("hi")).await).message);
+    assert_eq!(noticed(&snapshot(&c, chat.id).await.items, "vault is sealed"), 1, "the chat says it, once");
+    says("a proof", refused(c.request(Request::ProofRun { session: chat.id, anyway: true }).await).message);
+    says("a checkup", refused(c.request(Request::Checkup { repo: at.clone() }).await).message);
+    for plan in [false, true] {
+        let mut req = new_task(&sealed, "Look", vec![], None);
+        if let Request::TaskCreate { plan: p, .. } = &mut req {
+            *p = plan;
+        }
+        let Response::Task { task } = c.request(req).await.unwrap() else { panic!() };
+        let task = task_until(&c, &task.id, "back in draft", |t| t.state == tessel_proto::task::TaskState::Draft).await;
+        says("a task", task.notes.last().unwrap().text.clone());
+        assert_eq!(task.session, None);
+    }
+    assert!(d.backend.spawned.lock().unwrap().is_empty() && !sealed.join("setup-ran").exists());
+    assert_eq!(git(&sealed, &["worktree", "list"]).lines().count(), 1, "no workspace was made");
+
+    let other = create(&c, &open.to_string_lossy(), Some("hi")).await;
+    until(&c, other.id, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await;
+
+    d.stop().await;
+    std::fs::remove_file(d.cfg.paths.home.join("egress")).unwrap();
+    d.boot(&["plain+"]).await;
+    let c = d.client().await.0;
+    c.request(send("again")).await.unwrap();
+    until(&c, chat.id, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    assert!(d.backend.spawned.lock().unwrap()[0].env.iter().any(|(k, _)| k == "HTTPS_PROXY"));
+}
+
+#[tokio::test]
+async fn sealed_agents_stop_when_their_way_out_goes_away() {
+    let r = with_things_to_run(|_| {}).await;
+    let vault = r.home.join("vault");
+    std::fs::create_dir_all(vault.join(".tessel")).unwrap();
+    std::fs::write(vault.join(".tessel/settings.toml"), "[sandbox]\nsealed = true\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&vault, args);
+    }
+    let sealed = r.agent(&vault, None).await;
+    let open = r.agent(&r.home.join("open"), None).await;
+    let Response::Task { task } = r.c.request(new_task(&vault, "Look", vec![], None)).await.unwrap() else { panic!() };
+    let task = task_until(&r.c, &task.id, "started", |t| t.session.is_some()).await;
+    let working = task.session.unwrap();
+    until(&r.c, working, "its agent", |s| s.warm).await;
+
+    r.w.running.hub.send(HubMsg::SealLost("its port was closed".into())).unwrap();
+    for s in [sealed, working] {
+        until(&r.c, s, "stopped", |s| !s.warm).await;
+        assert_eq!(noticed(&snapshot(&r.c, s).await.items, "vault is sealed"), 1);
+    }
+    let held = task_until(&r.c, &task.id, "held", |t| t.state == tessel_proto::task::TaskState::Review).await;
+    assert!(held.ask.as_deref().is_some_and(|a| a.contains("its port was closed") && a.contains("tesselctl daemon restart")), "{:?}", held.ask);
+    let send = |s: SessionId| Request::SessionSend { cmd_id: Uuid::new_v4(), session: s, text: "go on".into(), attachments: vec![], queue: false };
+    assert!(refused(r.c.request(send(sealed)).await).message.contains("vault is sealed"));
+    r.c.request(send(open)).await.unwrap();
+    assert!(list(&r.c).await.iter().any(|s| s.id == open && s.warm), "one that isn't sealed carries on");
+    r.w.stop().await;
+}

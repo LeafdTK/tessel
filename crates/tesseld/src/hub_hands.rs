@@ -34,7 +34,7 @@ impl Hub {
 
     pub(super) fn hands_may(&self, client: ClientId, req: &Request) -> Result<(), RpcError> {
         let Some(me) = self.asking_agent(client) else { return Ok(()) };
-        if self.egress.as_ref().is_some_and(|e| e.sealed(me)) && !self.stays_sealed(me, req) {
+        if self.is_sealed(me) && !self.stays_sealed(me, req) {
             return Err(RpcError::new(ErrorCode::Conflict, "this chat is sealed, and that would happen outside its seal: use your own tools for it, or ask the person to do it"));
         }
         if self.asks_first(me) && self.runs_commands(req) {

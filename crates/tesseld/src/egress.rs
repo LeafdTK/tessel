@@ -10,9 +10,12 @@ use tessel_proto::SessionId;
 use tessel_proto::keys::{KeyInfo, KeyUse};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinHandle;
 
 pub const ALWAYS: [&str; 4] = ["anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai"];
 const USES_KEPT: usize = 500;
+const ACCEPT_TRIES: u32 = 50;
+const ACCEPT_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 const OPEN_PORTS: std::ops::RangeInclusive<u16> = 27610..=27625;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -161,23 +164,43 @@ async fn open_listener() -> std::io::Result<TcpListener> {
     TcpListener::bind(("127.0.0.1", 0)).await
 }
 
-fn listen(shared: Arc<Shared>, listener: TcpListener, sealed: bool) {
+fn listen(shared: Arc<Shared>, listener: TcpListener, sealed: bool) -> JoinHandle<std::io::Error> {
     tokio::spawn(async move {
-        while let Ok((conn, _)) = listener.accept().await {
-            let shared = shared.clone();
-            tokio::spawn(async move {
-                let _ = serve(shared, conn, sealed).await;
-            });
+        let mut failed = 0;
+        loop {
+            match listener.accept().await {
+                Ok((conn, _)) => {
+                    failed = 0;
+                    let shared = shared.clone();
+                    tokio::spawn(async move {
+                        let _ = serve(shared, conn, sealed).await;
+                    });
+                }
+                Err(e) if failed >= ACCEPT_TRIES => return e,
+                Err(_) => {
+                    failed += 1;
+                    tokio::time::sleep(ACCEPT_WAIT).await;
+                }
+            }
         }
+    })
+}
+
+fn tell_when_gone(listening: JoinHandle<std::io::Error>, lost: impl FnOnce(String) + Send + 'static) {
+    tokio::spawn(async move {
+        lost(match listening.await {
+            Ok(e) => e.to_string(),
+            Err(e) => e.to_string(),
+        });
     });
 }
 
 impl Egress {
-    pub async fn start(dir: PathBuf, keys: Vec<(KeyInfo, String)>) -> std::io::Result<Self> {
-        Self::start_with(dir, keys, Vec::new()).await
+    pub async fn start(dir: PathBuf, keys: Vec<(KeyInfo, String)>, lost: impl FnOnce(String) + Send + 'static) -> std::io::Result<Self> {
+        Self::start_with(dir, keys, Vec::new(), lost).await
     }
 
-    pub async fn start_with(dir: PathBuf, keys: Vec<(KeyInfo, String)>, extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>) -> std::io::Result<Self> {
+    pub async fn start_with(dir: PathBuf, keys: Vec<(KeyInfo, String)>, extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>, lost: impl FnOnce(String) + Send + 'static) -> std::io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
         let (listener, sealed) = (open_listener().await?, TcpListener::bind(("127.0.0.1", 0)).await?);
         let (port, sealed_port) = (listener.local_addr()?.port(), sealed.local_addr()?.port());
@@ -209,7 +232,7 @@ impl Egress {
         let ca = std::fs::read_to_string(dir.join("ca.pem")).unwrap_or_default();
         std::fs::write(dir.join("bundle.pem"), format!("{roots}\n{ca}"))?;
         listen(egress.shared.clone(), listener, false);
-        listen(egress.shared.clone(), sealed, true);
+        tell_when_gone(listen(egress.shared.clone(), sealed, true), lost);
         Ok(egress)
     }
 
@@ -566,7 +589,7 @@ mod tests {
         let (port, upstream_ca) = upstream().await;
         let dir = tempfile::tempdir().unwrap();
         let key = KeyInfo { name: "test".into(), hosts: vec!["localhost".into()], header: "authorization".into(), format: "Bearer {key}".into(), methods: vec!["GET".into()], paths: vec!["/ok*".into()], ..Default::default() };
-        let eg = Egress::start_with(dir.path().to_path_buf(), vec![(key, "s3cret".into())], vec![upstream_ca]).await.unwrap();
+        let eg = Egress::start_with(dir.path().to_path_buf(), vec![(key, "s3cret".into())], vec![upstream_ca], |_| {}).await.unwrap();
         let token = eg.scope(Scope { session: None, sealed: false, allow: vec![] });
         assert_eq!(through(&eg, &token, port, "GET", "/ok/1?x=2").await, "200 GET /ok/1?x=2 Bearer s3cret", "the real secret, swapped in for the placeholder");
         let no = through(&eg, &token, port, "GET", "/admin").await;
@@ -585,7 +608,7 @@ mod tests {
     #[tokio::test]
     async fn a_sealed_agent_is_refused_anywhere_else() {
         let dir = tempfile::tempdir().unwrap();
-        let eg = Egress::start(dir.path().to_path_buf(), vec![]).await.unwrap();
+        let eg = Egress::start(dir.path().to_path_buf(), vec![], |_| {}).await.unwrap();
         let token = eg.scope(Scope { session: None, sealed: true, allow: vec![] });
         let mut c = TcpStream::connect(("127.0.0.1", eg.port)).await.unwrap();
         let auth = base64::engine::general_purpose::STANDARD.encode(format!("tessel:{token}"));
@@ -614,7 +637,7 @@ mod tests {
     async fn a_sealed_agent_that_drops_its_token_is_refused_and_an_open_one_carries_on() {
         let (there, _) = upstream().await;
         let dir = tempfile::tempdir().unwrap();
-        let eg = Egress::start(dir.path().to_path_buf(), vec![]).await.unwrap();
+        let eg = Egress::start(dir.path().to_path_buf(), vec![], |_| {}).await.unwrap();
         let sealed = eg.scope(Scope { session: Some(SessionId::new()), sealed: true, allow: vec![] });
         let open = eg.scope(Scope { session: Some(SessionId::new()), sealed: false, allow: vec![] });
         let at = given(&eg, &sealed, true);
@@ -640,7 +663,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn git_sends_its_token_only_once_asked_and_still_gets_through_as_itself() {
         let dir = tempfile::tempdir().unwrap();
-        let eg = Egress::start(dir.path().to_path_buf(), vec![]).await.unwrap();
+        let eg = Egress::start(dir.path().to_path_buf(), vec![], |_| {}).await.unwrap();
         let me = SessionId::new();
         let token = eg.scope(Scope { session: Some(me), sealed: true, allow: vec![] });
         let mut git = tokio::process::Command::new("git");
@@ -668,5 +691,17 @@ mod tests {
             assert!(!allowed_host(&sealed, &keys, no), "{no}");
         }
         assert!(allowed_host(&Scope { sealed: false, ..sealed }, &keys, "evil.com"), "an open agent goes anywhere; keys are only added where they belong");
+    }
+
+    #[tokio::test]
+    async fn a_port_that_goes_away_is_said() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let listening = tokio::spawn(async { std::io::Error::other("its port was closed") });
+        tell_when_gone(listening, { let tx = tx.clone(); move |why| tx.send(why).unwrap() });
+        assert_eq!(rx.recv().await.unwrap(), "its port was closed");
+        let listening = tokio::spawn(std::future::pending::<std::io::Error>());
+        listening.abort();
+        tell_when_gone(listening, move |why| tx.send(why).unwrap());
+        assert!(rx.recv().await.unwrap().contains("cancelled"));
     }
 }

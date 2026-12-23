@@ -126,7 +126,7 @@ impl Hub {
         }
     }
 
-    fn task_of(&self, session: SessionId) -> Option<String> {
+    pub(super) fn task_of(&self, session: SessionId) -> Option<String> {
         self.tasks.values().find(|t| t.session == Some(session) && !t.state.finished()).map(|t| t.id.clone())
     }
 
@@ -671,6 +671,11 @@ impl Hub {
     }
 
     pub(super) fn start_task(&mut self, id: &str) {
+        if let Some(why) = self.task_shut(id) {
+            self.back_to_draft(id, FailureClass::EnvBlocked, why);
+            self.task_saved(id);
+            return;
+        }
         if self.tasks.get(id).is_some_and(|t| t.plan) {
             self.start_planner(id);
             return;
@@ -842,8 +847,7 @@ impl Hub {
                 if self.hands_off() {
                     self.set_aside(id, Some(FailureClass::Infra), why);
                 } else {
-                    self.note(id, "tessel", why.clone());
-                    let _ = self.advance_fact(id, TaskState::Draft, Fact::new(Kind::Held, why).failed(FailureClass::Infra));
+                    self.back_to_draft(id, FailureClass::Infra, why);
                 }
             }
         }
@@ -2188,6 +2192,9 @@ Then stop."
             return Err(RpcError::new(ErrorCode::Invalid, format!("{repo} isn't a folder here")));
         }
         let root = board::repo_root(path);
+        if let Some(why) = self.seal_shut(repo, &root.to_string_lossy()) {
+            return Err(RpcError::new(ErrorCode::Conflict, why));
+        }
         let key = root.to_string_lossy().into_owned();
         if !self.checkups.insert(key.clone()) {
             return Err(RpcError::new(ErrorCode::Conflict, "a checkup of it is running already"));
@@ -2517,8 +2524,11 @@ impl Hub {
         Ok(self.keys_response())
     }
 
-    pub(super) fn egress_for(&self, session: SessionId, cwd: &str, repo: &str) -> (Vec<(String, String)>, Option<String>) {
-        let Some(eg) = &self.egress else { return (Vec::new(), None) };
+    pub(super) fn egress_for(&self, session: SessionId, cwd: &str, repo: &str) -> Result<(Vec<(String, String)>, Option<String>), String> {
+        if let Some(why) = self.seal_shut(cwd, repo) {
+            return Err(why);
+        }
+        let Some(eg) = &self.egress else { return Ok((Vec::new(), None)) };
         let sb = crate::sandbox::config(std::path::Path::new(cwd), std::path::Path::new(repo));
         let keys: Vec<_> = crate::keys::load(&self.cfg.paths.home).into_iter().filter(crate::keys::for_agents).collect();
         let brokered = keys.iter().any(|k| crate::keys::secret(&self.cfg.paths.home, &k.name).is_some());
@@ -2527,7 +2537,7 @@ impl Hub {
                 eg.scope(crate::egress::Scope { session: Some(session), sealed: false, allow: Vec::new() });
             }
             let placeholders = keys.iter().filter_map(|k| k.env.clone().map(|e| (e, k.placeholder()))).collect();
-            return (placeholders, None);
+            return Ok((placeholders, None));
         }
         let token = eg.scope(crate::egress::Scope { session: Some(session), sealed: sb.sealed, allow: sb.allow });
         let env = eg.env(&token, sb.sealed, &keys);
@@ -2535,7 +2545,7 @@ impl Hub {
             let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
             crate::sandbox::profile(std::path::Path::new(cwd), std::path::Path::new(repo), &home, &self.cfg.paths.home, &eg.open_ports())
         });
-        (env, profile)
+        Ok((env, profile))
     }
 }
 
