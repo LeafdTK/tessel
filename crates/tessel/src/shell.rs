@@ -1299,6 +1299,9 @@ impl Shell {
                 if is_open && was_busy && !summary.run_state.is_busy() {
                     self.workspace_touched();
                 }
+                if self.ws_session == Some(summary.id) && self.ws.pr.is_some() && self.model.summary(summary.id).is_some_and(|s| s.pr != summary.pr) {
+                    self.cmd(Cmd::Pr(summary.id));
+                }
                 // a turn ending may have changed its workspace's scripts (an agent asked to write them).
                 if was_busy && !summary.run_state.is_busy() {
                     // the glow under its glass goes green and fades.

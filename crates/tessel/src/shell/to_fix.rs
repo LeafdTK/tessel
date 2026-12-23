@@ -159,11 +159,28 @@ impl Shell {
         }
     }
 
-    fn other_failing(&self, session: SessionId) -> Vec<(String, Option<String>)> {
-        match self.ws.pr.as_ref().filter(|_| self.ws_session == Some(session)) {
+    fn failed_checks(&self, session: SessionId, mut told: Vec<Fix>) -> Vec<Fix> {
+        let failing: Vec<(String, Option<String>)> = match self.ws.pr.as_ref().filter(|_| self.ws_session == Some(session)) {
             Some(status) => status.pr.iter().flat_map(|p| &p.checks).filter(|c| c.state == tessel_proto::CheckState::Failing).map(|c| (c.name.clone(), c.url.clone())).collect(),
-            None => self.model.summary(session).and_then(|s| s.pr.as_ref()).filter(|w| w.standing == tessel_proto::PrStanding::Failed).map(|w| w.failed.iter().map(|n| (n.clone(), None)).collect()).unwrap_or_default(),
+            None => {
+                let watch = self.model.summary(session).and_then(|s| s.pr.as_ref()).filter(|w| w.standing == PrStanding::Failed);
+                let more = watch.into_iter().flat_map(|w| &w.failed).filter(|n| !told.iter().any(|f| f.title == **n));
+                told.iter().map(|f| (f.title.clone(), f.url.clone())).chain(more.map(|n| (n.clone(), None))).collect()
+            }
+        };
+        let mut all: Vec<Fix> = Vec::new();
+        for (name, url) in failing {
+            let same = told.iter().position(|f| f.title == name && f.url == url).or_else(|| told.iter().position(|f| f.title == name));
+            all.push(match same {
+                Some(at) => told.remove(at),
+                None => {
+                    let n = all.iter().filter(|f| f.title == name).count();
+                    let id = if n == 0 { name.clone() } else { format!("{name} {}", n + 1) };
+                    Fix { id: format!("check-{id}"), key: format!("check {id}"), rank: CHECK, source: Source::Check, title: name, detail: "Failed on GitHub".into(), body: String::new(), log: true, url }
+                }
+            });
         }
+        all
     }
 
     fn fixes(&self, session: SessionId) -> Vec<Fix> {
@@ -178,12 +195,9 @@ impl Shell {
             let base = self.pr_of(session).map_or("its base branch", |p| p.base.as_str());
             all.extend(from_pr(&tessel_proto::PrFeedback { base: base.to_owned(), conflicts: true, ..Default::default() }));
         }
-        let mut known: HashSet<String> = all.iter().map(|f| f.title.clone()).collect();
-        for (name, url) in self.other_failing(session) {
-            if known.insert(name.clone()) {
-                all.push(Fix { id: format!("check-{name}"), key: format!("check {name}"), rank: CHECK, source: Source::Check, title: name, detail: "Failed on GitHub".into(), body: String::new(), log: true, url });
-            }
-        }
+        let (told, rest): (Vec<Fix>, Vec<Fix>) = all.into_iter().partition(|f| f.rank == CHECK);
+        let mut all = rest;
+        all.extend(self.failed_checks(session, told));
         all.extend(s.and_then(|s| s.proof.as_ref()).map(from_proof).unwrap_or_default());
         all.sort_by_key(|f| f.rank);
         all

@@ -1055,9 +1055,9 @@ fn checks_show_the_pull_request_and_refresh_on_request(cx: &mut TestAppContext) 
     };
     rig.feed(cx, vec![UiEvent::Git { session: idle.id, summary: git(vec![]) }, UiEvent::Pr { session: idle.id, status: PrStatus { pr: Some(pr), note: None } }]);
     assert!(rig.exists(cx, "pr-link") && rig.exists(cx, "fix-check-test"));
-    assert!(!rig.exists(cx, ("check", 0usize)), "what passed is one line");
+    assert!(rig.exists(cx, ("check", 0usize)) && rig.exists(cx, ("check", 1usize)), "with one failing, its list is open");
     rig.click(cx, "checks-github");
-    assert!(rig.exists(cx, ("check", 0usize)), "that opens");
+    assert!(!rig.exists(cx, ("check", 1usize)), "and folds");
     rig.click(cx, "checks-refresh");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Pr(_))));
 
@@ -4151,7 +4151,7 @@ fn what_a_pull_request_needs_goes_to_its_chat_without_what_was_unticked(cx: &mut
     rig.press(cx, "alt-cmd-i");
     rig.click(cx, "tab-checks");
     rig.shell.update(cx, |s, _| s.ask_to_fix(sid(1)));
-    let pr = PrSummary { number: 42, title: "Coupons".into(), url: "https://example.com/pr/42".into(), state: "OPEN".into(), draft: false, base: "main".into(), head: "coupons".into(), checks: vec![] };
+    let pr = PrSummary { number: 42, title: "Coupons".into(), url: "https://example.com/pr/42".into(), state: "OPEN".into(), draft: false, base: "main".into(), head: "coupons".into(), checks: ["unit", "lint"].map(|name| tessel_proto::Check { name: name.into(), state: CheckState::Failing, url: None }).to_vec() };
     rig.feed(cx, vec![UiEvent::Git { session: sid(1), summary: git(vec![]) }, UiEvent::Pr { session: sid(1), status: PrStatus { pr: Some(pr), note: None } }]);
     let check = |id: &str| tessel_proto::FailedCheck { id: id.into(), name: id.into(), log: "boom".into(), ..Default::default() };
     let feedback = tessel_proto::PrFeedback { base: "main".into(), conflicts: true, checks: vec![check("unit"), check("lint")], ..Default::default() };
@@ -4198,7 +4198,21 @@ fn every_failing_check_is_something_to_fix_and_the_chat_is_not_done(cx: &mut Tes
     let pr = PrSummary { number: 42, title: "Coupons".into(), url: "https://example.com/pr/42".into(), state: "OPEN".into(), draft: false, base: "main".into(), head: "coupons".into(), checks };
     rig.feed(cx, vec![UiEvent::Git { session: sid(1), summary: git(vec![]) }, UiEvent::Pr { session: sid(1), status: PrStatus { pr: Some(pr), note: None } }]);
     assert_eq!(rig.shell.read_with(cx, |s, _| s.fix_count(sid(1))), 2);
+    assert!(rig.exists(cx, ("check", 0usize)) && rig.exists(cx, ("check", 1usize)), "github's list has them too");
+    let stale = tessel_proto::PrFeedback { base: "main".into(), checks: ["unit", "docs"].map(|n| tessel_proto::FailedCheck { id: n.into(), name: n.into(), ..Default::default() }).to_vec(), ..Default::default() };
+    rig.shell.update(cx, |s, _| s.to_fix.found = Some(stale));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.fix_count(sid(1))), 2, "both counts come from the pull request's own checks");
+    rig.shell.update(cx, |s, _| s.to_fix.found = None);
     rig.asked();
+    rig.feed(cx, vec![UiEvent::Session(read)]);
+    assert!(!rig.asked().iter().any(|c| matches!(c, Cmd::Pr(_))));
+    let mut more = merged.clone();
+    if let Some(w) = more.pr.as_mut() {
+        w.standing = tessel_proto::PrStanding::Failed;
+        w.failed.push("unit".into());
+    }
+    rig.feed(cx, vec![UiEvent::Session(more)]);
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Pr(id) if *id == sid(1))), "the checks are read again when the daemon sees them change");
     rig.click(cx, "fix-send");
     assert!(matches!(rig.asked().as_slice(), [Cmd::Send { text, .. }] if text.contains("- lint") && text.contains("- unit")));
 }

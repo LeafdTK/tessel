@@ -120,7 +120,7 @@ pub fn reply(cmd: &Cmd) -> Vec<UiEvent> {
             one(made("folder", entries).map(|entries| UiEvent::Dir { session: *session, path: path.clone(), entries }))
         }
         Cmd::Read { session, path } => one(made("file", json!({"path": path, "text": CODE, "binary": false, "truncated": false, "size": CODE.len()})).map(|file| UiEvent::File { session: *session, file })),
-        Cmd::Pr(session) => one(made("pull request", json!({"pr": {"number": 42, "title": "Coupons at checkout", "url": "https://github.com/you/shop/pull/42", "state": "OPEN", "base": "main", "head": "coupons", "checks": [{"name": "test (ubuntu-latest, stable)", "state": "passing"}, {"name": "lint", "state": "failing"}, {"name": "preview", "state": "pending"}]}})).map(|status| UiEvent::Pr { session: *session, status })),
+        Cmd::Pr(session) => one(pull_request(*session, &["lint"])),
         Cmd::WorkflowOptions { workflow, input, .. } => {
             let choice = |v: &str| tessel_proto::Choice { value: v.into(), label: v.into(), note: None };
             vec![UiEvent::Choices { workflow: workflow.clone(), input: input.clone(), result: Ok(vec![choice("v1.4.0"), choice("v1.3.0")]) }]
@@ -133,6 +133,14 @@ pub fn reply(cmd: &Cmd) -> Vec<UiEvent> {
         }
         _ => Vec::new(),
     }
+}
+
+pub(super) const FAILED: [&str; 2] = ["unit tests (ubuntu-latest, stable)", "lint"];
+
+pub(super) fn pull_request(session: SessionId, failed: &[&str]) -> Option<UiEvent> {
+    let state = |name: &str| if failed.contains(&name) { "failing" } else { "passing" };
+    let checks: Vec<Value> = FAILED.iter().map(|n| json!({"name": n, "state": state(n), "url": "https://github.com/acme/shop/actions/runs/1"})).chain([json!({"name": "preview", "state": "pending"})]).collect();
+    made("pull request", json!({"pr": {"number": 42, "title": "Coupons at checkout", "url": "https://github.com/acme/shop/pull/42", "state": "OPEN", "base": "main", "head": "coupons", "checks": checks}})).map(|status| UiEvent::Pr { session, status })
 }
 
 fn models() -> Vec<ModelInfo> {
@@ -253,19 +261,24 @@ pub(super) fn starts() -> tessel_proto::Starts {
 }
 
 pub(super) fn to_fix() -> tessel_proto::PrFeedback {
-    let comment = |id: &str, author: &str, text: &str, review: Option<&str>, at: Option<(&str, u32)>| tessel_proto::PrComment { id: id.into(), author: author.into(), text: text.into(), review: review.map(str::to_owned), path: at.map(|a| a.0.to_owned()), line: at.map(|a| a.1), url: Some("https://github.com/acme/shop/pull/214#discussion".into()) };
+    let comment = |id: &str, author: &str, text: &str, review: Option<&str>, at: Option<(&str, u32)>| tessel_proto::PrComment { id: id.into(), author: author.into(), text: text.into(), review: review.map(str::to_owned), path: at.map(|a| a.0.to_owned()), line: at.map(|a| a.1), url: Some("https://github.com/acme/shop/pull/42#discussion".into()) };
     tessel_proto::PrFeedback {
-        number: 214,
+        number: 42,
         title: "Coupons at checkout".into(),
-        url: "https://github.com/acme/shop/pull/214".into(),
+        url: "https://github.com/acme/shop/pull/42".into(),
         base: "main".into(),
-        head: "tessel/coupons-at-checkout".into(),
+        head: "coupons".into(),
         conflicts: true,
         checks: vec![tessel_proto::FailedCheck {
             id: "check-unit".into(),
-            name: "unit tests (ubuntu-latest, stable)".into(),
+            name: FAILED[0].into(),
             url: Some("https://github.com/acme/shop/actions/runs/1".into()),
             log: "running 214 tests\ntest cart::coupon::fixed_never_below_zero ... FAILED\n\nassertion `left == right` failed\n  left: Money(-250)\n right: Money(0)\n  at src/cart/coupon.rs:88:9\n\ntest result: FAILED. 213 passed; 1 failed".into(),
+        }, tessel_proto::FailedCheck {
+            id: "check-lint".into(),
+            name: FAILED[1].into(),
+            url: Some("https://github.com/acme/shop/actions/runs/1".into()),
+            log: "error: this `if` has identical blocks\n  --> src/cart/coupon.rs:41:9".into(),
         }],
         comments: vec![
             comment("c1", "samortiz", "This rounds up for half cents. Accounting wants it rounded down, the same way the refund code does it, or the two won't add up at the end of the month.", Some("changes requested"), Some(("src/cart/coupon.rs", 88))),

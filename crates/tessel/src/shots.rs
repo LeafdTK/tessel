@@ -803,6 +803,9 @@ fn chosen(scene: &str) -> Notify {
 }
 
 fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path>, dark: bool) -> Result<Scene, String> {
+    for told in [&crate::bridge::STARTS_FROM, &crate::bridge::MOVES_QUEUED] {
+        told.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let (cmd_tx, mut cmds) = mpsc::unbounded_channel();
     let (events, event_rx) = mpsc::unbounded_channel();
     let scratch = std::env::temp_dir().join(format!("tessel-shots-{}", uuid::Uuid::new_v4()));
@@ -1017,7 +1020,6 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         });
     }
     if screen.name.starts_with("new") {
-        crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
         let _ = window.update(cx, |_, _, cx| cx.notify());
     }
     if let Some(what) = screen.name.strip_prefix("new-from-") {
@@ -1040,7 +1042,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         }
     }
     if screen.name.starts_with("chat-to-fix") {
-        crate::bridge::STARTS_FROM.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(ev) = demo::pull_request(sid(1), &demo::FAILED) {
+            let _ = events.send(ev);
+        }
         let _ = window.update(cx, |s, _, _| s.ask_to_fix(sid(1)));
         let _ = events.send(UiEvent::Answer { tag: "pr.feedback", result: Ok(Response::PrFeedback { feedback: demo::to_fix() }) });
         settle(cx, &window);
@@ -1101,9 +1105,13 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     }
     let to_fix = screen.name.starts_with("chat-to-fix");
     if to_fix || matches!(screen.name, "chat-checks" | "chat-grip" | "pane-checks") {
+        let failed: &[&str] = if to_fix { &demo::FAILED } else { &["lint"] };
+        if let Some(ev) = demo::pull_request(sid(1), failed) {
+            let _ = events.send(ev);
+        }
         let mut all = sessions(shot);
         if let Some(s) = all.first_mut() {
-            s.pr = Some(tessel_proto::PrWatch { url: "https://github.com/acme/shop/pull/42".into(), number: 42, standing: tessel_proto::PrStanding::Failed, failed: if to_fix { vec!["unit tests (ubuntu-latest, stable)".into(), "lint".into()] } else { vec!["lint".into()] }, merge: false });
+            s.pr = Some(tessel_proto::PrWatch { url: "https://github.com/acme/shop/pull/42".into(), number: 42, standing: tessel_proto::PrStanding::Failed, failed: failed.iter().map(|n| (*n).to_owned()).collect(), merge: false });
         }
         let _ = events.send(UiEvent::Sessions(all));
         settle(cx, &window);
@@ -1118,10 +1126,10 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                 url: "https://github.com/acme/shop/pull/42".into(),
                 number: 42,
                 standing: if failed { tessel_proto::PrStanding::Failed } else { tessel_proto::PrStanding::Running },
-                failed: if failed { vec!["test".into(), "lint".into()] } else { Vec::new() },
+                failed: if failed { demo::FAILED.map(str::to_owned).to_vec() } else { Vec::new() },
                 merge: !failed,
             });
-            s.attention = failed.then(|| tessel_proto::Attention { reason: tessel_proto::AttentionReason::Blocked, since_ms: now() - 60_000, seq: 9, note: Some("2 checks failed on #42: test, lint".into()) });
+            s.attention = failed.then(|| tessel_proto::Attention { reason: tessel_proto::AttentionReason::Blocked, since_ms: now() - 60_000, seq: 9, note: Some(format!("2 checks failed on #42: {}", demo::FAILED.join(", "))) });
         }
         let _ = events.send(UiEvent::Sessions(all));
         settle(cx, &window);
@@ -1153,7 +1161,6 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         settle(cx, &window);
     }
     if screen.name.starts_with("chat-queued") {
-        crate::bridge::MOVES_QUEUED.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut all = sessions(shot);
         if let Some(s) = all.first_mut() {
             s.run_state = RunState::Working;

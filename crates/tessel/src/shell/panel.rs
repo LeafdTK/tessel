@@ -1215,15 +1215,16 @@ impl Shell {
             (_, 0, n) => (mark(Mark::Checking, false, &p), format!("{n} running")),
             (_, f, _) => (super::frame::glyph(&p, "github"), format!("{f} failing")),
         };
-        let rest: Vec<_> = pr.checks.iter().enumerate().filter(|(_, c)| c.state != CheckState::Failing).collect();
-        let open = self.section_open(session, "checks-github", rest.iter().any(|(_, c)| c.state != CheckState::Passing));
-        let head = Section { id: "checks-github", lead, title: "GitHub checks", n: None, said, act: Some(self.checks_refresh(cx)), open: (!rest.is_empty()).then_some(open) };
+        let mut all: Vec<_> = pr.checks.iter().enumerate().collect();
+        all.sort_by_key(|(_, c)| c.state != CheckState::Failing);
+        let open = self.section_open(session, "checks-github", all.iter().any(|(_, c)| c.state != CheckState::Passing));
+        let head = Section { id: "checks-github", lead, title: "GitHub checks", n: None, said, act: Some(self.checks_refresh(cx)), open: (!all.is_empty()).then_some(open) };
         let whole = v_flex().flex_shrink_0().child(self.section_band(session, head, cx));
-        if !open || rest.is_empty() {
+        if !open || all.is_empty() {
             return Some(whole);
         }
         let mut col = section_body(&p);
-        for (ix, c) in rest {
+        for (ix, c) in all {
             let (kind, word) = match c.state {
                 CheckState::Passing => (Mark::Done, "Passing"),
                 CheckState::Failing => (Mark::Failed, "Failing"),
