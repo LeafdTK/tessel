@@ -1311,6 +1311,19 @@ fn a_layout_decides_what_is_on_screen_and_drawers_work_wherever_they_are(cx: &mu
 }
 
 #[gpui_kit::test]
+fn picking_a_layout_opens_and_shuts_the_sidebar_as_it_says(cx: &mut TestAppContext) {
+    let dir = layout_dir("pick");
+    let mut rig = Rig::launched(cx, Launch { ui: Some(dir.join("ui.json")), ..Launch::default() });
+    rig.feed(cx, vec![UiEvent::Connected, UiEvent::Sessions(vec![session(1, "Fix login", RunState::Idle, None)])]);
+    let shown = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.drawer("sidebar").is_some_and(|d| d.open));
+    assert!(shown(&rig, cx));
+    run_command(&mut rig, cx, "layout.use", serde_json::json!({"name": "focus"})).unwrap();
+    assert!(!shown(&rig, cx), "focus hides the sidebar");
+    run_command(&mut rig, cx, "layout.use", serde_json::json!({"name": "studio"})).unwrap();
+    assert!(shown(&rig, cx), "studio brings it back");
+}
+
+#[gpui_kit::test]
 fn the_layout_file_is_watched_and_a_broken_one_keeps_the_last_that_worked(cx: &mut TestAppContext) {
     let dir = layout_dir("watch");
     let file = dir.join("ui.json");
