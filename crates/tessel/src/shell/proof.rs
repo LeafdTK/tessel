@@ -239,7 +239,8 @@ impl Shell {
             Some(Verdict::Failed | Verdict::Broken) => p.failed,
             _ => p.secondary,
         };
-        let word = if tight { (left > 0 && verdict != Some(Verdict::Proving)).then(|| left.to_string()) } else { Some(said.clone()) };
+        let counted = left > 0 && verdict != Some(Verdict::Proving);
+        let word = (!tight || counted).then(|| said.clone());
         Some(
             h_flex()
                 .id("proof-chip")
@@ -256,6 +257,7 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.show_checks(cx)))
                 .map(|d| match verdict {
                     Some(Verdict::Proving) => d.child(super::live_dot(theme::working(&p), &p)),
+                    _ if tight && counted => d,
                     v => d.child(Icon::empty().path(if v == Some(Verdict::Proven) && left == 0 { "icons/badge-check.svg" } else { "icons/circle-alert.svg" }).size(theme::z(12.)).text_color(ink)),
                 })
                 .children(word.map(|t| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(ink).child(t)))

@@ -177,6 +177,14 @@ impl Shell {
         self.fixes(session).iter().filter(|f| f.rank != SUGGESTION).count()
     }
 
+    pub(crate) fn with_fixes(&self, s: &SessionSummary, what: String) -> String {
+        match self.fix_count(s.id) {
+            n if n > 0 && what == "Done" => format!("Done · {n} to fix"),
+            n if n > 0 && what == "Idle" => format!("{n} to fix"),
+            _ => what,
+        }
+    }
+
     fn send_to_fix(&mut self, session: SessionId, cx: &mut Context<Self>) {
         if self.to_fix.sending.is_some() {
             return;

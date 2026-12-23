@@ -1635,7 +1635,7 @@ fn a_new_session_gets_a_worktree_unless_its_folder_isnt_a_repository(cx: &mut Te
     let known = rig.shell.read_with(cx, |s, _| format!("{:?}", s.folder_git.borrow()));
     assert!(matches!(asked.as_slice(), [Cmd::Create { worktree: false, .. }]), "a plain folder works in place: {asked:?} {known}");
     // pressed again while it's being made: nothing more is asked.
-    rig.click(cx, "create");
+    rig.click(cx, "creating");
     assert!(rig.asked().is_empty(), "one press, one session");
     rig.feed(cx, vec![UiEvent::Created]);
     // a repository: a workspace of its own, unasked.
@@ -3208,6 +3208,32 @@ fn house_rules_are_listed_set_up_and_taught_in_small_chats_of_their_own(cx: &mut
     assert_eq!((cwd.as_str(), worktree, model.as_deref()), ("/work/api", false, Some("sonnet")));
     assert!(prompt.contains("every query is scoped to a tenant") && prompt.contains("House rules live in"));
     assert!(!rig.exists(cx, "teaching-chip"));
+}
+
+#[gpui_kit::test]
+fn what_the_checks_taught_is_listed_with_the_rules_and_can_be_removed(cx: &mut TestAppContext) {
+    use tessel_proto::proof::Rulebook;
+    use tessel_proto::task::Learned;
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, a, vec![]);
+    rig.layout(cx, r#"{"preset": "default", "factory": true}"#);
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("factory.show", &serde_json::json!({"view": "rules"}), window, cx))).unwrap().unwrap();
+    rig.settle(cx);
+    let asked = rig.asked();
+    let repo = asked.iter().find_map(|c| match c {
+        Cmd::Ask { tag: "board.lessons", req: Request::Learned { repo } } => repo.clone(),
+        _ => None,
+    });
+    assert_eq!(repo.as_deref(), Some("/work/api"), "only what this project's agents hear");
+    let l = |id: &str, here: bool| Learned { id: id.into(), at_ms: 1, goal: "g".into(), repo: "/work/api".into(), when: "writing scripts".into(), lesson: "Run it with bash 3.2".into(), steps: vec!["t1".into()], words: vec!["script".into()], here, seen: 2 };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "board.rules", result: Ok(Response::Rules { rulebook: Rulebook::default() }) }, UiEvent::Answer { tag: "board.lessons", result: Ok(Response::Learned { learned: vec![l("l1", false), l("l2", true)] }) }]);
+    rig.click(cx, "rule-Lessons-1");
+    rig.click(cx, "lesson-rm-l2");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "board.lesson.gone", req: Request::LearnedRemove { id } } if id == "l2")));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "board.lesson.gone", result: Ok(Response::Learned { learned: vec![] }) }]);
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "board.lessons", .. })), "asked again, for this project");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "board.lessons", result: Ok(Response::Learned { learned: vec![l("l1", false)] }) }]);
+    assert!(rig.exists(cx, "rule-Lessons-0") && !rig.exists(cx, "rule-Lessons-1"));
 }
 
 #[gpui_kit::test]

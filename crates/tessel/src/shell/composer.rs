@@ -552,7 +552,7 @@ impl Shell {
                     if let Some(m) = &s.model {
                         col = col.child(row("Model", this.model_name(m)));
                     }
-                    col = col.child(row("Spent", format!("${:.2}", s.cost_usd)));
+                    col = col.child(row("Cost", format!("${:.2}", s.cost_usd)));
                     col.child(div().pt_2().set(Type::Subheadline).text_color(p.secondary).child(format!("At {CONTEXT_WARN}% the agent starts summarizing its own history to make room.")))
                         .when(!this.usage.is_empty(), |d| d.child(div().my_3().h(px(1.)).bg(p.separator)).child(usage_list(&p, &this.usage)))
                         .into_any_element()

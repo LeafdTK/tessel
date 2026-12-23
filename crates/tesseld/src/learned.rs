@@ -127,14 +127,17 @@ fn same_word(a: &str, b: &str) -> bool {
     a == b || a.strip_suffix('s') == Some(b) || b.strip_suffix('s') == Some(a)
 }
 
-pub fn brief(home: &Path, repo: &str, about: &str) -> String {
+pub fn told(home: &Path, repo: &str) -> Vec<Learned> {
     if !crate::board::factory(Path::new(repo)).decides_itself {
-        return String::new();
+        return Vec::new();
     }
+    load(home).into_iter().filter(|l| !l.here || l.repo == repo).collect()
+}
+
+pub fn brief(home: &Path, repo: &str, about: &str) -> String {
     let said: HashSet<String> = tokens(about).into_iter().collect();
-    let mut fits: Vec<(usize, Learned)> = load(home)
+    let mut fits: Vec<(usize, Learned)> = told(home, repo)
         .into_iter()
-        .filter(|l| !l.here || l.repo == repo)
         .map(|l| (l.words.iter().filter(|w| said.iter().any(|s| same_word(s, w))).count(), l))
         .filter(|(hits, _)| *hits > 0)
         .collect();
@@ -202,6 +205,7 @@ mod tests {
         let there = brief(home.path(), &other, "A shell script for release");
         assert!(there.contains("bash 3.2") && !there.contains("8137"), "a fact about one project stays there: {there}");
         assert_eq!(brief(home.path(), &yours, "A shell script"), "", "a project you decide on hears only from you");
+        assert_eq!([&own, &other, &yours].map(|r| told(home.path(), r).len()), [3, 2, 0], "what the app lists is what the agents there can hear");
         assert_eq!(brief(home.path(), &other, "Rename a label"), "");
 
         assert_eq!(keep(home.path(), vec![l("run it with BASH 3.2", &["script"], false)], &["l3".into()]).unwrap(), 0, "learned again, kept once");

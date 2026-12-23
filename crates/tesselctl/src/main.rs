@@ -1094,7 +1094,7 @@ async fn run() -> anyhow::Result<()> {
         "learned" => {
             let rest = std::mem::take(&mut args.rest);
             let req = match (rest.first().map(String::as_str), rest.get(1)) {
-                (None | Some("ls"), _) => Request::Learned,
+                (None | Some("ls"), _) => Request::Learned { repo: None },
                 (Some("rm"), Some(id)) => Request::LearnedRemove { id: id.clone() },
                 _ => bail!("usage: tesselctl learned [rm ID]"),
             };

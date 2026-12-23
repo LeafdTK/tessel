@@ -23,6 +23,11 @@ pub(crate) enum Focus<'a> {
     Talk,
 }
 
+fn said_el(text: &str) -> Div {
+    let least = (text.chars().count() as f32 * 6.5).min(200.);
+    div().flex_1().min_w(theme::z(least)).truncate().set(Type::Subheadline)
+}
+
 impl Shell {
     pub(crate) fn stage_focus(&self) -> Focus<'_> {
         match self.stage_pick.as_deref() {
@@ -234,8 +239,7 @@ impl Shell {
             Focus::Now => "now".into(),
             Focus::Map => "map".into(),
             Focus::Team(_) => "team".into(),
-            Focus::Task(t) if self.in_goal(t) => "team".into(),
-            Focus::Task(_) => "all".to_owned(),
+            Focus::Task(_) => "team".to_owned(),
             Focus::All => "all".into(),
             Focus::New => "all".into(),
             Focus::Issues => "issues".into(),
@@ -261,7 +265,6 @@ impl Shell {
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
         let need_count = self.needing(|r| self.in_board(r));
-        let issues = self.board_issues.as_ref().and_then(|(_, got)| got.as_ref().ok()).map_or(0, |v| v.len());
         let nav = v_flex()
             .flex_shrink_0()
             .gap(theme::z(1.))
@@ -269,12 +272,12 @@ impl Shell {
             .child(nav_row("stage-now", "clock", "Now".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
             .child(nav_row("stage-all", "list", "Runs".into(), focus_id == "all").on_click(pick("all", cx)).test_support())
             .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support())
-            .child(nav_row("board-tab-issues", "circle-dot", "Issues".into(), focus_id == "issues").when(issues > 0, |d| d.child(theme::count_pill(&p, issues.to_string(), false))).on_click(pick("issues", cx)).test_support())
+            .child(nav_row("board-tab-issues", "circle-dot", "Issues".into(), focus_id == "issues").on_click(pick("issues", cx)).test_support())
             .child(nav_row("board-tab-rules", "book-open", "Rules".into(), focus_id == "rules").on_click(pick("rules", cx)).test_support())
             ;
         let on = match self.stage_focus() {
             Focus::Team(repo) => Some(repo.to_owned()),
-            Focus::Task(t) if self.in_goal(t) => Some(t.repo.clone()),
+            Focus::Task(t) => Some(t.repo.clone()),
             _ => None,
         };
 
@@ -295,10 +298,6 @@ impl Shell {
         let rests = !fresh && self.week_cap().is_some_and(|c| w.used >= c);
         let limit = self.week_cap().filter(|c| *c < 1.0).map_or_else(|| "Weekly limit reached".to_owned(), |c| format!("Weekly limit of {:.0}% reached", c * 100.0));
         rests.then(|| w.resets_at.map_or_else(|| limit.clone(), |r| format!("{limit}, back {}", super::composer::resets(r))))
-    }
-
-    fn in_goal(&self, t: &Task) -> bool {
-        self.is_goal(t) || t.parent.as_ref().is_some_and(|g| self.tasks.iter().any(|x| &x.id == g))
     }
 
     pub(crate) fn usage_line(&self) -> Option<AnyElement> {
@@ -815,7 +814,7 @@ impl Shell {
                 if let Some(why) = draft_reason(t).filter(|_| pr_open(t)) {
                     row = row.child(act("continue", "Finish the pull request", theme::ButtonKind::Primary, TaskAct::Change { text: format!("{}: {why}", tessel_proto::task::FINISH_PR) }, cx));
                 }
-                row = row.child(act("clear", "Hide", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
+                row = row.child(act("clear", "Remove from list", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
             }
             _ => {
                 row = row.child(ask(id.clone(), "Change", theme::ButtonKind::Secondary, cx));
@@ -896,7 +895,7 @@ impl Shell {
             }))));
         }
         if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) && !t.cleared {
-            out.push(small(format!("task-clear-{id}"), "Hide", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
+            out.push(small(format!("task-clear-{id}"), "Remove from list", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
         }
         out
     }
@@ -1519,9 +1518,10 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
-                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
+                    .when(wide(620.), |d| d.child(said_el(&said).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
             )
-            .children((mark == Mark::Needs).then(|| if s.asking.is_some() && wide(900.) && said.chars().count() <= super::now::ALLOW_IN_A_ROW { self.allow_or_deny(id, "board", cx) } else { self.chat_answer(s, "board", cx) }))
+            .when(wide(760.), |d| d.children(self.project_note(super::map::chat_repo(s))))
+            .children((mark == Mark::Needs).then(|| if s.asking.is_some() && wide(700.) && said.chars().count() <= super::now::ALLOW_IN_A_ROW { self.allow_or_deny(id, "board", cx) } else { self.chat_answer(s, "board", cx) }))
             .when(wide(1000.), |d| d.child(div().w(theme::z(76.)).flex_shrink_0()))
             .when(wide(900.), |d| d.child(h_flex().w(theme::z(if wide(1000.) { 92. } else { 76. })).flex_shrink_0().justify_end().child(frame::chip(&p, Some(frame::glyph(&p, "message-square")), "Chat").text_color(p.secondary))))
             .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
@@ -1579,8 +1579,9 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
-                    .when(wide(620.), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(now_text))),
+                    .when(wide(620.), |d| d.child(said_el(&now_text).text_color(p.secondary).child(now_text))),
             )
+            .when(wide(760.), |d| d.children(self.project_note(&t.repo)))
             .children(answer)
             .when(wide(760.), |d| d.children(link))
             .when(wide(900.), |d| d.children(goal.map(|g| div().w(theme::z(if wide(1100.) { 220. } else { 150. })).flex_shrink_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(g))))

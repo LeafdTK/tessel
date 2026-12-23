@@ -255,7 +255,7 @@ impl Shell {
         let mut grid = Self::option_grid();
         for d in &library.designs {
             let slug = d.slug.clone();
-            grid = grid.child(self.option_tile(SharedString::from(format!("design-{slug}")), d.name.clone(), shown.is_some_and(|s| s.slug == d.slug), tile_picture(d, p.dark)).on_click(cx.listener(move |this, _, _, cx| {
+            grid = grid.child(self.option_tile(SharedString::from(format!("design-{slug}")), if library.default.as_deref() == Some(d.slug.as_str()) { format!("{} · default", d.name) } else { d.name.clone() }, shown.is_some_and(|s| s.slug == d.slug), tile_picture(d, p.dark)).on_click(cx.listener(move |this, _, _, cx| {
                 this.design_page.open = Some(slug.clone());
                 this.design_page.pattern = None;
                 cx.notify();

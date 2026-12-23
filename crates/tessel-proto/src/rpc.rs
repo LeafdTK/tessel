@@ -402,7 +402,10 @@ pub enum Request {
     Lessons {
         task: String,
     },
-    Learned,
+    Learned {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+    },
     LearnedRemove {
         id: String,
     },
@@ -426,6 +429,9 @@ pub enum Request {
         repo: String,
     },
     SlackChannels,
+    SlackPeople {
+        ids: Vec<String>,
+    },
     SlackRead {
         repo: String,
         channel: String,
@@ -1223,6 +1229,9 @@ pub enum Response {
     },
     SlackChannels {
         channels: Vec<crate::task::SlackChannel>,
+    },
+    SlackPeople {
+        names: std::collections::HashMap<String, String>,
     },
     SlackRead {
         read: u32,

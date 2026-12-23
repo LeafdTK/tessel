@@ -598,7 +598,7 @@ impl Shell {
         }
         match goal.state {
             TaskState::Landed if goal.cleared => {}
-            TaskState::Landed => out.push(act("clear", "Hide", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
+            TaskState::Landed => out.push(act("clear", "Remove from list", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
             TaskState::Dropped => out.push(act("revive", "Start again", theme::ButtonKind::Secondary, TaskAct::Ready, cx)),
             _ => {
                 for (name, label, dropping) in [("goal-change", "Ask for changes", false), ("goal-drop", "Drop", true)].into_iter().filter(|(_, _, dropping)| *dropping || goal.state != TaskState::Review) {
@@ -793,7 +793,7 @@ impl Shell {
                 let waits: Vec<&Task> = t.deps.iter().filter_map(|d| self.tasks.iter().find(|x| &x.id == d)).filter(|x| x.state != TaskState::Landed).collect();
                 match waits.as_slice() {
                     [] if t.state == TaskState::Draft => "Draft".to_owned(),
-                    [] => self.file_wait(t).and_then(|(id, _)| self.tasks.iter().find(|x| x.id == id)).map_or_else(|| "Next in line".to_owned(), |x| format!("After {}", x.title)),
+                    [] => self.file_wait(t).and_then(|(id, _)| self.tasks.iter().find(|x| x.id == id)).map_or_else(|| "Queued".to_owned(), |x| format!("After {}", x.title)),
                     [one] => format!("After {}", one.title),
                     [one, rest @ ..] => format!("After {} and {} more", one.title, rest.len()),
                 }

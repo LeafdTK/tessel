@@ -38,7 +38,7 @@ pub static COMMANDS: &[Spec] = &[
     c("app.settings", "Settings", "settings", Some("⌘ ,"), "{}", "section?: appearance, themes, models… opens there"),
     c("app.overview", "All chats", "layout-grid", Some("⇧ ⌘ \\"), "{}", ""),
     c("app.sidebar", "Show or hide the sidebar", "panel-left", Some("⌥ ⌘ S"), "{}", ""),
-    c("app.workspace", "Show or hide side panel", "panel-right", Some("⌥ ⌘ I"), "{}", ""),
+    c("app.workspace", "Show or hide the side panel", "panel-right", Some("⌥ ⌘ I"), "{}", ""),
     c("app.focus", "Focus on this chat", "focus", Some("⇧ ⌘ F"), "{}", ""),
     // sessions
     c("session.new", "New chat", "square-pen", Some("⌘ N"), "{}", "cwd?, prompt?, worktree?: with a prompt it starts at once"),

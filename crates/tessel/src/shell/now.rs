@@ -170,6 +170,11 @@ impl Shell {
         )
     }
 
+    pub(crate) fn project_note(&self, repo: &str) -> Option<AnyElement> {
+        let several = self.board_project.is_none() && self.tasks.iter().filter(|t| !t.cleared).any(|t| t.repo != repo);
+        several.then(|| div().w(theme::z(112.)).flex_shrink_0().text_right().truncate().set(Type::Subheadline).text_color(self.palette.get().secondary).child(super::projects::folder_name(repo)).into_any_element())
+    }
+
     fn act_button(&self, id: String, label: &'static str, on: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         theme::button(&self.palette.get(), SharedString::from(id), label, None, theme::ButtonKind::Secondary)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -205,6 +210,7 @@ impl Shell {
         let lead = if self.plan_stalled(t) { self.doing(t) } else { self.need_lead(t, roomy) };
         let answer = self.need_answer(t, "now", cx);
         self.need_row(format!("stage-task-{}", t.id), &t.id, &t.title, &lead, false, roomy)
+            .children(self.project_note(&t.repo))
             .child(answer)
             .child(self.later_el(Later::Task(t.id.clone()), &t.id, cx))
             .child(frame::time(&p, super::stage::age_of(self.goal_since(t), now)))
@@ -256,7 +262,7 @@ impl Shell {
             let a = s.attention.as_ref();
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), a.map_or(s.created_ms, |a| a.since_ms))
         };
-        let row = self.need_row(format!("now-open-{id}"), &id.to_string(), &s.goal, &lead, asking, roomy);
+        let row = self.need_row(format!("now-open-{id}"), &id.to_string(), &s.goal, &lead, asking, roomy).children(self.project_note(super::map::chat_repo(s)));
         let row = if asking && lead.chars().count() > ALLOW_IN_A_ROW {
             row.child(self.act_button(format!("now-read-{id}"), "Read it all", open, cx))
         } else if asking {
@@ -270,7 +276,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn going_row(&self, id: String, who: &str, title: &str, hops: Vec<Hop>, doing: String, since: u64, mark: frame::Mark, live: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    fn going_row(&self, id: String, who: &str, title: &str, repo: &str, hops: Vec<Hop>, doing: String, since: u64, mark: frame::Mark, live: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
         let p = self.palette.get();
         let mono = doing.contains(' ') && doing.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
         frame::row(&p, id)
@@ -284,6 +290,7 @@ impl Shell {
                     .child(div().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).truncate().child(title.to_owned()))
                     .when(!hops.is_empty(), |d| d.child(self.trail(hops))),
             )
+            .children(self.project_note(repo))
             .child(
                 h_flex()
                     .w(theme::z(260.))
@@ -367,9 +374,10 @@ impl Shell {
                                     .set(Type::Subheadline)
                                     .text_color(p.secondary)
                                     .child(div().min_w_0().line_clamp(2).text_ellipsis().child(self.by_name(&decision_line(&last.text))))
-                                    .when(notes.len() > 1, |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.tertiary).child(format!("+{}", notes.len() - 1)))),
+                                    .when(notes.len() > 1, |d| d.child(div().flex_shrink_0().font_features(theme::tabular()).text_color(p.secondary).child(format!("and {} more", notes.len() - 1)))),
                             ),
                     )
+                    .children(self.project_note(&t.repo))
                     .child(
                         h_flex()
                             .flex_shrink_0()
@@ -377,7 +385,11 @@ impl Shell {
                             .child(self.act_button(format!("now-change-{}", t.id), "Change", move |this, window, cx| this.answer_task(&change, false, window, cx), cx))
                             .child(self.act_button(
                                 format!("now-keep-{}", t.id),
-                                "Keep",
+                                match notes.len() {
+                                    1 => "Keep",
+                                    2 => "Keep both",
+                                    _ => "Keep all",
+                                },
                                 move |this, _, cx| {
                                     this.keep_decisions(keys.clone());
                                     cx.notify();
@@ -448,7 +460,7 @@ impl Shell {
             for t in stopped.iter().take(RUNNING_SHOWN) {
                 let id = t.id.clone();
                 let mark = self.mark_of(t);
-                col = col.child(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), mark.name().to_owned(), self.goal_since(t), mark, false).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))));
+                col = col.child(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), mark.name().to_owned(), self.goal_since(t), mark, false).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))));
             }
             if more > 0 {
                 col = col.child(more_row("now-more-paused", format!("Show {more} more")).on_click(cx.listener(|this, _, _, cx| this.see_runs(super::stage::RunsFilter::Active, cx))));
@@ -492,12 +504,12 @@ impl Shell {
             let mut rows: Vec<AnyElement> = Vec::new();
             for t in mine.into_iter().take(RUNNING_SHOWN) {
                 let id = t.id.clone();
-                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
+                rows.push(self.going_row(format!("stage-task-{}", t.id), &t.id, &t.title, &t.repo, self.task_hops(t), self.stage_doing(t), self.goal_since(t), mark, self.task_live(t)).on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))).into_any_element());
             }
             for s in talks.into_iter().take(RUNNING_SHOWN - rows.len()) {
                 let open = s.id;
                 let doing = super::sentence(s.activity.as_deref().unwrap_or("Working"));
-                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), &s.goal, self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
+                rows.push(self.going_row(format!("now-run-{}", s.id), &s.id.to_string(), &s.goal, super::map::chat_repo(s), self.session_hops(s), doing, s.activity_since_ms.unwrap_or(s.created_ms), mark, true).on_click(cx.listener(move |this, _, window, cx| this.open_chat(open, window, cx))).into_any_element());
             }
             col = col.child(head(mark.name(), frame::mark(mark, false, &p).into_any_element(), Some(total))).children(rows);
             if total > RUNNING_SHOWN {

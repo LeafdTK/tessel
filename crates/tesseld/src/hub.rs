@@ -1959,7 +1959,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return None;
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
-            Request::Learned => Ok(Response::Learned { learned: crate::learned::load(&self.cfg.paths.home) }),
+            Request::Learned { repo } => Ok(Response::Learned {
+                learned: match repo {
+                    Some(repo) => crate::learned::told(&self.cfg.paths.home, &repo),
+                    None => crate::learned::load(&self.cfg.paths.home),
+                },
+            }),
             Request::LearnedRemove { id } => crate::learned::forget(&self.cfg.paths.home, &id).map(|()| Response::Learned { learned: crate::learned::load(&self.cfg.paths.home) }).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::Lessons { task } => Ok(Response::Lessons { lessons: self.lessons_of(&task) }),
             Request::RulesFor { repo } => {
@@ -2028,6 +2033,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             },
             Request::SlackChannels => {
                 self.slack_channels(client, id);
+                return None;
+            }
+            Request::SlackPeople { ids } => {
+                self.slack_people(client, id, ids);
                 return None;
             }
             Request::SlackRead { repo, channel, since, note, ready } => match self.slack_read(&repo, channel, since, note, ready, Some((client, id))) {

@@ -369,6 +369,8 @@ pub struct Shell {
     pub(crate) board_branch: Entity<InputState>,
     pub(crate) board_issues: Option<(String, Result<Vec<tessel_proto::task::IssueInfo>, String>)>,
     pub(crate) issues_loading: bool,
+    pub(crate) board_lessons: Vec<tessel_proto::task::Learned>,
+    pub(crate) slack_names: std::collections::HashMap<String, String>,
     pub(crate) board_rules: Option<(String, Option<Result<tessel_proto::proof::Rulebook, String>>)>,
     pub(crate) board_teach: Entity<InputState>,
     pub(crate) key_inputs: keys::KeyForm,
@@ -993,6 +995,8 @@ impl Shell {
             board_branch: cx.new(|cx| InputState::new(window, cx).placeholder("Branch name")),
             board_issues: None,
             issues_loading: false,
+            board_lessons: Vec::new(),
+            slack_names: Default::default(),
             board_rules: None,
             board_teach,
             shots: Default::default(),
@@ -1502,6 +1506,20 @@ impl Shell {
             UiEvent::Answer { tag: "slack.read", result } => self.slack_read_answer(result),
             UiEvent::Answer { tag: "issues", result } => self.issues_answer(result),
             UiEvent::Answer { tag: "board.rules", result } => self.board_rules_answer(result),
+            UiEvent::Answer { tag: "board.lessons", result } => {
+                if let Ok(tessel_proto::Response::Learned { learned }) = result {
+                    self.board_lessons = learned;
+                }
+            }
+            UiEvent::Answer { tag: "board.lesson.gone", result } => match result {
+                Ok(_) => self.ask_lessons(),
+                Err(e) => self.error = Some(e),
+            },
+            UiEvent::Answer { tag: "slack.people", result } => {
+                if let Ok(tessel_proto::Response::SlackPeople { names }) = result {
+                    self.slack_names.extend(names);
+                }
+            }
             UiEvent::Answer { tag: "task", result } => self.task_answer(result),
             UiEvent::Answer { tag: "rewind", result } => self.rewind_answer(result),
             UiEvent::Answer { tag: "browser.engine" | "browser.install", result } => self.browser_answer(result),
@@ -2073,7 +2091,7 @@ impl Shell {
         let tabs = in_workspace.len();
         let workspace_title = in_workspace.iter().min_by_key(|o| (o.created_ms, o.id)).map_or_else(|| s.goal.clone(), |o| o.goal.clone());
         let (what, when) = row_lines(s, in_queue, now);
-        let mut meta = vec![what];
+        let mut meta = vec![self.with_fixes(s, what)];
         meta.extend(when);
         if tabs > 1 {
             meta.push(format!("{tabs} tabs"));
@@ -2188,7 +2206,7 @@ impl Shell {
                     }))
                 })
         };
-        let places = theme::tray(&p).child(segment("in-place", "In place", !worktree, false)).child(segment("worktree-toggle", "New workspace", worktree, true));
+        let places = theme::tray(&p).child(segment("in-place", "This folder", !worktree, false)).child(segment("worktree-toggle", "New workspace", worktree, true));
         let size = self.ui.theme.message_size.unwrap_or(crate::ui::MESSAGE_SIZE);
         let card = composer::message_box(&p)
             .children(composer::box_glass())
@@ -2203,7 +2221,7 @@ impl Shell {
                         let what = if worktree { "Making a workspace" } else { "Starting" };
                         let said = if secs >= 2 { format!("{what}… {secs}s") } else { format!("{what}…") };
                         d.child(div().flex_1().min_w_0().truncate().pl(theme::z(8.)).set(Type::Callout).font_features(theme::tabular()).text_color(p.secondary).child(said))
-                            .child(composer::round(&p, "create", "loader-circle", "Starting", theme::ButtonKind::Off).test_support())
+                            .child(composer::round(&p, "creating", "loader-circle", "Starting", theme::ButtonKind::Off).test_support())
                     }
                     None => {
                         let words = !self.new_prompt.read(cx).value().trim().is_empty() || (!self.attachments.is_empty() && !self.teaching && !self.authoring);
@@ -2236,7 +2254,7 @@ impl Shell {
                 .max_w(px(t.width))
                 .px(px(t.gutter))
                 .gap_5()
-                .child(card.children(from.or_else(|| plain.then(|| "Not a git repository, so it works in place.".to_owned())).map(|t| div().px(px(24.)).set(Type::Subheadline).text_color(p.secondary).child(t))))
+                .child(card.children(from.or_else(|| plain.then(|| "Not a git repository, so it works in this folder.".to_owned())).map(|t| div().px(px(24.)).set(Type::Subheadline).text_color(p.secondary).child(t))))
                 .children(workflow_cards),
         )
     }

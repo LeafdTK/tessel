@@ -59,7 +59,7 @@ impl Shell {
             Some(m) => frame::mark(m, false, &p),
             None => div().child(Icon::empty().path("icons/git-pull-request.svg").size(theme::z(12.)).text_color(p.secondary)),
         };
-        let words = if tight { format!("#{}", w.number) } else { standing_words(&w) };
+        let words = if tight || trouble(&w).is_some() { format!("#{}", w.number) } else { standing_words(&w) };
         Some(
             h_flex()
                 .id("pr-chip")

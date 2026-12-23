@@ -70,6 +70,13 @@ pub(crate) struct Item {
     scope: Scope,
 }
 
+const LAST: i32 = 1_000;
+
+fn starts_like(query: &str, title: &str) -> bool {
+    let first = |s: &str| s.split_whitespace().next().unwrap_or_default().to_lowercase();
+    first(title).starts_with(&first(query))
+}
+
 impl Item {
     fn kind(&self) -> Option<&'static str> {
         match self.cmd {
@@ -115,8 +122,9 @@ impl Shell {
             .filter(|(_, s)| s.palette && s.id != "app.palette" && s.id != "theme.set")
             .filter(|(_, s)| match s.id {
                 "session.stop" => self.model.open_summary().is_some_and(|s| s.run_state.is_busy()),
-                "session.archive" => self.model.open_summary().is_some_and(|o| if s.preset == "{}" { o.archived_ms.is_none() && self.why_not_archive(o).is_none() } else { o.archived_ms.is_some() }),
+                "session.archive" => !self.show_new && self.model.open_summary().is_some_and(|o| if s.preset == "{}" { o.archived_ms.is_none() && self.why_not_archive(o).is_none() } else { o.archived_ms.is_some() }),
                 "session.allow" => self.model.open.as_ref().is_some_and(|o| o.pending.iter().any(|p| !p.is_question)),
+                "session.fork" | "session.retry" | "workflow.from_chat" => !self.show_new && self.model.open_summary().is_some(),
                 _ => true,
             })
             .map(|(at, s)| Item {
@@ -202,10 +210,12 @@ impl Shell {
                 if t.state == TaskState::Review && t.options.is_empty() && !(t.changes.is_empty() && t.shots.is_empty()) {
                     items.push(item("Merge this task".into(), None, "check", "task.act", on("land")));
                 }
-                items.push(item("Drop this task".into(), None, "trash", "task.act", on("drop")));
             }
             if t.state == TaskState::Landed {
-                items.push(item("Clear this task".into(), None, "x", "task.act", on("clear")));
+                items.push(item("Remove this task from the list".into(), None, "x", "task.act", on("clear")));
+            }
+            if !t.state.finished() {
+                items.push(item("Drop this task".into(), None, "trash", "task.act", on("drop")));
             }
         }
         let p = self.palette.get();
@@ -342,6 +352,7 @@ impl Shell {
             .filter(|(_, it)| scope == Scope::All || it.scope == scope)
             .filter_map(|(i, it)| {
                 let s = crate::commands::score(&query, &it.title).or_else(|| it.note.as_deref().and_then(|n| crate::commands::score(&query, n)).map(|s| s - 20))?;
+                let s = if it.icon == "trash" && !starts_like(&query, &it.title) { s - LAST } else { s };
                 Some((s, i, it))
             })
             .collect();

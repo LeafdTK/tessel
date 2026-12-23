@@ -123,6 +123,10 @@ impl Shell {
                 if typed == shown {
                     self.profile_fill = Some(profile.about.clone());
                 }
+                let ids: Vec<String> = profile.slack_askers.iter().filter(|id| !self.slack_names.contains_key(*id)).cloned().collect();
+                if !ids.is_empty() {
+                    self.cmd(Cmd::Ask { tag: "slack.people", req: Request::SlackPeople { ids } });
+                }
                 self.profile = Some(profile);
             }
             Ok(_) => {}
@@ -210,7 +214,7 @@ impl Shell {
                     .gap(theme::z(2.))
                     .rounded(theme::z(theme::by_height(26.)))
                     .bg(p.fill)
-                    .child(div().set(Type::Subheadline).text_color(p.label).child(who.clone()))
+                    .child(div().set(Type::Subheadline).text_color(p.label).child(self.slack_names.get(who).filter(|_| slack).unwrap_or(who).clone()))
                     .child(icon_button(&p, format!("asker-{tag}-{who}-rm"), "x").h(theme::z(22.)).w(theme::z(22.)).on_click(cx.listener(move |this, _, _, cx| {
                         let gone = gone.clone();
                         this.save_profile(

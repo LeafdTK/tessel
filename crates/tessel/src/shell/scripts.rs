@@ -9,6 +9,7 @@
 //! the window shut, and is stopped by closing that terminal. Settings has a
 //! page for writing them by hand.
 
+use gpui_kit::prelude::FluentBuilder as _;
 use super::Shell;
 use crate::bridge::Cmd;
 use crate::theme::{self, Type, Typeset as _};
@@ -352,8 +353,19 @@ impl Shell {
         let port = self.open_scripts().map_or(0, |(_, p)| *p);
         let mut rows = v_flex().gap(theme::z(8.)).w_full();
         for (i, r) in f.rows.iter().enumerate() {
-            let (icon, said) = if r.default { ("circle-check", "The run button starts this one") } else { ("circle", "Start this one with the run button") };
-            let default = icon_button(&p, format!("script-{i}-default"), icon)
+            let said = if r.default { "The run button starts this one" } else { "Start this one with the run button" };
+            let default = h_flex()
+                .id(SharedString::from(format!("script-{i}-default")))
+                .w(theme::z(88.))
+                .h(theme::z(theme::CONTROL_H))
+                .flex_shrink_0()
+                .justify_center()
+                .rounded(theme::z(theme::R_CONTROL))
+                .set(Type::Subheadline)
+                .cursor_pointer()
+                .when(r.default, |d| d.bg(p.fill).font_weight(FontWeight::MEDIUM))
+                .hover(|d| d.bg(p.hover))
+                .child(if r.default { "Default" } else { "Set default" })
                 .aria_label(said)
                 .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(said).build(window, cx))
                 .text_color(if r.default { p.label } else { p.secondary })
@@ -364,7 +376,8 @@ impl Shell {
                         }
                     }
                     cx.notify();
-                }));
+                }))
+                .test_support();
             rows = rows.child(
                 h_flex()
                     .gap(theme::z(8.))

@@ -366,10 +366,11 @@ impl Shell {
     }
 
     fn scope(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut projects = vec![(String::new(), "All projects".to_owned())];
+        let one = matches!(self.stage_focus(), Focus::Issues | Focus::Rules);
+        let mut projects = if one { Vec::new() } else { vec![(String::new(), "All projects".to_owned())] };
         projects.extend(self.board_projects().into_iter().map(|f| (f.clone(), super::projects::folder_name(&f))));
-        let project = self.board_project.clone().unwrap_or_default();
-        let label = projects.iter().find(|(v, _)| *v == project).map_or_else(|| "All projects".to_owned(), |(_, l)| l.clone());
+        let project = if one { self.board_repo() } else { self.board_project.clone() }.unwrap_or_default();
+        let label = projects.iter().find(|(v, _)| *v == project).map_or_else(|| if one { "Pick a project".to_owned() } else { "All projects".to_owned() }, |(_, l)| l.clone());
         let pick = self.select(
             super::select::Select { id: "board-project", label, options: projects, current: project, width: None, height: theme::CONTROL_H, up: false },
             std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| {

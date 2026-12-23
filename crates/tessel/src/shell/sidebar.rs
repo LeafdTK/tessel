@@ -154,7 +154,7 @@ impl Shell {
                             let (f1, f2, f3, f4, f5, n) = (folder.clone(), folder.clone(), folder.clone(), folder.clone(), folder.clone(), name.clone());
                             theme::float_list(&p)
                                 .w(px(240.))
-                                .child(theme::float_item(&p, "project-menu-new", Some("plus"), "New chat, in place", None, false).on_click(act(Box::new(move |this, w, cx| {
+                                .child(theme::float_item(&p, "project-menu-new", Some("plus"), "New chat in this folder", None, false).on_click(act(Box::new(move |this, w, cx| {
                                     this.new_worktree = false;
                                     this.start_in(f1.clone(), w, cx);
                                 }))))
@@ -273,7 +273,7 @@ impl Shell {
                         .child(theme::float_sep(&p))
                         .child(theme::float_item(&p, "session-menu-finder", Some("folder-open"), "Open in Finder", None, false).on_click(act(Box::new(move |_, _, _| reveal(&f)), true)))
                         .child(theme::float_item(&p, "session-menu-copy", Some("copy"), "Copy chat ID", None, false).on_click(act(Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(sid.to_string()))), true)))
-                        .child(theme::float_item(&p, "session-menu-workflow", Some("workflow"), "Make this a workflow", None, false).on_click(act(Box::new(move |this, _, cx| {
+                        .child(theme::float_item(&p, "session-menu-workflow", Some("workflow"), "Make this chat a workflow", None, false).on_click(act(Box::new(move |this, _, cx| {
                             this.make_workflow_from(sid);
                             cx.notify();
                         }), true)))
@@ -400,7 +400,7 @@ impl Shell {
                                     .on_click(act(Box::new(move |this, _, _| this.restore_deleted(id)), true)),
                             )
                             .child(
-                                theme::delete_button(&p, format!("deleted-{id}-purge"), "Delete", armed)
+                                theme::delete_button(&p, format!("deleted-{id}-purge"), "Delete forever", armed)
                                     .test_support()
                                     .on_click(act(Box::new(move |this, _, cx| this.purge_deleted(id, cx)), false)),
                             ),

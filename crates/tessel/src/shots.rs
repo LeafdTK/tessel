@@ -827,7 +827,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         }
     }
     if screen.name == "board-rules-open" {
-        let _ = window.update(cx, |s, _, _| s.stage_open.extend(["rule-Rules-0", "rule-Scenarios-0"].map(str::to_owned)));
+        let _ = window.update(cx, |s, _, _| s.stage_open.extend(["rule-Rules-0", "rule-Lessons-0"].map(str::to_owned)));
     }
     if screen.name == "board-open" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tab12".into()));

@@ -74,6 +74,11 @@ fn answer(req: &Request) -> Option<Response> {
             ],
             "guidance": ["CLAUDE.md"], "verify": ["cargo test -q", "cargo clippy -q -- -D warnings"], "problems": []
         }}),
+        Request::Learned { .. } | Request::LearnedRemove { .. } => json!({"kind": "learned", "learned": [
+            {"id": "l1", "at_ms": t - 86_400_000, "goal": "Refunds", "repo": "/work/shop", "when": "changing a page that shows a list", "lesson": "Try it with no rows, one row and a name of 60 letters before calling it done", "steps": ["t1"], "words": ["list"], "seen": 3},
+            {"id": "l2", "at_ms": t - 172_800_000, "goal": "Refunds", "repo": "/work/shop", "when": "running the checkout tests", "lesson": "Start the payment stub first, or every test waits for a minute", "steps": ["t2"], "words": ["checkout"], "here": true, "seen": 1}
+        ]}),
+        Request::SlackPeople { ids } => json!({"kind": "slack_people", "names": ids.iter().map(|id| (id.clone(), json!("Sam Ortiz"))).collect::<serde_json::Map<_, _>>()}),
         Request::TaskEvents { .. } => json!({"kind": "task_events", "events": []}),
         Request::BrowserEngine => json!({"kind": "browser_engine", "engine": {"name": "Chrome", "path": "/Applications/Google Chrome.app"}}),
         Request::SlackChannels => json!({"kind": "slack_channels", "channels": []}),

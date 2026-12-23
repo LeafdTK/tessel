@@ -17,6 +17,17 @@ impl Hub {
         });
     }
 
+    pub(super) fn slack_people(&mut self, client: ClientId, id: u64, ids: Vec<String>) {
+        let (tx, home, stub) = (self.tx.clone(), self.cfg.paths.home.clone(), self.cfg.slack.clone());
+        tokio::spawn(async move {
+            let result = match slack::connect(home, stub).await {
+                Ok(api) => Ok(Response::SlackPeople { names: crate::support::names(api.as_ref(), ids).await }),
+                Err(e) => Err(RpcError::new(ErrorCode::Invalid, e)),
+            };
+            let _ = tx.send(HubMsg::Reply { client, id, result });
+        });
+    }
+
     pub(super) fn slack_read(&mut self, repo: &str, channel: String, since: Option<i64>, note: String, ready: bool, reply: Option<(ClientId, u64)>) -> Result<(), RpcError> {
         let path = crate::projects::expand(repo);
         if !path.is_dir() {

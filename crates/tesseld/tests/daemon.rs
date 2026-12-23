@@ -2870,6 +2870,8 @@ async fn a_slack_channel_becomes_tasks_and_nothing_is_filed_twice() {
     let (c, _) = d.client().await;
 
     let Response::SlackChannels { channels } = c.request(Request::SlackChannels).await.unwrap() else { panic!() };
+    let Response::SlackPeople { names } = c.request(Request::SlackPeople { ids: vec!["U1".into(), "U2".into()] }).await.unwrap() else { panic!() };
+    assert_eq!((names["U1"].as_str(), names["U2"].as_str()), ("ana", "bo"));
     assert_eq!(channels.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["shop-bugs"], "only the ones the bot is in");
 
     let read = |channel: &str, since: Option<i64>| Request::SlackRead { repo: repo.to_string_lossy().into_owned(), channel: channel.into(), since, note: String::new(), ready: false };
@@ -4045,7 +4047,7 @@ async fn a_goal_closes_only_once_someone_has_used_what_was_built() {
     assert!(done.tried.iter().all(|t| t.ok) && done.notes.iter().any(|n| n.text == "all 5 things on its list work for real"), "{:?}", done.notes);
     assert_eq!(family().await.iter().filter(|t| t.walk).count(), 2);
     task_until(&c, &goal.id, "learned from", |t| t.notes.iter().any(|n| n.text.starts_with("learned one thing"))).await;
-    let Response::Learned { learned } = c.request(Request::Learned).await.unwrap() else { panic!() };
+    let Response::Learned { learned } = c.request(Request::Learned { repo: None }).await.unwrap() else { panic!() };
     assert_eq!(learned.iter().map(|l| (l.lesson.as_str(), l.steps.clone())).collect::<Vec<_>>(), [("Try it with a 60 letter name before calling it done", vec![step.id.clone()])], "what nothing proves isn't kept");
     assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("sent back by the checks") && q.contains("names are cut mid-word")));
     let Response::Learned { learned } = c.request(Request::LearnedRemove { id: learned[0].id.clone() }).await.unwrap() else { panic!() };

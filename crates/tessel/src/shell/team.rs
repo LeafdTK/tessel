@@ -4,7 +4,6 @@ use super::goal::Lane;
 use super::map::{Agent, TEAM, counts};
 use super::stage::{asks, blocked, lacks, stuck};
 use super::*;
-use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 
 pub(crate) const RAIL: f32 = 224.;
@@ -372,8 +371,7 @@ impl Shell {
                 .w_full()
                 .items_start()
                 .gap(theme::z(8.))
-                .child(div().h(theme::z(18.)).flex().items_center().child(Icon::empty().path("icons/check.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary)))
-                .child(div().flex_1().min_w_0().line_clamp(2).text_ellipsis().set(Type::Body).text_color(p.label).child(sentence(&t)))
+                .child(div().flex_1().min_w_0().line_clamp(3).text_ellipsis().set(Type::Body).text_color(p.label).child(sentence(&t)))
                 .into_any_element()
         });
         Some(rail_part(&p, "Memory", side, rows))

@@ -182,7 +182,7 @@ impl Shell {
         };
         let any = n.any();
         let toggle = |id: String, on: bool, able: bool, patch: fn(bool) -> Value, cx: &mut Context<Self>| {
-            Switch::new(SharedString::from(id)).checked(on).disabled(!able).on_click(cx.listener(move |this, on: &bool, window, cx| this.set_notify(patch(*on), window, cx)))
+            Switch::new(SharedString::from(id)).checked(on && able).disabled(!able).on_click(cx.listener(move |this, on: &bool, window, cx| this.set_notify(patch(*on), window, cx)))
         };
 
         let mut events = card_body();

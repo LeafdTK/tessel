@@ -362,7 +362,7 @@ impl Shell {
                     .child(self.when_done(cx))
                     .child(attach)
                     .child(div().flex_1())
-                    .child(big_button(&p, "task-draft", &draft_label, theme::ButtonKind::Ghost, cx.listener(|this, _, window, cx| this.add_task(false, window, cx))))
+                    .child(big_button(&p, "task-draft", &draft_label, theme::when(!empty, theme::ButtonKind::Ghost), cx.listener(|this, _, window, cx| this.add_task(false, window, cx))))
                     .child(big_button(&p, "task-start", &start_label, theme::when(!empty, theme::ButtonKind::Primary), cx.listener(|this, _, window, cx| this.add_task(true, window, cx)))),
             )
             .children(self.slack_status());
@@ -604,7 +604,15 @@ impl Shell {
     pub(crate) fn ask_rules(&mut self) {
         if let Some(repo) = self.board_repo() {
             self.board_rules = Some((repo.clone(), None));
+            self.board_lessons.clear();
             self.cmd(Cmd::Ask { tag: "board.rules", req: Request::RulesFor { repo } });
+            self.ask_lessons();
+        }
+    }
+
+    pub(crate) fn ask_lessons(&mut self) {
+        if let Some(repo) = self.board_repo() {
+            self.cmd(Cmd::Ask { tag: "board.lessons", req: Request::Learned { repo: Some(repo) } });
         }
     }
 
@@ -637,17 +645,28 @@ impl Shell {
         let how = |c: &tessel_proto::proof::Check| match c {
             tessel_proto::proof::Check::Judge => "Checked by a reviewer",
             tessel_proto::proof::Check::Run { .. } => "Checked by a command",
-            tessel_proto::proof::Check::Match { .. } => "Checked by a search",
+            tessel_proto::proof::Check::Match { .. } => "Checked by text search",
             tessel_proto::proof::Check::Look => "Checked by screenshots",
             tessel_proto::proof::Check::Unknown => "",
         };
         let rules: Vec<_> = book.rules.iter().filter(|r| !r.builtin).map(|r| (r.title.clone(), how(&r.check).to_owned(), r.path.clone(), r.body.clone())).collect();
         let knowledge: Vec<_> = book.knowledge.iter().map(|k| (k.title.clone(), String::new(), k.path.clone(), k.body.clone())).collect();
         let scenarios: Vec<_> = book.scenarios.iter().map(|s| (s.title.clone(), if s.holdout { "Hidden from agents".into() } else if s.run.is_some() { "Checked by a script".into() } else { "Checked by a tester".into() }, s.path.clone(), if s.body.trim().is_empty() { s.run.as_ref().map(|r| format!("`{r}`")).unwrap_or_default() } else { s.body.clone() })).collect();
-        if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() {
+        let lessons: Vec<_> = self
+            .board_lessons
+            .iter()
+            .map(|l| {
+                let times = match l.seen {
+                    0 | 1 => "Came up once".to_owned(),
+                    n => format!("Came up {n} times"),
+                };
+                (l.lesson.clone(), times, if l.here { "Only here".to_owned() } else { String::new() }, format!("{}\n\nWhen {}.", l.lesson, l.when.trim_start_matches("When ").trim_start_matches("when ").trim_end_matches('.')))
+            })
+            .collect();
+        if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() && lessons.is_empty() {
             return page.child(quiet("No rules yet".into())).into_any_element();
         }
-        for (title, rows) in [("Rules", rules), ("Knowledge", knowledge), ("Scenarios", scenarios)] {
+        for (title, rows) in [("Rules", rules), ("Knowledge", knowledge), ("Scenarios", scenarios), ("Lessons", lessons)] {
             if rows.is_empty() {
                 continue;
             }
@@ -671,15 +690,29 @@ impl Shell {
                 page = page.child(
                     line.when(open, |d| d.border_color(gpui::transparent_black()))
                         .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
-                        .child(div().w(theme::z(180.)).flex_shrink_0().truncate().set(Type::Code).text_color(p.secondary).child(file))
+                        .child(div().w(theme::z(180.)).flex_shrink_0().truncate().set(if title == "Lessons" { Type::Subheadline } else { Type::Code }).text_color(p.secondary).child(file))
                         .child(div().w(theme::z(176.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how))
                         .child(h_flex().w(theme::z(14.)).flex_shrink_0().when(!body.is_empty(), |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(theme::z(14.)).text_color(p.secondary)))),
                 );
                 if open {
+                    let forget = (title == "Lessons").then(|| self.board_lessons.get(i).map(|l| l.id.clone())).flatten();
                     page = page.child(
-                        div().w_full().px(theme::z(super::frame::GUTTER)).pb(theme::z(16.)).border_b_1().border_color(p.separator.opacity(0.7)).child(
-                            div().max_w(theme::z(720.)).set(Type::Subheadline).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("{key}-body")), body).selectable(true).style(theme::prose(&p))),
-                        ),
+                        v_flex()
+                            .w_full()
+                            .px(theme::z(super::frame::GUTTER))
+                            .pb(theme::z(16.))
+                            .gap(theme::z(12.))
+                            .items_start()
+                            .border_b_1()
+                            .border_color(p.separator.opacity(0.7))
+                            .child(div().max_w(theme::z(720.)).set(Type::Subheadline).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("{key}-body")), body).selectable(true).style(theme::prose(&p))))
+                            .children(forget.map(|id| {
+                                small_button(&p, format!("lesson-rm-{id}"), "Remove", cx.listener(move |this, _, _, cx| {
+                                    this.stage_open.retain(|k| !k.starts_with("rule-Lessons-"));
+                                    this.cmd(Cmd::Ask { tag: "board.lesson.gone", req: Request::LearnedRemove { id: id.clone() } });
+                                    cx.notify();
+                                }))
+                            })),
                     );
                 }
             }
@@ -849,9 +882,9 @@ pub(crate) fn limit_wait(t: &Task) -> Option<String> {
     let left = (last.at_ms + mins * 60_000).saturating_sub(super::now_ms()).div_ceil(60_000);
     Some(match (left / 60, left % 60) {
         (0, 0) => "Usage limit, back any moment".to_owned(),
-        (0, m) => format!("Usage limit, back in {m} min"),
-        (h, 0) => format!("Usage limit, back in {h} h"),
-        (h, m) => format!("Usage limit, back in {h} h {m} min"),
+        (0, m) => format!("Usage limit, back in {m} min"),
+        (h, 0) => format!("Usage limit, back in {h} h"),
+        (h, m) => format!("Usage limit, back in {h} h {m} min"),
     })
 }
 
