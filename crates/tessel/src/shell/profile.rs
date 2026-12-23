@@ -406,11 +406,15 @@ impl Shell {
         if let Some(about) = self.profile_fill.take() {
             self.profile_inputs.about.update(cx, |s, cx| s.set_value(about, window, cx));
         }
+        if std::mem::take(&mut self.design_page.clear) {
+            self.design_page.from.update(cx, |s, cx| s.set_value("", window, cx));
+        }
     }
 
     pub(crate) fn settings_asks(&mut self) {
         match self.settings_section {
             "keys" => self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys }),
+            "design" => self.cmd(Cmd::Ask { tag: "designs", req: Request::Designs }),
             "you" => {
                 self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile });
                 self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys });

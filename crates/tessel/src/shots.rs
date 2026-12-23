@@ -149,6 +149,16 @@ fn real_tasks() -> Option<Vec<Task>> {
     Some(serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{} isn't a list of tasks: {e}", path.display())))
 }
 
+fn designs(adding: bool) -> Response {
+    let text = std::env::var_os("TESSEL_SHOTS_DESIGNS").map_or_else(|| include_str!("shots/designs.json").to_owned(), |path| std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display())));
+    let mut all: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("those designs can't be read: {e}"));
+    if adding {
+        all["used"] = serde_json::json!([]);
+    }
+    let read = |v: serde_json::Value| serde_json::from_value(v).unwrap_or_default();
+    Response::Designs { designs: serde_json::from_value(all["designs"].take()).unwrap_or_default(), default: read(all["default"].take()), used: serde_json::from_value(all["used"].take()).unwrap_or_default(), added: None }
+}
+
 fn tasks(swatches: bool) -> Vec<Task> {
     let mut coupons = task("t1a2b", "Coupons at checkout", TaskState::Review, Some(1), Some("passed its checks, with concerns"), Some(Risk::Medium), None, None);
     coupons.ask = Some("Should a coupon apply on top of a sale price?".into());
@@ -510,6 +520,11 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-keys-filling", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
+    Screen { name: "settings-design", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "design"}"#)] },
+    Screen { name: "settings-design-added", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "design"}"#)] },
+    Screen { name: "settings-design-pattern", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "design"}"#)] },
+    Screen { name: "settings-design-projects", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "design"}"#)] },
+    Screen { name: "settings-design-adding", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "design"}"#)] },
     Screen { name: "settings-you-calendar", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-calendar-error", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-calendar-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
@@ -654,7 +669,8 @@ fn read(seen: &gpui_apple::seen::Seen, scale: f32) -> Vec<layout::Said> {
 fn from_the_demo(text: &str) -> bool {
     let text = text.strip_prefix("After ").unwrap_or(text).trim_end_matches('…').trim_end();
     let text = text.char_indices().nth(1).map_or(text, |(i, _)| &text[i..]);
-    [include_str!("shots.rs"), include_str!("shots/demo.rs"), include_str!("shots/goal.rs")].iter().any(|f| f.contains(text))
+    let ours = [include_str!("shots.rs"), include_str!("shots/demo.rs"), include_str!("shots/goal.rs"), include_str!("shots/designs.json")];
+    text.split(", ").all(|t| ours.iter().any(|f| f.contains(t)))
 }
 
 fn problems(seen: &gpui_apple::seen::Seen, parts: &[layout::Part], scale: f32) -> Vec<layout::Problem> {
@@ -718,7 +734,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
         .map_err(|e| format!("opening a window: {e:#}"))?;
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
-    let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), ..DaemonSettings::default() };
+    let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), groups: screen.name.starts_with("settings-design").then(|| ["/Users/sam/code/shop", "/Users/sam/code/api", "/Users/sam/tessel/projects/inventory-sync-for-the-warehouse"].map(|r| tessel_proto::Group { name: r.rsplit('/').next().unwrap_or(r).to_owned(), repos: vec![r.to_owned()], links: Vec::new() }).to_vec()).unwrap_or_default(), ..DaemonSettings::default() };
     for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if screen.name == "board-empty" || real_tasks().is_some() { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
         let _ = events.send(ev);
     }
@@ -752,6 +768,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
         UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
         UiEvent::Answer { tag: "keys", result: Ok(keys()) },
+        UiEvent::Answer { tag: "designs", result: Ok(designs(screen.name == "settings-design-adding")) },
         UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
     ] {
         let _ = events.send(ev);
@@ -769,7 +786,26 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         settle(cx, &window);
         let _ = cx.update_window(window.into(), |_, window, cx| window.click("key-fill-stripe", cx));
     }
+    if let Some(pick) = match screen.name {
+        "settings-design-added" | "settings-design-projects" => Some("harbor"),
+        "settings-design-pattern" => Some("slate"),
+        _ => None,
+    } {
+        let pick = std::env::var("TESSEL_SHOTS_PICK").unwrap_or_else(|_| pick.into());
+        let _ = window.update(cx, |s, _, _| {
+            s.design_page.open = Some(pick);
+            s.design_page.pattern = (screen.name == "settings-design-pattern").then(|| "list-page".into());
+        });
+        settle(cx, &window);
+        let down = match screen.name {
+            "settings-design-pattern" => 470.,
+            "settings-design-projects" => 4000.,
+            _ => 0.,
+        };
+        let _ = cx.update_window(window.into(), |_, window, cx| window.scroll("settings-body", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))), cx));
+    }
     if let Some(form) = match screen.name {
+        "settings-design-adding" => Some("design"),
         "settings-you-adding" => Some("link"),
         "settings-agents-adding" => Some("mcp"),
         _ => None,

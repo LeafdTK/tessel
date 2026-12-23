@@ -23,7 +23,7 @@ const ACCENTS: [(&str, &str, Option<&str>); 7] = [
 ];
 
 /// the pages of settings, in the rail.
-pub(crate) const SECTIONS: [(&str, &str, &str); 13] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 14] = [
     ("you", "You", "icons/circle-user-round.svg"),
     ("appearance", "Appearance", "icons/sun-moon.svg"),
     ("conversation", "Chat", "icons/message-square.svg"),
@@ -32,6 +32,7 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 13] = [
     ("models", "Models", "icons/box.svg"),
     ("agents", "Agents", "icons/bot.svg"),
     ("factory", "Factory", "icons/factory.svg"),
+    ("design", "Design", "icons/swatch-book.svg"),
     ("scripts", "Scripts", "icons/play.svg"),
     ("terminal", "Terminal", "icons/square-terminal.svg"),
     ("hosts", "Hosts", "icons/server.svg"),
@@ -433,6 +434,7 @@ impl Shell {
             "scripts" => (scripts_title.as_str(), self.scripts_settings(cx)),
             "hosts" => ("Hosts", self.hosts_settings(cx)),
             "keys" => ("Keys", self.keys_settings(cx)),
+            "design" => ("Design", self.designs_settings(cx)),
             "you" => ("You", self.profile_settings(cx)),
             "factory" => ("Factory", self.factory_settings(cx)),
             "customize" => ("Customize", customize_rows),
@@ -442,11 +444,12 @@ impl Shell {
             "scripts" => self.scripts_actions(cx),
             "hosts" => vec![super::cards::add_button(&p, "host-add-open", "Add").on_click(cx.listener(|this, _, window, cx| this.setup_flow_new(window, cx))).into_any_element()],
             "keys" => self.keys_actions(cx),
+            "design" => self.designs_actions(cx),
             _ => Vec::new(),
         };
         let mut rail = v_flex().w(px(180.)).flex_shrink_0().p_2().gap(px(2.)).border_r_1().border_color(p.separator);
         for (id, name, icon) in SECTIONS {
-            if id == "factory" && !self.factory_on() {
+            if matches!(id, "factory" | "design") && !self.factory_on() {
                 continue;
             }
             let on = id == current;
@@ -538,7 +541,7 @@ impl Shell {
                                         .when(!title_end.is_empty(), |d| d.child(h_flex().flex_shrink_0().gap(theme::z(8.)).mr(theme::z(-17.)).children(title_end))),
                                 )
                                 // a page that lays out cards of its own (hosts) gets no card around it.
-                                .child(if matches!(current, "hosts" | "you" | "keys" | "factory" | "agents" | "notifications" | "shortcuts") {
+                                .child(if matches!(current, "hosts" | "you" | "keys" | "design" | "factory" | "agents" | "notifications" | "shortcuts") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     super::cards::frame(&p).child(super::cards::rows(rows)).into_any_element()

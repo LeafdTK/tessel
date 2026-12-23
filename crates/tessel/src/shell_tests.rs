@@ -3297,6 +3297,58 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn designs_are_looked_at_added_chosen_and_removed(cx: &mut TestAppContext) {
+    use tessel_proto::Request;
+    use tessel_proto::design::{Design, DesignUse, Pattern, Token};
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Idle, None), vec![]);
+    rig.layout(cx, r#"{"preset": "default", "factory": true}"#);
+    rig.shell.update(cx, |s, cx| s.open_settings(cx));
+    let groups = vec![tessel_proto::Group { name: "shop".into(), repos: vec!["/code/shop".into()], links: Vec::new() }];
+    rig.feed(cx, vec![UiEvent::DaemonSettings(tessel_proto::DaemonSettings { groups, ..Default::default() })]);
+    rig.asked();
+    rig.click(cx, "settings-tab-design");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "designs", req: Request::Designs })));
+    let list = Pattern { id: "list-row".into(), name: "List row".into(), when: "One of many things".into(), holds: vec!["One line".into()], free: vec!["Its icon".into()], never: vec!["Two buttons".into()], ..Default::default() };
+    let slate = Design { slug: "slate".into(), name: "Slate".into(), builtin: true, colors: vec![Token { name: "primary".into(), value: "#5E6AD2".into() }], patterns: vec![list], ..Default::default() };
+    let harbor = Design { slug: "harbor".into(), name: "Harbor".into(), from: "https://github.com/acme/harbor".into(), ..Default::default() };
+    let answer = |designs: Vec<Design>, added: Option<&str>| UiEvent::Answer { tag: "designs", result: Ok(Response::Designs { designs, default: Some("slate".into()), used: vec![DesignUse { repo: "/code/shop".into(), name: "Slate".into() }], added: added.map(Into::into) }) };
+    rig.feed(cx, vec![answer(vec![slate.clone()], None)]);
+    assert!(rig.exists(cx, "design-slate") && rig.exists(cx, "design-shown") && rig.exists(cx, "design-use-/code/shop"));
+    assert!(!rig.exists(cx, "design-rm-slate"), "tessel's own stay");
+    rig.click(cx, "pattern-list-row");
+    assert!(rig.exists(cx, "pattern-open"));
+    rig.click(cx, "pattern-list-row");
+    assert!(!rig.exists(cx, "pattern-open"));
+
+    rig.click(cx, "design-new");
+    rig.typed(cx, "github.com/acme/harbor");
+    rig.click(cx, "design-add");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "designs", req: Request::DesignAdd { from } } if from == "github.com/acme/harbor")));
+    rig.click(cx, "design-add");
+    assert!(rig.asked().is_empty(), "once is enough while it's fetched");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "designs", result: Err("there's no DESIGN.md there".into()) }]);
+    assert!(rig.exists(cx, "design-form"), "what was typed is still there to fix");
+    rig.feed(cx, vec![answer(vec![slate.clone(), harbor], Some("harbor"))]);
+    assert!(!rig.exists(cx, "design-form"));
+    assert!(rig.shell.read_with(cx, |s, cx| s.design_page.from.read(cx).value().is_empty()));
+    assert!(rig.exists(cx, "design-rm-harbor"), "the new one is shown");
+
+    rig.click(cx, "design-default");
+    rig.click(cx, "design-default-harbor");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::DesignDefault { slug: Some(s) }, .. } if s == "harbor")));
+    rig.click(cx, "design-default");
+    rig.click(cx, "design-default-none");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::DesignDefault { slug: None }, .. })));
+    rig.click(cx, "design-of-/code/shop");
+    rig.click(cx, "design-of-/code/shop-harbor");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::DesignUse { repo, slug }, .. } if repo == "/code/shop" && slug == "harbor")));
+    rig.click(cx, "design-rm-harbor");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::DesignRemove { slug }, .. } if slug == "harbor")));
+    rig.feed(cx, vec![answer(vec![slate], None)]);
+    assert!(rig.exists(cx, "design-shown") && !rig.exists(cx, "design-rm-harbor"));
+}
+
+#[gpui_kit::test]
 fn keys_are_listed_added_with_a_hidden_secret_and_removed(cx: &mut TestAppContext) {
     use tessel_proto::keys::{KeyInfo, KeyUse};
     let a = session(1, "Fix login", RunState::Idle, None);

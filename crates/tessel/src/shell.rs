@@ -46,6 +46,7 @@ mod slack;
 mod live;
 #[cfg(test)]
 pub(crate) use board::{Split, split_for_test as board_split_for_test};
+mod designs;
 mod keys;
 mod profile;
 mod cards;
@@ -371,6 +372,7 @@ pub struct Shell {
     pub(crate) board_rules: Option<(String, Option<Result<tessel_proto::proof::Rulebook, String>>)>,
     pub(crate) board_teach: Entity<InputState>,
     pub(crate) key_inputs: keys::KeyForm,
+    pub(crate) design_page: designs::DesignPage,
     pub(crate) calendar_inputs: calendar::CalendarForm,
     pub(crate) calendar: tessel_proto::calendar::Calendar,
     pub(crate) profile_inputs: profile::ProfileForm,
@@ -572,6 +574,7 @@ impl Shell {
         let board_teach = cx.new(|cx| InputState::new(window, cx).placeholder("Something every change should follow, like \"use the design system in docs/design.md\"…"));
         let task_title = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe a change, paste a list or a spec, or an issue like #42…"));
         let key_inputs = keys::KeyForm::new(window, cx);
+        let design_page = designs::DesignPage::new(window, cx);
         let calendar_inputs = calendar::CalendarForm::new(window, cx);
         let profile_inputs = profile::ProfileForm::new(window, cx);
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
@@ -629,6 +632,11 @@ impl Shell {
                 if let InputEvent::Change = ev {
                     cx.notify();
                 }
+            }),
+            cx.subscribe_in(&design_page.from, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::PressEnter { .. } => this.design_add(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
             }),
             cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
@@ -939,6 +947,7 @@ impl Shell {
             board_attachments: Vec::new(),
             board_files: Vec::new(),
             key_inputs,
+            design_page,
             calendar_inputs,
             calendar: Default::default(),
             profile_inputs,
@@ -1462,6 +1471,7 @@ impl Shell {
             }
             UiEvent::Answer { tag: "tasks", result } => self.tasks_answer(result),
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
+            UiEvent::Answer { tag: "designs", result } => self.designs_answer(result),
             UiEvent::Answer { tag: "calendar", result } => self.calendar_answer(result),
             UiEvent::Calendar(calendar) => self.calendar = calendar,
             UiEvent::Answer { tag: "profile", result } => self.profile_answer(result, cx),
