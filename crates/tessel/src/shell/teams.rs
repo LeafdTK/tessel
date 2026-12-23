@@ -1010,7 +1010,7 @@ impl Shell {
                     .w_full()
                     .py(theme::z(4.))
                     .gap(theme::z(10.))
-                    .items_center()
+                    .items_start()
                     .when(!m.does.is_empty(), |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)))
                     .child(face(&face_key(t, m), theme::z(26.), mood, &p))
                     .child(
@@ -1018,7 +1018,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(m.name.clone()))
-                            .child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(on.map_or_else(|| m.does.clone(), |j| j.title.clone()))),
+                            .child(div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(on.map_or_else(|| m.does.clone(), |j| j.title.clone()))),
                     )
                     .into_any_element()
             });
