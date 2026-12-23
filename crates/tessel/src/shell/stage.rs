@@ -292,7 +292,13 @@ impl Shell {
         let w = self.usage.iter().find(|w| w.name == "seven_day")?;
         let fresh = w.resets_at.is_some_and(|r| r <= (super::now_ms() / 1000) as i64);
         let rests = !fresh && self.week_cap().is_some_and(|c| w.used >= c);
-        let limit = self.week_cap().filter(|c| *c < 1.0).map_or_else(|| "Weekly limit reached".to_owned(), |c| format!("Weekly limit of {:.0}% reached", c * 100.0));
+        let limit = self.week_cap().filter(|c| *c < 1.0).map_or_else(
+            || "Weekly limit reached".to_owned(),
+            |c| {
+                let (used, cap) = ((w.used * 100.0).round(), (c * 100.0).round());
+                format!("Weekly limit at {used:.0}%, {} your cap of {cap:.0}%", if used > cap { "past" } else { "at" })
+            },
+        );
         rests.then(|| w.resets_at.map_or_else(|| limit.clone(), |r| format!("{limit}, back {}", super::composer::resets(r))))
     }
 
