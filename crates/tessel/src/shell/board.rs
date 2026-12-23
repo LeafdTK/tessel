@@ -645,6 +645,7 @@ impl Shell {
             Some(Err(e)) => return page.child(quiet(e)).into_any_element(),
             Some(Ok(book)) => book,
         };
+        let repo = self.board_rules.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
         let how = |c: &tessel_proto::proof::Check| match c {
             tessel_proto::proof::Check::Judge => "Checked by a reviewer",
             tessel_proto::proof::Check::Run { .. } => "Checked by a command",
@@ -669,12 +670,13 @@ impl Shell {
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() && lessons.is_empty() {
             return page.child(quiet("No rules yet".into())).into_any_element();
         }
-        for (title, rows) in [("Rules", rules), ("Knowledge", knowledge), ("Scenarios", scenarios), ("Lessons", lessons)] {
+        for (title, rows) in [("House rules", rules), ("Knowledge", knowledge), ("Scenarios", scenarios), ("Lessons", lessons)] {
             if rows.is_empty() {
                 continue;
             }
             page = page.child(super::frame::band(&p, None, title, Some(rows.len())));
             for (i, (name, how, path, body)) in rows.into_iter().enumerate() {
+                let at = (title != "Lessons" && !self.on_host()).then(|| rule_file(&self.hosts.home, &repo, &path)).flatten();
                 let file = path.rsplit('/').next().unwrap_or(&path).to_owned();
                 let key = format!("rule-{title}-{i}");
                 let body = body.trim().to_owned();
@@ -709,6 +711,7 @@ impl Shell {
                             .border_b_1()
                             .border_color(p.separator.opacity(0.7))
                             .child(div().max_w(theme::z(720.)).set(Type::Subheadline).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("{key}-body")), body).selectable(true).style(theme::prose(&p))))
+                            .children(at.map(|at| small_button(&p, format!("file-{key}"), "Open file", cx.listener(move |this, _, _, _| this.edit_workflow_file(&at)))))
                             .children(forget.map(|id| {
                                 small_button(&p, format!("lesson-rm-{id}"), "Remove", cx.listener(move |this, _, _, cx| {
                                     this.stage_open.retain(|k| !k.starts_with("rule-Lessons-"));
@@ -879,6 +882,17 @@ pub(super) fn small_button(p: &Palette, id: impl Into<SharedString>, label: &str
     theme::button(p, id, label.to_owned(), None, theme::ButtonKind::Secondary).on_click(on_click).test_support()
 }
 
+fn rule_file(home: &std::path::Path, repo: &str, path: &str) -> Option<String> {
+    if repo.is_empty() || path.is_empty() {
+        return None;
+    }
+    let at = match path.strip_prefix("holdout/") {
+        Some(hidden) => home.join("holdouts").join(super::projects::folder_name(repo)).join(hidden),
+        None => std::path::Path::new(repo).join(path),
+    };
+    Some(at.to_string_lossy().into_owned())
+}
+
 pub(crate) fn limit_wait(t: &Task) -> Option<String> {
     let last = t.notes.iter().rev().find(|n| n.by == "tessel")?;
     let when = last.text.strip_prefix("Waiting for the usage limit to reset: it picks up again ")?;
@@ -921,7 +935,15 @@ mod limit_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_title;
+    use super::{clean_title, rule_file};
+
+    #[test]
+    fn a_rule_opens_the_file_it_is_written_in() {
+        let at = |path: &str| rule_file(std::path::Path::new("/home/.tessel"), "/work/shop", path);
+        assert_eq!(at(".tessel/rules/money.md").as_deref(), Some("/work/shop/.tessel/rules/money.md"));
+        assert_eq!(at("holdout/scenarios/refund.md").as_deref(), Some("/home/.tessel/holdouts/shop/scenarios/refund.md"));
+        assert_eq!(at(""), None);
+    }
 
     #[test]
     fn a_title_never_shows_what_the_model_was_told() {
