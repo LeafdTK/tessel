@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 
 pub mod clicks;
 pub(crate) mod demo;
+mod spent;
 pub(crate) mod goal;
 pub(crate) mod teams;
 
@@ -580,6 +581,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-you", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-empty", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
     Screen { name: "settings-you-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "you"}"#)] },
+    Screen { name: "settings-usage", launch: Launch::default, calls: &[("app.settings", r#"{"section": "usage"}"#)] },
+    Screen { name: "settings-usage-new", launch: Launch::default, calls: &[("app.settings", r#"{"section": "usage"}"#)] },
     Screen { name: "settings-keys", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-keys-filling", launch: Launch::default, calls: &[("app.settings", r#"{"section": "keys"}"#)] },
     Screen { name: "settings-design", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.settings", r#"{"section": "design"}"#)] },
@@ -843,6 +846,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         UiEvent::Answer { tag: "metrics", result: Ok(Response::Metrics { metrics: metrics() }) },
         UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: profile(), found: found() }) },
         UiEvent::Answer { tag: "keys", result: Ok(keys()) },
+        UiEvent::Answer { tag: "usage.spent", result: Ok(spent::spent(screen.name == "settings-usage-new")) },
         UiEvent::Answer { tag: "designs", result: Ok(designs(screen.name == "settings-design-adding")) },
         UiEvent::Usage(vec![UsageWindow { name: "five_hour".into(), used: 0.42, resets_at: Some((now() / 1000) as i64 + 3 * 3600 + 600), status: "allowed".into() }, UsageWindow { name: "seven_day".into(), used: 0.76, resets_at: Some((now() / 1000) as i64 + 3 * 86400), status: "allowed_warning".into() }], Some(tessel_proto::Account { email: "you@example.com".into(), plan: "Max 20x".into(), org: String::new() })),
     ] {
@@ -856,6 +860,15 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     }
     if screen.name == "settings-you-empty" {
         let _ = events.send(UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile: Default::default(), found: found() }) });
+    }
+    if screen.name == "settings-usage" {
+        settle(cx, &window);
+        let _ = window.update(cx, |s, _, cx| {
+            let mut set = s.daemon_settings.clone().unwrap_or_default();
+            set.week_cap = Some(80);
+            s.daemon_settings = Some(set);
+            cx.notify();
+        });
     }
     if screen.name == "settings-keys-filling" {
         settle(cx, &window);

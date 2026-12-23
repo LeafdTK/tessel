@@ -426,6 +426,10 @@ impl Shell {
         match self.settings_section {
             "keys" => self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys }),
             "design" => self.cmd(Cmd::Ask { tag: "designs", req: Request::Designs }),
+            "usage" => {
+                self.cmd(Cmd::Ask { tag: "usage", req: Request::Usage });
+                self.cmd(Cmd::Ask { tag: "usage.spent", req: Request::UsageSpent });
+            }
             "you" => {
                 self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile });
                 self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys });

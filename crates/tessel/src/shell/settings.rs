@@ -23,7 +23,7 @@ const ACCENTS: [(&str, &str, Option<&str>); 7] = [
 ];
 
 /// the pages of settings, in the rail.
-pub(crate) const SECTIONS: [(&str, &str, &str); 14] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 15] = [
     ("you", "You", "icons/circle-user-round.svg"),
     ("appearance", "Appearance", "icons/sun-moon.svg"),
     ("conversation", "Chat", "icons/message-square.svg"),
@@ -31,6 +31,7 @@ pub(crate) const SECTIONS: [(&str, &str, &str); 14] = [
     ("shortcuts", "Shortcuts", "icons/keyboard.svg"),
     ("models", "Models", "icons/box.svg"),
     ("agents", "Agents", "icons/bot.svg"),
+    ("usage", "Usage", "icons/gauge.svg"),
     ("factory", "Factory", "icons/factory.svg"),
     ("design", "App designs", "icons/swatch-book.svg"),
     ("scripts", "Scripts", "icons/play.svg"),
@@ -436,6 +437,7 @@ impl Shell {
             "keys" => ("Keys", self.keys_settings(cx)),
             "design" => ("App designs", self.designs_settings(cx)),
             "you" => ("You", self.profile_settings(cx)),
+            "usage" => ("Usage", self.usage_page()),
             "factory" => ("Factory", self.factory_settings(cx)),
             "customize" => ("Customize", customize_rows),
             _ => ("Appearance", appearance_rows),
@@ -541,7 +543,7 @@ impl Shell {
                                         .when(!title_end.is_empty(), |d| d.child(h_flex().flex_shrink_0().gap(theme::z(8.)).mr(theme::z(-17.)).children(title_end))),
                                 )
                                 // a page that lays out cards of its own (hosts) gets no card around it.
-                                .child(if matches!(current, "hosts" | "scripts" | "you" | "keys" | "design" | "factory" | "agents" | "notifications" | "shortcuts") {
+                                .child(if matches!(current, "hosts" | "scripts" | "you" | "keys" | "design" | "factory" | "agents" | "notifications" | "shortcuts" | "usage") {
                                     div().flex_shrink_0().child(rows).into_any_element()
                                 } else {
                                     super::cards::frame(&p).child(super::cards::rows(rows)).into_any_element()

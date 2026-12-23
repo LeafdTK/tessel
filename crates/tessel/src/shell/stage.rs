@@ -278,7 +278,7 @@ impl Shell {
             .size_full()
             .child(nav)
             .child(div().id("stage-places").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().children(self.crew_rows(room.as_deref(), cx)).children(self.project_rows(on.as_deref(), cx)))
-            .children(self.usage_line())
+            .children(self.usage_line(cx))
             .test_support()
             .into_any_element()
     }
@@ -291,7 +291,7 @@ impl Shell {
         rests.then(|| w.resets_at.map_or_else(|| limit.clone(), |r| format!("{limit}, back {}", super::composer::resets(r))))
     }
 
-    pub(crate) fn usage_line(&self) -> Option<AnyElement> {
+    pub(crate) fn usage_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         let now = (super::now_ms() / 1000) as i64;
         let w = self.usage.iter().find(|w| w.name == "seven_day")?;
@@ -305,6 +305,10 @@ impl Shell {
             v_flex()
                 .id("usage-line")
                 .test_support()
+                .aria_label("Usage")
+                .rounded(theme::z(theme::R_TILE))
+                .hover(|d| d.bg(p.hover))
+                .on_click(cx.listener(|this, _, _, cx| this.open_usage(cx)))
                 .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx))
                 .mx(theme::z(theme::SIDE_INSET))
                 .px(theme::z(theme::SIDE_PAD))

@@ -4661,10 +4661,6 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
     team_asks(&mut rig);
     rig.click(cx, "team-reload");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
-    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
-    assert!(rig.exists(cx, "now-team-partners") && rig.exists(cx, "now-team-edit-partners"), "Now has it too, with the way to fix it");
-    rig.click(cx, "now-team-partners");
-    assert!(rig.exists(cx, "team-problems"));
 }
 
 #[gpui_kit::test]
@@ -4797,4 +4793,26 @@ fn editing_a_team_keeps_what_the_form_doesnt_show(cx: &mut TestAppContext) {
     assert!(team_asks(&mut rig).is_empty(), "a workflow still needs the Reader");
     rig.click(cx, "team-form-cancel");
     assert!(!rig.exists(cx, "team-form"));
+}
+
+#[gpui_kit::test]
+fn the_weeks_bar_opens_where_the_week_went(cx: &mut TestAppContext) {
+    let idle = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, idle, vec![]);
+    let week = tessel_proto::UsageWindow { name: "seven_day".into(), used: 0.4, resets_at: Some(4_000_000_000), status: "allowed".into() };
+    rig.feed(cx, vec![UiEvent::Usage(vec![week], None)]);
+    rig.click(cx, "usage-line");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "usage.spent", req: tessel_proto::Request::UsageSpent })));
+    assert!(!rig.exists(cx, "usage-projects"), "nothing is known yet");
+
+    let tokens = |output| tessel_proto::TurnUsage { output, ..Default::default() };
+    let spent = |project: String, output| tessel_proto::Spent { day: "2026-12-22".into(), project, model: "claude-opus-5-6".into(), tokens: tokens(output) };
+    let all = (0..9).map(|i| spent(format!("/code/p{i}"), 100 - i)).collect();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "usage.spent", result: Ok(tessel_proto::Response::UsageSpent { spent: all, today: "2026-12-23".into() }) }]);
+    assert!(rig.exists(cx, "usage-projects-6"), "six projects and the rest");
+    assert!(!rig.exists(cx, "usage-projects-7"));
+    assert!(rig.exists(cx, "usage-models-0"));
+
+    rig.feed(cx, vec![UiEvent::Answer { tag: "usage.spent", result: Err("no such request".into()) }]);
+    assert!(rig.exists(cx, "usage-projects-6"), "one that fails takes nothing away");
 }

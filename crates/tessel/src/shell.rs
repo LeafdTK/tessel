@@ -33,6 +33,7 @@ pub(crate) mod remarks;
 mod unsent;
 mod following;
 mod standing;
+mod usage;
 pub(crate) mod starts;
 pub(crate) mod to_fix;
 mod board;
@@ -391,6 +392,7 @@ pub struct Shell {
     pub(crate) task_change: Entity<InputState>,
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
     pub(crate) account: Option<tessel_proto::Account>,
+    pub(crate) spending: Option<usage::Spending>,
     pub(crate) teams_page: teams::Teams,
     pub(crate) talk_input: Entity<InputState>,
     pub(crate) runs_query: Entity<InputState>,
@@ -985,6 +987,7 @@ impl Shell {
             task_change,
             checkup: None,
             account: None,
+            spending: None,
             teams_page,
             talk_input,
             runs_query,
@@ -1451,6 +1454,7 @@ impl Shell {
             UiEvent::Answer { tag: "files.find", result } => self.found_answer(result, cx),
             UiEvent::Answer { tag: "palette.files", result } => self.palette_answer(result, cx),
             UiEvent::Answer { tag: "standing", result } => self.standing_answer(result),
+            UiEvent::Answer { tag: "usage.spent", result } => self.spent_answer(result),
             UiEvent::Answer { tag: "starts", result } => self.starts_answer(result),
             UiEvent::Answer { tag: "pr.feedback", result } => self.fixes_found(result),
             UiEvent::Answer { tag: "pr.send", result } => self.fixes_sent(result),
@@ -2105,7 +2109,7 @@ impl Shell {
             );
         let shelves: Vec<AnyElement> = [self.archived_row(cx), self.deleted_row(cx)].into_iter().flatten().collect();
         let list = list.when(!shelves.is_empty(), |d| d.child(v_flex().pt(px(8.)).px(theme::z(theme::SIDE_INSET)).children(shelves)));
-        v_flex().id("sidebar-sessions").size_full().min_h_0().child(nav).child(list).children(self.usage_line())
+        v_flex().id("sidebar-sessions").size_full().min_h_0().child(nav).child(list).children(self.usage_line(cx))
     }
 
     /// a chat in the sidebar: what it is, and under it one quiet line with
