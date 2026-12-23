@@ -558,11 +558,11 @@ impl Shell {
                     .set(Type::Subheadline)
                     .font_features(theme::tabular())
                     .child(match (needs + busy, s.done) {
-                        (0, 0) => div().text_color(p.secondary).child("Nothing finished this week").into_any_element(),
-                        (0, n) => div().text_color(p.secondary).child(format!("{n} finished this week")).into_any_element(),
+                        (0, 0) => div().text_color(p.secondary).child("Nothing done this week").into_any_element(),
+                        (0, n) => div().text_color(p.secondary).child(format!("{n} done this week")).into_any_element(),
                         _ => super::map::counts(s.tally, &p).into_any_element(),
                     })
-                    .when(needs + busy > 0 && s.done > 0 && !tight && s.tally.kinds() < 3, |d| d.child(div().flex_1()).child(div().flex_shrink_0().text_color(p.secondary).child(format!("{} finished", s.done)))),
+                    .when(needs + busy > 0 && s.done > 0 && !tight && s.tally.kinds() < 3, |d| d.child(div().flex_1()).child(div().flex_shrink_0().text_color(p.secondary).child(format!("{} done this week", s.done)))),
             )
             .into_any_element()
     }
@@ -991,7 +991,9 @@ impl Shell {
         let next = of(&|m| matches!(m, Mark::Paused | Mark::Queued | Mark::Draft | Mark::Snoozed));
         let mut over = of(&|m| matches!(m, Mark::Done | Mark::Failed | Mark::Rest | Mark::Dropped));
         over.sort_by_cached_key(|j| j.age());
-        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Finished", &over, cx)].into_iter().flatten().collect();
+        let week = now_ms().saturating_sub(WEEK_MS);
+        let (lately, before): (Vec<&Job>, Vec<&Job>) = over.into_iter().partition(|j| j.at_ms >= week);
+        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Done this week", &lately, cx), self.job_list(t, "Done before", &before, cx)].into_iter().flatten().collect();
         if all.is_empty() {
             return super::board::page_note(&p, if s.jobs.iter().any(|j| j.mark == Mark::Needs) { "Nothing else is going on" } else { "No work yet" }.into());
         }

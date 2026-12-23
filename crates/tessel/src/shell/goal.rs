@@ -557,7 +557,7 @@ impl Shell {
         let led = self.goal_led(goal, kids);
         let says = match goal.state {
             TaskState::Dropped => String::new(),
-            _ if over => walked(&goal.tried).map_or_else(|| "Finished".to_owned(), |w| format!("{} things work", w.trim_end_matches(" work"))),
+            _ if over => walked(&goal.tried).map_or_else(|| goal.title.clone(), |w| format!("{} things work", w.trim_end_matches(" work"))),
             _ if led.is_some_and(|t| t.ask.is_some() || t.id != goal.id) => led.map(|t| self.task_says(t)).unwrap_or_default(),
             _ => goal.title.clone(),
         };
