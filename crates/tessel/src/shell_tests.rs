@@ -4888,6 +4888,23 @@ fn a_tasks_chat_has_the_state_of_the_task(cx: &mut TestAppContext) {
     assert!(matches!(said(&mut rig, cx, TaskState::Checking, &asks).0, Mark::Diamond(_)), "its own question comes first");
     let busy = session(1, "Retry failed webhooks", RunState::Working, None);
     assert!(matches!(said(&mut rig, cx, TaskState::Landed, &busy).0, Mark::Working(_)), "you went on in it after the task was done");
+    assert!(matches!(said(&mut rig, cx, TaskState::Review, &busy).0, Mark::Working(_)), "it works on your answer");
+    let mut held = done.clone();
+    held.attention = None;
+    held.waiting = Some(tessel_proto::LimitWait { until_ms: u64::MAX, carries_on: true });
+    assert!(matches!(said(&mut rig, cx, TaskState::Running, &held).0, Mark::Dot(_)), "a limit stopped it, so nothing turns");
+}
+
+#[gpui_kit::test]
+fn a_tasks_question_is_in_its_chat_and_opens_the_task(cx: &mut TestAppContext) {
+    let chat = session(1, "Coupons", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, chat.clone(), vec![]);
+    let t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Coupons", "repo": "/w/shop", "state": "review", "session": chat.id, "ask": "Should a coupon apply on top of a sale price?", "created_ms": 1, "updated_ms": 2})).unwrap();
+    assert!(!rig.exists(cx, "task-asks"));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(tessel_proto::Response::Tasks { tasks: vec![t] }) }]);
+    assert!(rig.exists(cx, "task-asks"));
+    rig.click(cx, "task-asks-go");
+    assert!(rig.shell.read_with(cx, |s, _| s.stage_pick.as_deref() == Some("t1")), "answered where every task is");
 }
 
 #[gpui_kit::test]

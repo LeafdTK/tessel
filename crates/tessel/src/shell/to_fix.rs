@@ -225,15 +225,54 @@ impl Shell {
     pub(crate) fn chat_state(&self, s: &SessionSummary, p: &Palette) -> Mark {
         let own = state_mark(s, p);
         if let Some(kind) = self.tasks.iter().find(|t| t.session == Some(s.id)).map(|t| self.mark_of(t)) {
-            use frame::Mark::{Checking, Fix, Needs, Paused, Working};
+            use frame::Mark::{Checking, Working};
             let asks = s.asking.is_some() || matches!(s.run_state, RunState::NeedsPermission | RunState::NeedsInput);
-            let moving = matches!(own, Mark::Working(_)) && !matches!(kind, Needs | Fix | Working | Checking | Paused);
-            return if asks || moving { own } else { Mark::Task(kind) };
+            let moving = matches!(own, Mark::Working(_)) && !matches!(kind, Working | Checking);
+            let held = s.waiting.is_some() && matches!(kind, Working | Checking);
+            return if asks || moving || held { own } else { Mark::Task(kind) };
         }
         match own {
             Mark::Check(_) | Mark::Ring(_) if self.fixing(s) => Mark::Fix(p.secondary),
             m => m,
         }
+    }
+
+    pub(crate) fn task_asks(&self, s: &SessionSummary) -> Option<&tessel_proto::task::Task> {
+        let waits = self.chat_state(s, &self.palette.get()) == Mark::Task(frame::Mark::Needs);
+        self.tasks.iter().find(|t| waits && t.session == Some(s.id))
+    }
+
+    pub(crate) fn task_ask_button(&self, id: String, t: &tessel_proto::task::Task, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let task = t.id.clone();
+        theme::button(&self.palette.get(), gpui::SharedString::from(id), if self.asks_you(t) { "Answer" } else { "Review" }, None, theme::ButtonKind::Secondary)
+            .test_support()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.run_key("app.view", serde_json::json!({"view": "factory"}), window, cx);
+                this.open_task(task.clone(), cx);
+            }))
+            .into_any_element()
+    }
+
+    pub(crate) fn task_ask_el(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let s = self.model.open_summary()?;
+        let t = self.task_asks(s)?;
+        let p = self.palette.get();
+        Some(
+            h_flex()
+                .id("task-asks")
+                .test_support()
+                .w_full()
+                .pl(theme::z(10.5))
+                .pr(theme::z(4.))
+                .py(theme::z(4.))
+                .gap(theme::z(8.))
+                .items_center()
+                .child(frame::mark(frame::Mark::Needs, false, &p))
+                .child(div().flex_1().min_w_0().line_clamp(3).text_ellipsis().set(Type::Body).text_color(p.label).child(self.run_line(t)))
+                .child(self.task_ask_button("task-asks-go".into(), t, cx))
+                .into_any_element(),
+        )
     }
 
     pub(crate) fn with_fixes(&self, s: &SessionSummary, what: String) -> String {

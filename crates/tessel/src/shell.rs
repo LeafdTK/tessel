@@ -1847,6 +1847,9 @@ impl Shell {
 
     fn card_actions(&self, s: &SessionSummary, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
+        if let Some(t) = self.task_asks(s) {
+            return Some(h_flex().flex_shrink_0().child(self.task_ask_button(format!("card-task-{}", s.id), t, cx)).into_any_element());
+        }
         let want = wants(s)?;
         let sid = s.id;
         let small = |what: &str, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(format!("card-{what}-{sid}")), label, None, kind).test_support();

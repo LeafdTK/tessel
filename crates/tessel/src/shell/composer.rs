@@ -361,7 +361,7 @@ impl Shell {
         let size = self.ui.theme.message_size.unwrap_or(crate::ui::MESSAGE_SIZE);
         let p = self.palette.get();
         let open = self.model.open_summary().map(|s| (s.id, s.queued.clone()));
-        let mut queued = v_flex().w_full().gap(theme::z(2.)).children(self.archived_el(cx)).children(self.waiting_el(cx));
+        let mut queued = v_flex().w_full().gap(theme::z(2.)).children(self.archived_el(cx)).children(self.waiting_el(cx)).children(self.task_ask_el(cx));
         let sends = self.model.open_summary().is_some_and(|s| s.run_state.is_busy() && s.waiting.is_none());
         if let Some((session, items)) = open.filter(|(_, q)| !q.is_empty()) {
             let n = items.len();
