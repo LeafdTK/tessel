@@ -1035,7 +1035,7 @@ impl Shell {
             .child(h_flex().flex_1().min_w_0().h_full().gap(theme::z(12.)).when(host.is_some(), |d| d.border_t_1().border_color(p.separator))
             .child(super::avatar::machine(icon, 28., 8., &p))
             .child(v_flex().flex_1().min_w_0().child(div().set(Type::Body).truncate().child(name)).when(!about.is_empty(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(about))))
-            .when(showing, |d| d.child(h_flex().gap_1().child(Icon::empty().path("icons/check.svg").size(z(13.)).text_color(p.accent)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Showing"))))
+            .when(showing, |d| d.child(h_flex().gap_1().child(Icon::empty().path("icons/check.svg").size(z(13.)).text_color(p.accent)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Current"))))
             .when(!ready, |d| {
                 let run = self.hosts.run.as_ref().filter(|r| r.done.is_none());
                 d.children(host.filter(|h| run.is_none_or(|r| r.host != h.id)).map(|h| {

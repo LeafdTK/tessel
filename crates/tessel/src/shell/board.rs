@@ -672,7 +672,8 @@ impl Shell {
                     line.when(open, |d| d.border_color(gpui::transparent_black()))
                         .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
                         .child(div().w(theme::z(180.)).flex_shrink_0().truncate().set(Type::Code).text_color(p.secondary).child(file))
-                        .child(div().w(theme::z(176.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how)),
+                        .child(div().w(theme::z(176.)).flex_shrink_0().text_right().set(Type::Subheadline).text_color(p.secondary).child(how))
+                        .child(h_flex().w(theme::z(14.)).flex_shrink_0().when(!body.is_empty(), |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(theme::z(14.)).text_color(p.secondary)))),
                 );
                 if open {
                     page = page.child(
