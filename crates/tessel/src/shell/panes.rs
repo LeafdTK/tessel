@@ -1524,7 +1524,7 @@ impl Shell {
             .small()
             .rounded(theme::z(theme::R_CONTROL))
             .icon(Icon::empty().path("icons/square-plus.svg").text_color(self.palette.get().secondary))
-            .tooltip("New tab in this workspace")
+            .tooltip("New chat in this workspace")
             .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
             .into_any_element()
     }

@@ -2146,7 +2146,7 @@ impl Shell {
         let mut meta = vec![self.with_fixes(s, what)];
         meta.extend(when);
         if tabs > 1 {
-            meta.push(format!("{tabs} tabs"));
+            meta.push(format!("{tabs} chats"));
         }
         if s.background_tasks > 0 && !in_queue {
             meta.push(format!("{} in the background", s.background_tasks));
@@ -2598,7 +2598,7 @@ impl Shell {
                         .ghost()
                         .small()
                         .icon(gpui_kit::component::Icon::empty().path("icons/pencil.svg"))
-                        .tooltip("Edit from here, in a new tab")
+                        .tooltip("Edit from here, in a new chat")
                         .on_click(move |_, window, cx| {
                             let _ = me.update(cx, |this, cx| this.run_key("session.fork", serde_json::json!({ "before": said.as_str() }), window, cx));
                         })
@@ -2778,8 +2778,8 @@ impl Shell {
                 };
                 theme::float_list(&p)
                     .w(px(240.))
-                    .child(theme::float_item(&p, "turn-fork-tab", Some("message-square-plus"), "Fork to new tab", None, false).test_support().on_click(fork(false)))
-                    .child(theme::float_item(&p, "turn-fork-workspace", Some("git-fork"), "Fork to new workspace", None, false).test_support().on_click(fork(true)))
+                    .child(theme::float_item(&p, "turn-fork-tab", Some("message-square-plus"), "Fork to a new chat", None, false).test_support().on_click(fork(false)))
+                    .child(theme::float_item(&p, "turn-fork-workspace", Some("git-fork"), "Fork to a new workspace", None, false).test_support().on_click(fork(true)))
                     .child(theme::float_sep(&p))
                     .child(theme::float_item(&p, "turn-rewind", Some("undo-2"), "Go back to before this turn", None, false).test_support().on_click({
                         let (me, popover, turn) = (me.clone(), popover.clone(), turn.clone());
@@ -4036,7 +4036,7 @@ impl Shell {
             let (weak, said) = (weak.clone(), said.clone());
             theme::button(&p, "failed-edit", "Edit and send again", Some("pencil"), theme::ButtonKind::Secondary)
                 .test_support()
-                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("A new tab from just before your message, with it in the box to change").build(w, cx))
+                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("A new chat from just before your message, with it in the box to change").build(w, cx))
                 .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |this, cx| this.run_key("session.fork", serde_json::json!({ "before": said.as_str() }), window, cx));
                 })
