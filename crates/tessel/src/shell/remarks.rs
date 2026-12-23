@@ -81,7 +81,7 @@ impl Remarks {
     }
 
     pub(crate) fn height(&self, about: &About) -> f32 {
-        let kept = self.of(about).len() as f32 * 54. + if self.of(about).is_empty() { 0. } else { 44. };
+        let kept = self.of(about).len() as f32 * 66. + if self.of(about).is_empty() { 0. } else { 44. };
         kept + if self.writing.as_ref().is_some_and(|w| &w.about == about) { 110. } else { 0. }
     }
 
@@ -212,14 +212,12 @@ impl Shell {
     pub(crate) fn remarks_bar(&self, about: About, cx: &mut Context<Self>) -> Option<AnyElement> {
         let being_written = self.remarks.writing.as_ref().is_some_and(|w| w.about == about && w.id.is_none()) && !self.remarks.input.read(cx).value().trim().is_empty();
         let saved = self.remarks.of(&about).len();
-        let words = match (saved, being_written) {
-            (0, false) => return None,
-            (0, true) => "1 draft".to_owned(),
-            (1, false) => "1 comment".to_owned(),
-            (1, true) => "1 comment and a draft".to_owned(),
-            (n, false) => format!("{n} comments"),
-            (n, true) => format!("{n} comments and a draft"),
+        let words = match saved + usize::from(being_written) {
+            0 => return None,
+            1 => "1 comment".to_owned(),
+            n => format!("{n} comments"),
         };
+        let (said, send) = if matches!(about, About::Task(_)) { (words, "Ask for changes".to_owned()) } else { (String::new(), format!("Send {words}")) };
         let p = self.palette.get();
         let dropped = about.clone();
         Some(
@@ -232,7 +230,7 @@ impl Shell {
                 .gap_2()
                 .border_t_1()
                 .border_color(p.separator)
-                .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(words))
+                .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(said))
                 .child(theme::button(&p, "remarks-clear", "Discard", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, window, cx| {
                     this.remarks.kept.remove(&dropped);
                     if this.remarks.writing.as_ref().is_some_and(|w| w.about == dropped) {
@@ -240,7 +238,7 @@ impl Shell {
                     }
                     cx.notify();
                 })))
-                .child(theme::button(&p, "remarks-send", if matches!(about, About::Task(_)) { "Ask for changes" } else { "Send" }, None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, window, cx| this.send_remarks(&about, window, cx))))
+                .child(theme::button(&p, "remarks-send", send, None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, window, cx| this.send_remarks(&about, window, cx))))
                 .into_any_element(),
         )
     }
@@ -283,15 +281,24 @@ fn kept_el(p: &Palette, r: &Remark, about: &About, me: &WeakEntity<Shell>) -> An
     let (edit, drop) = (me.clone(), me.clone());
     let (about_edit, about_drop) = (about.clone(), about.clone());
     let id = r.id;
+    let tool = |id: String, icon: &'static str, name: &'static str| {
+        super::cards::icon_button(p, id, icon).aria_label(name).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx))
+    };
     h_flex()
         .w_full()
         .items_start()
-        .gap_2()
-        .child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(r.text.clone()))
-        .child(theme::button(p, SharedString::from(format!("remark-edit-{id}")), "Edit", None, theme::ButtonKind::Ghost).test_support().on_click(move |_, window, cx| {
+        .pl(theme::z(12.))
+        .pr(theme::z(6.))
+        .py(theme::z(6.))
+        .rounded(theme::z(theme::R_CONTROL))
+        .border_1()
+        .border_color(p.separator)
+        .bg(p.raised)
+        .child(div().flex_1().min_w_0().py(theme::z(4.)).pr(theme::z(8.)).set(Type::Body).text_color(p.label).child(r.text.clone()))
+        .child(tool(format!("remark-edit-{id}"), "pencil", "Edit").on_click(move |_, window, cx| {
             let _ = edit.update(cx, |this, cx| this.edit_remark(about_edit.clone(), id, window, cx));
         }))
-        .child(theme::button(p, SharedString::from(format!("remark-drop-{id}")), "Delete", None, theme::ButtonKind::Ghost).test_support().on_click(move |_, _, cx| {
+        .child(tool(format!("remark-drop-{id}"), "trash", "Delete").on_click(move |_, _, cx| {
             let _ = drop.update(cx, |this, cx| this.drop_remark(&about_drop, id, cx));
         }))
         .into_any_element()
