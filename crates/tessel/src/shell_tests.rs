@@ -4936,6 +4936,18 @@ fn a_goal_is_changed_and_dropped_from_the_bar_in_every_state(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn work_that_waits_on_you_belongs_to_a_member(cx: &mut TestAppContext) {
+    use crate::shell::frame::Mark;
+    let mut rig = with_teams(cx, "teams");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: crate::shots::tasks(false) }) }]);
+    rig.shell.read_with(cx, |s, _| {
+        let state = s.crew_state(s.crew("engineering").unwrap());
+        let mine: Vec<_> = state.jobs.iter().filter(|j| j.mark == Mark::Needs).collect();
+        assert!(!mine.is_empty() && mine.iter().all(|j| j.who.as_deref() == Some("Builder")), "whoever built it is the one who waits");
+    });
+}
+
+#[gpui_kit::test]
 fn now_and_runs_list_work_in_the_same_order(cx: &mut TestAppContext) {
     use crate::shell::frame::Mark;
     use crate::shell::stage::Listed;
