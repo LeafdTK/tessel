@@ -275,11 +275,12 @@ impl Shell {
             let slug = d.slug.clone();
             let (used, looked_at) = (library.default.as_deref() == Some(d.slug.as_str()), shown.is_some_and(|s| s.slug == d.slug));
             let tile = self
-                .option_tile(SharedString::from(format!("design-{slug}")), d.name.clone(), looked_at, tile_picture(d, p.dark))
+                .option_tile(SharedString::from(format!("design-{slug}")), d.name.clone(), false, tile_picture(d, p.dark))
                 .aria_label(SharedString::from(format!("{}{}", d.name, if used { ", used by new apps" } else { "" })))
                 .aria_selected(looked_at)
                 .pb(theme::z(6.))
-                .rounded(theme::z(super::settings::TILE_R));
+                .rounded(theme::z(super::settings::TILE_R))
+                .when(looked_at, |x| x.bg(p.selection));
             grid = grid.child(tile.on_click(cx.listener(move |this, _, _, cx| {
                 this.design_page.open = Some(slug.clone());
                 this.design_page.pattern = None;
