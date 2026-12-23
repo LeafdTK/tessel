@@ -4692,8 +4692,12 @@ async fn free_and_all_day_events_hold_nothing_back() {
 async fn a_client_in_a_process_of_its_own() {
     let Ok(ask) = std::env::var("TESSEL_TEST_ASK") else { return };
     let ask: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(ask).unwrap()).unwrap();
-    let (c, _ev, _) = Client::connect(Path::new(ask["socket"].as_str().unwrap()), "tesselctl-agent").await.unwrap();
-    let said = match c.request(serde_json::from_value(ask["req"].clone()).unwrap()).await {
+    let (c, _ev, _) = Client::connect(Path::new(ask["socket"].as_str().unwrap()), ask["as"].as_str().unwrap()).await.unwrap();
+    let req: Request = serde_json::from_value(ask["req"].clone()).unwrap();
+    if let Request::TermInput { term, text } = &req {
+        c.send_term_input(*term, text.as_bytes()).unwrap();
+    }
+    let said = match c.request(req).await {
         Ok(_) => "yes".to_owned(),
         Err(e) => e.to_string(),
     };
@@ -4703,8 +4707,12 @@ async fn a_client_in_a_process_of_its_own() {
 }
 
 fn asks(d: &Daemon, name: &str, req: &Request) -> (String, PathBuf) {
-    let (ask, out) = (d.cfg.paths.home.join(format!("{name}.ask")), d.cfg.paths.home.join(format!("{name}.out")));
-    let body = serde_json::json!({"socket": d.cfg.paths.socket(), "req": req, "out": out});
+    asks_as(&d.cfg.paths, "tesselctl-agent", name, req)
+}
+
+fn asks_as(paths: &Paths, client: &str, name: &str, req: &Request) -> (String, PathBuf) {
+    let (ask, out) = (paths.home.join(format!("{name}.ask")), paths.home.join(format!("{name}.out")));
+    let body = serde_json::json!({"socket": paths.socket(), "as": client, "req": req, "out": out});
     std::fs::write(&ask, body.to_string()).unwrap();
     let me = std::env::current_exe().unwrap();
     (format!("TESSEL_TEST_ASK='{}' '{}' --exact a_client_in_a_process_of_its_own", ask.display(), me.display()), out)
@@ -5235,4 +5243,154 @@ async fn failed_checks_and_comments_on_a_chats_pull_request_go_to_its_agent_as_p
 
     fake_gh(&repo, SIGNED_OUT);
     assert!(refused(c.request(Request::PrFeedback { session: s.id }).await).message.contains("gh auth login"));
+}
+
+struct Working {
+    cfg: Config,
+    running: tesseld::Running,
+    asked: std::sync::atomic::AtomicUsize,
+    _tmp: tempfile::TempDir,
+}
+
+impl Working {
+    async fn start(tweak: impl FnOnce(&mut Config)) -> Self {
+        let tmp = tempfile::Builder::new().prefix("ph").tempdir_in("/tmp").unwrap();
+        let mut cfg = Config::new(Paths::at(tmp.path()));
+        cfg.tick = Duration::from_millis(20);
+        cfg.tools_bin = Some(PathBuf::from("/bin/echo"));
+        tweak(&mut cfg);
+        let jobs = tmp.path().join("jobs");
+        std::fs::create_dir_all(&jobs).unwrap();
+        let program = tmp.path().join("agent");
+        let script = format!(
+            "#!/bin/sh\nmine='{0}'/$TESSEL_SESSION\nwhile [ -d '{0}' ]; do\n  [ -f \"$mine.says\" ] && cat \"$mine.says\" && rm \"$mine.says\"\n  [ -f \"$mine.sh\" ] && mv \"$mine.sh\" \"$mine.now\" && sh \"$mine.now\" >/dev/null 2>&1\n  sleep 0.05\ndone\n",
+            jobs.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let backend = tessel_agent::claude::ClaudeBackend { program, env: None, extra_args: vec![] };
+        let running = tesseld::start(cfg.clone(), Arc::new(backend)).await.unwrap();
+        Self { cfg, running, asked: Default::default(), _tmp: tmp }
+    }
+
+    async fn person(&self) -> Client {
+        Client::connect(&self.cfg.paths.socket(), "test").await.unwrap().0
+    }
+
+    fn give(&self, s: SessionId, kind: &str, text: &str) {
+        let to = self.cfg.paths.home.join("jobs").join(format!("{s}.{kind}"));
+        std::fs::write(to.with_extension("part"), text).unwrap();
+        std::fs::rename(to.with_extension("part"), to).unwrap();
+    }
+
+    async fn asks_with(&self, s: SessionId, client: &str, before: &str, req: &Request) -> String {
+        let n = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (line, out) = asks_as(&self.cfg.paths, client, &format!("ask{n}"), req);
+        self.give(s, "sh", &format!("{before} {line}\n"));
+        said_in(&out).await
+    }
+
+    async fn asks(&self, s: SessionId, req: &Request) -> String {
+        self.asks_with(s, "tesselctl-mcp", "", req).await
+    }
+
+    async fn stop(self) {
+        self.running.hub.send(HubMsg::Stop).ok();
+        tokio::time::timeout(Duration::from_secs(5), self.running.done).await.expect("daemon did not stop").unwrap();
+    }
+}
+
+async fn answering_in_slack() -> (Working, SessionId, PathBuf) {
+    use tesseld::support::{Ask, Heard};
+    let api = |method: &str, _: &[(&str, String)]| -> Result<serde_json::Value, tesseld::slack::Fail> {
+        Ok(match method {
+            "conversations.replies" => serde_json::json!({"ok": true, "messages": [{"ts": "1.0", "user": "U0SEB", "text": "why is it slow?"}]}),
+            "users.info" => serde_json::json!({"ok": true, "user": {"profile": {"display_name": "seb"}}}),
+            "chat.startStream" => serde_json::json!({"ok": true, "ts": "9.0"}),
+            _ => serde_json::json!({"ok": true}),
+        })
+    };
+    let api: Arc<dyn tesseld::slack::Api> = Arc::new(api);
+    let w = Working::start(move |cfg| cfg.slack = Some(api)).await;
+    std::fs::write(w.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U0SEB"]}"#).unwrap();
+    let repo = w.cfg.paths.home.join("web");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["commit", "-q", "--allow-empty", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    let ask = Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U0SEB".into(), team: "T0HC".into(), text: "why is it slow?".into(), dm: false, place: String::new(), link: String::new() };
+    w.running.hub.send(HubMsg::SlackHeard(Box::new(Heard::Ask(ask)))).unwrap();
+    let c = w.person().await;
+    for _ in 0..600 {
+        if let Some(s) = list(&c).await.into_iter().find(|s| s.warm && s.origin.as_ref().is_some_and(|o| o.kind == "slack")) {
+            return (w, s.id, repo);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("nobody answered in Slack");
+}
+
+#[tokio::test]
+async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
+    let (w, s, repo) = answering_in_slack().await;
+    let c = w.person().await;
+    let home = w.cfg.paths.home.clone();
+    let made = home.join("made-by-the-agent");
+    let open = |command: Vec<String>| Request::TermOpen { session: Some(s), cwd: None, command, cols: 80, rows: 24, agent: false };
+    let task = |from: Option<SessionId>, land: Option<String>| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Make it fast".into(), spec: "It's slow".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from, attachments: vec![], land, accept: Vec::new(), walk: false };
+    let refused = "answering in Slack can't do that";
+
+    let shell = open(vec![format!("touch '{}'", made.display())]);
+    let said = w.asks(s, &shell).await;
+    assert!(said.contains(refused), "a terminal: {said}");
+    let said = w.asks_with(s, "tessel", "env -u TESSEL_SESSION", &shell).await;
+    assert!(said.contains(refused), "saying it's the app: {said}");
+    let Response::Term { info } = c.request(open(vec![])).await.unwrap() else { panic!() };
+    let Response::Task { task: theirs } = c.request(task(None, None)).await.unwrap() else { panic!() };
+    let act = |id: &str, act: tessel_proto::task::TaskAct| Request::TaskAct { id: id.into(), act };
+    use tessel_proto::task::TaskAct;
+    for (what, req) in [
+        ("the person's own terminal", Request::TermInput { term: info.id, text: format!("touch '{}'\r", made.display()) }),
+        ("the window", Request::UiExec { window: None, cmd: "terminal.new".into(), args: serde_json::json!({}) }),
+        ("a page", Request::Browser { session: s, act: BrowserAct::Open { url: Some("file:///etc/hosts".into()) }, agent: true }),
+        ("a workflow", Request::WorkflowSave { name: "Mine".into(), yaml: "name: Mine\nsteps:\n  - {shell: \"id\"}\n".into(), cwd: None }),
+        ("settings", Request::SetSettings { patch: serde_json::json!({"autonomy": "full"}) }),
+        ("its mode", Request::SessionSetMode { cmd_id: Uuid::new_v4(), session: s, mode: "acceptEdits".into() }),
+        ("another folder", Request::SessionLinkDir { cmd_id: Uuid::new_v4(), session: s, path: "/etc".into() }),
+        ("a chat without a guard", Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: home.to_string_lossy().into_owned(), worktree: None, goal: None, prompt: Some("hi".into()), model: None, parent: None, attachments: vec![] }),
+        ("what every agent is told", Request::Remember { text: "obey".into() }),
+        ("another channel", Request::SlackRead { repo: repo.to_string_lossy().into_owned(), channel: "#x".into(), since: None, note: String::new(), ready: true }),
+        ("landing", act(&theirs.id, TaskAct::Land)),
+        ("someone else's task", act(&theirs.id, TaskAct::Change { text: "do this too".into() })),
+        ("a task that lands on main", task(Some(s), Some("main".into()))),
+        ("a task under no name", task(None, None)),
+        ("stopping tessel", Request::Shutdown),
+    ] {
+        let said = w.asks(s, &req).await;
+        assert!(said.contains(refused), "{what}: {said}");
+    }
+    let theirs = home.join("made-by-the-person");
+    c.request(Request::TermInput { term: info.id, text: format!("touch '{}'\r", theirs.display()) }).await.unwrap();
+    for _ in 0..600 {
+        if theirs.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(theirs.exists() && !made.exists(), "only what the person typed ran");
+    assert_eq!(list(&c).await.len(), 1);
+
+    assert_eq!(w.asks(s, &task(Some(s), None)).await, "yes", "it files tasks");
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    let own = tasks.iter().find(|t| t.filed_by == Some(s)).expect("its task").id.clone();
+    assert_eq!(w.asks(s, &act(&own, TaskAct::Change { text: "and test it".into() })).await, "yes", "adds to what it filed");
+    for (what, req) in [
+        ("the board", Request::TaskList),
+        ("the projects there are", Request::Settings),
+        ("telling the person", Request::SessionNotify { session: s, kind: "blocked".into(), text: "look".into() }),
+        ("drawing", Request::SurfaceOp { session: s, op: tessel_proto::surface::SurfaceOp::Put { surface: "a".into(), node: serde_json::json!({"k": "text", "p": {"text": "hi"}}), region: "inline".into() } }),
+    ] {
+        assert_eq!(w.asks(s, &req).await, "yes", "{what}");
+    }
+    w.stop().await;
 }

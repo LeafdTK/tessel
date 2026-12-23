@@ -260,6 +260,26 @@ impl Hub {
         self.asked_by.contains_key(&session).then(|| tessel_agent::backend::Guard { note: support::NOTE.to_owned(), allow: support::allow(), ask: support::ask(), deny: support::deny() })
     }
 
+    pub(super) fn support_asks(&self, client: ClientId) -> Option<SessionId> {
+        let c = self.clients.get(&client).filter(|c| !c.person)?;
+        c.chat.map(crate::peer::Chat::session).filter(|s| self.asked_by.contains_key(s))
+    }
+
+    pub(super) fn support_may(&self, client: ClientId, req: &Request) -> Result<(), RpcError> {
+        use tessel_proto::task::TaskAct;
+        let Some(me) = self.support_asks(client) else { return Ok(()) };
+        let filed = |id: &str| self.tasks.get(id).is_some_and(|t| t.filed_by == Some(me));
+        let may = match req {
+            Request::Hello { .. } | Request::Settings | Request::TaskList | Request::SessionList | Request::Presence => true,
+            Request::TaskCreate { from, land: None, walk: false, attachments, .. } => *from == Some(me) && attachments.is_empty(),
+            Request::TaskAct { id, act: TaskAct::Ready | TaskAct::Change { .. } } => filed(id),
+            Request::TaskEdit { id, title: None, spec: None, resume: None, .. } => filed(id),
+            Request::Ask { session, .. } | Request::SurfaceOp { session, .. } | Request::SessionNotify { session, .. } => *session == me,
+            _ => false,
+        };
+        if may { Ok(()) } else { Err(RpcError::new(ErrorCode::Conflict, "an agent answering in Slack can't do that: file a task for it, or say it in your reply")) }
+    }
+
     pub(super) fn support_progress(&mut self, session: SessionId, ended: bool) {
         let Some(key) = self.asked_by.get(&session).cloned() else { return };
         let Some(live) = self.sessions.get(&session) else { return };

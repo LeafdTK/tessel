@@ -269,7 +269,9 @@ impl ClaudeBackend {
             // tessel's own tools only touch tessel (its window, this session's
             // surfaces), so they don't stop to ask. the few that would need a
             // person are refused by the server itself.
-            args.extend(["--allowedTools".to_owned(), "mcp__tessel".to_owned()]);
+            if guard.is_none() {
+                args.extend(["--allowedTools".to_owned(), "mcp__tessel".to_owned()]);
+            }
             // the note about how replies are shown grows a paragraph about the tools.
             note.push_str(wire::TOOLS_NOTE);
             if opts.env.iter().any(|(k, _)| k == "TESSEL_TASK") {
@@ -1005,6 +1007,7 @@ mod tests {
         assert_eq!(settings["permissions"]["defaultMode"], "auto");
         assert_eq!(settings["permissions"]["ask"], serde_json::json!(["Bash(kubectl delete:*)"]), "what changes things always comes to a person");
         assert_eq!(settings["permissions"]["deny"], serde_json::json!(["Read(~/.kube/**)"]));
+        assert_eq!(value_of(&args, "--allowedTools"), None, "tessel's own tools are allowed one by one too, by its guard");
         let note = value_of(&args, "--append-system-prompt").unwrap();
         assert!(note.starts_with("You're the support agent.") && !note.contains("background worker"), "{note}");
     }

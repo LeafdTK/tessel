@@ -147,9 +147,16 @@ const READS: [&str; 52] = [
 
 const SECRET_PATHS: [&str; 8] = ["/.kube/", "/.ssh/", "/.tessel/", "/.aws/", "/.config/gcloud/", "/.gnupg/", "/.netrc", "/.env"];
 
+const TESSEL_KEPT: [&str; 3] = ["mcp__tessel__tessel_task", "mcp__tessel__tessel_ask", "mcp__tessel__tessel_surface"];
+const TESSEL_DENIED: [&str; 7] = [
+    "mcp__tessel__tessel_window", "mcp__tessel__tessel_layout", "mcp__tessel__tessel_terminal", "mcp__tessel__tessel_browser", "mcp__tessel__tessel_workflow_save", "mcp__tessel__tessel_prove",
+    "mcp__tessel__tessel_slack",
+];
+
 pub fn allow() -> Vec<String> {
     let mut out: Vec<String> = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite"].into_iter().map(str::to_owned).collect();
     out.extend(READS.iter().filter(|c| !matches!(**c, "head" | "tail" | "echo")).map(|c| format!("Bash({c}:*)")));
+    out.extend(TESSEL_KEPT.map(str::to_owned));
     out
 }
 
@@ -171,10 +178,10 @@ pub fn ask() -> Vec<String> {
 
 pub fn deny() -> Vec<String> {
     let mut out: Vec<String> = ["Read(~/.kube/**)", "Read(~/.ssh/**)", "Read(~/.tessel/**)", "Read(~/.aws/**)", "Read(~/.config/gcloud/**)", "Read(~/.gnupg/**)", "Read(**/.env*)"].into_iter().map(str::to_owned).collect();
-    for c in ["kubectl get secret", "kubectl get secrets", "kubectl describe secret", "kubectl describe secrets", "kubectl config view", "cat", "less", "more", "env", "printenv", "security"] {
+    for c in ["kubectl get secret", "kubectl get secrets", "kubectl describe secret", "kubectl describe secrets", "kubectl config view", "cat", "less", "more", "env", "printenv", "security", "tesselctl", "tesseld"] {
         out.push(format!("Bash({c}:*)"));
     }
-    out.push("mcp__tessel__tessel_slack".into());
+    out.extend(TESSEL_DENIED.map(str::to_owned));
     out
 }
 
@@ -214,6 +221,9 @@ pub fn judge(tool: &str, input: &Value) -> Judged {
             if reads_secrets(command) {
                 return Judged::Deny("That could print credentials: answer without them.".into());
             }
+            if parts(command).iter().any(|p| p.split_whitespace().any(|w| matches!(w.trim_matches(['"', '\'']).rsplit('/').next(), Some("tesselctl" | "tesseld")))) {
+                return Judged::Deny("tessel isn't run from Slack: file a task instead.".into());
+            }
             let plain = !command.contains('>') && !command.contains("$(") && !command.contains('`');
             if plain && parts(command).iter().all(|p| READS.iter().any(|r| p == r || p.starts_with(&format!("{r} ")))) {
                 Judged::Allow
@@ -222,6 +232,8 @@ pub fn judge(tool: &str, input: &Value) -> Judged {
             }
         }
         "mcp__tessel__tessel_slack" => Judged::Deny("Answer from this thread, not from other channels.".into()),
+        t if TESSEL_KEPT.contains(&t) => Judged::Allow,
+        t if t.starts_with("mcp__tessel__") => Judged::Deny("That isn't for answering in Slack: file a task, or say it in your reply.".into()),
         t if t.starts_with("mcp__") => {
             if read_word(t) { Judged::Allow } else { Judged::Ask(format!("use {} with `{}`", title(t, input), short(&input.to_string(), 300))) }
         }
@@ -579,6 +591,24 @@ pub async fn listen(home: std::path::PathBuf, heard_tx: tokio::sync::mpsc::Unbou
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_keeps_only_the_tessel_tools_that_give_it_no_shell_and_no_more_access() {
+        let server = include_str!("../../tesselctl/src/mcp.rs");
+        let tools: Vec<String> = server.split("\"name\": \"").skip(1).filter_map(|t| t.split('"').next()).filter(|t| t.starts_with("tessel_")).map(|t| format!("mcp__tessel__{t}")).collect();
+        assert!(tools.len() >= 10, "{tools:?}");
+        let (allow, deny) = (allow(), deny());
+        let kept: Vec<&str> = tools.iter().filter(|t| !deny.contains(t)).map(|t| t.trim_start_matches("mcp__tessel__")).collect();
+        assert_eq!(kept, ["tessel_task", "tessel_ask", "tessel_surface"], "a new tool is kept from it until it's looked at");
+        for t in &tools {
+            assert_ne!(allow.contains(t), deny.contains(t), "{t}");
+            assert_eq!(matches!(judge(t, &json!({})), Judged::Allow), allow.contains(t), "{t}");
+        }
+        for c in ["tesselctl", "tesseld"] {
+            assert!(deny.contains(&format!("Bash({c}:*)")));
+        }
+        assert!(matches!(judge("Bash", &json!({"command": "/opt/tessel/tesselctl term open"})), Judged::Deny(_)));
+    }
 
     #[test]
     fn a_mention_in_a_thread_is_heard_with_its_thread_and_without_the_handle() {

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use tessel_proto::SessionId;
 
 const DEEPEST: usize = 64;
 const SAME_START_SECS: u64 = 3;
@@ -76,6 +77,37 @@ pub fn who(peer: Option<i32>, known: &Known, look: impl Fn(i32) -> Option<Proc>)
         pid = p.parent;
     }
     Who::Unknown
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chat {
+    Under(SessionId),
+    Says(SessionId),
+}
+
+impl Chat {
+    pub fn session(self) -> SessionId {
+        match self {
+            Chat::Under(s) | Chat::Says(s) => s,
+        }
+    }
+}
+
+pub fn chat(peer: Option<i32>, agents: &HashMap<i32, SessionId>, seen: &HashMap<i32, (SessionId, u64)>, look: impl Fn(i32) -> Option<Proc>) -> Option<Chat> {
+    let mut pid = peer.filter(|p| *p > 0)?;
+    let mut says = None;
+    for _ in 0..DEEPEST {
+        if let Some(s) = agents.get(&pid) {
+            return Some(Chat::Under(*s));
+        }
+        let Some(p) = look(pid).filter(|_| pid > 1) else { break };
+        if let Some((s, _)) = seen.get(&pid).filter(|(_, at)| p.started.is_none_or(|s| s.abs_diff(*at) <= SAME_START_SECS)) {
+            return Some(Chat::Under(*s));
+        }
+        says = p.env.iter().find_map(|e| e.strip_prefix("TESSEL_SESSION=")?.parse().ok()).or(says);
+        pid = p.parent;
+    }
+    says.map(Chat::Says)
 }
 
 #[cfg(target_os = "macos")]
@@ -162,6 +194,19 @@ mod tests {
         assert_eq!(ask(term(false, false), &table, 10), Who::Agent);
         assert_eq!(ask(term(true, false), &table, 11), Who::Agent, "a claude run in it");
         assert_eq!(ask(term(true, true), &table, 11), Who::Terminal, "everything has it when the daemon does");
+    }
+
+    #[test]
+    fn a_process_belongs_to_the_chat_its_under_whatever_it_says() {
+        let (mine, other) = (SessionId::new(), SessionId::new());
+        let claims = |s: SessionId| format!("TESSEL_SESSION={s}");
+        let table: HashMap<i32, Proc> = [(10, proc(30, &["HOME=/h", &claims(other)])), (30, proc(DAEMON, &["HOME=/h"])), (40, proc(1, &["HOME=/h", &claims(other)])), (42, proc(1, &["HOME=/h"]))].into();
+        let ask = |seen: HashMap<i32, (SessionId, u64)>, peer| chat(Some(peer), &[(30, mine)].into(), &seen, |p| table.get(&p).cloned());
+        assert_eq!(ask(HashMap::new(), 10), Some(Chat::Under(mine)));
+        assert_eq!(ask(HashMap::new(), 40), Some(Chat::Says(other)), "let go of: its word is all there is");
+        assert_eq!(ask([(40, (mine, 1000))].into(), 40), Some(Chat::Under(mine)), "seen under it before");
+        assert_eq!(ask([(42, (mine, 400))].into(), 42), None, "another process with a used pid");
+        assert_eq!(chat(None, &HashMap::new(), &HashMap::new(), look), None);
     }
 
     #[test]

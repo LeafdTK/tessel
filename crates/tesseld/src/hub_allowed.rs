@@ -1,5 +1,5 @@
 use super::*;
-use crate::peer::Who;
+use crate::peer::{Chat, Who};
 use tessel_proto::{AllowRule, Allowed};
 
 fn path(home: &Path) -> std::path::PathBuf {
@@ -32,6 +32,11 @@ impl Hub {
             claude_started_daemon: std::env::var_os("CLAUDECODE").is_some(),
         };
         crate::peer::who(peer, &known, crate::peer::look)
+    }
+
+    pub(super) fn chat_of(&self, peer: Option<i32>) -> Option<Chat> {
+        let agents = self.sessions.iter().filter_map(|(s, l)| Some((l.agent.as_ref()?.pid()? as i32, *s))).collect();
+        crate::peer::chat(peer, &agents, &self.procs_seen.lock().unwrap(), crate::peer::look)
     }
 
     pub(super) fn is_person(&self, client: ClientId) -> bool {

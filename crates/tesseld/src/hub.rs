@@ -194,6 +194,7 @@ struct Client {
     window: Option<(String, u64)>,
     agent: bool,
     who: crate::peer::Who,
+    chat: Option<crate::peer::Chat>,
     person: bool,
     /// set when it listens to what windows publish: the kinds it wants (empty: all).
     ui_kinds: Option<Vec<String>>,
@@ -908,8 +909,8 @@ impl Hub {
     fn handle(&mut self, msg: HubMsg) -> bool {
         match msg {
             HubMsg::Connected { client, tx, peer } => {
-                let who = self.who_is(peer);
-                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, who, person: false, ui_kinds: None, hosts_pages: false });
+                let (who, chat) = (self.who_is(peer), self.chat_of(peer));
+                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, who, chat, person: false, ui_kinds: None, hosts_pages: false });
             }
             HubMsg::Disconnected { client } => {
                 let mine: Vec<SessionId> = self.asks.iter().filter(|(_, (c, _))| *c == client).map(|((s, _), _)| *s).collect();
@@ -946,7 +947,7 @@ impl Hub {
                 }
             }
             HubMsg::Request { client, id, req } => {
-                let stop = matches!(req, Request::Shutdown);
+                let stop = matches!(req, Request::Shutdown) && self.support_may(client, &req).is_ok();
                 if let Some(result) = self.request(client, id, req) {
                     self.respond(client, id, result);
                 }
@@ -1143,7 +1144,9 @@ impl Hub {
             },
             HubMsg::TermInput { client, payload } => {
                 // a mirror shows only what its commands print: keys typed at it go nowhere.
-                if let Some((term, bytes)) = tessel_proto::term::decode(&payload) {
+                if self.support_asks(client).is_none()
+                    && let Some((term, bytes)) = tessel_proto::term::decode(&payload)
+                {
                     self.typed_in(client, term);
                     if let Some(t) = self.terms.get(&term)
                         && (!t.mirror || t.feeders.contains(&client))
@@ -1211,6 +1214,9 @@ impl Hub {
         let ready = self.clients.get(&client).is_some_and(|c| c.ready);
         if !ready && !matches!(req, Request::Hello { .. }) {
             return Some(Err(RpcError::new(ErrorCode::NotReady, "say hello first")));
+        }
+        if let Err(e) = self.support_may(client, &req) {
+            return Some(Err(e));
         }
         if self.clients.get(&client).is_some_and(|c| c.window.is_some()) && acted(&req) {
             self.acted_ms = now_ms();
