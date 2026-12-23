@@ -169,7 +169,9 @@ impl Shell {
                         .min_h(theme::z(32.))
                         .py(theme::z(4.))
                         .child(super::frame::mark(if u.allowed { super::frame::Mark::Done } else { super::frame::Mark::Failed }, false, &p))
-                        .child(div().flex_1().min_w_0().set(Type::Code).text_color(p.secondary).truncate().child(format!("{} {}{}", u.method, u.host, u.path))),
+                        .child(div().flex_1().min_w_0().set(Type::Code).text_color(p.secondary).truncate().child(format!("{} {}{}", u.method, u.host, u.path)))
+                        .children((!u.allowed).then(|| div().flex_shrink_0().set(Type::Subheadline).text_color(p.failed).child("Refused")))
+                        .child(super::frame::time(&p, super::stage::age_of(u.at_ms, super::now_ms()))),
                 );
             }
             page = page.child(card(&p, "keys-recent", "Recent use", vec![]).child(recent));
