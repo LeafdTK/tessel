@@ -183,6 +183,21 @@ impl Watch {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Fired {
     pub keys: HashMap<String, u64>,
+    #[serde(default)]
+    pub looked: u64,
+}
+
+pub const CATCH_UP: u64 = 7 * 24 * 60;
+
+pub fn unlooked(looked: u64, minute: u64) -> Vec<(u64, Local)> {
+    let first = if looked == 0 || looked >= minute { minute } else { (looked + 1).max(minute.saturating_sub(CATCH_UP)) };
+    (first..=minute).rev().map(|m| (m, Local::at((m * 60) as i64))).collect()
+}
+
+pub fn last_due<'a>(cron: &Cron, minutes: &'a [(u64, Local)], since: Option<u64>) -> Option<&'a (u64, Local)> {
+    let (current, missed) = minutes.split_first()?;
+    let missed = since.into_iter().flat_map(|s| missed.iter().filter(move |(m, _)| *m > s));
+    std::iter::once(current).chain(missed).find(|(_, t)| cron.matches(t))
 }
 
 impl Fired {
@@ -269,6 +284,22 @@ mod tests {
         let t = Local::at(1_795_000_000);
         assert_eq!(t.stamp().len(), 12);
         assert!(t.weekday < 7 && t.month >= 1 && t.month <= 12);
+    }
+
+    #[test]
+    fn what_was_missed_runs_once_for_the_last_time_it_was_due() {
+        let noon = 29_900_000;
+        let hourly = Cron::parse("0 * * * *").unwrap();
+        let slept = unlooked(noon - 300, noon);
+        assert_eq!(slept.len(), 300);
+        let (at, t) = last_due(&hourly, &slept, Some(0)).unwrap();
+        assert!(t.minute == 0 && noon - at < 60, "the last of five, not the first");
+        assert!(last_due(&hourly, &slept, Some(noon - 1)).is_none_or(|(m, _)| *m == noon), "it wasn't there yet when it was due");
+        assert!(last_due(&hourly, &slept, None).is_none_or(|(m, _)| *m == noon));
+
+        assert_eq!(unlooked(0, noon).len(), 1, "a first start has missed nothing");
+        assert_eq!(unlooked(noon + 90, noon).len(), 1, "nor has a clock set back");
+        assert_eq!(unlooked(1, noon).len() as u64, CATCH_UP + 1);
     }
 
     #[test]

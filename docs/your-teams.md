@@ -88,6 +88,8 @@ steps:
 - `call: gdpr/requests` hands the step to another team and waits for it, with
   `with: {name: value}` for what it needs.
 - `doc: true` keeps the step's final message as a document.
+- `cron` runs it on a schedule. If the machine was asleep or tessel was paused
+  at that time, it runs once when things are back, up to a week late.
 
 A team can't start itself through others, and a chain of teams stops at three.
 

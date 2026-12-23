@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
-use crate::triggers::{Fired, Local, Watch};
+use crate::triggers::{Fired, Watch};
 use tessel_proto::{Pick, Trigger, Workflow};
 
 #[derive(Default)]
@@ -8,7 +8,7 @@ pub struct State {
     pub fired: Option<Fired>,
     pub workflows: Vec<(Workflow, Option<String>)>,
     pub loaded_ms: u64,
-    pub minute: String,
+    pub minute: u64,
     pub watched_ms: u64,
     pub polled_ms: u64,
     pub watches: HashMap<String, Watch>,
@@ -54,31 +54,13 @@ impl Hub {
             self.triggers.loaded_ms = now;
             self.load_trigger_workflows();
         }
-        let stamp = Local::at((now / 1000) as i64).stamp();
-        if stamp != self.triggers.minute {
-            self.triggers.minute = stamp.clone();
-            let local = Local::at((now / 1000) as i64);
-            let due: Vec<(Workflow, Option<String>, String)> = self
-                .triggers
-                .workflows
-                .iter()
-                .flat_map(|(w, cwd)| {
-                    let stamp = stamp.clone();
-                    w.on.iter().filter_map(move |t| match t {
-                        Trigger::Cron { at } if crate::triggers::Cron::parse(at).is_ok_and(|c| c.matches(&local)) => Some((w.clone(), cwd.clone(), format!("cron:{}:{at}:{stamp}", w.path))),
-                        _ => None,
-                    })
-                })
-                .collect();
-            for (w, cwd, key) in due {
-                let at = match w.on.iter().find(|t| matches!(t, Trigger::Cron { .. })) {
-                    Some(Trigger::Cron { at }) => at.clone(),
-                    _ => String::new(),
-                };
-                self.fire(&w, cwd, &key, serde_json::json!({"title": format!("{} at {}:{}", w.name, &stamp[8..10], &stamp[10..]), "schedule": at, "time": stamp}));
-            }
+        let resting = self.rests();
+        let minute = now / 60_000;
+        if minute != self.triggers.minute && !resting {
+            self.triggers.minute = minute;
+            self.run_due(minute);
         }
-        if now.saturating_sub(self.triggers.watched_ms) >= self.cfg.watch_every.as_millis() as u64 {
+        if !resting && now.saturating_sub(self.triggers.watched_ms) >= self.cfg.watch_every.as_millis() as u64 {
             self.triggers.watched_ms = now;
             let watching: Vec<(String, Workflow, Option<String>, String, Vec<String>)> = self
                 .triggers
@@ -122,6 +104,31 @@ impl Hub {
                 }
             }
         }
+    }
+
+    fn run_due(&mut self, minute: u64) {
+        let fired = self.triggers.fired.get_or_insert_with(Default::default);
+        let minutes = crate::triggers::unlooked(fired.looked, minute);
+        let mut due = Vec::new();
+        for (w, cwd) in &self.triggers.workflows {
+            let since = std::fs::metadata(&w.path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() / 60);
+            for t in &w.on {
+                let Trigger::Cron { at } = t else { continue };
+                let Ok(cron) = crate::triggers::Cron::parse(at) else { continue };
+                if let Some((m, local)) = crate::triggers::last_due(&cron, &minutes, since) {
+                    due.push((w.clone(), cwd.clone(), at.clone(), local.stamp(), minute - m > 5));
+                }
+            }
+        }
+        for (w, cwd, at, stamp, late) in due {
+            let when = format!("{}:{}", &stamp[8..10], &stamp[10..]);
+            let title = if late { format!("{} at {when}, late", w.name) } else { format!("{} at {when}", w.name) };
+            self.fire(&w, cwd, &format!("cron:{}:{at}:{stamp}", w.path), serde_json::json!({"title": title, "schedule": at, "time": stamp, "late": late}));
+        }
+        let path = self.fired_path();
+        let fired = self.triggers.fired.get_or_insert_with(Default::default);
+        fired.looked = minute;
+        fired.save(&path);
     }
 
     fn workflow_named(&self, id: &str, path_or_key: Option<&str>) -> Option<(Workflow, Option<String>)> {
@@ -170,12 +177,13 @@ impl Hub {
             return;
         }
         fired.save(&path);
+        let late = event.get("late").and_then(serde_json::Value::as_bool).unwrap_or(false);
         let busy = self.runs.values().any(|r| r.workflow.path == w.path && !r.run.done());
         let said = if busy {
             "skipped: the last run is still going".to_owned()
         } else {
             match self.run_triggered(w, cwd, event) {
-                Ok(_) => "ran".to_owned(),
+                Ok(_) => if late { "ran late" } else { "ran" }.to_owned(),
                 Err(e) => format!("couldn't run: {}", e.message),
             }
         };

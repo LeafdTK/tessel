@@ -2320,6 +2320,40 @@ async fn a_schedule_runs_a_workflow_once_a_minute_and_a_file_change_runs_one_onc
 }
 
 #[tokio::test]
+async fn what_was_due_while_nobody_was_awake_runs_once_when_somebody_is() {
+    let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60;
+    let d = Daemon::start_with(&["plain+"], |cfg| {
+        let dir = cfg.paths.home.join("workflows");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(cfg.paths.home.join("triggers.json"), format!("{{\"keys\": {{}}, \"looked\": {}}}", minute - 48 * 60)).unwrap();
+        let hour = tesseld::triggers::Local::at((minute as i64 - 120) * 60);
+        for (name, age) in [("Old", 72 * 3600), ("New", 60)] {
+            let path = dir.join(format!("{}.yaml", name.to_lowercase()));
+            std::fs::write(&path, format!("name: {name}\non: {{cron: \"{} {} * * *\"}}\nsteps:\n  - \"Do {name}, it's {{{{event.title}}}}\"\n", hour.minute, hour.hour)).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(age)).unwrap();
+        }
+        std::fs::write(cfg.paths.home.join("settings.json"), "{\"paused\": true}").unwrap();
+    })
+    .await;
+    let (c, _) = d.client().await;
+    let wrote = |needle: &str| d.backend.written.lock().unwrap().iter().filter(|l| l.contains(needle)).count();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(wrote("Do "), 0, "nothing starts while it's paused");
+    c.request(Request::SetSettings { patch: serde_json::json!({"paused": false}) }).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while wrote("Do Old, it's Old at") == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "what was missed never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(wrote("Do Old"), 1, "once, though it was due twice");
+    assert_eq!(wrote(", late"), 1);
+    assert_eq!(wrote("Do New"), 0, "it wasn't there when it was due");
+    let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
+    assert!(triggers.iter().any(|t| t.name == "Old" && t.last.as_deref() == Some("ran late")));
+}
+
+#[tokio::test]
 async fn a_triggered_workflow_changes_code_only_by_filing_a_task() {
     use tessel_proto::task::TaskState;
     let d = Daemon::start(&["plain+"]).await;
