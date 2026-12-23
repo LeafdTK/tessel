@@ -572,7 +572,7 @@ impl Shell {
             }
             under.push(row.into_any_element());
         }
-        Head { mark: super::frame::mark(state, live, &p), word: state.name().into(), urgent: state == super::frame::Mark::Needs, says, under, tabs: None }
+        Head { mark: super::frame::mark(state, live, &p), word: state.name().into(), urgent: state == super::frame::Mark::Needs, goal: None, says, under, tabs: None }
     }
 
     fn goal_pictures(&self, goal: &Task, cx: &mut Context<Self>) -> Option<Piece> {

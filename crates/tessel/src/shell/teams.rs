@@ -900,7 +900,7 @@ impl Shell {
         } else if s.working > 0 {
             (Mark::Working, format!("{} working", s.working))
         } else {
-            (Mark::Rest, Mark::Rest.name().to_owned())
+            (Mark::Rest, "Nothing running".to_owned())
         };
         let mut under: Vec<AnyElement> = Vec::new();
         if let Some(w) = &self.teams_page.wrong {
@@ -920,7 +920,7 @@ impl Shell {
             }))
         };
         let tabs = (!broken).then(|| h_flex().gap(theme::z(20.)).child(tab("room-work", "Work", (!s.jobs.is_empty()).then(|| s.jobs.len().to_string()), Room::Work, cx)).child(tab("room-chat", "Chat", None, Room::Chat, cx)).into_any_element());
-        let head = Head { mark: mark(kind, s.working > 0 && kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, says: t.goal.clone(), under, tabs };
+        let head = Head { mark: mark(kind, s.working > 0 && kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, goal: Some(if t.goal.is_empty() { t.about.clone() } else { t.goal.clone() }), says: String::new(), under, tabs };
         let body = if room == Room::Chat && !broken { Body::Fills(self.room_chat(t, cx)) } else { Body::Scrolls(self.room_work(t, &s, cx)) };
         self.detail(format!("room-{}", t.id), head, false, body, self.room_rail(t, &s, cx))
     }
