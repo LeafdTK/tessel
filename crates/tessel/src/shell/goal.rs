@@ -721,7 +721,7 @@ impl Shell {
         if let Some(frame) = m.frame.clone() {
             let size = frame.size(0);
             let ratio = i32::from(size.width).max(1) as f32 / i32::from(size.height).max(1) as f32;
-            let screen = div().w_full().max_w(theme::z(SCREEN_H * ratio)).aspect_ratio(ratio).overflow_hidden().child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Contain));
+            let screen = div().w_full().max_w(theme::z(SCREEN_H * ratio)).max_h(theme::z(SCREEN_H)).aspect_ratio(ratio).overflow_hidden().child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Contain));
             return Some(super::board::page_card(&p).p(theme::z(6.)).items_center().child(screen).into_any_element());
         }
         let (said, code) = command(&m.look)?;
