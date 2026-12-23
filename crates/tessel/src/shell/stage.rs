@@ -352,6 +352,18 @@ impl Shell {
         png_shape(&head)
     }
 
+    pub(crate) fn land_word(&self, t: &Task) -> Option<&'static str> {
+        if t.state != TaskState::Review || !t.options.is_empty() || (t.changes.is_empty() && (t.shots.is_empty() || blocked(t))) || (lacks(t) && !blocked(t)) {
+            return None;
+        }
+        let sure = !blocked(t) && !asks(t) && t.failure.is_none() && self.problems(t).is_empty();
+        Some(match (t.plan, sure) {
+            (true, _) => "Mark done",
+            (false, true) => "Merge",
+            (false, false) => "Merge anyway",
+        })
+    }
+
     pub(crate) fn stage_answers(&self, t: &Task, shown: usize, open: bool, small: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         let id = t.id.clone();
@@ -372,6 +384,7 @@ impl Shell {
             }))
             .into_any_element()
         };
+        let land = self.land_word(t);
         match t.state {
             TaskState::Review if swatched => {
                 let j = id.clone();
@@ -389,8 +402,8 @@ impl Shell {
             }
             TaskState::Review if blocked(t) => {
                 row = row.when(!open, |d| d.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)));
-                if own && !t.changes.is_empty() {
-                    row = row.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx));
+                if let Some(word) = land.filter(|_| own) {
+                    row = row.child(act("land", word, theme::ButtonKind::Secondary, TaskAct::Land, cx));
                 }
             }
             TaskState::Review if lacks(t) => {
@@ -403,17 +416,17 @@ impl Shell {
                 row = row
                     .when(!open, |d| d.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
-                    .when(own, |d| d.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
+                    .children(land.filter(|_| own).map(|word| act("land", word, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
             }
             TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
                 row = row
                     .when(!led, |d| d.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx)))
                     .child(act("decide", "Let it decide", if led { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, TaskAct::Decide, cx))
-                    .when(own, |d| d.child(act("land", if t.plan { "Mark done" } else { "Merge anyway" }, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
+                    .children(land.filter(|_| own).map(|word| act("land", word, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
             }
             TaskState::Review => {
                 row = row
-                    .child(act("land", if t.plan { "Mark done" } else { "Merge" }, theme::ButtonKind::Primary, TaskAct::Land, cx))
+                    .children(land.map(|word| act("land", word, theme::ButtonKind::Primary, TaskAct::Land, cx)))
                     .child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx))
                     .when(!led, |d| d.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx)));
             }

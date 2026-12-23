@@ -209,8 +209,8 @@ impl Shell {
             }
             if !t.state.finished() {
                 items.push(item(if t.state == TaskState::Review { "Answer this task" } else { "Ask this task for changes" }.into(), None, "pencil", "task.change", json!({"task": t.id})));
-                if t.state == TaskState::Review && t.options.is_empty() && !(t.changes.is_empty() && t.shots.is_empty()) {
-                    items.push(item("Merge this task".into(), None, "check", "task.act", on("land")));
+                if let Some(word) = self.land_word(t) {
+                    items.push(item(word.into(), None, "check", "task.act", on("land")));
                 }
             }
             if t.state == TaskState::Landed {
