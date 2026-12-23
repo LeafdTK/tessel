@@ -4842,3 +4842,40 @@ fn editing_a_team_keeps_what_the_form_doesnt_show(cx: &mut TestAppContext) {
     rig.click(cx, "team-form-cancel");
     assert!(!rig.exists(cx, "team-form"));
 }
+
+#[gpui_kit::test]
+fn the_weeks_bar_opens_where_the_week_went(cx: &mut TestAppContext) {
+    let idle = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, idle, vec![]);
+    let week = tessel_proto::UsageWindow { name: "seven_day".into(), used: 0.4, resets_at: Some(4_000_000_000), status: "allowed".into() };
+    rig.feed(cx, vec![UiEvent::Usage(vec![week], None)]);
+    rig.click(cx, "usage-line");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "usage.spent", req: tessel_proto::Request::UsageSpent })));
+    assert!(!rig.exists(cx, "usage-projects"), "nothing is known yet");
+
+    let tokens = |output| tessel_proto::TurnUsage { output, ..Default::default() };
+    let spent = |project: String, output| tessel_proto::Spent { day: "2026-12-22".into(), project, model: "claude-opus-5-6".into(), tokens: tokens(output) };
+    let all = (0..9).map(|i| spent(format!("/code/p{i}"), 100 - i)).collect();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "usage.spent", result: Ok(tessel_proto::Response::UsageSpent { spent: all, today: "2026-12-23".into() }) }]);
+    assert!(rig.exists(cx, "usage-projects-6"), "six projects and the rest");
+    assert!(!rig.exists(cx, "usage-projects-7"));
+    assert!(rig.exists(cx, "usage-models-0"));
+
+    rig.feed(cx, vec![UiEvent::Answer { tag: "usage.spent", result: Err("no such request".into()) }]);
+    assert!(rig.exists(cx, "usage-projects-6"), "one that fails takes nothing away");
+}
+
+#[gpui_kit::test]
+fn done_closes_the_flow_once_a_host_is_ready(cx: &mut TestAppContext) {
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Idle, None), vec![]);
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.shell.update(cx, |s, cx| {
+            s.setup_flow_new(window, cx);
+            crate::shots::set_up_box(s, "ready");
+        });
+    })
+    .unwrap();
+    rig.settle(cx);
+    rig.click(cx, "flow-next");
+    assert!(rig.shell.read_with(cx, |s, _| s.hosts.flow.is_none()));
+}

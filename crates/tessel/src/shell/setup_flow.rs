@@ -147,8 +147,7 @@ impl Shell {
                 }
             },
             Step::Bring => self.flow_go(window, cx),
-            Step::Setup => {}
-            Step::Ready => self.flow_close(cx),
+            Step::Setup | Step::Ready => self.flow_close(cx),
         }
         cx.notify();
     }

@@ -1328,7 +1328,7 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
     Ok(saved)
 }
 
-fn set_up_box(s: &mut Shell, step: &str) {
+pub(crate) fn set_up_box(s: &mut Shell, step: &str) {
     use crate::shell::setup_flow::{SignIn, Step};
     if step.starts_with("vercel") {
         if let Some(f) = s.hosts.form.as_mut() {
