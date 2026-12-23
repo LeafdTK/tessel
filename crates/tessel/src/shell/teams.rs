@@ -79,6 +79,7 @@ pub(crate) struct Job {
     pub line: String,
     pub at_ms: u64,
     pub made_ms: u64,
+    pub code: bool,
 }
 
 impl Job {
@@ -374,7 +375,7 @@ impl Shell {
             _ => String::new(),
         };
         let at_ms = run.and_then(|r| r.finished_ms).unwrap_or_else(|| super::frame::chat_since(s));
-        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms }
+        Job { does: Doing::Run(s.id), title: self.chat_title(s).to_owned(), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms, code: mark == Mark::Needs && s.asking.is_some() }
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {
@@ -396,7 +397,7 @@ impl Shell {
             Mark::Working | Mark::Checking | Mark::Paused => self.goal_doing(t),
             _ => String::new(),
         };
-        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, at_ms: self.goal_since(t), made_ms: t.created_ms }
+        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, at_ms: self.goal_since(t), made_ms: t.created_ms, code: false }
     }
 
     pub(crate) fn crew_has(&self, t: &Crew, repos: &[String], x: &Thing<'_>) -> bool {
@@ -827,7 +828,7 @@ impl Shell {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(theme::z(2.))
-                                .child(div().w_full().line_clamp(2).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(j.line.replace('`', "")))
+                                .child(div().w_full().line_clamp(2).text_ellipsis().set(if j.code { Type::Code } else { Type::Body }).font_weight(FontWeight::MEDIUM).text_color(p.label).child(j.line.replace('`', "")))
                                 .child(div().w_full().truncate().set(Type::Subheadline).text_color(p.secondary).child(j.title.clone())),
                         )
                         .children(self.job_act(&j.does, cx))
@@ -884,7 +885,7 @@ impl Shell {
                     .min_w_0()
                     .gap(theme::z(2.))
                     .child(div().w_full().truncate().set(Type::Body).text_color(p.label).child(j.title.clone()))
-                    .when(!line.is_empty(), |d| d.child(div().w_full().truncate().set(Type::Subheadline).text_color(if j.mark == Mark::Failed { p.failed } else { p.secondary }).child(line.replace('`', "")))),
+                    .when(!line.is_empty(), |d| d.child(div().w_full().truncate().set(if j.code { Type::Code } else { Type::Subheadline }).text_color(if j.mark == Mark::Failed { p.failed } else { p.secondary }).child(line.replace('`', "")))),
             )
             .children(who.map(|m| face(&face_key(t, m), theme::z(20.), if j.mark == Mark::Needs { Mood::Needs } else { Mood::Working }, &p)))
             .child(super::frame::time(&p, super::stage::age_of(j.at_ms, now_ms())))

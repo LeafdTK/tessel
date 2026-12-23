@@ -563,7 +563,7 @@ impl Shell {
                     .items_center()
                     .set(Type::Subheadline)
                     .child(super::frame::mark(j.mark, j.live, &p))
-                    .child(div().flex_1().min_w_0().truncate().text_color(if asks { p.label } else { p.secondary }).child(j.line.replace('`', "")))
+                    .child(div().flex_1().min_w_0().truncate().when(j.code, |d| d.set(Type::Code)).text_color(if asks { p.label } else { p.secondary }).child(j.line.replace('`', "")))
                     .children(who.map(|m| face(&super::teams::face_key(t, m), theme::z(16.), if asks { Mood::Needs } else { Mood::Working }, &p))),
             )
             .into_any_element()

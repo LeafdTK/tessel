@@ -199,7 +199,7 @@ impl Shell {
         };
         self.card_shell(format!("work-chat-{id}"), title, &id.to_string(), mood, "Chat".into(), matches!(lane, Lane::Working | Lane::Done).then(|| super::stage::age_of(s.updated_ms, now_ms())))
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
-            .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
+            .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if s.asking.is_some() { Type::Code } else { Type::Subheadline }).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
             .when(s.asking.is_some(), |d| {
                 let small = |id: String, label: &'static str, kind| theme::button(&p, SharedString::from(id), label, None, kind).w_full().justify_center();
                 d.child(
