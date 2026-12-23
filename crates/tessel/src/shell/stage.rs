@@ -5,6 +5,7 @@ use tessel_proto::task::{Task, TaskAct, TaskState};
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 const RAIL: f32 = 300.;
+const SAID_W: f32 = 200.;
 
 pub(crate) enum Focus<'a> {
     Now,
@@ -20,10 +21,16 @@ pub(crate) enum Focus<'a> {
     Room(&'a tessel_proto::team::Team),
 }
 
-fn said_el(text: &str) -> Div {
-    let room = text.chars().count() as f32 * 6.5;
-    let said = div().truncate().set(Type::Subheadline);
-    if room <= 200. { said.flex_shrink_0() } else { said.flex_1().min_w(theme::z(200.)) }
+fn said_el(text: String, code: bool, window: &Window) -> Div {
+    let text = text.replace('\n', " ");
+    let kind = if code { Type::Code } else { Type::Subheadline };
+    let mut style = window.text_style();
+    if code {
+        style.font_family = theme::mono();
+    }
+    let wide = window.text_system().shape_line(SharedString::from(text.clone()), kind.metrics().0, &[style.to_run(text.len())], None).width();
+    let said = div().truncate().set(kind);
+    if wide <= theme::z(SAID_W) { said.flex_shrink_0() } else { said.flex_1().min_w(theme::z(SAID_W)) }.child(text)
 }
 
 impl Shell {
@@ -1019,7 +1026,7 @@ impl Shell {
         out
     }
 
-    fn chat_row(&self, s: &SessionSummary, now: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn chat_row(&self, s: &SessionSummary, now: u64, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         use super::frame::{self, Mark};
         let p = self.palette.get();
         let w = self.runs_w.get();
@@ -1054,7 +1061,7 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(self.chat_title(s)))
-                    .when(wide(620.), |d| d.child(said_el(&said).when(code, |d| d.set(Type::Code)).text_color(p.secondary).child(said.replace('`', "").replace('\n', " ")))),
+                    .when(wide(620.), |d| d.child(said_el(said.replace('`', ""), code, window).text_color(p.secondary))),
             )
             .when(wide(760.), |d| d.children(self.project_note(super::map::chat_repo(s))))
             .children((mark == Mark::Needs).then(|| self.need_act(&frame::Thing::Chat(s), "board", !wide(700.), cx)))
@@ -1075,7 +1082,7 @@ impl Shell {
         }
     }
 
-    fn board_row(&self, t: &Task, now: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn board_row(&self, t: &Task, now: u64, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         use super::frame;
         let p = self.palette.get();
         let w = self.runs_w.get();
@@ -1118,7 +1125,7 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title))
-                    .when(wide(620.), |d| d.child(said_el(&now_text).text_color(p.secondary).child(now_text))),
+                    .when(wide(620.), |d| d.child(said_el(now_text, false, window).text_color(p.secondary))),
             )
             .when(wide(760.), |d| d.children(self.project_note(&t.repo)))
             .children(answer)
@@ -1149,7 +1156,7 @@ impl Shell {
             uniform_list(
                 "runs-list",
                 count,
-                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     let now = super::now_ms();
                     let p = this.palette.get();
                     super::held_by(part, || {
@@ -1158,11 +1165,11 @@ impl Shell {
                                 Listed::Band(m, n) => Some(super::frame::band(&p, Some(super::frame::lead(super::frame::mark(*m, false, &p))), m.name(), Some(*n)).into_any_element()),
                                 Listed::Task(id) => {
                                     let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
-                                    Some(this.board_row(&t, now, cx))
+                                    Some(this.board_row(&t, now, window, cx))
                                 }
                                 Listed::Chat(id) => {
                                     let s = this.model.summary(*id)?.clone();
-                                    Some(this.chat_row(&s, now, cx))
+                                    Some(this.chat_row(&s, now, window, cx))
                                 }
                             })
                             .collect()

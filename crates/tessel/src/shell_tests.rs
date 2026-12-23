@@ -5016,7 +5016,7 @@ fn a_full_disk_offers_to_find_space(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn runs_with_the_same_name_are_told_apart_by_their_day(cx: &mut TestAppContext) {
     const DAY: u64 = 86_400_000;
-    let mut rig = with_teams(cx, "teams");
+    let rig = with_teams(cx, "teams");
     let base = rig.shell.read_with(cx, |s, _| s.model.sessions.iter().find(|x| x.run.as_ref().is_some_and(|r| r.workflow == "deadlines/morning")).cloned()).unwrap();
     let noon = 1_766_404_800_000;
     let run = |n: u128, goal: &str, at: u64| {
