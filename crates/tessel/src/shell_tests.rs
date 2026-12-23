@@ -5032,6 +5032,16 @@ fn a_task_started_when_its_agent_did(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_draft_is_as_old_as_the_day_it_was_added(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let mut draft = crate::shots::tasks(false).into_iter().find(|t| t.state == tessel_proto::task::TaskState::Draft).unwrap();
+    draft.updated_ms = crate::shell::now_ms();
+    let added = draft.created_ms;
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![draft.clone()] }) }]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.goal_since(&draft)), added);
+}
+
+#[gpui_kit::test]
 fn a_goal_is_changed_and_dropped_from_the_bar_in_every_state(cx: &mut TestAppContext) {
     for scene in ["busy", "needs", "new"] {
         let mut rig = watching(cx, scene);

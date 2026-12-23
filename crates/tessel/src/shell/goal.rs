@@ -823,6 +823,9 @@ impl Shell {
     }
 
     pub(crate) fn goal_since(&self, t: &Task) -> u64 {
+        if t.state == TaskState::Draft {
+            return t.created_ms;
+        }
         self.goal.log.values().rev().find(|e| e.task_id == t.id && e.from != Some(e.to)).map_or(t.updated_ms, |e| e.at_ms)
     }
 
