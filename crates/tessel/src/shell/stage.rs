@@ -127,6 +127,8 @@ impl Shell {
             });
         }
         let bar = self.place_bar(cx);
+        let bare = matches!(self.stage_focus(), Focus::All | Focus::Issues | Focus::Talk);
+        let notice = self.notice_at(super::notice::Home::Stage, cx).map(|d| if bare { d } else { d.pt(theme::z(super::frame::GUTTER)).pb(px(0.)) });
         let (above, whole, page) = match self.stage_focus() {
             Focus::Talk => (None, true, self.talk_el(cx)),
             Focus::Now => (None, false, self.now_el(cx)),
@@ -158,7 +160,7 @@ impl Shell {
         } else {
             div().id("stage-page").flex_1().min_h_0().w_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(page).into_any_element()
         };
-        v_flex().id("stage").test_support().relative().size_full().min_w_0().child(width_of(self.stage_w.clone())).child(bar).children(self.notice_at(super::notice::Home::Stage, cx)).children(above).child(body).into_any_element()
+        v_flex().id("stage").test_support().relative().size_full().min_w_0().child(width_of(self.stage_w.clone())).child(bar).children(notice).children(above).child(body).into_any_element()
     }
 
     fn stage_whole(&self, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {
