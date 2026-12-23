@@ -73,8 +73,20 @@ fn goal(scene: &str, title: &str, state: TaskState) -> Task {
     g.accept = LIST.iter().map(|(id, title, expect)| Accept { id: (*id).into(), title: (*title).into(), steps: String::new(), expect: (*expect).into(), ..Default::default() }).collect();
     g.spec = "A Mac app for reading Kubernetes logs, fast enough to leave open all day. It should open on the cluster I already use, follow a pod live, and search a whole deployment at once. I want to hand a colleague a file they can open in Numbers when something breaks.\n\nNo telemetry. It has to work with our self-hosted clusters, which sit behind a proxy and use exec credentials.".into();
     g.tokens = Some(TurnUsage { input: 210_000, output: 64_000, ..Default::default() });
-    g.created_ms = now() - 300 * MIN;
     g
+}
+
+fn began(scene: &str) -> u64 {
+    match scene {
+        "busy" => 300,
+        "done" => 900,
+        "needs" => 4 * 24 * 60,
+        _ => 1,
+    }
+}
+
+fn moved(task: &str) -> Option<u64> {
+    events(task).iter().rev().find(|e| e.from != Some(e.to)).map(|e| e.at_ms)
 }
 
 fn steps(scene: &str, from: &[Step]) -> Vec<Task> {
@@ -90,13 +102,27 @@ fn steps(scene: &str, from: &[Step]) -> Vec<Task> {
             }
             t.tokens = matches!(s.state, TaskState::Landed | TaskState::Running | TaskState::Proving | TaskState::Review).then(|| TurnUsage { input: 380_000, output: 71_000, ..Default::default() });
             t.worker = matches!(s.state, TaskState::Running | TaskState::Proving).then(|| format!("w-{}", s.id));
-            t.created_ms = now() - (290 - i as u64) * MIN;
+            t.created_ms = now() - (began(scene) - 10 - i as u64) * MIN;
             t
         })
         .collect()
 }
 
 pub fn family(scene: &str) -> Vec<Task> {
+    let mut all = told(scene);
+    for t in &mut all {
+        if matches!(scene, "busy" | "done") {
+            t.repo = "/Users/you/code/lantern".into();
+        }
+        if t.parent.is_none() {
+            t.created_ms = now() - began(scene) * MIN;
+        }
+        t.updated_ms = moved(&t.id).unwrap_or(t.created_ms);
+    }
+    all
+}
+
+fn told(scene: &str) -> Vec<Task> {
     match scene {
         "busy" => {
             let mut g = goal(scene, "A Mac app for reading Kubernetes logs, with search that keeps up across a whole deployment", TaskState::Planned);
@@ -189,8 +215,8 @@ pub fn events(task: &str) -> Vec<TaskEvent> {
             (74, "gd08", Kind::Dispatched, "dispatched"),
             (31, "gd08", Kind::Landed, "in its sandbox: landed"),
         ],
-        "goal-needs" => &[(200, "", Kind::Created, "filed"), (199, "", Kind::Dispatched, "dispatched to its planner"), (190, "", Kind::Split, "split into 2 tasks: up to 1 at once, longest chain 2"), (9, "", Kind::Held, "Needed: a Stripe test key in .env, so the webhook tests can run against the real API.")],
-        "gn" => &[(188, "gn01", Kind::Dispatched, "dispatched"), (120, "gn01", Kind::Landed, "Merged into main (1a2b3c4)")],
+        "goal-needs" => &[(5760, "", Kind::Created, "filed"), (5759, "", Kind::Dispatched, "dispatched to its planner"), (5750, "", Kind::Split, "split into 2 tasks: up to 1 at once, longest chain 2"), (9, "", Kind::Held, "Needed: a Stripe test key in .env, so the webhook tests can run against the real API.")],
+        "gn" => &[(5748, "gn01", Kind::Dispatched, "dispatched"), (5630, "gn01", Kind::Landed, "Merged into main (1a2b3c4)")],
         "goal-new" => &[(1, "", Kind::Created, "filed"), (1, "", Kind::Dispatched, "dispatched to its planner")],
         _ => &[],
     };

@@ -3981,8 +3981,8 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     let pick = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).unwrap_or_default();
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
-    assert!(rig.exists(cx, "map-you") && rig.exists(cx, "map-team-shop") && rig.exists(cx, "map-goal-goal-busy"));
-    rig.click(cx, "map-team-shop");
+    assert!(rig.exists(cx, "map-you") && rig.exists(cx, "map-team-lantern") && rig.exists(cx, "map-goal-goal-busy"));
+    rig.click(cx, "map-team-lantern");
     std::thread::sleep(Duration::from_millis(900));
     rig.settle(cx);
     assert!(rig.exists(cx, "team-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-card-gb05"));
@@ -3995,7 +3995,7 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(900));
     rig.settle(cx);
     assert!(rig.exists(cx, "map-you"), "{}", pick(&rig, cx));
-    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "shop"})).unwrap();
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "lantern"})).unwrap();
     assert!(rig.exists(cx, "team-page"));
     rig.shell.read_with(cx, |s, _| {
         let sum = s.repo_tally(&s.tasks[0].repo);
@@ -4715,7 +4715,7 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
 fn the_map_has_teams_with_their_work_under_them(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "map-teams");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
-    assert!(rig.exists(cx, "map-crew-general") && rig.exists(cx, "map-team-shop"));
+    assert!(rig.exists(cx, "map-crew-general") && rig.exists(cx, "map-crew-engineering"));
     assert!(!rig.exists(cx, "map-team-general") && !rig.exists(cx, "stage-project-general"), "a team's own folder isn't a project");
     let calls = rig.shell.read_with(cx, |s, _| s.crew_calls());
     let live = |from: &str, to: &str| calls.iter().find(|c| c.from == from && c.to == to).map(|c| c.live);
