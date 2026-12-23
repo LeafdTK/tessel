@@ -55,12 +55,13 @@ pub(crate) struct Remarks {
     pub(crate) input: Entity<TextareaState>,
     next: u64,
     seen: Rc<Cell<(Pixels, Pixels)>>,
+    fresh: Rc<Cell<bool>>,
     pub(crate) width: Rc<Cell<f32>>,
 }
 
 impl Remarks {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        Self { kept: HashMap::new(), writing: None, input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Comment")), next: 1, seen: Default::default(), width: Default::default() }
+        Self { kept: HashMap::new(), writing: None, input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Comment")), next: 1, seen: Default::default(), fresh: Default::default(), width: Default::default() }
     }
 
     pub(crate) fn of(&self, about: &About) -> &[Remark] {
@@ -106,6 +107,7 @@ impl Shell {
     pub(crate) fn remark_on(&mut self, about: About, range: &DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_remark(window, cx);
         self.remarks.writing = Some(Writing { about, range: range.clone(), id: None });
+        self.remarks.fresh.set(true);
         self.remarks.input.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);
@@ -117,6 +119,7 @@ impl Shell {
         self.keep_remark(window, cx);
         let Some(r) = self.remarks.of(&about).iter().find(|r| r.id == id).cloned() else { return };
         self.remarks.writing = Some(Writing { about, range: r.range, id: Some(id) });
+        self.remarks.fresh.set(true);
         self.remarks.input.update(cx, |s, cx| {
             s.set_value(r.text, window, cx);
             s.focus(window, cx);
@@ -192,6 +195,7 @@ impl Shell {
         }
         let input = self.remarks.input.clone();
         let seen = self.remarks.seen.clone();
+        let shown = writing.map(|w| Shown { fresh: self.remarks.fresh.clone(), diff: state.clone(), at: at(&w.range) });
         let (adds, about_add) = (me.clone(), about.clone());
         Diff::new(state)
             .size_full()
@@ -204,7 +208,7 @@ impl Shell {
                 let remark = kept.iter().find(|r| *note.id() == name(Some(r.id)));
                 in_view(&seen, match remark.filter(|r| editing != Some(r.id)) {
                     Some(r) => kept_el(&p, r, &about, &me),
-                    None => writing_el(&p, &input, editing.is_some(), &me),
+                    None => all_of_it(shown.clone(), writing_el(&p, &input, editing.is_some(), &me)),
                 })
             })
     }
@@ -273,6 +277,28 @@ fn in_view(seen: &Rc<Cell<(Pixels, Pixels)>>, note: AnyElement) -> AnyElement {
         .child(measure.absolute().inset_0())
         .child(div().relative().map(|d| if wide > px(2. * NOTE_PAD) { d.left(from + px(NOTE_PAD)).w(wide - px(2. * NOTE_PAD)) } else { d.w_full() }).child(note))
         .into_any_element()
+}
+
+#[derive(Clone)]
+struct Shown {
+    fresh: Rc<Cell<bool>>,
+    diff: Entity<DiffState>,
+    at: DiffLinePosition,
+}
+
+fn all_of_it(shown: Option<Shown>, note: AnyElement) -> AnyElement {
+    let Some(shown) = shown else { return note };
+    let measure = canvas(
+        move |bounds, window, cx| {
+            if !shown.fresh.replace(false) || bounds.bottom() <= window.content_mask().bounds.bottom() {
+                return;
+            }
+            let shown = shown.clone();
+            window.defer(cx, move |_, cx| shown.diff.update(cx, |d, cx| d.scroll_to_line(shown.at, cx)));
+        },
+        |_, _, _, _| {},
+    );
+    div().relative().w_full().child(measure.absolute().inset_0()).child(note).into_any_element()
 }
 
 fn kept_el(p: &Palette, r: &Remark, about: &About, me: &WeakEntity<Shell>) -> AnyElement {

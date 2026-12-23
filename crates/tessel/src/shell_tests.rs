@@ -893,6 +893,53 @@ fn comments_stay_on_their_lines_and_go_to_the_agent_together(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_comment_is_written_with_its_buttons_in_view(cx: &mut TestAppContext) {
+    use crate::shell::remarks::About;
+    use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+    let idle = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, idle.clone(), vec![]);
+    rig.press(cx, "alt-cmd-i");
+    rig.feed(cx, vec![UiEvent::Git { session: idle.id, summary: git(vec![change("src/login.rs", ChangeStatus::Modified, 80, 0)]) }]);
+    let unified = format!("diff --git a/src/login.rs b/src/login.rs\n--- a/src/login.rs\n+++ b/src/login.rs\n@@ -1,1 +1,81 @@\n fn login() {{\n{}", (1..=80).map(|n| format!("+line {n}\n")).collect::<String>());
+    rig.feed(cx, vec![UiEvent::Diff { session: idle.id, diff: FileDiff { path: "src/login.rs".into(), old: None, new: None, unified, binary: false, truncated: false } }]);
+    let mut seen = 0;
+    for n in 1..=60 {
+        let shell = rig.shell.clone();
+        cx.update_window(rig.window, |_, window, cx| shell.update(cx, |s, cx| s.remark_on(About::Chat(idle.id), &DiffLineRange::new("src/login.rs", DiffSide::Modified, n, n), window, cx))).unwrap();
+        rig.settle(cx);
+        rig.settle(cx);
+        if rig.exists(cx, "remark-keep") {
+            seen += 1;
+            let (keep, view) = cx.update_window(rig.window, |_, window, _| (window.find("remark-keep").bounds(), window.find("diff-view").bounds())).unwrap();
+            assert!(keep.bottom() <= view.bottom(), "line {n}: {keep:?} in {view:?}");
+        }
+    }
+    assert!(seen > 10, "{seen}");
+}
+
+#[gpui_kit::test]
+fn return_goes_to_the_folder_you_typed(cx: &mut TestAppContext) {
+    use crate::shell::projects::Sheet;
+    let mut rig = Rig::new(cx);
+    let shell = rig.shell.clone();
+    cx.update_window(rig.window, |_, window, cx| {
+        shell.update(cx, |s, cx| {
+            s.open_sheet(Sheet::Folder, cx);
+            s.project_parent.update(cx, |i, cx| {
+                i.set_value("~/code", window, cx);
+                i.focus(window, cx);
+            });
+        })
+    })
+    .unwrap();
+    rig.settle(cx);
+    rig.asked();
+    rig.press(cx, "enter");
+    let asked = rig.asked();
+    assert!(matches!(asked.as_slice(), [Cmd::Ask { req: tessel_proto::Request::Folders { path }, .. }] if path == "~/code"), "{asked:?}");
+}
+
+#[gpui_kit::test]
 fn what_you_were_writing_survives_a_restart(cx: &mut TestAppContext) {
     use crate::shell::remarks::About;
     use gpui_kit::component::diff::{DiffLineRange, DiffSide};
