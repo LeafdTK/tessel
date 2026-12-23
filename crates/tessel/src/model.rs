@@ -377,7 +377,10 @@ impl Model {
 
     /// the next session that wants you after the current one, wrapping around.
     pub fn next_attention(&self, current: Option<SessionId>) -> Option<SessionId> {
-        let q = self.attention_queue();
+        let now = crate::shell::now_ms();
+        let mut q = self.attention_queue();
+        q.extend(self.sessions.iter().filter(|s| s.attention.is_none() && waits(s) && !crate::shell::later::asleep_session(s, now)));
+        q.sort_by_key(|s| !waits(s));
         if q.is_empty() {
             return None;
         }
@@ -760,6 +763,17 @@ mod tests {
         assert_eq!(m.next_attention(Some(id(1))), Some(id(3)), "wraps");
         m.set_sessions(vec![session(1, Some((AttentionReason::Finished, 100)))]);
         assert_eq!(m.next_attention(Some(id(1))), None, "nothing else is waiting");
+    }
+
+    #[test]
+    fn next_attention_stops_at_a_broken_pull_request_you_already_looked_at() {
+        let mut m = Model::default();
+        let mut broken = session(2, None);
+        broken.pr = Some(tessel_proto::PrWatch { url: "https://example.com/pr/42".into(), number: 42, standing: tessel_proto::PrStanding::Failed, failed: vec!["lint".into()], merge: false });
+        m.set_sessions(vec![session(1, Some((AttentionReason::Finished, 100))), broken]);
+        assert_eq!(m.next_attention(None), Some(id(2)), "what needs you comes before what only finished");
+        assert_eq!(m.next_attention(Some(id(2))), Some(id(1)));
+        assert_eq!(m.next_attention(Some(id(1))), Some(id(2)));
     }
 
     #[test]
