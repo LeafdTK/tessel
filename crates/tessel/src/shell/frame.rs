@@ -557,7 +557,7 @@ impl Shell {
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);
                 let lead = super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p).into_any_element();
-                Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Map".into(), go: Box::new(|this, cx| this.zoom_out(cx)) }], lead: Some(lead), side: Some(self.team_counts(repo)), acts: vec![self.new_task("work-new", Some(repo.to_owned()), cx)], title: name }
+                Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Map".into(), go: Box::new(|this, cx| this.zoom_out(cx)) }], lead: Some(lead), side: None, acts: vec![self.new_task("work-new", Some(repo.to_owned()), cx)], title: name }
             }
             Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
             Focus::Task(t) => {

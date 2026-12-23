@@ -202,6 +202,10 @@ impl Shell {
         Agent { key: t.id.clone(), role, on: t.title.clone(), doing, mood, opens: Opens::Task(t.id.clone()), at_ms: self.goal_since(t), made_ms: t.created_ms }
     }
 
+    pub(crate) fn chat_agent_name(&self, s: &SessionSummary) -> String {
+        s.model.as_deref().map_or_else(|| "Agent".to_owned(), |m| self.model_name(m))
+    }
+
     fn chat_agent(&self, s: &SessionSummary) -> Agent {
         let mood = match self.chat_mark(s) {
             super::frame::Mark::Needs => Mood::Needs,
@@ -216,7 +220,7 @@ impl Shell {
             Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
         };
-        Agent { key: s.id.to_string(), role: "Chat".into(), on: self.chat_title(s).to_owned(), doing, mood, opens: Opens::Chat(s.id), at_ms: super::frame::chat_since(s), made_ms: s.created_ms }
+        Agent { key: s.id.to_string(), role: self.chat_agent_name(s), on: self.chat_title(s).to_owned(), doing, mood, opens: Opens::Chat(s.id), at_ms: super::frame::chat_since(s), made_ms: s.created_ms }
     }
 
     pub(crate) fn planners<'a>(&self, team: &Team<'a>) -> impl Iterator<Item = &'a Task> {
