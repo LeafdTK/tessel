@@ -259,7 +259,7 @@ impl Shell {
             Part::Activity => Body::Scrolls(self.task_activity(t, cx).into_any_element()),
             _ => Body::Scrolls(self.task_overview(t, cx).into_any_element()),
         };
-        self.detail(format!("task-details-{}", t.id), head, false, body, self.task_rail(t))
+        self.detail(format!("task-details-{}", t.id), head, None, body, self.task_rail(t))
     }
 
     pub(crate) fn part_tabs(&self, parts: Vec<(Part, Option<String>)>, part: Part, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -277,9 +277,10 @@ impl Shell {
         })
     }
 
-    pub(crate) fn detail(&self, id: String, head: Head, wide: bool, body: Body, rail: Vec<AnyElement>) -> AnyElement {
+    pub(crate) fn detail(&self, id: String, head: Head, least: Option<f32>, body: Body, rail: Vec<AnyElement>) -> AnyElement {
         let p = self.palette.get();
-        let beside = self.stage_w.get() >= f32::from(theme::z(SIDE_FROM));
+        let wide = least.is_some();
+        let beside = self.stage_w.get() >= f32::from(theme::z(SIDE_FROM.max(least.unwrap_or_default() + SIDE_W)));
         let side = |rail: Vec<AnyElement>| v_flex().w_full().gap(theme::z(18.)).children(rail.into_iter().enumerate().map(|(i, r)| div().w_full().when(i > 0, |d| d.pt(theme::z(18.)).border_t_1().border_color(p.separator)).child(r)));
         let (beside_rail, under_rail) = if beside { (Some(rail), None) } else { (None, Some(rail)) };
         let body = match body {

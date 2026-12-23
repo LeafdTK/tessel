@@ -11,6 +11,7 @@ use tessel_proto::{Request, Response};
 const GAP: f32 = 12.;
 const TILE: f32 = 228.;
 const LINES: usize = 8;
+const LANE_LEAST: f32 = 136.;
 const ACROSS: usize = 3;
 const ROUND: f32 = 6.;
 const WATCHED: Duration = Duration::from_millis(2500);
@@ -531,9 +532,10 @@ impl Shell {
             rail.extend(self.rail_memory(&goal.repo, learned, cx));
         }
         let head = self.goal_head(goal, &kids, cx);
+        let across = if over { 0 } else { Lane::ALL.iter().filter(|l| kids.iter().any(|k| k.state != TaskState::Dropped && Lane::of(k) == **l)).count() };
         let tabs = self.part_tabs(parts, part, cx);
         let body = div().relative().w_full().child(measure).child(pieces(&p, all)).into_any_element();
-        self.detail("goal-page".into(), Head { tabs, ..head }, true, Body::Scrolls(body), rail)
+        self.detail("goal-page".into(), Head { tabs, ..head }, Some(across as f32 * LANE_LEAST), Body::Scrolls(body), rail)
     }
 
     pub(crate) fn goal_led<'a>(&self, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Task> {
