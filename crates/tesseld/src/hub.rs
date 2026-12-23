@@ -2006,7 +2006,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Err(e) => Err(e),
             },
             Request::Shot { path } => {
-                let shots = std::fs::canonicalize(self.cfg.paths.home.join("shots")).unwrap_or_else(|_| self.cfg.paths.home.join("shots"));
+                let own = self.cfg.paths.home.join("shots");
+                let shots = std::fs::canonicalize(&own).unwrap_or_else(|_| own.clone());
+                let asked = std::path::Path::new(&path);
+                let ours = (asked.starts_with(&own) || asked.starts_with(&shots)) && asked.extension().is_some_and(|e| e == "png") && !asked.components().any(|c| c == std::path::Component::ParentDir);
                 match std::fs::canonicalize(&path) {
                     Ok(p) if p.starts_with(&shots) && p.extension().is_some_and(|e| e == "png") => match std::fs::read(&p) {
                         Ok(bytes) => {
@@ -2015,6 +2018,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         }
                         Err(e) => Err(RpcError::new(ErrorCode::NotFound, e.to_string())),
                     },
+                    Err(e) if ours && e.kind() == std::io::ErrorKind::NotFound => Ok(Response::Shot { path, png: String::new() }),
                     _ => Err(RpcError::new(ErrorCode::NotFound, "there's no such screenshot")),
                 }
             }

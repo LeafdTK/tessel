@@ -2409,6 +2409,10 @@ async fn a_change_is_looked_at_and_tried_like_a_user_while_the_reviewers_read_it
     let Response::Shot { png, .. } = c.request(Request::Shot { path: p.shots[0].clone() }).await.unwrap() else { panic!() };
     assert_eq!(png, "cG5n");
     assert!(c.request(Request::Shot { path: "/etc/hosts".into() }).await.is_err(), "only screenshots");
+    let gone = format!("{}-gone.png", p.shots[0].trim_end_matches(".png"));
+    let Response::Shot { png, .. } = c.request(Request::Shot { path: gone }).await.unwrap() else { panic!() };
+    assert_eq!(png, "", "one that was cleaned up says so");
+    assert!(c.request(Request::Shot { path: "/etc/nothing.png".into() }).await.is_err(), "and nowhere else is looked at");
 }
 
 #[tokio::test]
