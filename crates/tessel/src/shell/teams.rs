@@ -234,6 +234,14 @@ impl Shell {
         self.crews().iter().find(|t| !t.folder.is_empty() && folder.strip_prefix(t.folder.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
     }
 
+    pub(crate) fn handed(&self, input: &serde_json::Value) -> Option<(String, String)> {
+        let id = input.get("workflow")?.as_str().filter(|_| input.get("op").and_then(|o| o.as_str()) == Some("call"))?;
+        let work = self.crew_workflow(id)?.name.clone();
+        let to = self.crew(tessel_proto::team::split(id)?.0)?;
+        let here = self.stage_pick.as_deref().and_then(|p| p.strip_prefix(CREW)) == Some(to.id.as_str());
+        Some((if here { "Started".into() } else { format!("Handed to {}", to.name) }, work))
+    }
+
     fn crew_behind(&self, session: SessionId) -> Option<&Crew> {
         let mut at = Some(session);
         for _ in 0..4 {

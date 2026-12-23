@@ -1178,6 +1178,7 @@ impl Shell {
                         continue;
                     }
                     let (_, verb, what, _) = super::tool_parts(tool, input);
+                    let (verb, what) = self.handed(input).unwrap_or((verb, what));
                     log = log.child(h_flex().w_full().gap(theme::z(8.)).items_center().child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(verb)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(what)));
                 }
                 _ => {}
