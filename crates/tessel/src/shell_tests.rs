@@ -4464,3 +4464,22 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
     rig.click(cx, "team-reload");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
 }
+
+#[gpui_kit::test]
+fn the_map_has_teams_with_their_work_under_them(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "map-teams");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
+    assert!(rig.exists(cx, "map-crew-general") && rig.exists(cx, "map-team-shop"));
+    assert!(!rig.exists(cx, "map-team-general") && !rig.exists(cx, "stage-project-general"), "a team's own folder isn't a project");
+    let calls = rig.shell.read_with(cx, |s, _| s.crew_calls());
+    let live = |from: &str, to: &str| calls.iter().find(|c| c.from == from && c.to == to).map(|c| c.live);
+    assert_eq!((live("deadlines", "gdpr"), live("deadlines", "general"), live("engineering", "general")), (Some(true), Some(false), Some(false)));
+    assert_eq!(live("general", "gdpr"), None);
+    rig.click(cx, SharedString::from("map-crew-general"));
+    std::thread::sleep(Duration::from_millis(900));
+    rig.settle(cx);
+    assert!(rig.exists(cx, "room-general") && !rig.exists(cx, "map-you"));
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
+    rig.click(cx, SharedString::from(format!("map-run-{}", crate::shots::sid(70))));
+    assert!(!rig.exists(cx, "map-you"), "a run opens");
+}
