@@ -3,6 +3,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 const EVERY: Duration = Duration::from_secs(1);
 const AFTER: Duration = Duration::from_secs(3);
+const AGENT_KB: u64 = 400 * 1024;
 const OURS: [&str; 5] = ["tesseld", "tesselctl", "sandbox-init", "claude", "sshd"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,6 +32,14 @@ pub fn held(status: &str) -> u64 {
 
 pub fn short(m: Memory) -> bool {
     m.total > 0 && m.free * 10 < m.total && m.swap_free * 2 <= m.swap
+}
+
+pub fn fits(m: Memory, starting: usize) -> bool {
+    m.total == 0 || m.free > m.total / 5 + starting as u64 * AGENT_KB
+}
+
+pub fn room(starting: usize) -> bool {
+    read("/proc/meminfo").is_none_or(|t| fits(memory(&t), starting))
 }
 
 pub fn runaway(m: Memory, procs: Vec<Proc>) -> Option<Proc> {
@@ -99,6 +108,14 @@ mod tests {
         assert_eq!(runaway(gone, vec![p(782, "claude", 6), p(900, "ld", 1)]), None, "small ones aren't to blame, and tessel's own are never stopped");
         assert_eq!(runaway(Memory { swap: 0, swap_free: 0, ..gone }, all()).map(|p| p.pid), Some(32556), "without swap, low memory is enough");
         assert_eq!(runaway(Memory::default(), all()), None, "unreadable is not short");
+    }
+
+    #[test]
+    fn work_waits_while_there_is_no_room_for_another_agent() {
+        let m = |free: u64| Memory { total: 4 * GB, free, swap: 0, swap_free: 0 };
+        assert!(fits(m(2 * GB), 2) && !fits(m(2 * GB), 4), "the ones just started count before they show");
+        assert!(!fits(m(GB / 2), 0));
+        assert!(fits(Memory::default(), 9), "a machine that can't say has room");
     }
 
     #[test]

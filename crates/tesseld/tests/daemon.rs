@@ -5607,6 +5607,52 @@ async fn a_step_that_says_that_was_all_ends_the_run_there() {
 }
 
 #[tokio::test]
+async fn members_let_go_when_their_part_is_done_and_work_waits_for_room() {
+    static ROOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    use std::sync::atomic::Ordering::SeqCst;
+    let d = Daemon::start_with(&["perm_allow", "plain+"], |c| c.room = |_| ROOM.load(SeqCst)).await;
+    write_team(&d.cfg.paths.home, "desk", "name: Desk\nmembers: [{name: Writer, does: Writes.}, {name: Checker, does: Checks.}]", &[
+        ("write", "name: Write\nsteps:\n  - {by: Writer, prompt: Draft}\n  - {by: Checker, prompt: Check}\n  - {by: Writer, prompt: Finish}\n"),
+    ]);
+    let (c, _) = d.client().await;
+    let busy = create(&c, &d.cwd(), Some("go")).await;
+    until(&c, busy.id, "someone at work", |s| s.run_state == RunState::NeedsPermission).await;
+
+    ROOM.store(false, SeqCst);
+    let head = run_team(&c, "desk/write").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let held = until(&c, head, "the run", |_| true).await.run.unwrap();
+    assert!(!held.done() && held.steps[0].state == tessel_proto::StepState::Waiting, "{held:?}");
+
+    ROOM.store(true, SeqCst);
+    let run = run_of(&c, head, "the run to finish", |r| r.done()).await;
+    assert_eq!(run.failed, None);
+    for s in run.steps.iter().map(|s| s.session.unwrap()) {
+        until(&c, s, "the member to let go", |s| !s.warm).await;
+    }
+    assert_eq!(list(&c).await.iter().find(|s| s.id == busy.id).unwrap().run_state, RunState::NeedsPermission, "whoever is at work stays");
+}
+
+#[tokio::test]
+async fn a_restart_doesnt_ask_another_team_twice() {
+    let mut d = Daemon::start(&["perm_allow"]).await;
+    let home = d.cfg.paths.home.clone();
+    write_team(&home, "asker", "name: Asker\ncalls: [helper]", &[("open", "name: Open\nsteps:\n  - {id: got, call: helper/look}\n  - {prompt: \"It said: {{steps.got.text}}\"}\n")]);
+    write_team(&home, "helper", "name: Helper", &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    let (c, _) = d.client().await;
+    let head = run_team(&c, "asker/open").await;
+    let helper = run_of(&c, head, "the helper to be asked", |r| r.steps[0].session.is_some()).await.steps[0].session.unwrap();
+    until(&c, helper, "the helper at work", |s| s.run_state == RunState::NeedsPermission).await;
+    d.stop().await;
+    d.boot(&["plain+"]).await;
+    let (c, _) = d.client().await;
+    let run = run_of(&c, head, "both to finish", |r| r.done()).await;
+    assert_eq!((run.failed, run.steps[0].session), (None, Some(helper)));
+    let looks = list(&c).await.iter().filter(|s| s.run.as_ref().is_some_and(|r| r.workflow == "helper/look")).count();
+    assert_eq!(looks, 1);
+}
+
+#[tokio::test]
 async fn a_step_hands_work_to_another_team_and_waits_for_it() {
     let d = Daemon::start(&["plain+"]).await;
     let home = d.cfg.paths.home.clone();

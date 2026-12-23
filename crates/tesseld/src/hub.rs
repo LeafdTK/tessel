@@ -39,6 +39,7 @@ pub struct Config {
     /// stop an agent process that has had nothing to do for this long. the
     /// session stays; its next message starts a new process that resumes it.
     pub idle_reap: Duration,
+    pub room: fn(usize) -> bool,
     /// how long an interrupt gets before we stop the process outright.
     pub interrupt_grace: Duration,
     pub place_retry: Duration,
@@ -68,6 +69,7 @@ impl Config {
             paths,
             build: env!("CARGO_PKG_VERSION").to_owned(),
             idle_reap: Duration::from_secs(15 * 60),
+            room: crate::guard::room,
             interrupt_grace: Duration::from_secs(8),
             place_retry: Duration::from_secs(20),
             limit_margin: Duration::from_secs(60),
@@ -308,6 +310,8 @@ pub struct Hub {
     deleted: HashMap<SessionId, Deleted>,
     deleted_swept: Option<std::time::Instant>,
     runs: HashMap<SessionId, RunLive>,
+    steps_held: HashSet<SessionId>,
+    steps_started: Vec<Millis>,
     proving: HashSet<SessionId>,
     proof_jobs: HashMap<SessionId, Vec<tokio::task::AbortHandle>>,
     tasks: std::collections::BTreeMap<String, tessel_proto::task::Task>,
@@ -486,6 +490,8 @@ impl Hub {
             deleted: HashMap::new(),
             deleted_swept: None,
             runs: HashMap::new(),
+            steps_held: HashSet::new(),
+            steps_started: Vec::new(),
             proving: HashSet::new(),
             proof_jobs: HashMap::new(),
             tasks: Default::default(),
@@ -638,12 +644,13 @@ impl Hub {
             if carried {
                 rl.busy_seen = true;
             }
-            let resume = !carried && !rl.run.done() && rl.term.is_none() && rl.run.steps.get(rl.run.at).is_some_and(|s| s.state == tessel_proto::StepState::Working);
+            let resume = !carried && !rl.run.done() && rl.term.is_none() && rl.waits.is_none() && rl.run.steps.get(rl.run.at).is_some_and(|s| matches!(s.state, tessel_proto::StepState::Working | tessel_proto::StepState::Waiting));
             hub.runs.insert(id, rl);
             if resume {
                 let _ = hub.tx.send(HubMsg::RunResume { run: id });
             }
         }
+        hub.waits_answered();
         let untitled: Vec<String> = hub.tasks.values().filter(|t| !t.cleared && crate::titles::wants_title(&t.title)).map(|t| t.id.clone()).collect();
         for id in untitled {
             if let Some(t) = hub.tasks.get_mut(&id)
@@ -3466,6 +3473,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             return;
         }
         let at = rl.run.at;
+        let talks = rl.workflow.steps.get(rl.run.at).is_some_and(|s| matches!(s.does, StepDoes::Prompt(_) | StepDoes::Ask(_)));
+        if talks && self.hold_step(run_id) {
+            return;
+        }
         let Some(step) = rl.workflow.steps.get(at).cloned() else {
             self.finish_run(run_id);
             return;
@@ -3851,7 +3862,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         self.foremen_current();
         self.sweep_deleted(now);
-        let reap_after = self.cfg.idle_reap.as_millis() as Millis;
+        self.start_held();
+        let reap_after = self.reap_after();
+        let done = self.done_for_now();
         let ids: Vec<SessionId> = self.sessions.keys().copied().collect();
         for id in ids {
             // time alone changes a summary: silence becomes "stalled".
@@ -3866,7 +3879,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             let s = &live.state;
             let idle = !s.turn_open() && s.pending().is_empty() && s.summary(now).background_tasks == 0;
-            if idle && (live.restart_when_idle || now.saturating_sub(s.updated_ms) >= reap_after) {
+            if idle && (live.restart_when_idle || done.contains(&id) || now.saturating_sub(s.updated_ms) >= reap_after) {
                 agent.kill();
             }
         }
@@ -4100,6 +4113,8 @@ mod slack_reads;
 #[path = "hub_calendar.rs"]
 mod calendar_state;
 
+#[path = "hub_rest.rs"]
+mod rest;
 #[path = "hub_reach.rs"]
 mod reach;
 
