@@ -39,7 +39,7 @@ fn answer(req: &Request) -> Option<Response> {
                 c("445566", &[], &[], "Sam", 4000, "feat: start")
             ]}})
         }
-        Request::GitWorkTree { .. } => json!({"kind": "work_tree", "tree": {"is_repo": true, "staged": [{"path": "src/money.rs", "status": "modified", "added": 2, "removed": 1}], "unstaged": [{"path": "README.md", "status": "modified", "added": 1, "removed": 0}]}}),
+        Request::GitWorkTree { .. } => json!({"kind": "work_tree", "tree": {"is_repo": true, "staged": [{"path": "src/cart/view.rs", "status": "modified", "added": 1, "removed": 0}], "unstaged": [{"path": "src/cart/coupon.rs", "status": "modified", "added": 2, "removed": 1}]}}),
         Request::Processes => json!({"kind": "processes", "procs": [
             {"pid": 4021, "ppid": 1, "session": super::sid(2), "name": "vite", "command": "node node_modules/.bin/vite --port 5173", "kind": "command", "age_secs": 5400, "rss_bytes": 183_000_000u64, "cpu": 1.4, "ports": [5173], "children": 2, "left_behind": true},
             {"pid": 4090, "ppid": 800, "session": super::sid(2), "name": "cargo", "command": "cargo test -q product::stock --workspace --all-features", "kind": "command", "age_secs": 42, "rss_bytes": 912_000_000u64, "cpu": 312.0, "children": 9},
@@ -127,9 +127,9 @@ pub fn reply(cmd: &Cmd) -> Vec<UiEvent> {
         }
         Cmd::Models => vec![UiEvent::Models(models(), Vec::new())],
         Cmd::TermOpen { pane, session, .. } => {
-            let Some(info) = made::<TermInfo>("terminal", json!({"id": 77, "title": "zsh", "cwd": "/Users/you/code/shop", "cols": 80, "rows": 24, "session": session, "command": []})) else { return Vec::new() };
+            let Some(info) = made::<TermInfo>("terminal", json!({"id": 77, "title": "zsh", "cwd": "/Users/you/code/shop-1", "cols": 80, "rows": 24, "session": session, "command": []})) else { return Vec::new() };
             let id = info.id;
-            vec![UiEvent::TermOpened { pane: pane.clone(), session: *session, info }, UiEvent::TermOutput(id, b"\x1b[32m~/code/shop\x1b[0m coupons $ cargo test -q coupon\r\n\r\nrunning 6 tests\r\n......\r\ntest result: \x1b[32mok\x1b[0m. 6 passed; 0 failed\r\n\r\n\x1b[32m~/code/shop\x1b[0m coupons $ ".to_vec())]
+            vec![UiEvent::TermOpened { pane: pane.clone(), session: *session, info }, UiEvent::TermOutput(id, b"\x1b[32m~/code/shop-1\x1b[0m coupons $ cargo test -q coupon\r\n\r\nrunning 6 tests\r\n......\r\ntest result: \x1b[32mok\x1b[0m. 6 passed; 0 failed\r\n\r\n\x1b[32m~/code/shop-1\x1b[0m coupons $ ".to_vec())]
         }
         _ => Vec::new(),
     }
@@ -193,6 +193,7 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
         "plan" => {
             summary.run_state = RunState::NeedsPermission;
             summary.attention = attention(AttentionReason::NeedsPermission);
+            summary.permission_mode = Some("plan".into());
             summary.activity = Some("has a plan for you to review".into());
             items.push(item(7, tool("ExitPlanMode", json!({"plan": PLAN}), ToolStatus::AwaitingPermission, None)));
         }
@@ -251,7 +252,7 @@ pub(super) fn starts() -> tessel_proto::Starts {
         ],
         prs: vec![
             pull(214, "Express pay with saved cards and gift balance, for returning customers", "checkout/express-pay-with-saved-cards-and-gift-balance", "samortiz", 95),
-            pull(42, "Coupons at checkout", "coupons", "sam", 180),
+            tessel_proto::PullInfo { checked_out: Some("/Users/you/code/shop-1".into()), ..pull(42, "Coupons at checkout", "coupons", "samortiz", 180) },
             tessel_proto::PullInfo { draft: true, ..pull(211, "List every product in the footer", "footer-links", "kimlee", 1700) },
             tessel_proto::PullInfo { fork: Some("helpful-stranger".into()), edits_off: true, ..pull(208, "Fix a typo in the refund email", "patch-1", "helpful-stranger", 2900) },
         ],
@@ -282,7 +283,7 @@ pub(super) fn to_fix() -> tessel_proto::PrFeedback {
             log: "error: this `if` has identical blocks\n  --> src/cart/coupon.rs:12:9".into(),
         }],
         comments: vec![
-            comment("c1", "samortiz", "This rounds up for half cents. Accounting wants it rounded down, the same way the refund code does it, or the two won't add up at the end of the month.", Some("changes requested"), Some(("src/cart/coupon.rs", 16))),
+            comment("c1", "ana-dev", "This rounds up for half cents. Accounting wants it rounded down, the same way the refund code does it, or the two won't add up at the end of the month.", Some("changes requested"), Some(("src/cart/coupon.rs", 16))),
             comment("c2", "kimlee", "Can the field keep focus after a refused code?", None, Some(("src/cart/view.rs", 12))),
         ],
         ..Default::default()
