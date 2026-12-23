@@ -136,6 +136,11 @@ pub(crate) fn told_text(p: &Palette, text: impl Into<SharedString>) -> AnyElemen
     div().w_full().truncate().text_color(p.label).child(text.into()).into_any_element()
 }
 
+pub(crate) fn tells_failure(line: &str) -> bool {
+    let words: Vec<String> = line.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    line.contains('✗') || words.iter().enumerate().any(|(i, w)| ["fail", "error", "panic"].iter().any(|k| w.starts_with(k)) && !(i > 0 && ["0", "no", "without"].contains(&words[i - 1].as_str())))
+}
+
 impl Shell {
     pub(crate) fn stage_diff_el(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.stage_diff.as_ref()?;
@@ -569,7 +574,8 @@ impl Shell {
         }
         for v in proof.iter().flat_map(|x| &x.verify).filter(|v| !v.ok) {
             let tail: Vec<&str> = v.output.lines().filter(|l| !l.trim().is_empty()).rev().take(6).collect();
-            rows.push(named(check_name(&v.command, v.rule.as_deref()), &v.command).children(tail.into_iter().rev().map(|l| div().min_w_0().set(Type::Code).text_color(p.failed).child(l.to_owned()))));
+            let none = !tail.iter().any(|l| tells_failure(l));
+            rows.push(named(check_name(&v.command, v.rule.as_deref()), &v.command).children(tail.into_iter().enumerate().rev().map(|(i, l)| div().min_w_0().set(Type::Code).text_color(if tells_failure(l) || (none && i == 0) { p.failed } else { p.secondary }).child(l.to_owned()))));
         }
         for tr in proof.iter().flat_map(|x| &x.tried).filter(|t| !t.ok) {
             let said = tr.said.trim().to_owned();

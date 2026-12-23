@@ -4935,6 +4935,13 @@ fn a_goal_is_changed_and_dropped_from_the_bar_in_every_state(cx: &mut TestAppCon
     }
 }
 
+#[test]
+fn a_count_of_no_failures_is_not_a_failure() {
+    use crate::shell::task_page::tells_failure;
+    assert!(["1 fail", "error[E0308]: mismatched types", "test quotes ... FAILED", "test result: FAILED. 3 passed; 1 failed", "thread main panicked at x"].iter().all(|l| tells_failure(l)));
+    assert!(!["132 pass", "0 fail", "test result: ok. 3 passed; 0 failed", "finished with no errors"].iter().any(|l| tells_failure(l)));
+}
+
 #[gpui_kit::test]
 fn work_that_waits_on_you_belongs_to_a_member(cx: &mut TestAppContext) {
     use crate::shell::frame::Mark;
