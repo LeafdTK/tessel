@@ -147,7 +147,7 @@ fn sent_back(detail: &str, proof: Option<&str>) -> String {
     }
 }
 
-fn needs(ask: &str) -> String {
+pub(crate) fn needs(ask: &str) -> String {
     let what = plain(&needs_split(ask).0);
     if what.starts_with("Needs ") { what } else { format!("Needs you: {what}") }
 }

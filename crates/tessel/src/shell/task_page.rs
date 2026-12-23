@@ -393,7 +393,7 @@ impl Shell {
             let (added, removed) = t.changes.iter().fold((0u64, 0u64), |(a, r), f| (a + u64::from(f.added), r + u64::from(f.removed)));
             parts.push((Part::Changes, Some(format!("+{added} −{removed}"))));
         }
-        let told = told_history(&t.notes).len();
+        let told = history(t).len();
         if told > 0 {
             parts.push((Part::Activity, Some(told.to_string())));
         }
@@ -483,7 +483,7 @@ impl Shell {
     fn task_activity(&self, t: &Task, cx: &mut Context<Self>) -> Div {
         let p = self.palette.get();
         let now = super::now_ms();
-        let told = told_history(&t.notes);
+        let told = history(t);
         let days = told.iter().any(|(n, _)| super::goal::days_apart(n.at_ms, now) > 0);
         let mut list = page_card(&p);
         for (i, (n, said)) in told.into_iter().rev().take(60).enumerate() {
@@ -875,6 +875,16 @@ fn screens_of(pictures: &[String]) -> Vec<usize> {
     out
 }
 
+fn history(t: &Task) -> Vec<(&tessel_proto::task::TaskNote, String)> {
+    let mut told = told_history(&t.notes);
+    if let Some(ask) = t.ask.as_deref().filter(|_| t.state == TaskState::Review)
+        && let Some((_, said)) = told.iter_mut().rev().find(|(n, _)| n.by == "tessel" && n.text.trim() == ask.trim())
+    {
+        *said = super::goal::needs(ask);
+    }
+    told
+}
+
 fn told_history(notes: &[tessel_proto::task::TaskNote]) -> Vec<(&tessel_proto::task::TaskNote, String)> {
     let mut out: Vec<(&tessel_proto::task::TaskNote, String)> = Vec::new();
     for n in notes {
@@ -1012,6 +1022,15 @@ mod tests {
         assert_eq!(super::told_history(&twice)[0].1, "Stopped python3, which was using too much memory (2 times)");
         let own = [tessel_proto::task::TaskNote { at_ms: 4, by: "decided".into(), text: "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: it works.”. Keep it, or tell it what to change.".into() }];
         assert_eq!(super::told_history(&own)[0].1, "Merged, though it touches risky code. The reviewer says: it works.");
+    }
+
+    #[test]
+    fn a_waiting_tasks_history_ends_with_what_it_asks() {
+        use tessel_proto::task::TaskState;
+        let mut t = crate::shots::tasks(false).remove(0);
+        assert_eq!(super::history(&t).pop().map(|(_, s)| s).as_deref(), Some("Needs you: Should a coupon apply on top of a sale price?"));
+        t.state = TaskState::Running;
+        assert_eq!(super::history(&t).pop().map(|(_, s)| s).as_deref(), Some("Should a coupon apply on top of a sale price?"), "once it goes on, it no longer waits");
     }
 
     #[test]

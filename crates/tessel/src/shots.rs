@@ -199,7 +199,7 @@ pub(crate) fn tasks(swatches: bool) -> Vec<Task> {
             tessel_proto::task::TaskOption { label: "Sale price only".into(), what: "Coupons don't apply to sale items".into(), sha: Some("a2".into()), shots: at(2) },
         ];
     }
-    vec![
+    let mut all = vec![
         coupons,
         task("t3c4d", "Show stock left on the product page", TaskState::Running, Some(2), None, None, None, None),
         {
@@ -219,7 +219,11 @@ pub(crate) fn tasks(swatches: bool) -> Vec<Task> {
         filed(),
         failing(),
         limited(),
-    ]
+    ];
+    for t in all.iter_mut().filter(|t| t.state == TaskState::Review) {
+        t.notes.extend(t.ask.clone().map(|text| TaskNote { at_ms: now() - 25_000, by: "tessel".into(), text }));
+    }
+    all
 }
 
 fn limited() -> Task {
