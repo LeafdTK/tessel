@@ -5061,6 +5061,30 @@ fn a_task_is_dropped_from_the_bar_until_it_is_over(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn where_a_task_came_from_is_one_link(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let mut all = crate::shots::tasks(false);
+    let both = all.iter_mut().find(|t| t.id == "t7a8b").unwrap();
+    both.source = Some("https://notes.example.com/a/b".into());
+    let mut odd = both.clone();
+    (odd.id, odd.issue) = ("odd".into(), None);
+    all.push(odd);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: all }) }]);
+    let has = |rig: &mut Rig, cx: &mut TestAppContext, id: &str| {
+        rig.shell.update(cx, |s, cx| {
+            s.stage_pick_now(Some(id.into()));
+            cx.notify();
+        });
+        rig.settle(cx);
+        ["from", "source", "issue"].map(|k| rig.exists(cx, SharedString::from(format!("task-{k}-{id}"))))
+    };
+    assert_eq!(has(&mut rig, cx, "t9c0d"), [true, false, false], "from an issue");
+    assert_eq!(has(&mut rig, cx, "t7a8b"), [false, true, true], "the note it came from, and its issue");
+    assert_eq!(has(&mut rig, cx, "odd"), [false, true, false], "a page nobody knows is still a link");
+    assert_eq!(has(&mut rig, cx, "t1a2b"), [false, false, false], "nobody said");
+}
+
+#[gpui_kit::test]
 fn a_draft_is_as_old_as_the_day_it_was_added(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     let mut draft = crate::shots::tasks(false).into_iter().find(|t| t.state == tessel_proto::task::TaskState::Draft).unwrap();

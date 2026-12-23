@@ -131,6 +131,27 @@ pub(crate) fn fact(p: &Palette, name: &'static str, value: AnyElement) -> Div {
         .child(div().flex_1().min_w_0().set(Type::Body).font_features(theme::tabular()).text_color(p.label).child(value))
 }
 
+fn linked(p: &Palette, id: String, label: impl Into<SharedString>, url: String) -> AnyElement {
+    let ink = p.secondary;
+    h_flex()
+        .id(SharedString::from(id))
+        .test_support()
+        .min_w_0()
+        .gap(theme::z(6.))
+        .items_center()
+        .cursor_pointer()
+        .hover(move |d| d.text_color(ink))
+        .on_click(move |_, _, cx| super::open_url(cx, &url))
+        .child(div().min_w_0().truncate().child(label.into()))
+        .child(glyph(p, "arrow-up-right"))
+        .into_any_element()
+}
+
+fn link_name(url: &str) -> String {
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest).split('/').next().unwrap_or(url);
+    tessel_proto::Origin::of_link(url).map_or_else(|| host.to_owned(), |o| o.label)
+}
+
 pub(crate) fn told_text(p: &Palette, text: impl Into<SharedString>) -> AnyElement {
     div().w_full().truncate().text_color(p.label).child(text.into()).into_any_element()
 }
@@ -504,29 +525,26 @@ impl Shell {
                 _ => "open",
             };
             let number = pr_name(&url).trim_start_matches("PR ").to_owned();
-            facts = facts.child(fact(
-                &p,
-                "Pull request",
-                h_flex()
-                    .id(SharedString::from(format!("task-detail-pr-{}", t.id)))
-                    .test_support()
-                    .gap(theme::z(6.))
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(p.secondary))
-                    .on_click(move |_, _, cx| super::open_url(cx, &url))
-                    .child(format!("{number}, {how}"))
-                    .child(glyph(&p, "arrow-up-right"))
-                    .into_any_element(),
-            ));
+            facts = facts.child(fact(&p, "Pull request", linked(&p, format!("task-detail-pr-{}", t.id), format!("{number}, {how}"), url)));
         } else if let Some(sha) = t.landed.as_ref().filter(|_| !t.walk) {
             facts = facts.child(fact(&p, "Commit", told_text(&p, format!("{}{}", short_id(sha), self.outcome(t).strip_prefix("Merged into ").and_then(|m| m.split(" as ").next()).map(|b| format!(" on {b}")).unwrap_or_default()))));
         }
+        let mut links: Vec<String> = t.source.iter().chain(&t.issue).cloned().collect();
         for hop in self.task_hops(t).into_iter().filter(|h| !matches!(h.icon, "git-pull-request" | "git-merge")) {
             facts = facts.child(match hop.label.strip_prefix("Round ") {
                 Some(n) => fact(&p, "Round", told_text(&p, n.to_owned())),
-                None => fact(&p, "From", told_text(&p, hop.label)),
+                None => match hop.link.or_else(|| links.first().cloned()) {
+                    Some(url) => {
+                        links.retain(|l| *l != url);
+                        fact(&p, "From", linked(&p, format!("task-from-{}", t.id), hop.label, url))
+                    }
+                    None => fact(&p, "From", told_text(&p, hop.label)),
+                },
             });
+        }
+        for url in links {
+            let (name, id) = if t.issue.as_ref() == Some(&url) { ("Issue", "issue") } else { ("From", "source") };
+            facts = facts.child(fact(&p, name, linked(&p, format!("task-{id}-{}", t.id), link_name(&url), url)));
         }
         if !t.also.is_empty() {
             facts = facts.child(fact(&p, "Also in", told_text(&p, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "))));

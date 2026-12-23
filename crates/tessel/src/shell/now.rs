@@ -10,6 +10,7 @@ use tessel_proto::{Origin, PermissionDecision, SessionSummary};
 pub(crate) struct Hop {
     pub icon: &'static str,
     pub label: String,
+    pub link: Option<String>,
 }
 
 pub(crate) fn origin_hop(o: &Origin) -> Hop {
@@ -19,7 +20,7 @@ pub(crate) fn origin_hop(o: &Origin) -> Hop {
         "agent" => "sparkles",
         _ => "user",
     };
-    Hop { icon, label: if icon == "hash" { o.label.trim_start_matches('#').to_owned() } else { o.label.clone() } }
+    Hop { icon, label: if icon == "hash" { o.label.trim_start_matches('#').to_owned() } else { o.label.clone() }, link: o.link.clone() }
 }
 
 impl Shell {
@@ -35,11 +36,11 @@ impl Shell {
         hops.extend(origin.as_ref().map(origin_hop));
         let rounds = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with("sent back")).count();
         if rounds > 0 {
-            hops.push(Hop { icon: "file-text", label: format!("Round {}", rounds + 1) });
+            hops.push(Hop { icon: "file-text", label: format!("Round {}", rounds + 1), link: None });
         }
         match (&t.pr, &t.landed) {
-            (Some(pr), _) => hops.push(Hop { icon: "git-pull-request", label: pr.rsplit('/').next().map(|n| format!("PR #{n}")).unwrap_or_else(|| "PR".into()) }),
-            (None, Some(sha)) if !t.walk => hops.push(Hop { icon: "git-merge", label: format!("Merged {}", short_id(sha)) }),
+            (Some(pr), _) => hops.push(Hop { icon: "git-pull-request", label: pr.rsplit('/').next().map(|n| format!("PR #{n}")).unwrap_or_else(|| "PR".into()), link: Some(pr.clone()) }),
+            (None, Some(sha)) if !t.walk => hops.push(Hop { icon: "git-merge", label: format!("Merged {}", short_id(sha)), link: None }),
             _ => {}
         }
         hops

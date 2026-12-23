@@ -519,13 +519,6 @@ impl Shell {
             let i = id.clone();
             out.push(theme::button(&p, SharedString::from(format!("task-drop-{id}")), "Drop the task", None, theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))).test_support().into_any_element());
         }
-        if let Some(url) = t.source.clone() {
-            out.push(small(format!("task-source-{id}"), if url.contains("slack.com") { "Slack" } else { "Source" }, Box::new(move |_, _, cx| super::open_url(cx, &url))));
-        }
-        if let Some(url) = t.issue.clone() {
-            let label = url.rsplit('/').next().filter(|n| n.chars().all(|c| c.is_ascii_digit())).map_or_else(|| "Issue".to_owned(), |n| format!("Issue #{n}"));
-            out.push(small(format!("task-issue-{id}"), &label, Box::new(move |_, _, cx| super::open_url(cx, &url))));
-        }
         if let Some(s) = t.session {
             out.push(small(format!("task-chat-{id}"), "Open chat", Box::new(cx.listener(move |this, _, _, cx| {
                 this.factory_view = false;
