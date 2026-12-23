@@ -116,9 +116,9 @@ impl Shell {
             .border_b_1()
             .border_color(p.separator)
             .child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.secondary).child(summary.join(" · ")))
-            .when(left > 0, |d| {
+            .when(left > 1, |d| {
                 d.child(
-                    theme::button(&p, "procs-stop-left", if sure { format!("Stop {left} now") } else { format!("Stop {left} {}", if left == 1 { "leftover" } else { "leftovers" }) }, Some("octagon-x"), if sure { ButtonKind::Primary } else { ButtonKind::Ghost })
+                    theme::button(&p, "procs-stop-left", if sure { format!("Stop {left} now") } else { format!("Stop {left} leftovers") }, Some("octagon-x"), if sure { ButtonKind::Primary } else { ButtonKind::Ghost })
                         .when(!sure, |b| b.mr(z(-12.)))
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -193,11 +193,20 @@ impl Shell {
         if r.children > 0 {
             what.push(format!("{} processes", r.children + 1));
         }
-        if r.left_behind {
-            what.push("leftover".to_owned());
-        }
         what.push(format!("{:.0}%", r.cpu));
         what.push(bytes(r.rss_bytes));
+        let left = r.left_behind;
+        let stop = theme::button(&p, SharedString::from(format!("proc-{pid}-stop")), if sure { "Stop it" } else { "Stop" }, None, if sure { ButtonKind::Primary } else { ButtonKind::Secondary })
+            .test_support()
+            .when(!sure && !left, |b| b.invisible().group_hover(group.clone(), |s| s.visible()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.procs.confirm == Some(pid) {
+                    this.procs_stop(pid, cx);
+                } else {
+                    this.procs.confirm = Some(pid);
+                    cx.notify();
+                }
+            }));
         // two lines that only ever truncate: the name and its ports with the age
         // at the end, then what it is and what it costs. narrow panes keep the
         // name whole instead of squeezing it to a letter per line.
@@ -227,28 +236,20 @@ impl Shell {
                         h_flex()
                             .gap(z(6.))
                             .min_w_0()
-                            .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(r.name.clone()))
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(z(8.))
+                                    .child(div().min_w_0().truncate().set(Type::Body).text_color(p.label).child(r.name.clone()))
+                                    .when(r.left_behind, |d| d.child(super::cards::badge(&p, "Leftover"))),
+                            )
                             .children(r.ports.iter().take(2).map(|port| div().flex_shrink_0().px(z(5.)).rounded(z(4.)).bg(p.fill).set(Type::Code).text_color(p.secondary).child(format!(":{port}"))))
                             .child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.tertiary).child(age(r.age_secs))),
                     )
-                    .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(if r.left_behind { p.secondary } else { p.tertiary }).child(what.join(" · "))),
+                    .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(what.join(" · "))),
             )
-            .child(
-                // over the row's end on hover, so it never takes width from the name.
-                h_flex().absolute().top_0().bottom_0().right(z(6.)).items_center().child(
-                    theme::button(&p, SharedString::from(format!("proc-{pid}-stop")), if sure { "Stop it" } else { "Stop" }, None, if sure { ButtonKind::Primary } else { ButtonKind::Secondary })
-                        .test_support()
-                        .when(!sure, |b| b.invisible().group_hover(group.clone(), |s| s.visible()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.procs.confirm == Some(pid) {
-                                this.procs_stop(pid, cx);
-                            } else {
-                                this.procs.confirm = Some(pid);
-                                cx.notify();
-                            }
-                        })),
-                ),
-            )
+            .child(if left { h_flex().flex_shrink_0().child(stop) } else { h_flex().absolute().top_0().bottom_0().right(z(6.)).items_center().child(stop) })
             .into_any_element()
     }
 }
