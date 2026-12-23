@@ -252,6 +252,10 @@ impl Egress {
         token
     }
 
+    pub fn sealed(&self, session: SessionId) -> bool {
+        self.shared.scopes.read().unwrap().values().any(|s| s.sealed && s.session == Some(session))
+    }
+
     pub fn uses(&self) -> Vec<KeyUse> {
         self.shared.uses.lock().unwrap().iter().cloned().collect()
     }

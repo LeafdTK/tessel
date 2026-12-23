@@ -34,7 +34,7 @@ fn given(w: &Workflow, with: BTreeMap<String, String>) -> Result<BTreeMap<String
 }
 
 impl Hub {
-    fn asking_agent(&self, client: ClientId) -> Option<SessionId> {
+    pub(super) fn asking_agent(&self, client: ClientId) -> Option<SessionId> {
         self.clients.get(&client).filter(|c| !c.person).and_then(|c| c.chat).map(crate::peer::Chat::session)
     }
 

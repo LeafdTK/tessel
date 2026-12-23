@@ -2523,6 +2523,9 @@ impl Hub {
         let keys: Vec<_> = crate::keys::load(&self.cfg.paths.home).into_iter().filter(crate::keys::for_agents).collect();
         let brokered = keys.iter().any(|k| crate::keys::secret(&self.cfg.paths.home, &k.name).is_some());
         if !brokered && !sb.sealed {
+            if eg.sealed(session) {
+                eg.scope(crate::egress::Scope { session: Some(session), sealed: false, allow: Vec::new() });
+            }
             let placeholders = keys.iter().filter_map(|k| k.env.clone().map(|e| (e, k.placeholder()))).collect();
             return (placeholders, None);
         }

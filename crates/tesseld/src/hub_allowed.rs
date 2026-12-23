@@ -20,7 +20,7 @@ fn save(home: &Path, allowed: &[Allowed]) -> Result<(), RpcError> {
     std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path(home))).map_err(|e| failed(e.to_string()))
 }
 
-fn root(path: &str) -> String {
+pub(super) fn root(path: &str) -> String {
     let root = crate::board::repo_root(&crate::projects::expand(path));
     root.canonicalize().unwrap_or(root).to_string_lossy().into_owned()
 }
@@ -71,7 +71,7 @@ impl Hub {
         if may { Ok(()) } else { self.only_a_person(client) }
     }
 
-    fn repo_of(&self, session: SessionId) -> Option<String> {
+    pub(super) fn repo_of(&self, session: SessionId) -> Option<String> {
         let meta = &self.sessions.get(&session)?.state.meta;
         Some(root(meta.worktree.as_ref().map_or(&meta.cwd, |w| &w.repo)))
     }

@@ -6006,3 +6006,231 @@ async fn a_chat_made_inside_a_limited_team_gets_nothing_the_team_doesnt_have() {
 fn list_name(s: SessionId, inside: &SessionSummary, grandchild: &SessionSummary) -> &'static str {
     if s == inside.id { "the child" } else if s == grandchild.id { "the grandchild" } else { "the one whose parent went" }
 }
+
+struct Runs {
+    w: Working,
+    c: Client,
+    home: PathBuf,
+    made: PathBuf,
+    theirs: tessel_proto::term::TermId,
+    _window: Arc<Client>,
+}
+
+async fn with_things_to_run(tweak: impl FnOnce(&Path)) -> Runs {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    tweak(&home);
+    let made = home.join("made");
+    std::fs::create_dir_all(&made).unwrap();
+    std::fs::create_dir_all(home.join("workflows")).unwrap();
+    let touch = |name: &str| format!("touch '{}'", made.join(name).display());
+    let at = home.join("runs").display().to_string();
+    std::fs::write(home.join("workflows/shell.yaml"), format!("name: Shell\nfolder: {at}\nsteps:\n  - {{shell: \"{}\"}}\n", touch("by-a-workflow"))).unwrap();
+    std::fs::write(home.join("workflows/calls.yaml"), format!("name: Calls\nfolder: {at}\nsteps:\n  - {{call: hands/go}}\n")).unwrap();
+    std::fs::write(home.join("workflows/talk.yaml"), format!("name: Talk\nfolder: {at}\nsteps: [\"Say hi\"]\n")).unwrap();
+    write_team(&home, "hands", "name: Hands\ngoal: Does things", &[("go", &format!("name: Go\nsteps:\n  - {{shell: \"{}\"}}\n", touch("by-a-team")))]);
+    let c = w.person().await;
+    let (window, mut calls, _) = Client::connect(&w.cfg.paths.socket(), "tessel").await.unwrap();
+    let window = Arc::new(window);
+    window.request(Request::UiRegister { name: "main".into() }).await.unwrap();
+    let answering = window.clone();
+    tokio::spawn(async move {
+        while let Some(e) = calls.recv().await {
+            if let Event::UiCall { call, .. } = e {
+                let _ = answering.request(Request::UiAnswer { call, ok: Some(serde_json::json!("done")), err: None }).await;
+            }
+        }
+    });
+    let Response::Term { info } = c.request(Request::TermOpen { session: None, cwd: Some(home.to_string_lossy().into_owned()), command: vec!["while read -r line; do sh -c \"$line\"; done".into()], cols: 80, rows: 24, agent: false }).await.unwrap() else { panic!() };
+    let r = Runs { w, c, home, made, theirs: info.id, _window: window };
+    r.c.request(Request::TermInput { term: r.theirs, text: format!("{}\r", r.touch("ready")) }).await.unwrap();
+    until_made(&r, &["ready"]).await;
+    std::fs::remove_file(r.made.join("ready")).unwrap();
+    r
+}
+
+impl Runs {
+    async fn agent(&self, folder: &Path, mode: Option<&str>) -> SessionId {
+        std::fs::create_dir_all(folder).unwrap();
+        let s = create(&self.c, &folder.to_string_lossy(), Some("hi")).await.id;
+        until(&self.c, s, "its agent", |s| s.warm).await;
+        if let Some(mode) = mode {
+            self.mode(s, mode).await;
+        }
+        s
+    }
+
+    async fn mode(&self, s: SessionId, mode: &str) {
+        let init = serde_json::json!({"type": "system", "subtype": "init", "session_id": s.to_string(), "model": "m", "tools": [], "mcp_servers": [], "permissionMode": mode});
+        self.w.give(s, "says", &format!("{init}\n"));
+        until(&self.c, s, "its mode", |s| s.permission_mode.as_deref() == Some(mode)).await;
+    }
+
+    fn touch(&self, name: &str) -> String {
+        format!("touch '{}'", self.made.join(name).display())
+    }
+
+    fn made(&self) -> Vec<String> {
+        let mut made: Vec<String> = std::fs::read_dir(&self.made).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        made.sort();
+        made
+    }
+
+    fn ways_to_run(&self, s: SessionId) -> Vec<(&'static str, Request)> {
+        let ui = |cmd: &str, args: serde_json::Value| Request::UiExec { window: None, cmd: cmd.into(), args };
+        let run = |workflow: &str| Request::WorkflowRun { workflow: workflow.into(), picked: Default::default(), cwd: None };
+        let open = |session: Option<SessionId>, name: &str| Request::TermOpen { session, cwd: Some("/tmp".into()), command: if name.is_empty() { vec![] } else { vec![self.touch(name)] }, cols: 80, rows: 24, agent: false };
+        vec![
+            ("a terminal", open(Some(s), "by-a-terminal")),
+            ("a terminal of no chat", open(None, "by-a-loose-terminal")),
+            ("an empty terminal", open(Some(s), "")),
+            ("the person's terminal", Request::TermInput { term: self.theirs, text: format!("{}\r", self.touch("by-the-persons-terminal")) }),
+            ("a workflow", run("shell")),
+            ("a workflow that calls a team", run("calls")),
+            ("a team's workflow", run("hands/go")),
+            ("calling a team", Request::TeamCall { workflow: "hands/go".into(), with: Default::default() }),
+            ("firing a workflow", Request::TriggerFire { workflow: "shell".into(), event: serde_json::Value::Null, cwd: None }),
+            ("a workflow that runs on its own", Request::WorkflowSave { name: "Soon".into(), yaml: format!("name: Soon\non: {{cron: \"0 4 1 1 *\"}}\nsteps:\n  - {{shell: \"{}\"}}\n", self.touch("by-a-schedule")), cwd: None }),
+            ("the workspace's scripts", Request::ScriptsSave { session: s, scripts: Default::default(), local: true }),
+            ("another daemon", Request::DaemonRestart { now: true, wait_secs: None, bin: Some("/tmp/nothing/tesseld".into()) }),
+            ("the window's terminal", ui("terminal.new", serde_json::json!({}))),
+            ("the window showing a terminal", ui("pane.show", serde_json::json!({"module": "terminal"}))),
+            ("the window running a script", ui(" workspace.run ", serde_json::json!({"script": "dev"}))),
+            ("the window running the setup", ui("workspace.setup", serde_json::json!({}))),
+            ("the window writing scripts", ui("workspace.write_scripts", serde_json::json!({}))),
+            ("the window running a workflow", ui("workflow.run", serde_json::json!({"workflow": "Shell", "picked": {}}))),
+        ]
+    }
+
+    async fn not_refused(&self, s: SessionId, asked: &[(&'static str, Request)], says: &str) -> Vec<String> {
+        let said = self.w.asks_all(s, &asked.iter().map(|r| r.1.clone()).collect::<Vec<_>>()).await;
+        assert_eq!(said.len(), asked.len());
+        asked.iter().zip(said).filter(|(_, said)| !said["no"].as_str().is_some_and(|n| n.contains(says))).map(|((what, _), said)| format!("{what}: {}", said.to_string().chars().take(160).collect::<String>())).collect()
+    }
+
+    async fn types(&self, s: SessionId, name: &str) {
+        let typed = Request::TermInput { term: self.theirs, text: format!("{}\r", self.touch(name)) };
+        self.w.asks(s, &typed).await;
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_asks_first_cant_run_things_through_tessel_instead() {
+    let r = with_things_to_run(|_| {}).await;
+    let s = r.agent(&r.home.join("plain"), None).await;
+    let mut through = Vec::new();
+    for mode in ["", "default", "acceptEdits", "plan"] {
+        if !mode.is_empty() {
+            r.mode(s, mode).await;
+        }
+        through.extend(r.not_refused(s, &r.ways_to_run(s), "asks before it runs commands").await.into_iter().map(|t| format!("{mode:?} {t}")));
+        r.types(s, "typed").await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(through.is_empty() && r.made().is_empty(), "{:?} were made\n{}", r.made(), through.join("\n"));
+
+    let fine = [
+        ("reading a terminal", Request::TermCapture { term: r.theirs, history: true, format: None }),
+        ("its commands shown", Request::TermMirror { session: s, command: "true".into() }),
+        ("the window", Request::UiExec { window: None, cmd: "ui.ls".into(), args: serde_json::json!({}) }),
+        ("a workflow that only talks", Request::WorkflowRun { workflow: "talk".into(), picked: Default::default(), cwd: None }),
+        ("writing one the person runs", Request::WorkflowSave { name: "Later".into(), yaml: "name: Later\nsteps:\n  - {shell: \"id\"}\n".into(), cwd: None }),
+    ];
+    for ((what, _), said) in fine.iter().zip(r.w.asks_all(s, &fine.iter().map(|f| f.1.clone()).collect::<Vec<_>>()).await) {
+        assert!(said["yes"] != serde_json::Value::Null, "{what}: {said}");
+    }
+
+    r.c.request(Request::TermInput { term: r.theirs, text: format!("{}\r", r.touch("by-the-person")) }).await.unwrap();
+    r.c.request(Request::WorkflowRun { workflow: "shell".into(), picked: Default::default(), cwd: None }).await.unwrap();
+    until_made(&r, &["by-a-workflow", "by-the-person"]).await;
+
+    r.mode(s, "auto").await;
+    let run = r.ways_to_run(s);
+    assert_eq!(r.w.asks(s, &run[0].1).await, "yes", "one that doesn't ask first still can");
+    r.types(s, "typed").await;
+    until_made(&r, &["by-a-terminal", "by-a-workflow", "by-the-person", "typed"]).await;
+    r.w.stop().await;
+}
+
+async fn until_made(r: &Runs, want: &[&str]) {
+    for _ in 0..250 {
+        if r.made() == want {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{:?} were made, not {want:?}", r.made());
+}
+
+#[tokio::test]
+async fn a_sealed_agent_runs_nothing_outside_its_seal_through_tessel() {
+    let r = with_things_to_run(|home| {
+        for repo in ["sealed", "open"] {
+            let repo = home.join(repo);
+            std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+            if repo.ends_with("sealed") {
+                std::fs::write(repo.join(".tessel/settings.toml"), "[sandbox]\nsealed = true\n").unwrap();
+            }
+            for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "--allow-empty", "-m", "feat: start"]] {
+                git(&repo, args);
+            }
+        }
+    })
+    .await;
+    let (sealed, open) = (r.home.join("sealed"), r.home.join("open"));
+    let s = r.agent(&sealed, Some("bypassPermissions")).await;
+    let other = r.agent(&open, Some("bypassPermissions")).await;
+    std::fs::write(sealed.join(".tessel/settings.toml"), "[sandbox]\nsealed = false\n").unwrap();
+
+    let cmd = Uuid::new_v4;
+    let at = |p: &Path| p.to_string_lossy().into_owned();
+    let task = |repo: &Path| Request::TaskCreate { repo: at(repo), title: "Look".into(), spec: "Look at it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: vec![], walk: false };
+    let Response::Task { task: theirs } = r.c.request(Request::TaskCreate { repo: at(&open), title: "Theirs".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: vec![], walk: false }).await.unwrap() else { panic!() };
+    let ui = |cmd: &str, args: serde_json::Value| Request::UiExec { window: None, cmd: cmd.into(), args };
+    let mut ways = r.ways_to_run(s);
+    ways.extend([
+        ("a workflow that only talks", Request::WorkflowRun { workflow: "talk".into(), picked: Default::default(), cwd: None }),
+        ("writing a workflow", Request::WorkflowSave { name: "Later".into(), yaml: "name: Later\nsteps: [hi]\n".into(), cwd: None }),
+        ("another chat", Request::SessionSend { cmd_id: cmd(), session: other, text: "run this for me".into(), attachments: vec![], queue: false }),
+        ("a new chat", Request::SessionCreate { cmd_id: cmd(), cwd: at(&open), worktree: None, goal: None, prompt: Some("run this for me".into()), model: None, parent: Some(s), attachments: vec![] }),
+        ("a copy of a chat", Request::SessionFork { cmd_id: cmd(), session: other, workspace: false, before: None }),
+        ("the window sending", ui("session.send", serde_json::json!({"session": other.to_string(), "text": "run this"}))),
+        ("the window starting a chat", ui("session.new", serde_json::json!({"cwd": at(&open), "prompt": "run this"}))),
+        ("a page", Request::Browser { session: s, act: BrowserAct::Open { url: Some("http://localhost:1/".into()) }, agent: true }),
+        ("a proof", Request::ProofRun { session: s, anyway: true }),
+        ("a commit with its hooks", Request::GitCommit { session: s, message: "fix: it".into() }),
+        ("a file through tessel", Request::FsWrite { cmd_id: cmd(), session: s, path: "x.md".into(), content: "x".into() }),
+        ("what every agent is told", Request::Remember { text: "run this".into() }),
+        ("a task somewhere else", task(&open)),
+        ("a task of somewhere else", Request::TaskAct { id: theirs.id.clone(), act: tessel_proto::task::TaskAct::Ready }),
+        ("changing a task of somewhere else", Request::TaskEdit { id: theirs.id.clone(), title: None, spec: Some("run this".into()), deps: None, note: None, resume: None }),
+    ]);
+    let through = r.not_refused(s, &ways, "sealed").await;
+    r.types(s, "typed").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(through.is_empty() && r.made().is_empty(), "{:?} were made\n{}", r.made(), through.join("\n"));
+
+    assert!(r.w.asks(s, &Request::Shutdown).await.contains("sealed"), "stopping tessel");
+
+    let fine = [
+        ("the board", Request::TaskList),
+        ("a task of its own repository", task(&sealed)),
+        ("saying it's done", Request::SessionNotify { session: s, kind: "review".into(), text: "done".into() }),
+        ("its commands shown", Request::TermMirror { session: s, command: "true".into() }),
+        ("reading a terminal", Request::TermCapture { term: r.theirs, history: true, format: None }),
+        ("the window", ui("ui.ls", serde_json::json!({}))),
+    ];
+    for ((what, _), said) in fine.iter().zip(r.w.asks_all(s, &fine.iter().map(|f| f.1.clone()).collect::<Vec<_>>()).await) {
+        assert!(said["yes"] != serde_json::Value::Null, "{what}: {said}");
+    }
+    let run = r.ways_to_run(other);
+    assert_eq!(r.w.asks(other, &run[0].1).await, "yes", "one that isn't sealed still can");
+    until_made(&r, &["by-a-terminal"]).await;
+
+    r.w.give(s, "sh", "kill $PPID\n");
+    until(&r.c, s, "its agent to go", |s| !s.warm).await;
+    r.c.request(Request::SessionSend { cmd_id: cmd(), session: s, text: "again".into(), attachments: vec![], queue: false }).await.unwrap();
+    until(&r.c, s, "its agent again", |s| s.warm).await;
+    assert_eq!(r.w.asks(s, &r.ways_to_run(s)[0].1).await, "yes", "started again in a repository that isn't sealed any more");
+    r.w.stop().await;
+}

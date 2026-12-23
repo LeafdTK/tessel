@@ -962,7 +962,7 @@ impl Hub {
                 }
             }
             HubMsg::Request { client, id, req } => {
-                let stop = matches!(req, Request::Shutdown) && self.support_may(client, &req).and_then(|()| self.team_may(client, &req)).is_ok();
+                let stop = matches!(req, Request::Shutdown) && self.may(client, &req).is_ok();
                 if let Some(result) = self.request(client, id, req) {
                     self.respond(client, id, result);
                 }
@@ -1162,6 +1162,7 @@ impl Hub {
                 if self.support_asks(client).is_none()
                     && let Some((term, bytes)) = tessel_proto::term::decode(&payload)
                     && self.chats_may(client, &Request::TermInput { term, text: String::new() }).is_ok()
+                    && self.hands_may(client, &Request::TermInput { term, text: String::new() }).is_ok()
                 {
                     self.typed_in(client, term);
                     if let Some(t) = self.terms.get(&term)
@@ -1231,7 +1232,7 @@ impl Hub {
         if !ready && !matches!(req, Request::Hello { .. }) {
             return Some(Err(RpcError::new(ErrorCode::NotReady, "say hello first")));
         }
-        if let Err(e) = self.support_may(client, &req).and_then(|()| self.team_may(client, &req)).and_then(|()| self.agent_may(client, &req)).and_then(|()| self.chats_may(client, &req)) {
+        if let Err(e) = self.may(client, &req) {
             return Some(Err(e));
         }
         if self.clients.get(&client).is_some_and(|c| c.window.is_some()) && acted(&req) {
@@ -4117,6 +4118,8 @@ mod calendar_state;
 mod rest;
 #[path = "hub_reach.rs"]
 mod reach;
+#[path = "hub_hands.rs"]
+mod hands;
 
 #[path = "hub_teams.rs"]
 mod teams;
