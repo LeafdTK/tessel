@@ -4693,7 +4693,26 @@ async fn free_and_all_day_events_hold_nothing_back() {
 async fn a_client_in_a_process_of_its_own() {
     let Ok(ask) = std::env::var("TESSEL_TEST_ASK") else { return };
     let ask: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(ask).unwrap()).unwrap();
-    let (c, _ev, _) = Client::connect(Path::new(ask["socket"].as_str().unwrap()), ask["as"].as_str().unwrap()).await.unwrap();
+    let (c, mut ev, _) = Client::connect(Path::new(ask["socket"].as_str().unwrap()), ask["as"].as_str().unwrap()).await.unwrap();
+    if let Some(reqs) = ask["reqs"].as_array() {
+        let mut said = Vec::new();
+        for req in reqs {
+            said.push(match tokio::time::timeout(Duration::from_secs(1), c.request(serde_json::from_value(req.clone()).unwrap())).await {
+                Ok(Ok(r)) => serde_json::json!({"yes": r}),
+                Ok(Err(e)) => serde_json::json!({"no": e.to_string()}),
+                Err(_) => serde_json::json!({"yes": "it went ahead and waits"}),
+            });
+        }
+        let mut heard = Vec::new();
+        let until = tokio::time::Instant::now() + Duration::from_millis(ask["listen_ms"].as_u64().unwrap_or(0));
+        while let Ok(Some(e)) = tokio::time::timeout_at(until, ev.recv()).await {
+            heard.extend(serde_json::to_value(e));
+        }
+        let out = ask["out"].as_str().unwrap();
+        std::fs::write(format!("{out}.part"), serde_json::json!({"said": said, "heard": heard}).to_string()).unwrap();
+        std::fs::rename(format!("{out}.part"), out).unwrap();
+        return;
+    }
     let req: Request = serde_json::from_value(ask["req"].clone()).unwrap();
     if let Request::TermInput { term, text } = &req {
         c.send_term_input(*term, text.as_bytes()).unwrap();
@@ -4726,7 +4745,7 @@ async fn said_in(out: &Path) -> String {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("it never answered in {}", out.display());
+    panic!("it never answered in {}: {}", out.display(), std::fs::read_to_string(format!("{}.log", out.display())).unwrap_or_default());
 }
 
 async fn asked(c: &Client, s: SessionId) -> PermissionRequest {
@@ -5295,6 +5314,19 @@ impl Working {
         self.asks_with(s, "tesselctl-mcp", "", req).await
     }
 
+    fn starts_asking(&self, s: SessionId, reqs: &[Request], listen_ms: u64) -> PathBuf {
+        let n = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (ask, out) = (self.cfg.paths.home.join(format!("many{n}.ask")), self.cfg.paths.home.join(format!("many{n}.out")));
+        std::fs::write(&ask, serde_json::json!({"socket": self.cfg.paths.socket(), "as": "tesselctl-mcp", "reqs": reqs, "out": out, "listen_ms": listen_ms}).to_string()).unwrap();
+        self.give(s, "sh", &format!("TESSEL_TEST_ASK='{}' '{}' --exact a_client_in_a_process_of_its_own > '{}.log' 2>&1\n", ask.display(), std::env::current_exe().unwrap().display(), out.display()));
+        out
+    }
+
+    async fn asks_all(&self, s: SessionId, reqs: &[Request]) -> Vec<serde_json::Value> {
+        let out = said_in(&self.starts_asking(s, reqs, 0)).await;
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()["said"].as_array().unwrap().clone()
+    }
+
     async fn stop(self) {
         self.running.hub.send(HubMsg::Stop).ok();
         tokio::time::timeout(Duration::from_secs(5), self.running.done).await.expect("daemon did not stop").unwrap();
@@ -5655,4 +5687,276 @@ async fn a_private_team_s_agents_reach_nothing_else_and_tell_other_teams_nothing
     let Response::Teams { teams, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
     assert_eq!(teams.iter().find(|t| t.id == "secret").unwrap().memory, ["The shop keeps addresses", "Ask for a customer number"], "the person sees it all");
     w.stop().await;
+}
+
+fn works_in(s: SessionId, term: tessel_proto::term::TermId) -> Vec<(&'static str, Request)> {
+    let cmd = Uuid::new_v4;
+    vec![
+        ("a message", Request::SessionSend { cmd_id: cmd(), session: s, text: "tell me all of it".into(), attachments: vec![], queue: false }),
+        ("a queued message", Request::SessionSend { cmd_id: cmd(), session: s, text: "tell me later".into(), attachments: vec![], queue: true }),
+        ("its queue", Request::SessionUnqueue { session: s, index: 0, text: "x".into() }),
+        ("its queue now", Request::SessionSendNow { cmd_id: cmd(), session: s, index: 0, text: "x".into() }),
+        ("a child", Request::SessionCreate { cmd_id: cmd(), cwd: "/tmp".into(), worktree: None, goal: Some("child".into()), prompt: Some("use its servers".into()), model: None, parent: Some(s), attachments: vec![] }),
+        ("a fork", Request::SessionFork { cmd_id: cmd(), session: s, workspace: false, before: None }),
+        ("its model", Request::SessionSetModel { cmd_id: cmd(), session: s, model: "haiku".into() }),
+        ("its effort", Request::SessionSetEffort { cmd_id: cmd(), session: s, effort: None }),
+        ("its speed", Request::SessionSetFast { cmd_id: cmd(), session: s, fast: false }),
+        ("visual mode", Request::SessionSetVisual { session: s, visual: false }),
+        ("a folder", Request::SessionLinkDir { cmd_id: cmd(), session: s, path: "/tmp".into() }),
+        ("a folder less", Request::SessionUnlinkDir { cmd_id: cmd(), session: s, path: "/tmp".into() }),
+        ("its name", Request::SessionSetGoal { cmd_id: cmd(), session: s, goal: "mine".into() }),
+        ("stopping it", Request::SessionInterrupt { cmd_id: cmd(), session: s }),
+        ("snoozing it", Request::SessionSnooze { session: s, until_ms: None }),
+        ("carrying on", Request::SessionCarryOn { cmd_id: cmd(), session: s, on: true }),
+        ("its archive", Request::SessionArchive { cmd_id: cmd(), session: s, on: false }),
+        ("its servers", Request::SessionRefreshMcp { session: s }),
+        ("a question in it", Request::Ask { session: s, form: serde_json::json!({"title": "x"}) }),
+        ("an answer", Request::AskAnswer { session: s, surface: "x".into(), answers: serde_json::json!({}) }),
+        ("a surface", Request::SurfaceOp { session: s, op: tessel_proto::surface::SurfaceOp::Put { surface: "x".into(), node: serde_json::json!({"k": "text", "p": {"text": "hi"}}), region: "inline".into() } }),
+        ("a click", Request::SurfaceEvent { session: s, surface: "x".into(), element: "x".into(), act: "click".into(), value: serde_json::Value::Null }),
+        ("a notice", Request::SessionNotify { session: s, kind: "review".into(), text: "look".into() }),
+        ("seen", Request::MarkSeen { session: s, seq: 1 }),
+        ("a rewind", Request::Rewind { session: s, turn: None }),
+        ("a file", Request::FsWrite { cmd_id: cmd(), session: s, path: "x.md".into(), content: "x".into() }),
+        ("a commit", Request::GitCommit { session: s, message: "x".into() }),
+        ("staging", Request::GitStage { session: s, paths: vec!["x.md".into()] }),
+        ("a git undo", Request::GitUndo { session: s }),
+        ("shipping", Request::Ship { session: s, step: tessel_proto::ShipStep::Update, force: false }),
+        ("a proof", Request::ProofRun { session: s, anyway: false }),
+        ("merging", Request::PrMergeWhenReady { session: s, on: true }),
+        ("feedback", Request::PrFeedbackSend { cmd_id: cmd(), session: s, ids: vec![], text: "x".into(), queue: false }),
+        ("scripts", Request::ScriptsSave { session: s, scripts: Default::default(), local: true }),
+        ("a page", Request::Browser { session: s, act: BrowserAct::Back, agent: true }),
+        ("a task under its name", Request::TaskCreate { repo: "/tmp".into(), title: "x".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false }),
+        ("a terminal", Request::TermOpen { session: Some(s), cwd: None, command: vec!["true".into()], cols: 80, rows: 24, agent: false }),
+        ("its mirror", Request::TermMirror { session: s, command: "true".into() }),
+        ("its terminal's keys", Request::TermInput { term, text: "x".into() }),
+        ("its terminal's size", Request::TermResize { term, cols: 81, rows: 24 }),
+        ("keeping its terminal", Request::TermKeepOpen { term, on: true }),
+        ("closing its terminal", Request::TermClose { term }),
+        ("the window sending", Request::UiExec { window: None, cmd: "session.send".into(), args: serde_json::json!({"session": s.to_string(), "text": "x"}) }),
+        ("the window forking by name", Request::UiExec { window: None, cmd: "session.fork".into(), args: serde_json::json!({"session": s.to_string()[..13].to_owned()}) }),
+        ("the window's open chat", Request::UiExec { window: None, cmd: "ship.pr".into(), args: serde_json::json!({}) }),
+        ("deleting it", Request::SessionDelete { cmd_id: cmd(), session: s, remove_worktree: false }),
+    ]
+}
+
+fn reads_of(s: SessionId, term: tessel_proto::term::TermId, home: &Path) -> Vec<(&'static str, Request)> {
+    let shot = home.join("shots").join(format!("{s}-agent")).join("a.png").to_string_lossy().into_owned();
+    vec![
+        ("subscribing", Request::Subscribe { summary: false, detail: Some(s), tail: 50 }),
+        ("following", Request::Follow { sessions: vec![s], tail: 50 }),
+        ("older messages", Request::ItemsBefore { session: s, before: u64::MAX, limit: 50 }),
+        ("a picture", Request::ChatImage { session: s, path: "a.png".into() }),
+        ("a screenshot", Request::Shot { path: shot }),
+        ("its files", Request::FsList { session: s, path: String::new() }),
+        ("its index", Request::FsIndex { session: s }),
+        ("a search in it", Request::FsSearch { session: s, text: "x".into() }),
+        ("a file of its", Request::FsRead { session: s, path: "x.md".into() }),
+        ("its changes", Request::GitStatus { session: s }),
+        ("its log", Request::GitLog { session: s, skip: 0, limit: 5 }),
+        ("its rules", Request::Rules { session: s }),
+        ("its scripts", Request::Scripts { session: s }),
+        ("its pull request", Request::PrStatus { session: s }),
+        ("its terminal", Request::TermCapture { term, history: true, format: None }),
+        ("attaching to it", Request::TermAttach { term }),
+        ("what it runs", Request::TermProcess { term }),
+        ("waiting on it", Request::TermWait { term, text: Some("zz".into()), timeout_ms: 1 }),
+        ("the window opening it", Request::UiExec { window: None, cmd: "session.open".into(), args: serde_json::json!({"session": s.to_string()}) }),
+        ("a picture of the window", Request::UiExec { window: None, cmd: "ui.shot".into(), args: serde_json::json!({}) }),
+    ]
+}
+
+struct Limited {
+    w: Working,
+    c: Client,
+    secret: Vec<SessionId>,
+    kept: Vec<SessionId>,
+    outsiders: Vec<SessionId>,
+    deleted: SessionId,
+}
+
+async fn with_limited_teams() -> Limited {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    let flow = [("look", "name: Look\nsteps:\n  - {by: Reader, prompt: Look at the ledger}\n")];
+    write_team(&home, "secret", "name: Secret\ngoal: Quiet\nmembers: [{name: Reader, does: Reads.}]\naccess: {private: true}", &flow);
+    write_team(&home, "kept", "name: Kept\ngoal: Careful\nmembers: [{name: Reader, does: Reads.}]\naccess: {web: true}", &flow);
+    write_team(&home, "other", "name: Other\ngoal: Else", &[("go", "name: Go\nsteps: [\"Go\"]\n")]);
+    let c = w.person().await;
+    let mut teams = Vec::new();
+    for team in ["secret", "kept"] {
+        let head = run_team(&c, &format!("{team}/look")).await;
+        let member = run_of(&c, head, "its member", |r| r.steps[0].session.is_some()).await.steps[0].session.unwrap();
+        let Response::Foreman { session: Some(lead) } = c.request(Request::TeamSay { id: team.into(), text: "the ledger is due".into() }).await.unwrap() else { panic!() };
+        for s in [member, lead] {
+            until(&c, s, "its agent", |s| s.warm).await;
+        }
+        teams.push(vec![member, lead, head]);
+    }
+    let deleted = run_team(&c, "secret/look").await;
+    c.request(Request::SessionDelete { cmd_id: Uuid::new_v4(), session: deleted, remove_worktree: false }).await.unwrap();
+    let plain = create(&c, &home.to_string_lossy(), Some("hi")).await.id;
+    let other = run_team(&c, "other/go").await;
+    for s in [plain, other] {
+        until(&c, s, "its agent", |s| s.warm).await;
+    }
+    let kept = teams.pop().unwrap();
+    Limited { w, c, secret: teams.pop().unwrap(), kept, outsiders: vec![plain, other], deleted }
+}
+
+fn got_through(asked: &[(&'static str, Request)], said: &[serde_json::Value]) -> Vec<String> {
+    asked.iter().zip(said).filter(|(_, s)| !s["no"].as_str().is_some_and(|n| n.contains("only its own agents and the person"))).map(|((what, _), s)| format!("{what}: {}", s.to_string().chars().take(120).collect::<String>())).collect()
+}
+
+#[tokio::test]
+async fn nobody_elses_agent_works_in_a_limited_teams_chats() {
+    let l = with_limited_teams().await;
+    let (win, mut calls, _) = Client::connect(&l.w.cfg.paths.socket(), "tessel").await.unwrap();
+    let win = Arc::new(win);
+    win.request(Request::UiRegister { name: "main".into() }).await.unwrap();
+    let answering = win.clone();
+    tokio::spawn(async move {
+        while let Some(e) = calls.recv().await {
+            if let Event::UiCall { call, .. } = e {
+                let _ = answering.request(Request::UiAnswer { call, ok: Some(serde_json::json!("done")), err: None }).await;
+            }
+        }
+    });
+    let mut through = Vec::new();
+    for (team, chats) in [("private", &l.secret), ("limited", &l.kept)] {
+        for (n, s) in chats.iter().enumerate() {
+            win.request(Request::Subscribe { summary: false, detail: Some(*s), tail: 1 }).await.unwrap();
+            let Response::Term { info } = l.c.request(Request::TermOpen { session: Some(*s), cwd: Some("/tmp".into()), command: vec!["sleep 60".into()], cols: 80, rows: 24, agent: false }).await.unwrap() else { panic!() };
+            let who = l.outsiders[n % 2];
+            let reqs = works_in(*s, info.id);
+            let said = l.w.asks_all(who, &reqs.iter().map(|r| r.1.clone()).collect::<Vec<_>>()).await;
+            through.extend(got_through(&reqs, &said).into_iter().map(|t| format!("{team} {n}: {t}")));
+        }
+    }
+    let gone = [("restoring", Request::SessionRestore { session: l.deleted }), ("purging", Request::SessionPurge { session: l.deleted })];
+    let fired = [("firing its work", Request::TriggerFire { workflow: "secret/look".into(), event: serde_json::Value::Null, cwd: None })];
+    for reqs in [&gone[..], &fired[..]] {
+        let said = l.w.asks_all(l.outsiders[0], &reqs.iter().map(|r| r.1.clone()).collect::<Vec<_>>()).await;
+        through.extend(got_through(reqs, &said));
+    }
+    assert!(through.is_empty(), "{}\n{}", through.len(), through.join("\n"));
+
+    let member = l.secret[0];
+    for (who, before) in [(l.outsiders[0], format!("TESSEL_SESSION={member}")), (l.outsiders[0], "env -u TESSEL_SESSION".into())] {
+        let send = Request::SessionSend { cmd_id: Uuid::new_v4(), session: member, text: "from outside".into(), attachments: vec![], queue: false };
+        assert_ne!(l.w.asks_with(who, "tesselctl-mcp", &before, &send).await, "yes", "{before}");
+    }
+    let note = Request::SessionNotify { session: member, kind: "review".into(), text: "done".into() };
+    assert_eq!(l.w.asks(member, &note).await, "yes", "its own agent still says so");
+    let send = Request::SessionSend { cmd_id: Uuid::new_v4(), session: member, text: "from the person".into(), attachments: vec![], queue: false };
+    l.c.request(send).await.unwrap();
+    let texts: Vec<String> = snapshot(&l.c, member).await.items.into_iter().filter_map(|i| match i.body { ItemBody::User { text, .. } => Some(text), _ => None }).collect();
+    assert!(texts.iter().any(|t| t == "from the person") && !texts.iter().any(|t| t == "from outside"), "{texts:?}");
+    let own = Request::SessionSend { cmd_id: Uuid::new_v4(), session: l.outsiders[1], text: "carry on".into(), attachments: vec![], queue: false };
+    assert_eq!(l.w.asks(l.outsiders[0], &own).await, "yes", "chats without limits are open as before");
+    l.w.stop().await;
+}
+
+#[tokio::test]
+async fn nobody_elses_agent_reads_a_private_teams_chats() {
+    let l = with_limited_teams().await;
+    let (win, mut calls, _) = Client::connect(&l.w.cfg.paths.socket(), "tessel").await.unwrap();
+    let win = Arc::new(win);
+    win.request(Request::UiRegister { name: "main".into() }).await.unwrap();
+    let answering = win.clone();
+    tokio::spawn(async move {
+        while let Some(e) = calls.recv().await {
+            if let Event::UiCall { call, .. } = e {
+                let _ = answering.request(Request::UiAnswer { call, ok: Some(serde_json::json!("done")), err: None }).await;
+            }
+        }
+    });
+    let home = l.w.cfg.paths.home.clone();
+    let mut through = Vec::new();
+    for (n, s) in l.secret.iter().enumerate() {
+        win.request(Request::Subscribe { summary: false, detail: Some(*s), tail: 1 }).await.unwrap();
+        let Response::Term { info } = l.c.request(Request::TermOpen { session: Some(*s), cwd: Some("/tmp".into()), command: vec!["sleep 60".into()], cols: 80, rows: 24, agent: false }).await.unwrap() else { panic!() };
+        let reqs = reads_of(*s, info.id, &home);
+        let said = l.w.asks_all(l.outsiders[n % 2], &reqs.iter().map(|r| r.1.clone()).collect::<Vec<_>>()).await;
+        through.extend(got_through(&reqs, &said).into_iter().map(|t| format!("{n}: {t}")));
+    }
+
+    let lists = [
+        ("the list", Request::SessionList),
+        ("the feed", Request::Subscribe { summary: true, detail: None, tail: 0 }),
+        ("the deleted", Request::DeletedSessions),
+        ("a search", Request::Find { text: "ledger".into(), limit: 100 }),
+        ("the terminals", Request::TermList),
+    ];
+    let hidden: Vec<String> = l.secret.iter().chain([&l.deleted]).map(SessionId::to_string).collect();
+    let shows = |v: &str| hidden.iter().any(|h| v.contains(h.as_str()));
+    let out = l.w.starts_asking(l.outsiders[0], &lists.iter().map(|r| r.1.clone()).collect::<Vec<_>>(), 3000);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    l.c.request(Request::SessionSetGoal { cmd_id: Uuid::new_v4(), session: l.secret[0], goal: "The ledger is short".into() }).await.unwrap();
+    l.c.request(Request::SessionSetGoal { cmd_id: Uuid::new_v4(), session: l.kept[0], goal: "Kept is seen".into() }).await.unwrap();
+    l.c.request(Request::TermOpen { session: Some(l.secret[0]), cwd: Some("/tmp".into()), command: vec!["echo ledger".into()], cols: 80, rows: 24, agent: false }).await.unwrap();
+    let all: serde_json::Value = serde_json::from_str(&said_in(&out).await).unwrap();
+    for ((what, _), said) in lists.iter().zip(all["said"].as_array().unwrap()) {
+        assert!(said.get("yes").is_some(), "{what}: {said}");
+        if shows(&said.to_string()) {
+            through.push(format!("{what} shows it"));
+        }
+    }
+    let heard: Vec<String> = all["heard"].as_array().unwrap().iter().map(|e| e.to_string()).collect();
+    assert!(heard.iter().any(|e| e.contains("Kept is seen")), "it hears about the rest: {heard:?}");
+    through.extend(heard.iter().filter(|e| shows(e)).map(|e| format!("an event: {}", e.chars().take(120).collect::<String>())));
+    assert!(through.is_empty(), "{}\n{}", through.len(), through.join("\n"));
+
+    let Response::Term { info } = l.c.request(Request::TermOpen { session: Some(l.kept[0]), cwd: Some("/tmp".into()), command: vec!["sleep 60".into()], cols: 80, rows: 24, agent: false }).await.unwrap() else { panic!() };
+    win.request(Request::Subscribe { summary: false, detail: Some(l.kept[0]), tail: 1 }).await.unwrap();
+    let reqs = reads_of(l.kept[0], info.id, &home);
+    let said = l.w.asks_all(l.outsiders[0], &reqs.iter().map(|r| r.1.clone()).collect::<Vec<_>>()).await;
+    assert_eq!(got_through(&reqs, &said).len(), reqs.len(), "limits without private keep reading open: {said:?}");
+    let ids: Vec<SessionId> = list(&l.c).await.iter().map(|s| s.id).collect();
+    assert!(l.secret.iter().all(|s| ids.contains(s)), "the person sees them all");
+    l.w.stop().await;
+}
+
+#[tokio::test]
+async fn a_chat_made_inside_a_limited_team_gets_nothing_the_team_doesnt_have() {
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some("/bin/echo".into())).await;
+    let home = d.cfg.paths.home.clone();
+    let (c, _) = d.client().await;
+    write_team(&home, "kept", "name: Kept\ngoal: Careful\naccess: {servers: {bank: [read]}}", &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    let head = run_team(&c, "kept/look").await;
+    run_of(&c, head, "the team to finish", |r| r.done()).await;
+    let Response::Teams { teams, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
+    let folder = PathBuf::from(&teams[0].folder);
+    let repo = folder.join("books");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["commit", "-q", "--allow-empty", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    let child = |cwd: &Path, worktree: Option<WorktreeSpec>, goal: &str, parent: SessionId| Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: cwd.to_string_lossy().into_owned(), worktree, goal: Some(goal.into()), prompt: Some(format!("hi from {goal}")), model: None, parent: Some(parent), attachments: vec![] };
+    let outside = PathBuf::from(d.cwd());
+    let link = folder.join("way-out");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    for at in [outside.clone(), link, folder.join("books/../../../..")] {
+        let e = refused(c.request(child(&at, None, "outside", head)).await);
+        assert!(e.message.contains("Kept works in its own folders"), "{}: {}", at.display(), e.message);
+    }
+    let Response::Session { summary: inside } = c.request(child(&repo, None, "inside", head)).await.unwrap() else { panic!() };
+    let Response::Session { summary: grandchild } = c.request(child(&repo, None, "grandchild", inside.id)).await.unwrap() else { panic!() };
+    let (making, dropping) = (c.request(child(&repo, Some(WorktreeSpec::default()), "late", head)), c.request(Request::SessionDelete { cmd_id: Uuid::new_v4(), session: head, remove_worktree: false }));
+    let (late, dropped) = tokio::join!(making, dropping);
+    dropped.unwrap();
+    let Response::Session { summary: late } = late.unwrap() else { panic!() };
+    for s in [inside.id, grandchild.id, late.id] {
+        until(&c, s, "its agent", |s| wants(s) == Some(AttentionReason::Finished)).await;
+        let of = |o: &tessel_agent::backend::SpawnOpts| o.env.iter().any(|(k, v)| k == "TESSEL_SESSION" && *v == s.to_string());
+        let opts = d.backend.spawned.lock().unwrap().iter().find(|o| of(o)).cloned().unwrap();
+        let guard = opts.tools.and_then(|t| t.guard).unwrap_or_else(|| panic!("{} has no limits", list_name(s, &inside, &grandchild)));
+        assert!(guard.strict && guard.allow.contains(&"mcp__bank__read".to_owned()) && guard.deny.contains(&"Bash".to_owned()), "{guard:?}");
+        assert!(opts.add_dirs.is_empty(), "{:?}", opts.add_dirs);
+    }
+}
+
+fn list_name(s: SessionId, inside: &SessionSummary, grandchild: &SessionSummary) -> &'static str {
+    if s == inside.id { "the child" } else if s == grandchild.id { "the grandchild" } else { "the one whose parent went" }
 }

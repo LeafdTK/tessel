@@ -1154,6 +1154,7 @@ impl Hub {
                 // a mirror shows only what its commands print: keys typed at it go nowhere.
                 if self.support_asks(client).is_none()
                     && let Some((term, bytes)) = tessel_proto::term::decode(&payload)
+                    && self.chats_may(client, &Request::TermInput { term, text: String::new() }).is_ok()
                 {
                     self.typed_in(client, term);
                     if let Some(t) = self.terms.get(&term)
@@ -1223,7 +1224,7 @@ impl Hub {
         if !ready && !matches!(req, Request::Hello { .. }) {
             return Some(Err(RpcError::new(ErrorCode::NotReady, "say hello first")));
         }
-        if let Err(e) = self.support_may(client, &req).and_then(|()| self.team_may(client, &req)).and_then(|()| self.agent_may(client, &req)) {
+        if let Err(e) = self.support_may(client, &req).and_then(|()| self.team_may(client, &req)).and_then(|()| self.agent_may(client, &req)).and_then(|()| self.chats_may(client, &req)) {
             return Some(Err(e));
         }
         if self.clients.get(&client).is_some_and(|c| c.window.is_some()) && acted(&req) {
@@ -1255,7 +1256,7 @@ impl Hub {
                     })
                 }
             }
-            Request::SessionList => Ok(Response::Sessions { sessions: self.summaries() }),
+            Request::SessionList => Ok(Response::Sessions { sessions: self.summaries_for(client) }),
             Request::SessionCreate { cmd_id, cwd, worktree, goal, prompt, model, parent, attachments } => {
                 if let Some(prev) = self.done.get(&cmd_id) {
                     return Some(Ok(prev.clone()));
@@ -1274,7 +1275,11 @@ impl Hub {
                 if let Some(bad) = attachments.iter().find(|a| !a.is_supported()) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, format!("{} can't be attached ({}). images and pdfs can; for anything else, mention its path", bad.name, bad.media_type))));
                 }
-                let create = Create { cmd_id, cwd: cwd.clone(), goal, prompt, attachments, model, parent, fork: None, task: None, linked: Vec::new(), team: None };
+                let team = match self.child_team(parent, &cwd) {
+                    Ok(t) => t,
+                    Err(e) => return Some(Err(e)),
+                };
+                let create = Create { cmd_id, cwd: cwd.clone(), goal, prompt, attachments, model, parent, fork: None, task: None, linked: Vec::new(), team };
                 match worktree {
                     None => self.create_session(create, cwd, None),
                     Some(spec) => {
@@ -1453,6 +1458,7 @@ impl Hub {
                 let mut sessions: Vec<tessel_proto::DeletedSession> = self
                     .deleted
                     .values()
+                    .filter(|d| self.hears(client, d.meta.id))
                     .map(|d| tessel_proto::DeletedSession {
                         id: d.meta.id,
                         goal: d.meta.goal.clone(),
@@ -1564,7 +1570,7 @@ impl Hub {
                     c.lagged = false;
                     c.stale = false;
                 }
-                Ok(Response::Subscribed { sessions: summary.then(|| self.summaries()), detail: snapshot })
+                Ok(Response::Subscribed { sessions: summary.then(|| self.summaries_for(client)), detail: snapshot })
             }
             Request::Follow { sessions, tail } => {
                 let now = now_ms();
@@ -2256,7 +2262,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     .unwrap_or_else(|e| Err(RpcError::new(ErrorCode::Internal, e.to_string())))
                 });
             }
-            Request::TermList => Ok(Response::Terms { terms: self.terms.values().map(|t| t.info.clone()).collect() }),
+            Request::TermList => Ok(Response::Terms { terms: self.terms.values().filter(|t| t.info.session.is_none_or(|s| self.hears(client, s))).map(|t| t.info.clone()).collect() }),
             Request::TermAttach { term } => match self.terms.get(&term) {
                 // answered with its dump, from its thread.
                 Some(t) => {
@@ -2418,14 +2424,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(Response::UiWindows { windows: windows.into_iter().map(|(_, n)| n).collect() })
             }
             Request::UiExec { window, cmd, args } => {
-                // by name, else the window that registered last: the one most likely in front.
-                let target = self
-                    .clients
-                    .iter()
-                    .filter_map(|(id, c)| c.window.as_ref().map(|(n, s)| (*id, n, *s)))
-                    .filter(|(_, n, _)| window.as_ref().is_none_or(|w| w == *n))
-                    .max_by_key(|(_, _, s)| *s)
-                    .map(|(id, _, _)| id);
+                let target = self.window_for(window.as_deref());
                 let Some(target) = target else {
                     return Some(Err(RpcError::new(
                         ErrorCode::NotFound,
@@ -3214,7 +3213,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         let pending = fx.pending_changed.then(|| live.state.pending().to_vec());
         let watching: Vec<ClientId> =
-            self.clients.iter().filter(|(_, c)| c.detail.contains(&session)).map(|(id, _)| *id).collect();
+            self.clients.iter().filter(|(id, c)| c.detail.contains(&session) && self.hears(**id, session)).map(|(id, _)| *id).collect();
         for client in watching {
             for item in &fx.upserts {
                 self.send(client, Envelope::Ev { ev: Event::ItemUpserted { session, item: item.clone() } });
@@ -3251,6 +3250,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             .clients
             .iter()
             .filter(|(_, c)| c.ready && (c.summary || session.is_some_and(|s| c.detail.contains(&s))))
+            .filter(|(id, _)| self.hears_event(**id, &ev))
             .map(|(id, _)| *id)
             .collect();
         for client in targets {
@@ -3807,9 +3807,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
     }
 
-    fn summaries(&self) -> Vec<SessionSummary> {
+    fn summaries_for(&self, client: ClientId) -> Vec<SessionSummary> {
         let now = now_ms();
-        let mut all: Vec<_> = self.sessions.values().map(|l| self.stamp(l.state.summary(now))).collect();
+        let mut all: Vec<_> = self.sessions.iter().filter(|(s, _)| self.hears(client, **s)).map(|(_, l)| l).map(|l| self.stamp(l.state.summary(now))).collect();
         all.sort_by_key(|s| (s.created_ms, s.id));
         all
     }
@@ -3942,7 +3942,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     /// something every connected client hears.
     fn tell_everyone(&mut self, ev: Event) {
-        let everyone: Vec<ClientId> = self.clients.iter().filter(|(_, c)| c.ready).map(|(id, _)| *id).collect();
+        let everyone: Vec<ClientId> = self.clients.iter().filter(|(id, c)| c.ready && self.hears_event(**id, &ev)).map(|(id, _)| *id).collect();
         for c in everyone {
             self.send(c, Envelope::Ev { ev: ev.clone() });
         }
@@ -4099,6 +4099,9 @@ mod slack_reads;
 
 #[path = "hub_calendar.rs"]
 mod calendar_state;
+
+#[path = "hub_reach.rs"]
+mod reach;
 
 #[path = "hub_teams.rs"]
 mod teams;
