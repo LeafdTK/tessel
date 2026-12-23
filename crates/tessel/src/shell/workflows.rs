@@ -367,7 +367,7 @@ impl Shell {
                 .gap_1()
                 .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(i.label.clone()))
                 .when(i.optional, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Optional")))
-                .when(*needed, |d| d.child(div().set(Type::Subheadline).text_color(theme::needs(&p)).child("Needed")));
+                .when(*needed, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Needed")));
             let control: AnyElement = match i.kind {
                 InputKind::Text | InputKind::Long | InputKind::Date => match f.texts.get(&i.id) {
                     Some(state) if i.kind != InputKind::Long => super::cards::input(&p, state, format!("wf-field-{}", i.id)).into_any_element(),
