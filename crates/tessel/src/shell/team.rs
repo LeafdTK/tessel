@@ -61,7 +61,10 @@ fn breakable(title: &str) -> String {
 impl Shell {
     pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let Work { under, kids, chats, machines, quiet } = work;
+        use super::frame::Thing;
+        let Work { under, mut kids, mut chats, machines, quiet } = work;
+        kids.sort_by_cached_key(|t| self.order_of(&Thing::Task(t), self.mark_of(t)));
+        chats.sort_by_cached_key(|s| self.order_of(&Thing::Chat(s), self.chat_mark(s)));
         let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, None, cx));
         let computers = self.computers(&machines, cx).map(|c| super::task_page::pieces(&p, vec![c]).pt(theme::z(24.)).border_t_1().border_color(p.separator));
         div()
@@ -94,15 +97,9 @@ impl Shell {
             if mine.is_empty() && talks.is_empty() {
                 continue;
             }
-            match lane {
-                Lane::Done => {
-                    mine.sort_by_cached_key(|t| super::frame::newest(self.goal_since(t), t.created_ms, &t.id));
-                    talks.sort_by_cached_key(|s| super::frame::newest(super::frame::chat_since(s), s.created_ms, s.id));
-                }
-                _ => {
-                    mine.sort_by_key(|t| (t.created_ms, t.id.clone()));
-                    talks.sort_by_key(|s| (s.created_ms, s.id));
-                }
+            if lane == Lane::Done {
+                mine.sort_by_cached_key(|t| super::frame::newest(self.goal_since(t), t.created_ms, &t.id));
+                talks.sort_by_cached_key(|s| super::frame::newest(super::frame::chat_since(s), s.created_ms, s.id));
             }
             let hot = lane == Lane::Needs;
             let total = mine.len() + talks.len();

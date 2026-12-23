@@ -4844,6 +4844,19 @@ fn equally_old_work_keeps_its_place_on_every_page(cx: &mut TestAppContext) {
         now.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         seen.push(runs);
         seen.push(now.into_iter().map(|(_, id)| id).collect());
+        rig.shell.update(cx, |s, cx| {
+            s.stage_pick = Some("team:/w/shop".into());
+            cx.notify();
+        });
+        rig.settle(cx);
+        let mut board: Vec<(gpui_kit::Pixels, String)> = ids.iter().map(|id| (cx.update_window(rig.window, |_, window, _| window.find(ElementId::Name(format!("goal-card-{id}").into())).bounds().origin.y).unwrap(), (*id).to_owned())).collect();
+        board.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        seen.push(board.into_iter().map(|(_, id)| id).collect());
+        rig.shell.update(cx, |s, cx| {
+            s.stage_pick = None;
+            cx.notify();
+        });
+        rig.settle(cx);
     }
     assert!(seen.iter().all(|s| s == &["c", "a", "b", "d"]), "the newest made first, then by id, drafts last: {seen:?}");
 }

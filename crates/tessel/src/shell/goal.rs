@@ -516,7 +516,9 @@ impl Shell {
                     let (first, asked) = if split { (None, asked) } else { (asked, None) };
                     all.extend(first);
                     if split {
-                        all.push(("Tasks".into(), None, self.lanes(&kids, &[], led.map(|t| t.id.as_str()), cx)));
+                        let mut plan = kids.clone();
+                        plan.sort_by_key(|t| (t.created_ms, t.id.clone()));
+                        all.push(("Tasks".into(), None, self.lanes(&plan, &[], led.map(|t| t.id.as_str()), cx)));
                     }
                     let machines: Vec<&Task> = self.goal_machines(goal).into_iter().filter(|t| split || self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some())).collect();
                     all.extend([self.computers(&machines, cx), self.goal_pictures(goal, cx), asked].into_iter().flatten());
