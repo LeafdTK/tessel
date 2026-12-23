@@ -71,7 +71,7 @@ fn from_pr(f: &tessel_proto::PrFeedback) -> Vec<Fix> {
     if f.conflicts {
         all.push(fix(CONFLICT, 0, format!("Conflicts with {}", f.base), String::new(), String::new(), false, None));
     }
-    all.extend(f.checks.iter().map(|c| fix(&c.id, 1, c.name.clone(), "Failed check".into(), c.log.trim().to_owned(), true, c.url.clone())));
+    all.extend(f.checks.iter().map(|c| fix(&c.id, 1, c.name.clone(), "Failed on GitHub".into(), c.log.trim().to_owned(), true, c.url.clone())));
     all.extend(f.comments.iter().map(|c| {
         let said = c.text.trim();
         let body = if said.lines().count() > 1 || said.chars().count() > 60 { said.to_owned() } else { String::new() };
@@ -165,7 +165,7 @@ impl Shell {
         let mut known: HashSet<String> = all.iter().map(|f| f.title.clone()).collect();
         for (name, url) in self.other_failing(session) {
             if known.insert(name.clone()) {
-                all.push(Fix { id: format!("check-{name}"), key: format!("check {name}"), rank: 1, source: Source::Check, title: name, detail: "Failed check".into(), body: String::new(), log: true, url });
+                all.push(Fix { id: format!("check-{name}"), key: format!("check {name}"), rank: 1, source: Source::Check, title: name, detail: "Failed on GitHub".into(), body: String::new(), log: true, url });
             }
         }
         all.extend(self.model.summary(session).and_then(|s| s.proof.as_ref()).map(from_proof).unwrap_or_default());

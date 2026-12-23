@@ -305,17 +305,17 @@ impl Shell {
             theme::button(&p, "proof-run", label, None, theme::ButtonKind::Ghost).mr(px(-EDGE)).text_color(p.secondary).test_support().on_click(cx.listener(move |this, _, _, cx| this.prove(session, false, cx))).into_any_element()
         };
         let col = v_flex().flex_shrink_0();
-        let Some(proof) = &s.proof else { return Some(col.child(self.head_row("Checks", Some(run("Run", cx)))).child(dim("Not checked yet".into()))) };
+        let Some(proof) = &s.proof else { return Some(col.child(self.head_row("Local checks", Some(run("Run", cx)))).child(dim("Not checked yet".into()))) };
         if proof.verdict == Verdict::Proving {
             let stage = if proof.stage.is_empty() { "Checking…".to_owned() } else { format!("{}…", proof.stage) };
-            return Some(col.child(self.head_row("Checks", None)).child(check_row("proof-stage", frame::mark(Mark::Working, true, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.label).child(stage))));
+            return Some(col.child(self.head_row("Local checks", None)).child(check_row("proof-stage", frame::mark(Mark::Working, true, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Callout).text_color(p.label).child(stage))));
         }
         let secs = proof.finished_ms.unwrap_or(proof.started_ms).saturating_sub(proof.started_ms) / 1000;
         let took = if secs >= 60 { format!("{}m {}s", secs / 60, secs % 60) } else { format!("{secs}s") };
         let cost = if proof.cost_usd > 0.0 && proof.cost_usd < 0.005 { "under 1¢".to_owned() } else { format!("${:.2}", proof.cost_usd) };
         let files = if proof.files == 1 { "1 file".to_owned() } else { format!("{} files", proof.files) };
         let mut col = col
-            .child(self.head_row("Checks", Some(run("Run again", cx))))
+            .child(self.head_row("Local checks", Some(run("Run again", cx))))
             .child(dim(format!("{}{files} · {took} · {cost}{}", if super::to_fix::proof_count(proof) > 0 { String::new() } else { format!("{} · ", verdict_word(proof)) }, if proof.overridden { " · shipped anyway" } else { "" })).pb(px(4.)));
         if let Some(why) = &proof.problem {
             col = col.child(dim(why.clone()));
