@@ -1004,7 +1004,7 @@ impl Shell {
         over.sort_by_cached_key(|j| j.age());
         let week = now_ms().saturating_sub(WEEK_MS);
         let (lately, before): (Vec<&Job>, Vec<&Job>) = over.into_iter().partition(|j| j.at_ms >= week);
-        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Done this week", &lately, cx), self.job_list(t, "Earlier", &before, cx)].into_iter().flatten().collect();
+        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "This week", &lately, cx), self.job_list(t, "Earlier", &before, cx)].into_iter().flatten().collect();
         if all.is_empty() {
             return super::board::page_note(&p, if s.jobs.iter().any(|j| j.mark == Mark::Needs) { "Nothing else is going on" } else { "No work yet" }.into());
         }
