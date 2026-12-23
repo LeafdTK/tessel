@@ -71,6 +71,12 @@ impl Shell {
                 f.insert("preset".into(), json!(key));
             }
         }, window, cx);
+        let meant: Vec<(String, bool)> = self.ui.nodes().into_iter().filter(|n| n.kind == crate::ui::Kind::Drawer).filter_map(|n| Some((n.id.clone()?, n.props.open.unwrap_or(true)))).collect();
+        for (id, open) in meant {
+            if self.drawer(&id).is_some_and(|d| d.open != open) {
+                self.toggle_drawer(&id, cx);
+            }
+        }
         Ok(())
     }
 
