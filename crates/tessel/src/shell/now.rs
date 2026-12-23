@@ -562,7 +562,7 @@ impl Shell {
         } else if needs_total + going == 0 {
             col = col.child(div().w_full().py(theme::z(48.)).text_center().set(Type::Body).text_color(p.secondary).child("Nothing needs you, and nothing is working."));
         }
-        col.child(foot).into_any_element()
+        col.when(!self.tasks.is_empty() || !self.model.sessions.is_empty(), |d| d.child(foot)).into_any_element()
     }
 }
 
