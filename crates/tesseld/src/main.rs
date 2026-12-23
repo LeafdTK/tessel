@@ -19,6 +19,44 @@ fn be_ordinary() {
             libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
         }
     }
+    if let Err(e) = spare_the_machine() {
+        eprintln!("tesseld: agents here could stop the machine itself: {e}");
+    }
+}
+
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn spare_the_machine() -> std::io::Result<()> {
+    if unsafe { libc::kill(1, 0) } != 0 {
+        return Ok(());
+    }
+    const LOAD: u16 = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16;
+    const SAME: u16 = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
+    const END: u16 = (libc::BPF_RET | libc::BPF_K) as u16;
+    const ARCH: u32 = if cfg!(target_arch = "x86_64") { 0xc000_003e } else { 0xc000_00b7 };
+    let step = |code: u16, k: u32, jt: u8, jf: u8| libc::sock_filter { code, jt, jf, k };
+    let mut filter = [
+        step(LOAD, 4, 0, 0),
+        step(SAME, ARCH, 0, 7),
+        step(LOAD, 0, 0, 0),
+        step(SAME, libc::SYS_kill as u32, 2, 0),
+        step(SAME, libc::SYS_tkill as u32, 1, 0),
+        step(SAME, libc::SYS_tgkill as u32, 0, 3),
+        step(LOAD, 16, 0, 0),
+        step(SAME, 1, 2, 0),
+        step(SAME, u32::MAX, 1, 0),
+        step(END, libc::SECCOMP_RET_ALLOW, 0, 0),
+        step(END, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32, 0, 0),
+    ];
+    let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+    match unsafe { libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER as libc::c_ulong, &program as *const libc::sock_fprog, 0, 0) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(all(target_os = "linux", not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
+fn spare_the_machine() -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
