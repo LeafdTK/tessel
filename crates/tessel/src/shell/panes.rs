@@ -679,8 +679,8 @@ impl Shell {
                 out.push(div().flex_1().into_any_element());
                 if !self.views.contains_key(pane_id) {
                     out.extend(self.run_button(tight, cx));
+                    out.extend(self.proof_chip(tight, cx));
                     if !(tight && self.panel_visible()) {
-                        out.extend(self.proof_chip(tight, cx));
                         out.extend(self.pr_chip(tight, cx));
                     }
                     out.extend(self.ship_button(cx));
@@ -1543,11 +1543,11 @@ impl Shell {
                     return d.child(title(name));
                 }
                 if tight {
-                    return d.child(mark(state_mark(s, &p))).child(title(s.goal.clone())).child(self.tab_new(cx));
+                    return d.child(mark(self.chat_state(s, &p))).child(title(s.goal.clone())).child(self.tab_new(cx));
                 }
                 d.child(div().flex_shrink(12.0).min_w_0().max_w(theme::z(140.)).truncate().set(Type::Body).text_color(p.secondary).child(name))
                     .child(Icon::empty().path("icons/chevron-right.svg").size(theme::z(12.)).flex_shrink_0().text_color(p.tertiary))
-                    .child(mark(state_mark(s, &p)))
+                    .child(mark(self.chat_state(s, &p)))
                     .child(title(s.goal.clone()))
                     .child(self.tab_new(cx))
             })
@@ -1619,7 +1619,7 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
                     // a middle click closes, as it does a browser's tab.
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _, _, cx| this.close_tab(id, cx)))
-                    .child(mark(state_mark(s, &p)))
+                    .child(mark(self.chat_state(s, &p)))
                     .child(div().max_w(theme::z(180.)).truncate().set(Type::Callout).text_color(if on { p.label } else { p.secondary }).child(s.goal.clone()))
                     .child(close),
             );

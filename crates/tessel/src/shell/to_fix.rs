@@ -2,7 +2,7 @@ use super::starts::joined;
 use super::*;
 use crate::theme::ButtonKind;
 use gpui_kit::component::Icon;
-use tessel_proto::Request;
+use tessel_proto::{PrStanding, Request};
 use tessel_proto::proof::{Proof, Severity, Verdict};
 
 #[derive(Default)]
@@ -101,7 +101,11 @@ fn from_proof(p: &Proof) -> Vec<Fix> {
 }
 
 pub(crate) fn proof_count(p: &Proof) -> usize {
-    from_proof(p).iter().filter(|f| f.rank != SUGGESTION).count()
+    if p.verdict == Verdict::Proving {
+        return 0;
+    }
+    let checks = p.verify.iter().filter(|v| !v.ok).count() + p.tried.iter().filter(|t| !t.ok && !t.broken).count();
+    checks + p.findings.iter().filter(|f| f.confirmed != Some(false) && f.severity != Severity::Note).count()
 }
 
 fn only(p: &Proof, picked: &[Source]) -> Proof {
@@ -160,29 +164,66 @@ impl Shell {
     }
 
     fn fixes(&self, session: SessionId) -> Vec<Fix> {
+        let s = self.model.summary(session);
+        let watch = s.and_then(|s| s.pr.as_ref());
+        if watch.is_some_and(|w| w.standing == PrStanding::Merged) {
+            return Vec::new();
+        }
         let on_pr = self.ws.pr.as_ref().is_none_or(|s| s.pr.is_some()) && self.to_fix.of == Some(session);
         let mut all = self.to_fix.found.as_ref().filter(|_| on_pr).map(from_pr).unwrap_or_default();
+        if watch.is_some_and(|w| w.standing == PrStanding::Conflicts) && !all.iter().any(|f| f.id == CONFLICT) {
+            let base = self.pr_of(session).map_or("its base branch", |p| p.base.as_str());
+            all.extend(from_pr(&tessel_proto::PrFeedback { base: base.to_owned(), conflicts: true, ..Default::default() }));
+        }
         let mut known: HashSet<String> = all.iter().map(|f| f.title.clone()).collect();
         for (name, url) in self.other_failing(session) {
             if known.insert(name.clone()) {
                 all.push(Fix { id: format!("check-{name}"), key: format!("check {name}"), rank: 1, source: Source::Check, title: name, detail: "Failed on GitHub".into(), body: String::new(), log: true, url });
             }
         }
-        all.extend(self.model.summary(session).and_then(|s| s.proof.as_ref()).map(from_proof).unwrap_or_default());
+        all.extend(s.and_then(|s| s.proof.as_ref()).map(from_proof).unwrap_or_default());
         all.sort_by_key(|f| f.rank);
         all
     }
 
     pub(crate) fn fix_count(&self, session: SessionId) -> usize {
-        self.fixes(session).iter().filter(|f| f.rank != SUGGESTION).count()
+        if self.to_fix.of == Some(session) || self.ws_session == Some(session) {
+            return self.fixes(session).iter().filter(|f| f.rank != SUGGESTION).count();
+        }
+        self.model.summary(session).map_or(0, |s| {
+            let on_pr = s.pr.as_ref().map_or(0, |w| match w.standing {
+                PrStanding::Failed => w.failed.len(),
+                PrStanding::Conflicts => 1,
+                _ => 0,
+            });
+            let merged = s.pr.as_ref().is_some_and(|w| w.standing == PrStanding::Merged);
+            if merged { 0 } else { on_pr + s.proof.as_ref().map_or(0, proof_count) }
+        })
+    }
+
+    pub(crate) fn fixing(&self, s: &SessionSummary) -> bool {
+        crate::model::failing(s) || self.fix_count(s.id) > 0
+    }
+
+    pub(crate) fn chat_state(&self, s: &SessionSummary, p: &Palette) -> Mark {
+        match state_mark(s, p) {
+            Mark::Check(_) | Mark::Ring(_) if self.fixing(s) => Mark::Fix(theme::needs(p)),
+            m => m,
+        }
     }
 
     pub(crate) fn with_fixes(&self, s: &SessionSummary, what: String) -> String {
-        match self.fix_count(s.id) {
-            n if n > 0 && what == "Done" => format!("Done · {n} to fix"),
-            n if n > 0 && what == "Idle" => format!("{n} to fix"),
-            _ => what,
+        if !matches!(self.chat_state(s, &self.palette.get()), Mark::Fix(_)) {
+            return what;
         }
+        match self.fix_count(s.id) {
+            0 => "Checks failed".to_owned(),
+            n => format!("{n} to fix"),
+        }
+    }
+
+    pub(super) fn pr_of(&self, session: SessionId) -> Option<&tessel_proto::PrSummary> {
+        self.ws.pr.as_ref().filter(|_| self.ws_session == Some(session)).and_then(|s| s.pr.as_ref())
     }
 
     fn send_to_fix(&mut self, session: SessionId, cx: &mut Context<Self>) {

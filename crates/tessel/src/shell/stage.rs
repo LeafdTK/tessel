@@ -1011,6 +1011,7 @@ impl Shell {
         };
         let said = match mark {
             Mark::Done => String::new(),
+            Mark::Fix => self.with_fixes(s, String::new()),
             Mark::Needs if s.asking.is_none() => s.attention.as_ref().and_then(|a| a.note.clone()).unwrap_or_default(),
             _ => s.activity.as_deref().map(super::sentence).unwrap_or_default(),
         };

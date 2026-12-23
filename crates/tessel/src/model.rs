@@ -255,6 +255,9 @@ pub fn wants(s: &SessionSummary) -> Option<Want> {
 }
 
 pub fn failing(s: &SessionSummary) -> bool {
+    if s.pr.as_ref().is_some_and(|w| w.standing == tessel_proto::PrStanding::Merged) {
+        return false;
+    }
     s.proof.as_ref().is_some_and(|p| p.verdict == tessel_proto::proof::Verdict::Failed) || s.pr.as_ref().is_some_and(|w| matches!(w.standing, tessel_proto::PrStanding::Failed | tessel_proto::PrStanding::Conflicts))
 }
 
@@ -345,7 +348,7 @@ impl Model {
 
     pub fn waiting_on_you(&self) -> usize {
         let now = crate::shell::now_ms();
-        self.sessions.iter().filter(|s| waits(s) && !crate::shell::later::asleep_session(s, now)).count()
+        self.sessions.iter().filter(|s| waits(s) && wants(s) != Some(Want::Failing) && !crate::shell::later::asleep_session(s, now)).count()
     }
 
     pub fn cards(&self, rows: impl Iterator<Item = SessionId>) -> Vec<SessionId> {

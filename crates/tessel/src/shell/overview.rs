@@ -5,9 +5,10 @@ const DETAIL_AT: f32 = 620.;
 const PROJECT_AT: f32 = 760.;
 const TEXT_GAP: f32 = 16.;
 
-fn lane(s: &SessionSummary, p: &Palette) -> frame::Mark {
-    match state_mark(s, p) {
+fn lane(m: Mark) -> frame::Mark {
+    match m {
         Mark::Diamond(_) | Mark::Cross(_) => frame::Mark::Needs,
+        Mark::Fix(_) => frame::Mark::Fix,
         Mark::Working(_) | Mark::Dot(_) => frame::Mark::Working,
         Mark::Check(_) | Mark::Ring(_) => frame::Mark::Done,
     }
@@ -67,7 +68,7 @@ impl Shell {
 
     fn overview_order(&self) -> Vec<SessionId> {
         let p = self.palette.get();
-        let mut all: Vec<(frame::Mark, SessionId)> = self.card_order.iter().filter_map(|id| Some((lane(self.model.summary(*id)?, &p), *id))).collect();
+        let mut all: Vec<(frame::Mark, SessionId)> = self.card_order.iter().filter_map(|id| Some((lane(self.chat_state(self.model.summary(*id)?, &p)), *id))).collect();
         all.sort_by_key(|(m, _)| *m);
         all.into_iter().map(|(_, id)| id).collect()
     }
@@ -109,7 +110,7 @@ impl Shell {
         }
         let many = self.model.sessions.iter().map(project_name).collect::<std::collections::HashSet<_>>().len() > 1;
         let wide = f32::from(at.size.width);
-        let lanes: Vec<(frame::Mark, &SessionSummary)> = order.iter().filter_map(|id| self.model.summary(*id)).map(|s| (lane(s, &p), s)).collect();
+        let lanes: Vec<(frame::Mark, &SessionSummary)> = order.iter().filter_map(|id| self.model.summary(*id)).map(|s| (lane(self.chat_state(s, &p)), s)).collect();
         let mut ix = 0;
         for part in lanes.chunk_by(|a, b| a.0 == b.0) {
             let kind = part[0].0;
@@ -147,6 +148,7 @@ impl Shell {
     fn overview_row(&self, s: &SessionSummary, focused: bool, wide: f32, many: bool, now: Millis, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let sid = s.id;
+        let state = self.chat_state(s, &p);
         let (what, time) = row_lines(s, s.attention.is_some(), now);
         let what = self.with_fixes(s, what);
         let why = card_reason(s).map(|w| w.replace('`', ""));
@@ -163,7 +165,7 @@ impl Shell {
             .cursor_pointer()
             .when(focused, |d| d.relative().child(div().absolute().left(theme::z(6.)).right(theme::z(6.)).top(theme::z(3.)).bottom(theme::z(3.)).rounded(theme::z(theme::R_CONTROL)).bg(p.selection)))
             .on_click(cx.listener(move |this, _, _, cx| this.close_overview(Some(sid), cx)))
-            .child(mark(state_mark(s, &p)))
+            .child(mark(state))
             .child(
                 h_flex()
                     .flex_1()
@@ -171,7 +173,7 @@ impl Shell {
                     .gap(theme::z(10.))
                     .items_center()
                     .child(div().flex_shrink(1.0).min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(s.goal.clone()))
-                    .when(wide >= DETAIL_AT && lane(s, &p) != frame::Mark::Done, |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(detail))),
+                    .when(wide >= DETAIL_AT && lane(state) != frame::Mark::Done, |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).when(s.asking.is_some(), |d| d.set(Type::Code)).text_color(p.secondary).child(detail))),
             )
             .when(many && wide >= PROJECT_AT, |d| d.child(div().flex_shrink_0().max_w(theme::z(140.)).truncate().set(Type::Subheadline).text_color(p.secondary).child(project_name(s))))
             .children(self.card_actions(s, cx))
