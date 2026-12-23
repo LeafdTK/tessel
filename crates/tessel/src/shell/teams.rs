@@ -930,7 +930,8 @@ impl Shell {
         let of = |f: &dyn Fn(Mark) -> bool| s.jobs.iter().filter(|j| f(j.mark)).collect::<Vec<_>>();
         let now = of(&|m| matches!(m, Mark::Working | Mark::Checking));
         let next = of(&|m| matches!(m, Mark::Queued | Mark::Draft | Mark::Snoozed));
-        let over = of(&|m| matches!(m, Mark::Done | Mark::Failed | Mark::Rest | Mark::Dropped));
+        let mut over = of(&|m| matches!(m, Mark::Done | Mark::Failed | Mark::Rest | Mark::Dropped));
+        over.sort_by_key(|j| std::cmp::Reverse(j.at_ms));
         let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Finished", &over, cx)].into_iter().flatten().collect();
         if all.is_empty() {
             return super::board::page_note(&p, if s.jobs.iter().any(|j| j.mark == Mark::Needs) { "Nothing else is going on" } else { "No work yet" }.into());
