@@ -631,11 +631,7 @@ impl Shell {
             if rows.is_empty() {
                 continue;
             }
-            page = if title == "Rules" {
-                page.child(div().w_full().h(px(1.)).bg(p.separator.opacity(0.7)))
-            } else {
-                page.child(super::frame::band(&p, None, title, Some(rows.len())))
-            };
+            page = page.child(super::frame::band(&p, None, title, Some(rows.len())));
             for (i, (name, how, path, body)) in rows.into_iter().enumerate() {
                 let file = path.rsplit('/').next().unwrap_or(&path).to_owned();
                 let key = format!("rule-{title}-{i}");
