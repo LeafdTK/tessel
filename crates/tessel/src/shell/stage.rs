@@ -739,6 +739,14 @@ pub(crate) fn lacks(t: &Task) -> bool {
     ["needs a ", "needs an ", "needs the ", "needs your ", "blocked"].iter().any(|k| ask.starts_with(k))
 }
 
+pub(crate) fn wants_key(ask: &str) -> bool {
+    const KEYS: [&str; 9] = ["key", "keys", "token", "tokens", "secret", "secrets", "password", "passwords", "kubeconfig"];
+    const OTHER: [&str; 7] = ["arrow", "cache", "design", "foreign", "primary", "shortcut", "sort"];
+    let ask = needs_split(ask).0.to_lowercase();
+    let words: Vec<&str> = ask.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    words.iter().enumerate().any(|(i, w)| KEYS.contains(w) && !(i > 0 && OTHER.contains(&words[i - 1])))
+}
+
 pub(crate) fn stuck(t: &Task) -> bool {
     (t.state == TaskState::Review && t.failure.is_some() && t.options.is_empty()) || blocked(t)
 }
@@ -1332,6 +1340,16 @@ mod tests {
         assert_eq!(check_name("the new tests fail without the change (a.test.ts)", None), "New tests fail first");
         assert_eq!(check_name("pnpm format:check", None), "Format");
         assert_eq!(check_name("make it", Some("no-comments")), "No comments");
+    }
+
+    #[test]
+    fn an_ask_for_a_secret_is_known_by_its_words() {
+        for ask in ["Needed: a Stripe test key in .env", "Needs an Orchard API token or a kubeconfig.", "Which password does staging use?", "Set STRIPE_SECRET first."] {
+            assert!(super::wants_key(ask), "{ask}");
+        }
+        for ask in ["Should every action have a keyboard shortcut?", "Should the arrow keys move the focus?", "Rename the design tokens?", "Which color?\n\nThe API key is there already."] {
+            assert!(!super::wants_key(ask), "{ask}");
+        }
     }
 
     #[test]

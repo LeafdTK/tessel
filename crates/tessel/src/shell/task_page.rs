@@ -210,6 +210,17 @@ impl Shell {
             .items_center()
             .child(field)
             .child(theme::button(&p, "task-change-send", if dropping { "Drop" } else { "Send" }, None, theme::when(ready, theme::ButtonKind::Primary)).h(theme::z(36.)).px(theme::z(16.)).on_click(cx.listener(|this, _, window, cx| this.change_task(window, cx))).test_support())
+            .when(!changing && t.ask.as_deref().is_some_and(wants_key), |d| {
+                d.child(
+                    theme::button(&p, "task-add-key", "Add a key", None, theme::ButtonKind::Ghost)
+                        .h(theme::z(36.))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.settings_adding = Some("key");
+                            this.run_key("app.settings", serde_json::json!({"section": "keys"}), window, cx);
+                        }))
+                        .test_support(),
+                )
+            })
             .when(changing && !dropping, |d| d.child(theme::button(&p, "task-change-rule", "Send and remember", None, theme::when(ready, theme::ButtonKind::Secondary)).h(theme::z(36.)).on_click(cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx))).test_support()))
             .when(changing, |d| d.child(theme::button(&p, "task-change-cancel", "Cancel", None, theme::ButtonKind::Ghost).h(theme::z(36.)).on_click(cx.listener(|this, _, window, cx| this.cancel_answer(window, cx))).test_support()))
             .into_any_element()

@@ -4974,6 +4974,19 @@ fn a_link_is_live_only_while_the_call_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_secret_that_is_asked_for_goes_into_keys(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "needs");
+    rig.asked();
+    rig.click(cx, "task-add-key");
+    assert!(rig.exists(cx, "settings-tab-keys") && rig.shell.read_with(cx, |s, _| s.settings_section == "keys"));
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "keys", req: tessel_proto::Request::Keys })), "it asks which there are");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "keys", result: Ok(Response::Keys { keys: vec![], uses: vec![], certificate: String::new() }) }]);
+    assert!(rig.exists(cx, "key-add") && rig.exists(cx, "key-secret"), "and the form to add one is open");
+    let mut rig = watching(cx, "busy");
+    assert!(rig.exists(cx, "task-change") && !rig.exists(cx, "task-add-key"), "a plain question has only its answer");
+}
+
+#[gpui_kit::test]
 fn a_task_started_when_its_agent_did(cx: &mut TestAppContext) {
     use crate::shell::now_ms;
     let mut rig = watching(cx, "busy");
