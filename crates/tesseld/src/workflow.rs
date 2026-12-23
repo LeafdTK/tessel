@@ -6,7 +6,7 @@ use tessel_proto::{Choice, Input, InputKind, Options, Pick, Step, StepDoes, Work
 
 const TOP: [&str; 11] = ["name", "icon", "description", "say", "title", "folder", "model", "effort", "inputs", "steps", "on"];
 const INPUT_KEYS: [&str; 6] = ["label", "type", "optional", "options", "placeholder", "default"];
-const STEP_KEYS: [&str; 16] = ["id", "name", "prompt", "ask", "shell", "task", "checkup", "call", "with", "by", "repo", "spec", "fresh", "doc", "model", "effort"];
+const STEP_KEYS: [&str; 17] = ["id", "name", "enough", "prompt", "ask", "shell", "task", "checkup", "call", "with", "by", "repo", "spec", "fresh", "doc", "model", "effort"];
 
 pub fn dir(home: &Path) -> PathBuf {
     home.join("workflows")
@@ -232,7 +232,7 @@ fn steps(v: &Yaml, problems: &mut Vec<String>) -> Vec<Step> {
     };
     let mut out = Vec::new();
     for (n, item) in items.into_iter().enumerate() {
-        let mut step = Step { id: format!("step{}", n + 1), name: String::new(), does: StepDoes::Unknown, fresh: false, doc: false, model: None, effort: None, repo: None, spec: None, by: None, with: Default::default() };
+        let mut step = Step { id: format!("step{}", n + 1), name: String::new(), does: StepDoes::Unknown, fresh: false, doc: false, model: None, effort: None, repo: None, spec: None, by: None, with: Default::default(), enough: None };
         match item {
             Yaml::String(s) => step.does = StepDoes::Prompt(s.clone()),
             Yaml::Mapping(m) => {
@@ -253,6 +253,7 @@ fn steps(v: &Yaml, problems: &mut Vec<String>) -> Vec<Step> {
                             Yaml::Mapping(m) => step.with = m.iter().map(|(k, v)| (text_of(k), text_of(v))).collect(),
                             _ => problems.push(format!("step {}: `with` is what the other team is given, by name", n + 1)),
                         },
+                        "enough" => step.enough = Some(text_of(v)).filter(|t| !t.is_empty()),
                         "repo" => step.repo = Some(text_of(v)),
                         "spec" => step.spec = Some(text_of(v)),
                         "fresh" => step.fresh = v.as_bool().unwrap_or(false),
@@ -348,6 +349,11 @@ fn step_refs(text: &str) -> Vec<String> {
         rest = &after[end + 2..];
     }
     out
+}
+
+pub fn is_enough(step: &Step, said: &str) -> bool {
+    let bare = |t: &str| t.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    step.enough.as_deref().is_some_and(|e| bare(said) == bare(e))
 }
 
 pub fn render(text: &str, picked: &BTreeMap<String, Pick>, steps: &HashMap<String, String>) -> String {
@@ -514,6 +520,15 @@ steps:
         let w = parse("hi", "/x.yaml", "name: Hi\nsteps: say hello").unwrap();
         assert!(w.problems.is_empty(), "{:?}", w.problems);
         assert!(matches!(&w.steps[0].does, StepDoes::Prompt(p) if p == "say hello"));
+    }
+
+    #[test]
+    fn a_step_can_say_that_was_all() {
+        let w = parse("x", "/x.yaml", "name: X\nsteps:\n  - {prompt: Look, enough: Nothing new came in}\n  - Go on").unwrap();
+        assert!(w.problems.is_empty(), "{:?}", w.problems);
+        assert!(is_enough(&w.steps[0], "**Nothing new came in.**\n"));
+        assert!(!is_enough(&w.steps[0], "Nothing new came in, but one is still open"));
+        assert!(!is_enough(&w.steps[1], ""));
     }
 
     #[test]

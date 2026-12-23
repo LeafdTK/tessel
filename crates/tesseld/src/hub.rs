@@ -3705,8 +3705,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Err(e) => eprintln!("tesseld: writing {}: {e}", path.display()),
             }
         }
+        let enough = crate::workflow::is_enough(&step, &text);
         rl.texts.insert(step.id.clone(), text);
         rl.run.at += 1;
+        if enough {
+            rl.run.steps.iter_mut().skip(rl.run.at).for_each(|s| s.state = StepState::Skipped);
+            rl.run.at = rl.run.steps.len();
+        }
         if session != run_id
             && let Some(seq) = self.sessions.get(&session).map(|l| l.state.seq)
         {

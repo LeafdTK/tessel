@@ -222,7 +222,7 @@ impl Hub {
             }
             (None, true) if private => "done. it's private, so only the person sees what came out".into(),
             (None, true) => {
-                let said = r.workflow.steps.last().and_then(|s| r.texts.get(&s.id)).map(|t| t.chars().take(SAID_MAX).collect::<String>()).unwrap_or_default();
+                let said = r.workflow.steps.iter().rev().find_map(|s| r.texts.get(&s.id)).map(|t| t.chars().take(SAID_MAX).collect::<String>()).unwrap_or_default();
                 format!("done{}{}", r.run.doc.as_ref().map(|d| format!(", written to {d}")).unwrap_or_default(), if said.is_empty() { String::new() } else { format!(":\n{said}") })
             }
         })

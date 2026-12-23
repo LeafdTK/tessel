@@ -5555,6 +5555,26 @@ async fn a_team_s_members_each_do_their_part_in_the_team_s_folder() {
 }
 
 #[tokio::test]
+async fn a_step_that_says_that_was_all_ends_the_run_there() {
+    let d = Daemon::start(&["plain+"]).await;
+    write_team(&d.cfg.paths.home, "desk", "name: Desk", &[
+        ("quiet", "name: Quiet\nsteps:\n  - {prompt: Look, enough: \"hi there here, ready when you are\"}\n  - Go on\n  - {prompt: Tell, doc: true}\n"),
+        ("busy", "name: Busy\nsteps:\n  - {prompt: Look, enough: Nothing is open}\n  - Go on\n"),
+    ]);
+    let (c, _) = d.client().await;
+    let states = |r: &tessel_proto::Run| r.steps.iter().map(|s| s.state).collect::<Vec<_>>();
+    use tessel_proto::StepState::{Done, Skipped};
+
+    let quiet = run_team(&c, "desk/quiet").await;
+    let quiet = run_of(&c, quiet, "the quiet run to finish", |r| r.done()).await;
+    assert_eq!((states(&quiet), quiet.failed.clone(), quiet.doc.clone()), (vec![Done, Skipped, Skipped], None, None));
+
+    let busy = run_team(&c, "desk/busy").await;
+    let busy = run_of(&c, busy, "the busy run to finish", |r| r.done()).await;
+    assert_eq!((states(&busy), busy.failed.clone()), (vec![Done, Done], None));
+}
+
+#[tokio::test]
 async fn a_step_hands_work_to_another_team_and_waits_for_it() {
     let d = Daemon::start(&["plain+"]).await;
     let home = d.cfg.paths.home.clone();
