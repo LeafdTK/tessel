@@ -2962,7 +2962,7 @@ fn typing_what_a_workflow_does_offers_it_and_its_form_runs_it(cx: &mut TestAppCo
     rig.click(cx, "wf-choice-course-0");
     let asked = rig.asked();
     assert!(matches!(asked.as_slice(), [Cmd::WorkflowOptions { input, picked, .. }] if input == "exam" && picked["course"].label == "Calc II"), "{asked:?}");
-    rig.feed(cx, vec![UiEvent::Choices { workflow: "study-guide".into(), input: "exam".into(), result: Ok(vec![choice("9", "Midterm 2")]) }]);
+    rig.feed(cx, vec![UiEvent::Choices { workflow: "study-guide".into(), input: "exam".into(), result: Ok(vec![choice("9", "Midterm 2"), choice("12", "Final")]) }]);
     rig.click(cx, "workflow-run");
     assert!(rig.asked().is_empty(), "the exam is still needed");
     rig.click(cx, "wf-choice-exam-0");
@@ -2976,6 +2976,31 @@ fn typing_what_a_workflow_does_offers_it_and_its_form_runs_it(cx: &mut TestAppCo
     rig.feed(cx, vec![UiEvent::Answer { tag: "workflow.run", result: Ok(tessel_proto::Response::Session { summary: run }) }]);
     assert!(!rig.exists(cx, "workflow-sheet"), "the form goes");
     assert!(rig.opened().iter().any(|c| matches!(c, Cmd::Open(Some(id)) if *id == sid(9))), "and the run opens");
+}
+
+#[gpui_kit::test]
+fn a_workflow_starts_with_its_usual_answer_or_the_only_one(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx);
+    let field = |id: &str, default: Option<&str>| tessel_proto::Input {
+        id: id.into(),
+        label: id.into(),
+        kind: tessel_proto::InputKind::Select,
+        optional: false,
+        options: Some(tessel_proto::Options::List { choices: vec![] }),
+        placeholder: None,
+        default: default.map(Into::into),
+    };
+    let w = tessel_proto::Workflow { id: "ship".into(), name: "Ship".into(), inputs: vec![field("where", Some("staging")), field("tag", None), field("who", None)], ..Default::default() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "workflows", result: Ok(Response::Workflows { workflows: vec![w] }) }]);
+    rig.click(cx, "workflow-card-ship");
+    let choices = |input: &str, all: &[&str]| UiEvent::Choices {
+        workflow: "ship".into(),
+        input: input.into(),
+        result: Ok(all.iter().map(|v| tessel_proto::Choice { value: (*v).into(), label: (*v).into(), note: None }).collect()),
+    };
+    rig.feed(cx, vec![choices("where", &["production", "staging"]), choices("tag", &["v2"]), choices("who", &["Ana", "Sam"])]);
+    let picked = rig.shell.read_with(cx, |s, _| s.wf_form.as_ref().unwrap().picked.iter().map(|(k, v)| (k.clone(), v.label.clone())).collect::<Vec<_>>());
+    assert_eq!(picked, [("tag".to_owned(), "v2".to_owned()), ("where".to_owned(), "staging".to_owned())], "nothing is guessed when there's a choice to make");
 }
 
 #[gpui_kit::test]

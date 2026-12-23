@@ -154,13 +154,22 @@ impl Shell {
         }
         match result {
             Ok(c) => {
+                let field = f.workflow.inputs.iter().find(|i| i.id == input && i.kind == InputKind::Select);
+                let usual = field.and_then(|i| match &i.default {
+                    Some(v) => c.iter().find(|x| Value::String(x.value.clone()) == *v),
+                    None => c.first().filter(|_| c.len() == 1 && !i.optional),
+                }).cloned();
                 if let Some(p) = f.picked.get(&input)
                     && !c.iter().any(|x| Value::String(x.value.clone()) == p.value)
                     && !p.value.is_array()
                 {
                     f.picked.remove(&input);
                 }
-                f.choices.insert(input, Loaded::Ready(c));
+                let open = !f.picked.contains_key(&input);
+                f.choices.insert(input.clone(), Loaded::Ready(c));
+                if let Some(c) = usual.filter(|_| open) {
+                    self.pick_choice(&input, c, false, cx);
+                }
             }
             Err(e) => {
                 f.choices.insert(input, Loaded::Failed(e));
@@ -343,12 +352,22 @@ impl Shell {
         let Some(f) = self.wf_form.as_ref() else { return div().into_any_element() };
         let p = self.palette.get();
         let w = &f.workflow;
+        let missing = |i: &tessel_proto::Input| {
+            !i.optional
+                && i.kind != InputKind::Toggle
+                && match f.texts.get(&i.id) {
+                    Some(state) => state.read(cx).value().trim().is_empty(),
+                    None => !f.picked.contains_key(&i.id),
+                }
+        };
+        let needed: Vec<bool> = w.inputs.iter().map(missing).collect();
         let mut fields = v_flex().gap_4();
-        for i in &w.inputs {
+        for (i, needed) in w.inputs.iter().zip(&needed) {
             let label = h_flex()
                 .gap_1()
                 .child(div().set(Type::Callout).font_weight(FontWeight::MEDIUM).text_color(p.label).child(i.label.clone()))
-                .when(i.optional, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Optional")));
+                .when(i.optional, |d| d.child(div().set(Type::Subheadline).text_color(p.tertiary).child("Optional")))
+                .when(*needed, |d| d.child(div().set(Type::Subheadline).text_color(theme::needs(&p)).child("Needed")));
             let control: AnyElement = match i.kind {
                 InputKind::Text | InputKind::Long | InputKind::Date => match f.texts.get(&i.id) {
                     Some(state) if i.kind != InputKind::Long => super::cards::input(&p, state, format!("wf-field-{}", i.id)).into_any_element(),
@@ -375,11 +394,7 @@ impl Shell {
             };
             fields = fields.child(if i.kind == InputKind::Toggle { h_flex().w_full().justify_between().gap_3().child(label).child(control) } else { v_flex().gap_1p5().child(label).child(control) });
         }
-        let filled = w.inputs.iter().filter(|i| !i.optional && i.kind != InputKind::Toggle).all(|i| match f.texts.get(&i.id) {
-            Some(state) => !state.read(cx).value().trim().is_empty(),
-            None => f.picked.contains_key(&i.id),
-        });
-        let can_run = !f.running && !f.loading() && filled;
+        let can_run = !f.running && !f.loading() && !needed.contains(&true);
         div()
             .id("workflow-layer")
             .absolute()
