@@ -175,7 +175,7 @@ impl Shell {
             .border_color(p.separator)
             .cursor_pointer()
             .hover(|d| d.border_color(p.tertiary))
-            .child(div().w_full().line_clamp(4).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(breakable(&title)))
+            .child(div().w_full().line_clamp(6).text_ellipsis().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(breakable(&title)))
             .child(
                 h_flex()
                     .w_full()
@@ -244,7 +244,7 @@ impl Shell {
                 this.stage_pick_now(Some(id.clone()));
                 cx.notify();
             }))
-            .children(line.map(|l| div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(l)))
+            .children(line.map(|l| div().w_full().line_clamp(4).text_ellipsis().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(l)))
             .children(ask.map(|a| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(p.label).child(a)))
             .when(t.state == TaskState::Review && !led, |d| d.children(self.lane_answers(t, cx).map(|a| div().id(SharedString::from(format!("goal-card-{}-answers", t.id))).w_full().pt(theme::z(4.)).on_click(|_, _, cx| cx.stop_propagation()).child(a))))
             .into_any_element()
