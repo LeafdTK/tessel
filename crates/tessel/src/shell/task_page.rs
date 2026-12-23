@@ -484,7 +484,7 @@ impl Shell {
         let p = self.palette.get();
         let agent = self.agent_of(t);
         let waits = t.session.is_none() && t.worker.is_none() && matches!(t.state, TaskState::Draft | TaskState::Ready | TaskState::Dropped);
-        let mut facts = v_flex().w_full().when(!waits, |d| d.child(fact(&p, "Agent", h_flex().gap(theme::z(8.)).items_center().child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p)).child(div().min_w_0().truncate().child(agent.role)).into_any_element())));
+        let mut facts = v_flex().w_full().child(fact(&p, "Agent", h_flex().gap(theme::z(8.)).items_center().child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p)).child(div().min_w_0().truncate().child(agent.role)).into_any_element()));
         if let Some(url) = t.pr.clone() {
             let ci: Vec<&tessel_proto::task::TaskEvent> = self.task_events.iter().filter(|e| e.task_id == t.id && matches!(e.kind, TaskEventKind::Ci | TaskEventKind::OpenedPr | TaskEventKind::Merging | TaskEventKind::Merged)).collect();
             let how = match t.state {
