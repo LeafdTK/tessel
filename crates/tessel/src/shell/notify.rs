@@ -1,7 +1,7 @@
 use super::cards::*;
 use super::*;
 use chrono::Timelike as _;
-use gpui_kit::component::{Disableable as _, popover::Popover, switch::Switch};
+use gpui_kit::component::{popover::Popover, switch::Switch};
 use serde_json::{Value, json};
 use tessel_proto::Notify;
 
@@ -13,9 +13,9 @@ type Event = (&'static str, &'static str, fn(&Notify) -> bool);
 const EVENTS: [Event; 5] = [
     ("permission", "Needs permission", |n| n.permission),
     ("question", "Asks a question", |n| n.question),
+    ("blocked", "Stops and needs you", |n| n.blocked),
     ("finished", "Finishes", |n| n.finished),
     ("error", "Stops with an error", |n| n.error),
-    ("blocked", "Is blocked on you", |n| n.blocked),
 ];
 
 fn clock(minute: u16) -> String {
@@ -28,7 +28,7 @@ fn words(reason: AttentionReason, note: Option<&str>) -> Option<String> {
         AttentionReason::NeedsInput => "Asked you a question",
         AttentionReason::Finished => "Done",
         AttentionReason::Errored => "Stopped with an error",
-        AttentionReason::Blocked => "Is blocked on you",
+        AttentionReason::Blocked => "Needs you",
         AttentionReason::Unknown => return None,
     };
     Some(note.filter(|n| !n.trim().is_empty()).unwrap_or(plain).to_owned())
@@ -180,9 +180,8 @@ impl Shell {
         let Some(n) = self.daemon_settings.as_ref().and_then(|d| d.notify.clone()) else {
             return page.child(empty(&p, "Restart the daemon to use this."));
         };
-        let any = n.any();
-        let toggle = |id: String, on: bool, able: bool, patch: fn(bool) -> Value, cx: &mut Context<Self>| {
-            Switch::new(SharedString::from(id)).checked(on && able).disabled(!able).on_click(cx.listener(move |this, on: &bool, window, cx| this.set_notify(patch(*on), window, cx)))
+        let toggle = |id: String, on: bool, patch: fn(bool) -> Value, cx: &mut Context<Self>| {
+            Switch::new(SharedString::from(id)).checked(on).on_click(cx.listener(move |this, on: &bool, window, cx| this.set_notify(patch(*on), window, cx)))
         };
 
         let mut events = card_body();
@@ -195,23 +194,19 @@ impl Shell {
         }
         let events = card(&p, "notify-events", "Chats", vec![]).child(events);
 
-        let sound = card(&p, "notify-sound-card", "Sound", vec![toggle("notify-sound".into(), n.sound, any, |on| json!({ "sound": on }), cx).into_any_element()]);
+        let sound = card(&p, "notify-sound-card", "Sound", vec![toggle("notify-sound".into(), n.sound, |on| json!({ "sound": on }), cx).into_any_element()]);
 
-        let able = any && n.quiet.on;
         let times = card_body()
-            .child(line(&p, "quiet-from-row".into(), true).child(line_text(&p, "From".into(), String::new())).child(self.time_picker("quiet-from", n.quiet.from_min, able, |m| json!({ "quiet": { "from_min": m } }), cx)))
-            .child(line(&p, "quiet-to-row".into(), false).child(line_text(&p, "To".into(), String::new())).child(self.time_picker("quiet-to", n.quiet.to_min, able, |m| json!({ "quiet": { "to_min": m } }), cx)));
-        let quiet = card(&p, "notify-quiet", "Quiet hours", vec![toggle("quiet-on".into(), n.quiet.on, any, |on| json!({ "quiet": { "on": on } }), cx).into_any_element()]).child(times);
+            .child(line(&p, "quiet-from-row".into(), true).child(line_text(&p, "From".into(), String::new())).child(self.time_picker("quiet-from", n.quiet.from_min, |m| json!({ "quiet": { "from_min": m } }), cx)))
+            .child(line(&p, "quiet-to-row".into(), false).child(line_text(&p, "To".into(), String::new())).child(self.time_picker("quiet-to", n.quiet.to_min, |m| json!({ "quiet": { "to_min": m } }), cx)));
+        let quiet = card(&p, "notify-quiet", "Quiet hours", vec![toggle("quiet-on".into(), n.quiet.on, |on| json!({ "quiet": { "on": on } }), cx).into_any_element()]).when(n.quiet.on, |d| d.child(times));
 
-        page.child(events).child(sound).child(quiet)
+        page.child(events).when(n.any(), |d| d.child(sound).child(quiet))
     }
 
-    fn time_picker(&self, id: &'static str, now: u16, able: bool, patch: fn(u16) -> Value, cx: &mut Context<Self>) -> impl IntoElement {
+    fn time_picker(&self, id: &'static str, now: u16, patch: fn(u16) -> Value, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity().downgrade();
-        let trigger = super::select::face(&self.palette.get(), SharedString::from(format!("{id}-open")), clock(now), theme::CONTROL_H).w(theme::z(96.)).disabled(!able).when(!able, |b| b.opacity(0.5));
-        if !able {
-            return trigger.into_any_element();
-        }
+        let trigger = super::select::face(&self.palette.get(), SharedString::from(format!("{id}-open")), clock(now), theme::CONTROL_H).w(theme::z(96.));
         let mut times: Vec<u16> = (0..tessel_proto::notify::DAY_MIN).step_by(STEP_MIN as usize).collect();
         if let Err(at) = times.binary_search(&now) {
             times.insert(at, now);

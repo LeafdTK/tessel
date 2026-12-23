@@ -3849,8 +3849,9 @@ fn a_goal_s_card_opens_its_task_and_its_task_leads_back(cx: &mut TestAppContext)
     let mut rig = watching(cx, "busy");
     answer_goal(&mut rig, cx);
     assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-machine-gb05") && !rig.exists(cx, "goal-item-search"));
+    assert!(rig.exists(cx, "goal-asked"), "what was asked for stays in the overview");
     rig.click(cx, "task-part-brief");
-    assert!(rig.exists(cx, "goal-item-search") && !rig.exists(cx, "goal-board"), "one part at a time");
+    assert!(!rig.exists(cx, "goal-asked") && rig.exists(cx, "goal-item-search") && !rig.exists(cx, "goal-board"), "one part at a time");
     rig.click(cx, "task-part-activity");
     assert!(rig.exists(cx, "goal-line-0") && !rig.exists(cx, "goal-item-search"));
     rig.click(cx, "task-part-overview");
@@ -4205,7 +4206,7 @@ fn a_mac_notification_comes_only_for_what_you_chose(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_notifications_page_changes_one_thing_at_a_time_and_dims_what_would_do_nothing(cx: &mut TestAppContext) {
+fn the_notifications_page_changes_one_thing_at_a_time_and_hides_what_would_do_nothing(cx: &mut TestAppContext) {
     use tessel_proto::{Notify, QuietHours};
     let mut rig = notify_rig(cx, Some(Notify::default()));
     rig.shell.update(cx, |s, cx| {
