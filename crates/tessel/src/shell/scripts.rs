@@ -352,36 +352,25 @@ impl Shell {
         let port = self.open_scripts().map_or(0, |(_, p)| *p);
         let mut rows = v_flex().gap(theme::z(8.)).w_full();
         for (i, r) in f.rows.iter().enumerate() {
-            let default = if r.default {
-                div()
-                    .id(SharedString::from(format!("script-{i}-default")))
-                    .px(theme::z(12.))
-                    .set(Type::Callout)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.label)
-                    .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new("The run button starts this one").build(window, cx))
-                    .child("Default")
-                    .into_any_element()
-            } else {
-                theme::button(&p, format!("script-{i}-default"), "Make default", None, theme::ButtonKind::Ghost)
-                    .test_support()
-                    .text_color(p.secondary)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(f) = this.scripts_form.as_mut() {
-                            for (j, r) in f.rows.iter_mut().enumerate() {
-                                r.default = j == i;
-                            }
+            let (icon, said) = if r.default { ("circle-check", "The run button starts this one") } else { ("circle", "Start this one with the run button") };
+            let default = icon_button(&p, format!("script-{i}-default"), icon)
+                .aria_label(said)
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(said).build(window, cx))
+                .text_color(if r.default { p.label } else { p.secondary })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(f) = this.scripts_form.as_mut() {
+                        for (j, r) in f.rows.iter_mut().enumerate() {
+                            r.default = j == i;
                         }
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            };
+                    }
+                    cx.notify();
+                }));
             rows = rows.child(
                 h_flex()
                     .gap(theme::z(8.))
                     .child(div().w(theme::z(104.)).flex_shrink_0().child(input(&p, &r.name, format!("script-{i}-name"))))
                     .child(div().flex_1().min_w_0().child(code_input(&p, &r.command, format!("script-{i}-command"))))
-                    .child(h_flex().w(theme::z(108.)).flex_shrink_0().child(default))
+                    .child(default)
                     .child(icon_button(&p, format!("script-{i}-remove"), "trash").aria_label("Remove").on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.scripts_form.as_mut()
                             && i < f.rows.len()
