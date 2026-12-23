@@ -833,7 +833,13 @@ fn screens_of(pictures: &[String]) -> Vec<usize> {
 fn told_history(notes: &[tessel_proto::task::TaskNote]) -> Vec<(&tessel_proto::task::TaskNote, String)> {
     let mut out: Vec<(&tessel_proto::task::TaskNote, String)> = Vec::new();
     for n in notes {
-        let Some(said) = (if n.by == "tessel" { told(&n.text) } else { Some(if n.by == "decided" { super::now::decision(&n.text) } else { super::sentence(&n.text) }) }) else { continue };
+        let said = match n.by.as_str() {
+            "tessel" => told(&n.text),
+            "decided" => Some(super::now::decision(&n.text)).map(|d| if d.starts_with("Merged") { d } else { format!("Decided: {d}") }),
+            "agent" => Some(format!("Noted: {}", super::sentence(&n.text))),
+            _ => you_did(&n.text),
+        };
+        let Some(said) = said else { continue };
         out.push((n, said));
     }
     let mut kept: Vec<(&tessel_proto::task::TaskNote, String, usize)> = Vec::new();
@@ -845,6 +851,24 @@ fn told_history(notes: &[tessel_proto::task::TaskNote]) -> Vec<(&tessel_proto::t
         kept.push((n, said, times));
     }
     kept.into_iter().map(|(n, said, times)| (n, if times > 1 { format!("{} ({times} times)", said.trim_end_matches('.')) } else { said })).collect()
+}
+
+fn you_did(text: &str) -> Option<String> {
+    let text = text.trim();
+    let act = text.split_once(": sent to ").map(|(act, _)| act);
+    Some(match act.unwrap_or(text) {
+        "take it as it is" => "You took it as it is".to_owned(),
+        "land it" => "You merged it".to_owned(),
+        "drop it" => "You dropped it".to_owned(),
+        "let it decide" => "You let it decide".to_owned(),
+        _ if act.is_some() => return None,
+        t if t.starts_with("marked it ") => format!("You {t}"),
+        t if t.starts_with("its work is in ") => format!("You said {t}"),
+        t => match t.strip_prefix("Chose: ") {
+            Some(what) => format!("You chose: {}", what.replacen(" — ", ". ", 1)),
+            None => format!("You asked: {}", super::sentence(t)),
+        },
+    })
 }
 
 fn told(text: &str) -> Option<String> {
@@ -943,6 +967,17 @@ mod tests {
         assert_eq!(super::told_history(&twice)[0].1, "Stopped python3, which was using too much memory (2 times)");
         let own = [tessel_proto::task::TaskNote { at_ms: 4, by: "decided".into(), text: "This repository makes its own calls, so it decided: “It touches risky code (auth, secrets, migrations or infra), so it's yours to land. The reviewer says: it works.”. Keep it, or tell it what to change.".into() }];
         assert_eq!(super::told_history(&own)[0].1, "Merged, though it touches risky code. The reviewer says: it works.");
+    }
+
+    #[test]
+    fn each_line_of_a_tasks_history_starts_with_what_happened() {
+        let said = |by: &str, text: &str| super::told_history(&[tessel_proto::task::TaskNote { at_ms: 1, by: by.into(), text: text.into() }]).pop().map(|(_, s)| s);
+        assert_eq!(said("you", "keep the field open after an error.").as_deref(), Some("You asked: Keep the field open after an error."));
+        assert_eq!(said("you", "Chose: Stack — Coupons come off the sale price").as_deref(), Some("You chose: Stack. Coupons come off the sale price"));
+        assert_eq!(said("you", "let it decide: sent to w-t1").as_deref(), Some("You let it decide"));
+        assert_eq!(said("you", "a change: sent to w-t1"), None, "what was asked has its own line");
+        assert_eq!(said("decided", "Codes aren't case sensitive: the spec didn't say.").as_deref(), Some("Decided: Codes aren't case sensitive: the spec didn't say."));
+        assert_eq!(said("agent", "the stub runs on port 4010").as_deref(), Some("Noted: The stub runs on port 4010"));
     }
 
     #[test]
