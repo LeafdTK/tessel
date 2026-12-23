@@ -137,10 +137,18 @@ pub(crate) fn joined(all: &[String]) -> String {
     }
 }
 
-pub(crate) fn reach(a: Option<&Access>) -> Vec<(bool, String)> {
-    let Some(a) = a else { return vec![(true, "Files, commands and the web, like any chat".into())] };
+fn homely(path: &str, t: &Crew) -> String {
+    let home = t.folder.strip_suffix(&format!("/tessel/teams/{}", t.id)).filter(|h| !h.is_empty());
+    match home.and_then(|h| path.strip_prefix(h)).filter(|rest| rest.is_empty() || rest.starts_with('/')) {
+        Some(rest) => format!("~{rest}"),
+        None => super::projects::tilde(path),
+    }
+}
+
+pub(crate) fn reach(t: &Crew) -> Vec<(bool, String)> {
+    let Some(a) = &t.access else { return vec![(true, "Files, commands and the web, like any chat".into())] };
     let mut out = vec![(true, "Its own folder".to_owned())];
-    out.extend(a.folders.iter().map(|f| (true, super::projects::tilde(f))));
+    out.extend(a.folders.iter().map(|f| (true, homely(f, t))));
     out.extend(a.servers.iter().map(|(s, tools)| (true, if tools.is_empty() { s.clone() } else { format!("{s}: {}", joined(&tools.iter().map(|t| t.replace('_', " ")).collect::<Vec<_>>())) })));
     out.push((a.web, if a.web { "The web" } else { "No web" }.into()));
     out.push((false, "No commands".into()));
@@ -991,7 +999,7 @@ impl Shell {
             out.push(rail_part(&p, "Schedule", None, when));
         }
         let icon = |yes: bool| Icon::empty().path(if yes { "icons/check.svg" } else { "icons/minus.svg" }).size(theme::z(13.)).flex_shrink_0().text_color(if yes { p.secondary } else { p.tertiary });
-        let mut limits: Vec<AnyElement> = reach(t.access.as_ref()).into_iter().map(|(yes, text)| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(2.)).child(icon(yes))).child(div().flex_1().min_w_0().set(Type::Body).text_color(if yes { p.label } else { p.secondary }).child(text)).into_any_element()).collect();
+        let mut limits: Vec<AnyElement> = reach(t).into_iter().map(|(yes, text)| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(2.)).child(icon(yes))).child(div().flex_1().min_w_0().set(Type::Body).text_color(if yes { p.label } else { p.secondary }).child(text)).into_any_element()).collect();
         if t.access.is_some() {
             limits.push(h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(2.)).child(Icon::empty().path("icons/hand.svg").size(theme::z(13.)).text_color(p.secondary))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child("Asks you for anything else")).into_any_element());
         }
@@ -1200,10 +1208,10 @@ mod tests {
 
     #[test]
     fn what_a_team_can_use_is_said_plainly() {
-        assert_eq!(reach(None).len(), 1);
-        let a = Access { servers: [("mail".to_owned(), vec!["search".to_owned(), "read_thread".to_owned()]), ("docs".to_owned(), vec![])].into(), folders: vec!["/legal".into()], private: true, web: false };
-        let said: Vec<String> = reach(Some(&a)).into_iter().map(|(yes, t)| format!("{}{t}", if yes { "+" } else { "-" })).collect();
-        assert_eq!(said, ["+Its own folder", "+/legal", "+docs", "+mail: search and read thread", "-No web", "-No commands"]);
+        assert_eq!(reach(&Crew::default()).len(), 1);
+        let a = Access { servers: [("mail".to_owned(), vec!["search".to_owned(), "read_thread".to_owned()]), ("docs".to_owned(), vec![])].into(), folders: vec!["/legal".into(), "/home/sam/map".into(), "/home/samantha/map".into()], private: true, web: false };
+        let said: Vec<String> = reach(&Crew { id: "gdpr".into(), folder: "/home/sam/tessel/teams/gdpr".into(), access: Some(a), ..Default::default() }).into_iter().map(|(yes, t)| format!("{}{t}", if yes { "+" } else { "-" })).collect();
+        assert_eq!(said, ["+Its own folder", "+/legal", "+~/map", "+/home/samantha/map", "+docs", "+mail: search and read thread", "-No web", "-No commands"]);
     }
 
     #[test]
