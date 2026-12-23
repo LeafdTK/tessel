@@ -3,6 +3,7 @@ about: Looks things up, writes things down, and checks both before you see them.
 goal: An answer you can act on, with where it came from.
 icon: compass
 kind: Everyday
+light: true
 members:
   - name: Researcher
     model: opus

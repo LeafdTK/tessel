@@ -32,6 +32,29 @@ By question, with both judgements:
   and came last on every question. That's why the General team uses Opus. Sonnet
   is left with short jobs like reading a deadline list.
 
+## Starting clean
+
+An agent normally starts with your skills, connected tools and own `CLAUDE.md`,
+which was about 40,000 tokens here before it read the question. With
+`light: true` a team leaves them out and starts at about 22,000. The same five
+questions, same Opus team, judged twice each:
+
+| | Normal start | Clean start |
+| --- | --- | --- |
+| Score out of 10 | 7.4 | **7.9** |
+| Picked as best | 2 of 10 | **8 of 10** |
+| Wrong claims the judge found, over 10 judgements | 4 | **2** |
+| Cost per answer | $2.87 | **$2.78** |
+| Time per answer | **4m 55s** | 8m 03s |
+
+The General team starts clean because of this, and because its agents read
+strangers' web pages and don't need your Slack or mail while they do.
+
+The time isn't a fair comparison. The two sets ran hours apart, and the hub was
+short on disk during the second. It isn't a saving either: the tokens left out
+are mostly cheap ones, read from cache. The normal-start answers are the ones
+that scored 8.4 in the first table, so one judge's numbers move by a point.
+
 ## How it was done
 
 - Five questions with public sources, one run each.
