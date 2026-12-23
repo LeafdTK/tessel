@@ -125,7 +125,7 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         risk,
         landed: landed.map(str::to_owned),
         pr: pr.map(str::to_owned),
-        issue: (id == "t7a8b").then(|| "https://github.com/you/shop/issues/57".to_owned()),
+        issue: [("t7a8b", 61), ("t9c0d", 57)].iter().find(|(t, _)| *t == id).map(|(_, n)| format!("https://github.com/you/shop/issues/{n}")),
         attachments: vec![],
         land: None,
         ask: (state == TaskState::Review).then(|| "It changes how coupons stack with sales, which the task didn't say. Should a coupon apply on top of a sale price?".to_owned()),
