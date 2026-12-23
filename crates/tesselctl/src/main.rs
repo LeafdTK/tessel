@@ -118,6 +118,11 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             Chrome: for [proof] look in web projects
   tesselctl tidy REPO [--every CRON]        once a week (or as often as you say), an agent files up to 3 small
                                             cleanups for that repository as drafts on the board
+  tesselctl team [ls]                       your teams, and the ones ready to add
+  tesselctl team add|show|rm TEAM           add a ready-made one, see who's in it and its limits, take it away
+  tesselctl team run TEAM/WORK [name=value…]   start a piece of its work
+  tesselctl team say TEAM TEXT…             talk to its lead
+  tesselctl team save TEAM FILE.yaml        change it, or make a new one
   tesselctl fire WORKFLOW [--title T] [--event JSON]   run a workflow as its trigger would (from a webhook,
                                             a script, anything that can run a command)
   tesselctl triggers [--json]               workflows that run by themselves, and when they last did
@@ -1149,6 +1154,52 @@ async fn run() -> anyhow::Result<()> {
                     println!("{:<16} {} patterns  {} colours  used by {apps}{mark}  {}", d.slug, d.patterns.len(), d.colors.len(), d.about);
                     d.problems.iter().for_each(|p| println!("  {p}"));
                 }
+            }
+        }
+        "team" | "teams" => {
+            let rest = std::mem::take(&mut args.rest);
+            let (op, id) = (rest.first().map_or("ls", String::as_str), rest.get(1).cloned());
+            let named = || id.clone().ok_or_else(|| anyhow::anyhow!("usage: tesselctl team {op} {}", if op == "run" { "TEAM/WORK [name=value…]" } else { "TEAM" }));
+            let said = || rest.iter().skip(2).cloned().collect::<Vec<_>>().join(" ");
+            let req = match op {
+                "ls" | "show" => Request::Teams,
+                "add" => Request::TeamAdd { id: named()? },
+                "rm" => Request::TeamRemove { id: named()? },
+                "save" => {
+                    let from = rest.get(2).ok_or_else(|| anyhow::anyhow!("usage: tesselctl team save TEAM FILE.yaml"))?;
+                    Request::TeamSave { id: named()?, yaml: std::fs::read_to_string(from).map_err(|e| anyhow::anyhow!("{from}: {e}"))? }
+                }
+                "remember" | "forget" => Request::TeamRemember { id: named()?, text: said(), forget: op == "forget" },
+                "say" => Request::TeamSay { id: named()?, text: said() },
+                "run" => {
+                    let picked = rest
+                        .iter()
+                        .skip(2)
+                        .map(|p| p.split_once('=').map(|(k, v)| (k.to_owned(), tessel_proto::Pick { value: v.into(), label: v.to_owned() })).ok_or_else(|| anyhow::anyhow!("{p}: give it as name=value")))
+                        .collect::<Result<_, _>>()?;
+                    Request::WorkflowRun { workflow: named()?, picked, cwd: None }
+                }
+                other => bail!("team has no {other}: ls, show, add, run, say, save, remember, forget or rm"),
+            };
+            match client.request(req).await? {
+                Response::Session { summary } => println!("{}  {}", summary.id, summary.goal),
+                Response::Foreman { session } => println!("{}", session.map_or_else(|| "no chat with it yet".to_owned(), |s| s.to_string())),
+                Response::Teams { teams, .. } if op == "show" => {
+                    let want = named()?;
+                    let t = teams.iter().find(|t| t.id == want || t.name.eq_ignore_ascii_case(&want)).ok_or_else(|| anyhow::anyhow!("there's no team called {want}"))?;
+                    if json { println!("{}", serde_json::to_string_pretty(t)?) } else { print!("{}", team_text(t)) }
+                }
+                Response::Teams { teams, .. } if json => println!("{}", serde_json::to_string_pretty(&teams)?),
+                Response::Teams { teams, shelf, added } => {
+                    for t in teams.iter().filter(|t| added.as_ref().is_none_or(|a| *a == t.id)) {
+                        println!("{:<14} {} people  {}", t.id, t.members.len(), t.about);
+                        t.problems.iter().for_each(|p| println!("  {p}"));
+                    }
+                    if op == "ls" && !shelf.is_empty() {
+                        println!("ready to add: {}", shelf.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", "));
+                    }
+                }
+                _ => bail!("unexpected reply"),
             }
         }
         "calendar" => {
@@ -2350,6 +2401,34 @@ fn task_detail(t: &tessel_proto::task::Task) -> Vec<String> {
     if let Some(f) = t.failure {
         out.push(format!("failure  {}", f.word()));
     }
+    out
+}
+
+fn team_text(t: &tessel_proto::team::Team) -> String {
+    let mut out = format!("{}: {}\n{}\n", t.name, t.goal, t.about);
+    for m in &t.members {
+        out.push_str(&format!("  {}: {}\n", m.name, m.does));
+    }
+    for w in &t.workflows {
+        let on = w.on.iter().map(|t| format!(", {}", t.describe())).collect::<String>();
+        let with = w.inputs.iter().map(|i| format!(" {}=", i.id)).collect::<String>();
+        out.push_str(&format!("{}{with}  {}{on}\n", w.id, w.name));
+    }
+    if let Some(a) = &t.access {
+        let tools: Vec<String> = a.servers.iter().map(|(s, only)| if only.is_empty() { s.clone() } else { format!("{s} ({})", only.join(", ")) }).collect();
+        out.push_str(&format!(
+            "limits: no commands{}, tools: {}{}\n",
+            if a.web { "" } else { ", no web" },
+            if tools.is_empty() { "none".to_owned() } else { tools.join(", ") },
+            if a.private { ", private: anything else asks you first" } else { "" }
+        ));
+    }
+    if !t.calls.is_empty() {
+        out.push_str(&format!("can call: {}\n", t.calls.join(", ")));
+    }
+    t.memory.iter().for_each(|m| out.push_str(&format!("remembers: {m}\n")));
+    out.push_str(&format!("works in {}\n", t.folder));
+    t.problems.iter().for_each(|p| out.push_str(&format!("to fix: {p}\n")));
     out
 }
 

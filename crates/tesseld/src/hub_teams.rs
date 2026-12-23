@@ -34,7 +34,7 @@ fn given(w: &Workflow, with: BTreeMap<String, String>) -> Result<BTreeMap<String
 }
 
 impl Hub {
-    fn from_agent(&self, client: ClientId) -> Option<SessionId> {
+    fn asking_agent(&self, client: ClientId) -> Option<SessionId> {
         self.clients.get(&client).filter(|c| !c.person).and_then(|c| c.chat).map(crate::peer::Chat::session)
     }
 
@@ -72,7 +72,7 @@ impl Hub {
     }
 
     pub(super) fn team_may(&self, client: ClientId, req: &Request) -> Result<(), RpcError> {
-        let Some(me) = self.from_agent(client).filter(|s| self.named_team(*s).is_some() && self.kept_in(*s)) else { return Ok(()) };
+        let Some(me) = self.asking_agent(client).filter(|s| self.named_team(*s).is_some() && self.kept_in(*s)) else { return Ok(()) };
         let may = match req {
             Request::Hello { .. } | Request::Presence | Request::Teams | Request::TeamCall { .. } | Request::TeamRemember { .. } => true,
             Request::Ask { session, .. } | Request::SurfaceOp { session, .. } | Request::SessionNotify { session, .. } => *session == me,
@@ -84,7 +84,7 @@ impl Hub {
     pub(super) fn teams(&self, client: ClientId, added: Option<String>) -> Response {
         let mut teams = crate::team::all(&self.cfg.paths.home);
         let leads = load_leads(&self.cfg.paths.home);
-        let own = self.from_agent(client).and_then(|s| self.named_team(s)).map(|(id, _)| id);
+        let own = self.asking_agent(client).and_then(|s| self.named_team(s)).map(|(id, _)| id);
         for t in &mut teams {
             t.lead = leads.get(&t.id).copied().filter(|s| self.sessions.contains_key(s));
             if t.private() && !self.a_person(client) && own.as_ref() != Some(&t.id) {
@@ -111,7 +111,7 @@ impl Hub {
     }
 
     pub(super) fn team_remember(&mut self, client: ClientId, id: &str, text: &str, forget: bool) -> Result<Response, RpcError> {
-        let own = self.from_agent(client).and_then(|s| self.named_team(s)).is_some_and(|(t, _)| t == id);
+        let own = self.asking_agent(client).and_then(|s| self.named_team(s)).is_some_and(|(t, _)| t == id);
         if !own || forget {
             self.only_a_person(client)?;
         }
@@ -229,7 +229,7 @@ impl Hub {
     }
 
     pub(super) fn team_call(&mut self, client: ClientId, workflow: &str, with: BTreeMap<String, String>) -> Result<Response, RpcError> {
-        let Some(from) = self.from_agent(client) else {
+        let Some(from) = self.asking_agent(client) else {
             return Err(RpcError::new(ErrorCode::Invalid, "teams call each other; start a team's work with run"));
         };
         if workflow.is_empty() {
@@ -250,7 +250,7 @@ impl Hub {
 
     pub(super) fn run_asked(&mut self, client: ClientId, workflow: String, picked: BTreeMap<String, Pick>, cwd: Option<String>) -> Result<Response, RpcError> {
         if split(&workflow).is_some()
-            && let Some(from) = self.from_agent(client)
+            && let Some(from) = self.asking_agent(client)
         {
             let with = picked.into_iter().map(|(k, p)| (k, crate::workflow::plain(&p.value))).collect();
             let run = self.call(from, &workflow, with)?;
