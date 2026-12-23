@@ -190,7 +190,7 @@ impl Shell {
                     .min_w_0()
                     .gap(theme::z(2.))
                     .child(div().set(Type::Body).text_color(p.label).truncate().child(COMMANDS[at].title))
-                    .children(clash.as_ref().map(|why| div().set(Type::Subheadline).text_color(p.blocked).child(why.clone()))),
+                    .children(clash.as_ref().map(|why| div().set(Type::Subheadline).text_color(p.failed).child(why.clone()))),
             )
             .when(self.ui.shortcuts.is_changed(at), |d| {
                 d.child(
@@ -211,7 +211,7 @@ impl Shell {
                     .outline()
                     .small()
                     .w(theme::z(132.))
-                    .when(clash.is_some(), |b| b.border_color(p.blocked))
+                    .when(clash.is_some(), |b| b.border_color(p.failed))
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| this.record_shortcut(at, window, cx))),
             )

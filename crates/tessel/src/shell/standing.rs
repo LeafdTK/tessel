@@ -68,7 +68,7 @@ impl Shell {
                 .pl(theme::z(10.5))
                 .pr(theme::z(4.))
                 .gap(theme::z(8.))
-                .child(Icon::empty().path("icons/gauge.svg").size(theme::z(13.)).text_color(p.blocked))
+                .child(Icon::empty().path("icons/gauge.svg").size(theme::z(13.)).text_color(p.secondary))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(wait_words(&limit, wait, s.queued.len(), now_ms())))
                 .children(s.queued.is_empty().then(|| {
                     theme::button(&p, "limit-carry-on", if on { "Don't resume" } else { "Resume then" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| {
