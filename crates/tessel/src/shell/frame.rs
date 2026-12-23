@@ -430,10 +430,9 @@ impl Shell {
             }
             Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![map("work-map"), self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
             Focus::Task(t) => {
-                let mut crumbs = vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }, self.team_crumb("work-team", &t.repo)];
+                let mut crumbs = vec![map("work-map"), self.team_crumb("work-team", &t.repo)];
                 if let Some(goal) = t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)) {
-                    crumbs[0] = Crumb { id: format!("task-goal-{}", t.id), project: false, long: true, label: goal.title.clone(), go: to(&goal.id) };
-                    crumbs.swap(0, 1);
+                    crumbs.push(Crumb { id: format!("task-goal-{}", t.id), project: false, long: true, label: goal.title.clone(), go: to(&goal.id) });
                 }
                 Place { crumbs, lead: None, title: t.title.clone(), side: None, acts: self.task_acts(t, cx) }
             }
@@ -462,7 +461,7 @@ impl Shell {
                         .aria_label(SharedString::from(c.label.clone()))
                         .flex_shrink(if tight || c.long { 1.0 } else { 0.0 })
                         .min_w(theme::z(if c.project { 32. } else { 44. }))
-                        .max_w(theme::z(180.))
+                        .when(!c.long, |d| d.max_w(theme::z(180.)))
                         .h(theme::z(26.))
                         .px(theme::z(6.))
                         .gap(theme::z(7.))
