@@ -503,7 +503,7 @@ impl Shell {
         let mut all: Vec<Piece> = Vec::new();
         match part {
             Part::Activity => all.extend(self.goal_timeline(goal, &kids, cx)),
-            Part::Brief => all.extend(list),
+            Part::Brief => all.extend(list.map(|(_, side, body)| (SharedString::default(), side, body))),
             _ => {
                 let led = self.goal_led(goal, &kids);
                 if let Some(t) = led {
@@ -921,8 +921,8 @@ impl Shell {
                     .child(v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().w_full().set(Type::Body).text_color(p.label).child(l.text)).children(l.under.map(|u| div().w_full().set(Type::Subheadline).text_color(p.secondary).child(u)))),
             );
         }
-        let side = long.then(|| self.goal_side(key, open, "Show all", "Show less", cx));
-        Some(("Activity".into(), side, list.into_any_element()))
+        let more = long.then(|| self.goal_more(key, open, "Show all", "Show less", cx));
+        Some((SharedString::default(), None, v_flex().w_full().gap(theme::z(8.)).items_start().child(list).children(more).into_any_element()))
     }
 
     fn goal_list(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<Piece> {

@@ -108,12 +108,13 @@ pub(crate) fn status_line(word: &str, step: &str) -> String {
 }
 
 fn block(p: &Palette, first: bool, title: impl Into<SharedString>, side: Option<AnyElement>, body: impl IntoElement) -> Div {
+    let title = title.into();
     v_flex()
         .w_full()
         .min_w_0()
         .gap(theme::z(12.))
         .when(!first, |d| d.pt(theme::z(24.)).border_t_1().border_color(p.separator))
-        .child(h_flex().w_full().min_h(theme::z(20.)).gap(theme::z(12.)).items_center().child(div().flex_1().min_w_0().set(Type::Headline).text_color(p.label).child(title.into())).children(side))
+        .when(!title.is_empty() || side.is_some(), |d| d.child(h_flex().w_full().min_h(theme::z(20.)).gap(theme::z(12.)).items_center().child(div().flex_1().min_w_0().set(Type::Headline).text_color(p.label).child(title)).children(side)))
         .child(body)
 }
 
