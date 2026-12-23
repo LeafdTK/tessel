@@ -35,7 +35,7 @@ fn chat(n: u128, goal: &str, state: RunState, cost: f64, proof: Option<Proof>) -
         id: sid(n),
         goal: goal.into(),
         cwd: format!("/Users/you/code/shop-{n}"),
-        worktree: Some(WorktreeInfo { repo: "/Users/you/code/shop".into(), branch: format!("tessel/t{n}") }),
+        worktree: Some(WorktreeInfo { repo: "/Users/you/code/shop".into(), branch: branch(n) }),
         parent: None,
         activity: (state == RunState::Working).then(|| "running cargo test".into()),
         activity_since_ms: Some(now() - 40_000),
@@ -92,7 +92,7 @@ fn proof(shot: Option<&Path>) -> Proof {
         ],
         findings: vec![
             finding("look", "cart.png", None, Severity::Warn, Some("roomy-controls"), "The Apply button touches the coupon field", "Bottom right of the cart: no gap between the field and the button."),
-            finding("correctness", "src/coupon.rs", Some(88), Severity::Warn, None, "An expired coupon still applies until midnight UTC", "expires_at is compared to the local date, not the instant."),
+            finding("correctness", "src/cart/coupon.rs", Some(12), Severity::Warn, None, "An expired coupon still applies until midnight UTC", "expires_at is compared to the local date, not the instant."),
             finding("scope", "src/cart/view.rs", Some(12), Severity::Note, None, "Renames a helper the change doesn't need", "cart_total became total_for."),
         ],
         reviewers: vec![
@@ -1374,9 +1374,13 @@ pub(crate) fn set_up_box(s: &mut Shell, step: &str) {
     s.hosts.run = Some(setup_run(host, step == "ready"));
 }
 
+fn branch(n: u128) -> String {
+    if n == 1 { "coupons".into() } else { format!("tessel/t{n}") }
+}
+
 fn setup_run(host: String, ready: bool) -> crate::shell::hosts::SetupRun {
     let step = |name: &str, notes: &[&str]| (name.to_owned(), notes.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
-    let mut steps = vec![step("Reaching sam@devbox.example.com over ssh", &[]), step("Copying tessel to devbox (linux x86_64)", &["tesseld, 12.3 MB"])];
+    let mut steps = vec![step(&format!("Reaching sam@{host}.example.com over ssh"), &[]), step(&format!("Copying tessel to {host} (linux x86_64)"), &["tesseld, 12.3 MB"])];
     if ready {
         steps[1].1.push("tesselctl, 4.1 MB".into());
         steps.extend([step("Letting this Mac in", &[]), step("Starting tessel's service", &[]), step("Installing Claude Code", &[]), step("Bringing your Claude", &["1.4 MB"]), step("Connecting over QUIC", &[])]);
@@ -1400,8 +1404,13 @@ fn changed(path: &str) -> tessel_proto::task::FileStat {
 
 fn demo_diff(path: &str) -> String {
     let body = match path {
-        "src/cart/coupon.rs" => "@@ -12,7 +12,10 @@ impl Coupon {\n     pub fn apply(&self, line: &Line) -> Money {\n-        let base = line.price;\n+        let base = line.sale.unwrap_or(line.price);\n+        if self.expired(now()) {\n+            return Money::ZERO;\n+        }\n         match self.kind {\n             Kind::Percent(p) => base * p / 100,\n-            Kind::Fixed(f) => f,\n+            Kind::Fixed(f) => f.min(base),\n         }\n     }\n",
+        "src/cart/coupon.rs" => "@@ -10,7 +10,10 @@ impl Coupon {\n     pub fn apply(&self, line: &Line) -> Money {\n-        let base = line.price;\n+        let base = line.sale.unwrap_or(line.price);\n+        if self.expired(now()) {\n+            return Money::ZERO;\n+        }\n         match self.kind {\n             Kind::Percent(p) => base * p / 100,\n-            Kind::Fixed(f) => f,\n+            Kind::Fixed(f) => f.min(base),\n         }\n     }\n",
         "src/cart/view.rs" => "@@ -40,2 +40,5 @@ fn summary(cart: &Cart) -> Html {\n     rows.push(line(\"Subtotal\", cart.subtotal()));\n+    if let Some(c) = &cart.coupon {\n+        rows.push(line(&format!(\"Coupon {}\", c.code), -cart.discount()));\n+    }\n     rows.push(total(cart.total()));\n",
+        "src/product/stock.rs" => "@@ -8,4 +8,9 @@ impl Product {\n     pub fn stock(&self) -> u32 {\n         self.stock\n     }\n+\n+    pub fn stock_left(&self, cache: &Counts) -> Option<u32> {\n+        let left = cache.get(self.id).unwrap_or(self.stock);\n+        (left <= LOW).then_some(left)\n+    }\n }\n",
+        "src/hooks/retry.rs" => "@@ -21,5 +21,8 @@ impl Hook {\n     fn next_try(&self) -> Option<Duration> {\n-        None\n+        if self.age() > DAY {\n+            return None;\n+        }\n+        Some((FIRST * 2u32.pow(self.tries)).min(MOST))\n     }\n \n     fn send(&self) -> Result<Status> {\n",
+        "src/sitemap.rs" => "@@ -0,0 +1,11 @@\n+pub fn sitemap(shop: &Shop) -> Xml {\n+    let mut out = Xml::new(\"urlset\");\n+    for page in shop.pages().filter(|p| p.public) {\n+        out.push(url(&page.path, page.changed));\n+    }\n+    for product in shop.products() {\n+        out.push(url(&product.path(), product.changed));\n+    }\n+    out\n+}\n+\n",
+        "src/search/pods.rs" => "@@ -14,4 +14,7 @@ impl Search {\n     pub fn run(&self, pods: &[Pod]) -> Matches {\n-        self.one(&pods[0])\n+        let mut all: Vec<Match> = pods.iter().flat_map(|p| self.one(p)).collect();\n+        all.sort_by_key(|m| m.at);\n+        all.dedup_by_key(|m| (m.at, m.line));\n+        all.into()\n     }\n }\n",
+        "src/export/csv.rs" => "@@ -0,0 +1,8 @@\n+pub fn rows(table: &Table) -> String {\n+    let mut out = header(&table.columns);\n+    for row in &table.rows {\n+        out.push_str(&line(row));\n+    }\n+    out\n+}\n+\n",
         _ => "@@ -0,0 +1,6 @@\n+#[test]\n+fn coupon_stacks_with_sale() {\n+    let cart = cart_with(sale(68, 54), coupon(\"SPRING10\"));\n+    assert_eq!(cart.total(), Money::cents(4860));\n+}\n+\n",
     };
     let old = if body.starts_with("@@ -0,0") { "/dev/null".to_owned() } else { format!("a/{path}") };

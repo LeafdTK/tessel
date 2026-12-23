@@ -42,7 +42,7 @@ fn answer(req: &Request) -> Option<Response> {
         Request::GitWorkTree { .. } => json!({"kind": "work_tree", "tree": {"is_repo": true, "staged": [changes()[0]], "unstaged": [changes()[1], changes()[2], changes()[3]]}}),
         Request::Processes => json!({"kind": "processes", "procs": [
             {"pid": 4021, "ppid": 1, "session": super::sid(2), "name": "vite", "command": "node node_modules/.bin/vite --port 5173", "kind": "command", "age_secs": 5400, "rss_bytes": 183_000_000u64, "cpu": 1.4, "ports": [5173], "children": 2, "left_behind": true},
-            {"pid": 4090, "ppid": 800, "session": super::sid(1), "name": "cargo", "command": "cargo test -q checkout::coupon --workspace --all-features", "kind": "command", "age_secs": 42, "rss_bytes": 912_000_000u64, "cpu": 312.0, "children": 9},
+            {"pid": 4090, "ppid": 800, "session": super::sid(2), "name": "cargo", "command": "cargo test -q product::stock --workspace --all-features", "kind": "command", "age_secs": 42, "rss_bytes": 912_000_000u64, "cpu": 312.0, "children": 9},
             {"pid": 4100, "ppid": 800, "session": super::sid(3), "name": "Chromium", "command": "chromium --headless", "kind": "browser", "age_secs": 600, "rss_bytes": 402_000_000u64, "cpu": 0.2, "children": 6}
         ]}),
         Request::FolderInfo { path } => json!({"kind": "folder_info", "git_root": path}),
@@ -107,7 +107,7 @@ pub fn reply(cmd: &Cmd) -> Vec<UiEvent> {
     let one = |e: Option<UiEvent>| e.into_iter().collect::<Vec<_>>();
     match cmd {
         Cmd::Ask { tag, req } => one(answer(req).map(|r| UiEvent::Answer { tag, result: Ok(r) })),
-        Cmd::Git(session) => one(made("git", json!({"is_repo": true, "branch": "coupons", "base": "origin/main", "ahead": 2, "files": changes(), "added": 14, "removed": 2})).map(|summary| UiEvent::Git { session: *session, summary })),
+        Cmd::Git(session) => one(made("git", json!({"is_repo": true, "branch": super::branch(session.0.as_u128()), "base": "origin/main", "ahead": 3, "files": changes(), "added": 14, "removed": 2})).map(|summary| UiEvent::Git { session: *session, summary })),
         Cmd::Diff { session, path } => one(made("diff", json!({"path": path, "unified": super::demo_diff(path), "old": "", "new": CODE})).map(|diff| UiEvent::Diff { session: *session, diff })),
         Cmd::List { session, path } => {
             let entries = if path.is_empty() || path == "." {
@@ -227,7 +227,7 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
 
 pub(super) fn found(text: &str) -> serde_json::Value {
     json!({"kind": "in_files", "text": text, "more": false, "files": [
-            {"path": "src/cart/coupon.rs", "lines": [{"line": 3, "text": "pub struct Coupon {"}, {"line": 12, "text": "impl Coupon {"}, {"line": 41, "text": "pub fn apply(coupon: &Coupon, cart: &Cart) -> Result<Money, CouponError> {"}]},
+            {"path": "src/cart/coupon.rs", "lines": [{"line": 3, "text": "pub struct Coupon {"}, {"line": 9, "text": "impl Coupon {"}, {"line": 10, "text": "    pub fn apply(&self, line: &Line) -> Money {"}]},
             {"path": "tests/coupon_expiry_and_rounding_across_currencies.rs", "lines": [{"line": 8, "text": "let coupon = Coupon::percent(20).expires(yesterday());"}]},
             {"path": "src/cart/view.rs", "lines": [{"line": 77, "text": "field(\"Coupon code\", &mut self.coupon)"}]},
             {"path": "README.md", "lines": [{"line": 19, "text": "Coupons apply after the sale price."}]}
@@ -273,15 +273,15 @@ pub(super) fn to_fix() -> tessel_proto::PrFeedback {
             id: "check-unit".into(),
             name: FAILED[0].into(),
             url: Some("https://github.com/acme/shop/actions/runs/1".into()),
-            log: "running 214 tests\ntest cart::coupon::fixed_never_below_zero ... FAILED\n\nassertion `left == right` failed\n  left: Money(-250)\n right: Money(0)\n  at src/cart/coupon.rs:88:9\n\ntest result: FAILED. 213 passed; 1 failed".into(),
+            log: "running 214 tests\ntest cart::coupon::fixed_never_below_zero ... FAILED\n\nassertion `left == right` failed\n  left: Money(-250)\n right: Money(0)\n  at src/cart/coupon.rs:17:31\n\ntest result: FAILED. 213 passed; 1 failed".into(),
         }, tessel_proto::FailedCheck {
             id: "check-lint".into(),
             name: FAILED[1].into(),
             url: Some("https://github.com/acme/shop/actions/runs/1".into()),
-            log: "error: this `if` has identical blocks\n  --> src/cart/coupon.rs:41:9".into(),
+            log: "error: this `if` has identical blocks\n  --> src/cart/coupon.rs:12:9".into(),
         }],
         comments: vec![
-            comment("c1", "samortiz", "This rounds up for half cents. Accounting wants it rounded down, the same way the refund code does it, or the two won't add up at the end of the month.", Some("changes requested"), Some(("src/cart/coupon.rs", 88))),
+            comment("c1", "samortiz", "This rounds up for half cents. Accounting wants it rounded down, the same way the refund code does it, or the two won't add up at the end of the month.", Some("changes requested"), Some(("src/cart/coupon.rs", 16))),
             comment("c2", "kimlee", "Can the field keep focus after a refused code?", None, Some(("src/cart/view.rs", 12))),
         ],
         ..Default::default()
