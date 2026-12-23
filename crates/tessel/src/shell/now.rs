@@ -298,7 +298,7 @@ impl Shell {
     fn team_need(&self, t: &tessel_proto::team::Team, roomy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
-        let lead = t.problems.first().map(|x| super::teams::problem_words(x)).unwrap_or_default();
+        let lead = t.problems.first().map(|x| self.problem_text(x)).unwrap_or_default();
         self.need_row(format!("now-team-{}", t.id), super::teams::tile(t, 22., &p).into_any_element(), &t.name, &lead, false, roomy)
             .child(self.need_act(&frame::Thing::Team(t), "now", false, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))

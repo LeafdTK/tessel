@@ -161,9 +161,9 @@ pub(crate) fn joined(all: &[String]) -> String {
     }
 }
 
-pub(crate) fn problem_words(said: &str) -> String {
+pub(crate) fn problem_words(said: &str, named: impl Fn(&str) -> Option<String>) -> String {
     let called = said.split_once(": it calls ").and_then(|(flow, to)| Some((flow, to.strip_suffix(NOT_CALLED)?)));
-    called.map_or_else(|| sentence(said), |(flow, to)| format!("{} calls {to}, but this team can't call it", sentence(flow)))
+    called.map_or_else(|| sentence(said), |(flow, to)| format!("{} calls {}, but this team can't call it", sentence(flow), named(to).unwrap_or_else(|| to.to_owned())))
 }
 
 pub(crate) fn file_name(path: &str) -> &str {
@@ -954,7 +954,7 @@ impl Shell {
             .test_support()
             .w_full()
             .gap(theme::z(12.))
-            .child(v_flex().w_full().gap(theme::z(8.)).children(t.problems.iter().map(|x| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(1.)).child(mark(Mark::Needs, false, &p))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(problem_words(x))))))
+            .child(v_flex().w_full().gap(theme::z(8.)).children(t.problems.iter().map(|x| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(1.)).child(mark(Mark::Needs, false, &p))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(self.problem_text(x))))))
             .child(if here {
                 h_flex()
                     .gap(theme::z(8.))
@@ -972,6 +972,15 @@ impl Shell {
                 div().set(Type::Body).text_color(p.secondary).child(format!("Its file is {} on this machine's tessel", super::projects::tilde(&file))).into_any_element()
             })
             .into_any_element()
+    }
+
+    pub(crate) fn problem_text(&self, said: &str) -> String {
+        problem_words(said, |to| {
+            let (team, _) = tessel_proto::team::split(to)?;
+            let known = self.crew(team).or_else(|| self.teams_page.shelf.iter().find(|t| t.id == team))?;
+            let flow = known.workflows.iter().find(|w| w.id == to)?;
+            Some(format!("\"{}\" from {}", flow.name, known.name))
+        })
     }
 
     pub(crate) fn crew_file(&self, t: &Crew) -> String {
@@ -1311,9 +1320,11 @@ mod tests {
 
     #[test]
     fn what_is_wrong_is_said_as_this_team_s_own() {
-        assert_eq!(problem_words("Welcome a partner: it calls legal/contract, which isn't in the team's calls"), "Welcome a partner calls legal/contract, but this team can't call it");
-        assert_eq!(problem_words("it can't be read: line 3"), "It can't be read: line 3");
-        assert_eq!(problem_words("Letters: step \"A\" is for Writer, who isn't in the team"), "Letters: step \"A\" is for Writer, who isn't in the team");
+        let words = |said: &str| problem_words(said, |to| (to == "general/write").then(|| "\"Write something\" from General".to_owned()));
+        assert_eq!(words("Welcome a partner: it calls legal/contract, which isn't in the team's calls"), "Welcome a partner calls legal/contract, but this team can't call it");
+        assert_eq!(words("Welcome a partner: it calls general/write, which isn't in the team's calls"), "Welcome a partner calls \"Write something\" from General, but this team can't call it");
+        assert_eq!(words("it can't be read: line 3"), "It can't be read: line 3");
+        assert_eq!(words("Letters: step \"A\" is for Writer, who isn't in the team"), "Letters: step \"A\" is for Writer, who isn't in the team");
     }
 
     #[test]

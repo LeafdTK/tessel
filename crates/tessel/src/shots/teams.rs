@@ -68,7 +68,7 @@ fn all() -> Value {
 fn broken() -> Value {
     json!({"id": "partners", "name": "Partner onboarding and renewals", "icon": "handshake", "goal": "Partners hear back within a day.", "members": [{"name": "Greeter", "does": "Answers first."}],
         "workflows": [flow("partners/welcome", "Welcome a partner", "handshake", "First mail, contract, first call", json!([step("Write to them", "Closer")]), json!([]))],
-        "problems": ["Welcome a partner: step \"Write to them\" is for Closer, who isn't in the team", "Welcome a partner: it calls legal/contract, which isn't in the team's calls"]})
+        "problems": ["Welcome a partner: step \"Write to them\" is for Closer, who isn't in the team", "Welcome a partner: it calls general/write, which isn't in the team's calls"]})
 }
 
 fn long() -> Value {

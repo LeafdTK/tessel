@@ -4766,6 +4766,8 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
     assert!(rig.exists(cx, "team-problems") && rig.exists(cx, "team-edit") && !rig.exists(cx, "team-send"));
     assert!(rig.exists(cx, "team-form-open"), "the workflow is what's wrong, so who is in it can still be changed");
     assert!(rig.exists(cx, "team-calls-none"), "who it can call is what's missing");
+    let said = rig.shell.read_with(cx, |s, _| s.crew("partners").unwrap().problems.iter().map(|x| s.problem_text(x)).collect::<Vec<_>>());
+    assert_eq!(said[1], "Welcome a partner calls \"Write something\" from General, but this team can't call it");
     assert!(rig.shell.read_with(cx, |s, _| s.crew_file(s.crew("partners").unwrap()).ends_with("teams/partners/TEAM.yaml")), "who is in it and who it calls are in the team's own file");
     team_asks(&mut rig);
     rig.click(cx, "team-reload");
