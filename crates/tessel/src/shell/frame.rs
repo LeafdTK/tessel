@@ -586,6 +586,7 @@ impl Shell {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)));
         let mut way = h_flex().flex_1().min_w_0().gap(theme::z(2.)).items_center();
         let tight = self.bar_tight();
+        let deep = place.crumbs.iter().any(|c| c.long);
         for c in place.crumbs {
             let go = c.go;
             way = way
@@ -617,8 +618,9 @@ impl Shell {
         way = way.child(
             h_flex()
                 .id("place-title")
-                .flex_shrink(1.0)
+                .flex_shrink(if deep { 0. } else { 1. })
                 .min_w_0()
+                .when(deep, |d| d.max_w(relative(0.75)))
                 .px(theme::z(6.))
                 .gap(theme::z(8.))
                 .items_center()
