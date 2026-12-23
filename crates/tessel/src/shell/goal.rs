@@ -204,6 +204,11 @@ fn walked(tried: &[Tried]) -> Option<String> {
     (!tried.is_empty()).then(|| format!("{real} of {} work", tried.len()))
 }
 
+fn walked_whole(tried: &[Tried]) -> Option<String> {
+    let partly = tried.iter().filter(|t| t.ok && t.how == Some(How::StandIn)).count();
+    walked(tried).map(|w| if partly > 0 { format!("{w}, {partly} partly checked") } else { w })
+}
+
 pub(crate) fn walk_brief(tried: &[Tried]) -> Option<String> {
     let real = |t: &Tried| t.ok && !matches!(t.how, Some(How::StandIn | How::NotRun));
     let works = tried.iter().filter(|t| real(t)).count();
@@ -560,7 +565,7 @@ impl Shell {
         let led = self.goal_led(goal, kids);
         let says = match goal.state {
             TaskState::Dropped => String::new(),
-            _ if over => walked(&goal.tried).map_or_else(|| goal.title.clone(), |w| format!("{} things work", w.trim_end_matches(" work"))),
+            _ if over => walked_whole(&goal.tried).unwrap_or_else(|| goal.title.clone()),
             _ if led.is_some_and(|t| t.ask.is_some() || t.id != goal.id) => led.map(|t| self.task_says(t)).unwrap_or_default(),
             _ => goal.title.clone(),
         };
@@ -1104,6 +1109,9 @@ mod tests {
         let tried = |title: &str, ok, said: &str| Tried { id: String::new(), title: title.into(), ok, said: said.into(), ms: 0, cost_usd: 0.0, holdout: false, broken: false, how: Some(How::Real) };
         assert_eq!(walk_brief(&[]), None);
         assert_eq!(walk_brief(&[tried("Search", true, "Typed 80."), tried("Stop", true, "Pressed it.")]).as_deref(), Some("All 2 things work."));
+        let stand_in = Tried { how: Some(How::StandIn), ..tried("Sign", true, "Opened on the same Mac.") };
+        assert_eq!(walked_whole(&[tried("Search", true, "Typed 80."), stand_in]).as_deref(), Some("1 of 2 work, 1 partly checked"));
+        assert_eq!(walked_whole(&[tried("Search", true, "Typed 80.")]).as_deref(), Some("1 of 1 work"));
         assert_eq!(walk_brief(&[tried("Search", true, "Typed 80."), tried("Stop", false, "Pressed it. The row didn't go.")]).as_deref(), Some("1 of 2 things work.\n\n**Stop**: The row didn't go."));
     }
 
