@@ -414,7 +414,7 @@ impl Shell {
 
     pub(crate) fn crew_work(&self, t: &Crew, here: impl Fn(&Thing<'_>) -> bool) -> State {
         let repos = self.crew_repos(t);
-        let mine: Vec<(Thing<'_>, Mark)> = self.things().into_iter().filter(|(x, _)| here(x) && self.crew_has(t, &repos, x)).collect();
+        let mine: Vec<(Thing<'_>, Mark)> = self.sorted(self.things().into_iter().filter(|(x, _)| here(x) && self.crew_has(t, &repos, x)).collect());
         let tally = Tally::of(mine.iter().map(|(_, m)| *m));
         let mut jobs: Vec<Job> = Vec::new();
         for (x, m) in &mine {
@@ -430,7 +430,7 @@ impl Shell {
                 jobs.push(self.chat_job(t, s, Mark::Done));
             }
         }
-        jobs.sort_by_cached_key(|j| (job_order(j.mark), j.age()));
+        jobs.sort_by_cached_key(|j| (job_order(j.mark), (j.mark == Mark::Done).then(|| j.age())));
         let since = now_ms().saturating_sub(WEEK_MS);
         let done = jobs.iter().filter(|j| j.mark == Mark::Done && j.at_ms >= since).count();
         State { tally, done, jobs }
