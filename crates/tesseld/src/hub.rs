@@ -163,6 +163,7 @@ pub struct Create {
     fork: Option<Fork>,
     task: Option<String>,
     linked: Vec<String>,
+    team: Option<String>,
 }
 
 /// what a forked session carries on from.
@@ -215,6 +216,13 @@ struct RunLive {
     cost_from: f64,
     busy_seen: bool,
     term: Option<TermId>,
+    #[serde(default)]
+    waits: Option<SessionId>,
+}
+
+fn headline(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    if line.chars().count() <= 100 { line.to_owned() } else { format!("{}…", line.chars().take(99).collect::<String>().trim_end()) }
 }
 
 const DOC_NOTE: &str = "\n\nWhen you're done, reply with the whole document in Markdown as your final message and nothing else: no preamble, no sign-off. It's kept exactly as you write it.";
@@ -947,7 +955,7 @@ impl Hub {
                 }
             }
             HubMsg::Request { client, id, req } => {
-                let stop = matches!(req, Request::Shutdown) && self.support_may(client, &req).is_ok();
+                let stop = matches!(req, Request::Shutdown) && self.support_may(client, &req).and_then(|()| self.team_may(client, &req)).is_ok();
                 if let Some(result) = self.request(client, id, req) {
                     self.respond(client, id, result);
                 }
@@ -1215,7 +1223,7 @@ impl Hub {
         if !ready && !matches!(req, Request::Hello { .. }) {
             return Some(Err(RpcError::new(ErrorCode::NotReady, "say hello first")));
         }
-        if let Err(e) = self.support_may(client, &req) {
+        if let Err(e) = self.support_may(client, &req).and_then(|()| self.team_may(client, &req)) {
             return Some(Err(e));
         }
         if self.clients.get(&client).is_some_and(|c| c.window.is_some()) && acted(&req) {
@@ -1266,7 +1274,7 @@ impl Hub {
                 if let Some(bad) = attachments.iter().find(|a| !a.is_supported()) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, format!("{} can't be attached ({}). images and pdfs can; for anything else, mention its path", bad.name, bad.media_type))));
                 }
-                let create = Create { cmd_id, cwd: cwd.clone(), goal, prompt, attachments, model, parent, fork: None, task: None, linked: Vec::new() };
+                let create = Create { cmd_id, cwd: cwd.clone(), goal, prompt, attachments, model, parent, fork: None, task: None, linked: Vec::new(), team: None };
                 match worktree {
                     None => self.create_session(create, cwd, None),
                     Some(spec) => {
@@ -1391,6 +1399,7 @@ impl Hub {
                         agent.kill();
                     }
                     self.unarchive(session);
+                    self.run_chat_gone(session);
                     self.browser_watch.remove(&session);
                     self.pr_read.lock().unwrap().remove(&session);
                     self.unfollow(session);
@@ -1515,7 +1524,7 @@ impl Hub {
                 .map(|workflow| Response::WorkflowSaved { workflow })
                 .map_err(|e| RpcError::new(ErrorCode::Invalid, format!("that isn't a workflow yet: {e}"))),
             Request::WorkflowOptions { workflow, input, picked, cwd, fresh } => return self.workflow_options(client, id, workflow, input, picked, cwd, fresh),
-            Request::WorkflowRun { workflow, picked, cwd } => self.run_workflow(workflow, picked, cwd),
+            Request::WorkflowRun { workflow, picked, cwd } => self.run_asked(client, workflow, picked, cwd),
             Request::SessionPurge { session } => {
                 self.purge(session);
                 Ok(Response::Ack)
@@ -1639,7 +1648,7 @@ impl Hub {
                     permission_mode: st.permission_mode.clone(),
                     repo: st.meta.worktree.as_ref().map(|w| w.repo.clone()),
                 };
-                let create = Create { cmd_id, cwd: st.meta.cwd.clone(), goal: Some(format!("{} (fork)", st.meta.goal)), prompt: None, attachments: Vec::new(), model: st.model.clone(), parent: None, fork: Some(fork), task: None, linked: Vec::new() };
+                let create = Create { cmd_id, cwd: st.meta.cwd.clone(), goal: Some(format!("{} (fork)", st.meta.goal)), prompt: None, attachments: Vec::new(), model: st.model.clone(), parent: None, fork: Some(fork), task: None, linked: st.meta.linked_dirs.clone(), team: st.meta.team.clone() };
                 if workspace {
                     // a worktree branched from where this one is now: its commit, not the repo's default.
                     let spec = WorktreeSpec { base: Some("HEAD".into()), name: None, ..Default::default() };
@@ -1949,12 +1958,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 });
                 return None;
             }
-            Request::Teams => Ok(self.teams(None)),
-            Request::TeamAdd { id } => crate::team::add(&self.cfg.paths.home, &id).map(|added| self.teams(Some(added))).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
-            Request::TeamSave { id, yaml } => crate::team::save(&self.cfg.paths.home, &id, &yaml).map(|_| self.teams(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
-            Request::TeamRemove { id } => crate::team::remove(&self.cfg.paths.home, &id).map(|()| self.teams(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
-            Request::TeamRemember { id, text, forget } => crate::team::remember(&self.cfg.paths.home, &id, &text, forget).map(|()| self.teams(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
-            Request::TeamSay { .. } | Request::TeamCall { .. } => Err(RpcError::new(ErrorCode::Invalid, "teams can't be spoken to yet")),
+            Request::Teams => Ok(self.teams(client, None)),
+            Request::TeamAdd { id } => self.team_change(client, |home| crate::team::add(home, &id).map(Some)),
+            Request::TeamSave { id, yaml } => self.team_change(client, |home| crate::team::save(home, &id, &yaml).map(|_| None)),
+            Request::TeamRemove { id } => self.team_change(client, |home| crate::team::remove(home, &id).map(|()| None)),
+            Request::TeamRemember { id, text, forget } => self.team_remember(client, &id, &text, forget),
+            Request::TeamSay { id, text } => self.team_say(client, &id, text),
+            Request::TeamCall { workflow, with } => self.team_call(client, &workflow, with),
             Request::DesignRemove { slug } => crate::design::remove(&self.cfg.paths.home, &slug).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignDefault { slug } => crate::design::set_default(&self.cfg.paths.home, slug.as_deref()).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignUse { repo, slug } => {
@@ -2779,7 +2789,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             .unwrap_or_else(|| "untitled".to_owned());
         // a new tab in a worktree another chat made is in that worktree too: same branch, same repository.
         let wt = wt.or_else(|| self.sessions.values().find(|l| l.state.meta.cwd == cwd).and_then(|l| l.state.meta.worktree.clone()));
-        let meta = Meta { id, goal, cwd, worktree: wt, parent: c.parent, created_ms: now, linked_dirs: c.linked.clone() };
+        let team = c.team.or_else(|| c.parent.and_then(|p| self.sessions.get(&p)).and_then(|l| l.state.meta.team.clone()));
+        let meta = Meta { id, goal, cwd, worktree: wt, parent: c.parent, created_ms: now, linked_dirs: c.linked.clone(), team };
         let mut state = SessionState::new(meta);
         state.model = c.model;
         // no model asked for: tessel's own default, the first in the loadout,
@@ -2900,16 +2911,18 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if let Some(t) = self.tasks.values().find(|t| t.session == Some(session) && !t.plan) {
             workspace_env.push(("TESSEL_TASK".into(), t.id.clone()));
         }
-        let guard = self.support_guard(session);
+        let team = self.team_of(session)?;
+        let limits = team.as_ref().and_then(|(t, _)| t.access.clone());
+        let guard = self.support_guard(session).or_else(|| team.as_ref().and_then(|(t, by)| crate::team::guard(t, by.as_deref())));
         let lean = match &guard {
-            Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: true, subagents: false }),
+            Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: limits.as_ref().is_none_or(|l| l.web), subagents: false }),
             None => self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" })),
         };
-        if guard.is_some() && let Some(k) = self.support_kubeconfig() {
+        if self.support_guard(session).is_some() && let Some(k) = self.support_kubeconfig() {
             workspace_env.push(("KUBECONFIG".into(), k));
         }
         if guard.is_some() && (self.cfg.tools_bin.is_none() || !self.settings.agent_tools) {
-            return Err(RpcError::new(ErrorCode::Conflict, "a Slack answer needs tessel's agent tools, to keep it read-only"));
+            return Err(RpcError::new(ErrorCode::Conflict, "this agent has limits, and tessel keeps them with its agent tools: turn those on in settings"));
         }
         workspace_env.push(("TESSEL_SESSION".into(), session.to_string()));
         self.prefixed.remove(&session);
@@ -2934,7 +2947,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         workspace_env.extend(egress_env);
         let tasked = self.tasks.values().any(|t| t.session == Some(session));
-        let brief = self.foreman_note(session) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
+        let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
         if !Path::new(&cwd).is_dir() {
@@ -2976,13 +2989,16 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.want_own();
                 tessel_agent::backend::AgentTools {
                     command: bin.clone(),
-                    env: vec![
-                        ("TESSEL_SESSION".into(), session.to_string()),
-                        ("TESSEL_HOME".into(), self.cfg.paths.home.to_string_lossy().into_owned()),
-                    ],
+                    env: [
+                        ("TESSEL_SESSION".to_owned(), session.to_string()),
+                        ("TESSEL_HOME".to_owned(), self.cfg.paths.home.to_string_lossy().into_owned()),
+                    ]
+                    .into_iter()
+                    .chain(team.as_ref().map(|(t, _)| ("TESSEL_TEAM".to_owned(), t.id.clone())))
+                    .collect(),
                     note: format!("{}{brief}", profile.note()),
-                    servers: profile.mcp.iter().filter(|m| !m.slug().is_empty()).map(|m| (m.slug(), m.config())).collect(),
-                    found: own.into_iter().filter(|o| o.found.usable()).map(|o| (o.found.name, o.config)).collect(),
+                    servers: profile.mcp.iter().filter(|m| !m.slug().is_empty() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&m.slug()))).map(|m| (m.slug(), m.config())).collect(),
+                    found: own.into_iter().filter(|o| o.found.usable() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&o.found.name))).map(|o| (o.found.name, o.config)).collect(),
                     guard: guard.clone(),
                 }
             }),
@@ -3388,6 +3404,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     }
 
     fn run_workflow(&mut self, workflow: String, picked: std::collections::BTreeMap<String, tessel_proto::Pick>, cwd: Option<String>) -> Result<Response, RpcError> {
+        self.run_called(workflow, picked, cwd, None, Vec::new())
+    }
+
+    fn run_called(&mut self, workflow: String, mut picked: std::collections::BTreeMap<String, tessel_proto::Pick>, cwd: Option<String>, caller: Option<SessionId>, chain: Vec<String>) -> Result<Response, RpcError> {
         use tessel_proto::{Run, RunStep, StepState};
         let w = crate::workflow::find(&self.cfg.paths.home, cwd.as_deref().map(Path::new), &workflow).ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there's no workflow {workflow}")))?;
         if !w.problems.is_empty() {
@@ -3396,17 +3416,23 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if let Some(missing) = w.inputs.iter().find(|i| !i.optional && picked.get(&i.id).is_none_or(|p| crate::workflow::plain(&p.value).trim().is_empty())) {
             return Err(RpcError::new(ErrorCode::Invalid, format!("{} needs {}", w.name, missing.label)));
         }
+        let team = self.team_for(&w)?;
+        if !w.on.is_empty() && !picked.contains_key("event") {
+            let time = crate::triggers::Local::at((now_ms() / 1000) as i64).stamp();
+            picked.insert("event".into(), tessel_proto::Pick { value: serde_json::json!({"title": "by hand", "time": time}), label: "by hand".into() });
+        }
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         let none = HashMap::new();
         let title = w.title.as_deref().map(|t| crate::workflow::render(t, &picked, &none)).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).unwrap_or_else(|| w.name.clone());
         let folder = match w.folder.as_deref().map(|f| crate::workflow::render(f, &picked, &none)) {
             Some(f) if f.starts_with("~/") => home.join(&f[2..]),
             Some(f) if !f.trim().is_empty() => std::path::PathBuf::from(f),
+            _ if team.is_some() => std::path::PathBuf::from(&team.as_ref().expect("just checked").folder).join("runs").join(format!("{}-{}", crate::workflow::slug(&title).chars().take(48).collect::<String>().trim_end_matches('-'), &Uuid::new_v4().simple().to_string()[..4])),
             _ => home.join("tessel").join("runs").join(crate::workflow::slug(&w.name)).join(format!("{}-{}", crate::workflow::slug(&title), &Uuid::new_v4().simple().to_string()[..4])),
         };
         std::fs::create_dir_all(&folder).map_err(|e| RpcError::new(ErrorCode::Internal, format!("making {}: {e}", folder.display())))?;
         let folder = folder.to_string_lossy().into_owned();
-        let create = Create { cmd_id: Uuid::new_v4(), cwd: folder.clone(), goal: Some(title), prompt: None, attachments: Vec::new(), model: w.model.clone(), parent: None, fork: None, task: None, linked: Vec::new() };
+        let create = Create { cmd_id: Uuid::new_v4(), cwd: folder.clone(), goal: Some(title), prompt: None, attachments: Vec::new(), model: w.model.clone(), parent: None, fork: None, task: None, linked: team.as_ref().map(crate::team::folders).unwrap_or_default(), team: team.as_ref().map(|t| t.id.clone()) };
         let Response::Session { summary } = self.create_session(create, folder.clone(), None)? else {
             return Err(RpcError::new(ErrorCode::Internal, "the run's chat wasn't made"));
         };
@@ -3425,10 +3451,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             finished_ms: None,
             failed: None,
             head: Some(head),
-            caller: None,
-            chain: Vec::new(),
+            caller,
+            chain,
         };
-        self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None });
+        self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None, waits: None });
         self.start_step(head);
         Ok(Response::Session { summary: self.stamp(self.sessions[&head].state.summary(now_ms())) })
     }
@@ -3450,11 +3476,16 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let mut message = None;
         let mut problem = None;
         let mut filed = None;
+        let mut waits = None;
         match &step.does {
+            StepDoes::Call(to) => match self.step_calls(run_id, to, step.with.iter().map(|(k, v)| (k.clone(), render(v))).collect()) {
+                Ok(run) => waits = Some(run),
+                Err(e) => problem = Some(e.message),
+            },
             StepDoes::Task(title) => {
                 let repo = step.repo.as_deref().map(render).unwrap_or_default();
                 let spec = step.spec.as_deref().map(render).unwrap_or_default();
-                match self.task_create(repo, render(title), spec, Vec::new(), None, true, None, false, Vec::new()) {
+                match self.task_create(repo, headline(&render(title)), spec, Vec::new(), None, true, None, false, Vec::new()) {
                     Ok(Response::Task { task }) => filed = Some(format!("Filed {}: {}", task.id, task.title)),
                     Ok(_) => {}
                     Err(e) => problem = Some(e.message),
@@ -3476,20 +3507,25 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 if step.doc {
                     text.push_str(DOC_NOTE);
                 }
-                if step.fresh {
+                if let Some(by) = &step.by {
+                    match self.member_chat(run_id, at, by, step.model.clone().or_else(|| rl.workflow.model.clone())) {
+                        Ok(s) => session = s,
+                        Err(e) => problem = Some(e.message),
+                    }
+                } else if step.fresh {
                     let before: Vec<String> = rl.workflow.steps[..at].iter().filter_map(|s| rl.texts.get(&s.id).filter(|t| !t.trim().is_empty()).map(|t| format!("## {}\n\n{t}", s.name))).collect();
                     if !before.is_empty() {
                         text = format!("What was done so far:\n\n{}\n\n---\n\n{text}", before.join("\n\n"));
                     }
                     let model = step.model.clone().or_else(|| rl.workflow.model.clone());
-                    let create = Create { cmd_id: Uuid::new_v4(), cwd: rl.folder.clone(), goal: Some(step.name.clone()), prompt: None, attachments: Vec::new(), model, parent: Some(run_id), fork: None, task: None, linked: Vec::new() };
+                    let create = Create { cmd_id: Uuid::new_v4(), cwd: rl.folder.clone(), goal: Some(step.name.clone()), prompt: None, attachments: Vec::new(), model, parent: Some(run_id), fork: None, task: None, linked: self.sessions.get(&run_id).map(|l| l.state.meta.linked_dirs.clone()).unwrap_or_default(), team: None };
                     match self.create_session(create, rl.folder.clone(), None) {
                         Ok(Response::Session { summary }) => session = summary.id,
                         Ok(_) => {}
                         Err(e) => problem = Some(e.message),
                     }
                 }
-                if let Some(m) = step.model.as_deref().filter(|_| !step.fresh) {
+                if let Some(m) = step.model.as_deref().filter(|_| !step.fresh && step.by.is_none()) {
                     self.set_session_model(session, m);
                 }
                 if let Some(e) = step.effort.clone().or_else(|| rl.workflow.effort.clone())
@@ -3502,21 +3538,22 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 }
                 message = Some(text);
             }
-            StepDoes::Call(_) | StepDoes::Unknown => problem = Some("this step doesn't say what to do".into()),
+            StepDoes::Unknown => problem = Some("this step doesn't say what to do".into()),
         }
         let (from, cost_from) = self.sessions.get(&session).map_or((0, 0.0), |l| (l.state.items().len(), l.state.cost_usd()));
         if let Some(rl) = self.runs.get_mut(&run_id) {
             let s = &mut rl.run.steps[at];
             s.state = StepState::Working;
             s.started_ms = Some(now_ms());
-            s.session = Some(session);
+            s.session = Some(waits.unwrap_or(session));
+            rl.waits = waits;
             rl.from = from;
             rl.cost_from = cost_from;
             rl.busy_seen = false;
             rl.term = term;
         }
         self.sync_run(run_id);
-        if let Some(text) = message
+        if let Some(text) = message.filter(|_| problem.is_none())
             && let Err(e) = self.send_user(session, Uuid::new_v4(), text, Vec::new())
         {
             problem = Some(e.message);
@@ -3524,6 +3561,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if let Some(p) = problem {
             self.fail_run(run_id, p);
             return;
+        }
+        if let Some(called) = waits.filter(|w| self.runs.get(w).is_none_or(|r| r.run.done())) {
+            self.run_over(called);
         }
         if let Some(text) = filed
             && let Some(rl) = self.runs.get_mut(&run_id)
@@ -3600,7 +3640,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let mut due = Vec::new();
         for (id, rl) in self.runs.iter_mut() {
             let Some(step) = rl.run.steps.get(rl.run.at) else { continue };
-            if rl.run.done() || rl.term.is_some() || step.session != Some(session) || !matches!(step.state, StepState::Working | StepState::Asking) {
+            if rl.run.done() || rl.term.is_some() || rl.waits.is_some() || step.session != Some(session) || !matches!(step.state, StepState::Working | StepState::Asking) {
                 continue;
             }
             if busy {
@@ -3619,7 +3659,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let Some(rl) = self.runs.get(&run_id) else { return };
         let at = rl.run.at;
         let Some(session) = rl.run.steps.get(at).and_then(|s| s.session) else { return };
-        if rl.run.done() || rl.term.is_some() || !rl.busy_seen {
+        if rl.run.done() || rl.term.is_some() || rl.waits.is_some() || !rl.busy_seen {
             return;
         }
         let Some(live) = self.sessions.get(&session) else {
@@ -3701,6 +3741,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             rl.run.finished_ms = Some(now_ms());
         }
         self.sync_run(run_id);
+        self.run_over(run_id);
     }
 
     fn fail_run(&mut self, run_id: SessionId, why: String) {
@@ -3715,6 +3756,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             rl.run.finished_ms = Some(now_ms());
         }
         self.sync_run(run_id);
+        self.run_over(run_id);
     }
 
     fn sync_run(&mut self, run_id: SessionId) {

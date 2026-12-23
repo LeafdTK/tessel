@@ -21,7 +21,7 @@ fn load(name: &str) -> Vec<RecLine> {
 }
 
 fn meta() -> Meta {
-    Meta { id: SessionId::new(), goal: "test".into(), cwd: "/tmp/x".into(), worktree: None, parent: None, created_ms: T0, linked_dirs: vec![] }
+    Meta { id: SessionId::new(), goal: "test".into(), cwd: "/tmp/x".into(), worktree: None, parent: None, created_ms: T0, linked_dirs: vec![], team: None }
 }
 
 /// a recording as the inputs the daemon would have fed the reducer, with their times.

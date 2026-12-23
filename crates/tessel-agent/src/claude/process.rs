@@ -241,20 +241,23 @@ impl ClaudeBackend {
         }
         let guard = opts.tools.as_ref().and_then(|t| t.guard.as_ref());
         if let Some(g) = guard {
-            settings["permissions"] = serde_json::json!({"defaultMode": "auto", "allow": g.allow, "ask": g.ask, "deny": g.deny});
+            settings["permissions"] = serde_json::json!({"defaultMode": if g.strict { "default" } else { "auto" }, "allow": g.allow, "ask": g.ask, "deny": g.deny});
         }
         args.extend(["--settings".to_owned(), settings.to_string()]);
         if let Some(l) = lean {
             args.extend(
-                ["--setting-sources", "project", "--strict-mcp-config", "--exclude-dynamic-system-prompt-sections"].into_iter().map(str::to_owned),
+                ["--setting-sources", if guard.is_some_and(|g| g.strict) { "" } else { "project" }, "--strict-mcp-config", "--exclude-dynamic-system-prompt-sections"].into_iter().map(str::to_owned),
             );
             args.extend(["--autocompact".to_owned(), super::lean::COMPACT_AT.to_string()]);
             args.extend(["--disallowedTools".to_owned(), super::lean::denied(l).join(",")]);
         }
         match (guard, &opts.permission_mode) {
-            (Some(_), _) => args.extend(["--permission-mode".to_owned(), "auto".to_owned()]),
+            (Some(g), _) => args.extend(["--permission-mode".to_owned(), if g.strict { "default" } else { "auto" }.to_owned()]),
             (None, Some(mode)) => args.extend(["--permission-mode".to_owned(), mode.clone()]),
             (None, None) => {}
+        }
+        if let Some(g) = guard.filter(|g| !g.only.is_empty()) {
+            args.extend(["--tools".to_owned(), g.only.join(",")]);
         }
         for dir in &opts.add_dirs {
             args.extend(["--add-dir".to_owned(), dir.to_string_lossy().into_owned()]);
@@ -996,7 +999,7 @@ mod tests {
     #[test]
     fn a_guarded_agent_can_only_do_what_it_is_allowed_and_is_told_its_job() {
         let user = serde_json::json!({"permissions": {"defaultMode": "bypassPermissions", "allow": ["Bash(*)"]}});
-        let guard = crate::backend::Guard { note: "You're the support agent.".into(), allow: vec!["Read".into(), "Bash(kubectl get:*)".into()], ask: vec!["Bash(kubectl delete:*)".into()], deny: vec!["Read(~/.kube/**)".into()] };
+        let guard = crate::backend::Guard { note: "You're the support agent.".into(), allow: vec!["Read".into(), "Bash(kubectl get:*)".into()], ask: vec!["Bash(kubectl delete:*)".into()], deny: vec!["Read(~/.kube/**)".into()], strict: false, only: vec![] };
         let mut tools = tessel_agent_tools();
         tools.guard = Some(guard);
         let opts = SpawnOpts { lean: Some(tessel_proto::lean_default("plan")), permission_mode: Some("bypassPermissions".into()), tools: Some(tools), ..chat_opts() };
@@ -1010,6 +1013,19 @@ mod tests {
         assert_eq!(value_of(&args, "--allowedTools"), None, "tessel's own tools are allowed one by one too, by its guard");
         let note = value_of(&args, "--append-system-prompt").unwrap();
         assert!(note.starts_with("You're the support agent.") && !note.contains("background worker"), "{note}");
+    }
+
+    #[test]
+    fn a_strict_guard_asks_about_the_rest_and_reads_no_settings_from_its_folder() {
+        let guard = crate::backend::Guard { note: "You're the Reader.".into(), allow: vec!["Read(//w/**)".into()], ask: vec![], deny: vec!["Bash".into()], strict: true, only: vec!["Read".into(), "Edit".into()] };
+        let mut tools = tessel_agent_tools();
+        tools.guard = Some(guard);
+        let opts = SpawnOpts { lean: Some(tessel_proto::LeanSetup::default()), permission_mode: Some("bypassPermissions".into()), tools: Some(tools), ..chat_opts() };
+        let args = ClaudeBackend::args_with(&opts, &serde_json::Value::Null);
+        assert_eq!(value_of(&args, "--permission-mode"), Some("default"));
+        assert_eq!(value_of(&args, "--tools"), Some("Read,Edit"), "a tool nobody listed isn't there");
+        assert_eq!(value_of(&args, "--setting-sources"), Some(""), "what it writes in its folder can't change its rules");
+        assert_eq!(settings_of(&args)["permissions"]["defaultMode"], "default");
     }
 
     #[test]

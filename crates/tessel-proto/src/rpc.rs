@@ -1279,6 +1279,9 @@ pub enum Response {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         added: Option<String>,
     },
+    Said {
+        text: String,
+    },
     Teams {
         teams: Vec<crate::team::Team>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

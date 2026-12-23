@@ -125,7 +125,7 @@ impl Hub {
                 let cwd = cwd.to_string_lossy().into_owned();
                 let mut linked = self.known_roots();
                 linked.retain(|r| Path::new(r).is_dir());
-                let c = Create { cmd_id: Uuid::new_v4(), cwd: cwd.clone(), goal: Some(title.clone()), prompt: None, attachments: Vec::new(), model: Some(self.settings.role("support")), parent: None, fork: None, task: None, linked };
+                let c = Create { cmd_id: Uuid::new_v4(), cwd: cwd.clone(), goal: Some(title.clone()), prompt: None, attachments: Vec::new(), model: Some(self.settings.role("support")), parent: None, fork: None, task: None, linked, team: None };
                 let Ok(Response::Session { summary }) = self.create_session(c, cwd, None) else { return };
                 (summary.id, support::prompt(&asker, &ask.text, &thread))
             }
@@ -257,7 +257,7 @@ impl Hub {
     }
 
     pub(super) fn support_guard(&self, session: SessionId) -> Option<tessel_agent::backend::Guard> {
-        self.asked_by.contains_key(&session).then(|| tessel_agent::backend::Guard { note: support::NOTE.to_owned(), allow: support::allow(), ask: support::ask(), deny: support::deny() })
+        self.asked_by.contains_key(&session).then(|| tessel_agent::backend::Guard { note: support::NOTE.to_owned(), allow: support::allow(), ask: support::ask(), deny: support::deny(), strict: false, only: Vec::new() })
     }
 
     pub(super) fn support_asks(&self, client: ClientId) -> Option<SessionId> {

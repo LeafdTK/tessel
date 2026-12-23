@@ -148,9 +148,9 @@ const READS: [&str; 52] = [
 const SECRET_PATHS: [&str; 8] = ["/.kube/", "/.ssh/", "/.tessel/", "/.aws/", "/.config/gcloud/", "/.gnupg/", "/.netrc", "/.env"];
 
 const TESSEL_KEPT: [&str; 3] = ["mcp__tessel__tessel_task", "mcp__tessel__tessel_ask", "mcp__tessel__tessel_surface"];
-const TESSEL_DENIED: [&str; 7] = [
+const TESSEL_DENIED: [&str; 8] = [
     "mcp__tessel__tessel_window", "mcp__tessel__tessel_layout", "mcp__tessel__tessel_terminal", "mcp__tessel__tessel_browser", "mcp__tessel__tessel_workflow_save", "mcp__tessel__tessel_prove",
-    "mcp__tessel__tessel_slack",
+    "mcp__tessel__tessel_slack", "mcp__tessel__tessel_team",
 ];
 
 pub fn allow() -> Vec<String> {

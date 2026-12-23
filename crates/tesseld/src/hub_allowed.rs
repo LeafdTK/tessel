@@ -51,7 +51,7 @@ impl Hub {
         }
     }
 
-    fn only_a_person(&self, client: ClientId) -> Result<(), RpcError> {
+    pub(super) fn only_a_person(&self, client: ClientId) -> Result<(), RpcError> {
         if self.is_person(client) {
             return Ok(());
         }
@@ -68,7 +68,7 @@ impl Hub {
     }
 
     pub(super) fn tell_allowed(&self, session: SessionId) {
-        if self.allowed.is_empty() || self.support_guard(session).is_some() {
+        if self.allowed.is_empty() || self.kept_in(session) {
             return;
         }
         let rules = self.repo_of(session).map(|r| self.allowed_in(&r)).unwrap_or_default();
@@ -83,7 +83,7 @@ impl Hub {
         let rules = self.allowed_in(repo);
         let mut roots: HashMap<String, String> = HashMap::new();
         for (id, live) in &self.sessions {
-            let Some(agent) = live.agent.as_ref().filter(|_| self.support_guard(*id).is_none()) else { continue };
+            let Some(agent) = live.agent.as_ref().filter(|_| !self.kept_in(*id)) else { continue };
             let folder = live.state.meta.worktree.as_ref().map_or(&live.state.meta.cwd, |w| &w.repo);
             if roots.entry(folder.clone()).or_insert_with(|| root(folder)) == repo {
                 agent.set_allowed(&rules);
@@ -102,7 +102,7 @@ impl Hub {
         if live.agent.is_none() {
             return Err(RpcError::new(ErrorCode::Conflict, "the agent is no longer running"));
         }
-        if self.support_guard(session).is_some() || request.always.is_empty() {
+        if self.kept_in(session) || request.always.is_empty() {
             return Err(RpcError::new(ErrorCode::Invalid, "this one can only be allowed once"));
         }
         if rules != request.always {

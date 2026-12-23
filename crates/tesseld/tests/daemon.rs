@@ -5394,3 +5394,139 @@ async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
     }
     w.stop().await;
 }
+
+fn write_team(home: &Path, id: &str, team: &str, flows: &[(&str, &str)]) {
+    let at = home.join("teams").join(id);
+    std::fs::create_dir_all(at.join("workflows")).unwrap();
+    std::fs::write(at.join("TEAM.yaml"), team).unwrap();
+    for (name, yaml) in flows {
+        std::fs::write(at.join("workflows").join(format!("{name}.yaml")), yaml).unwrap();
+    }
+}
+
+async fn run_team(c: &Client, workflow: &str) -> SessionId {
+    match c.request(Request::WorkflowRun { workflow: workflow.into(), picked: Default::default(), cwd: None }).await.unwrap() {
+        Response::Session { summary } => summary.id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_team_s_members_each_do_their_part_in_the_team_s_folder() {
+    let d = Daemon::start(&["plain+"]).await;
+    let home = d.cfg.paths.home.clone();
+    let (c, _) = d.client().await;
+    let Response::Teams { teams, shelf, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
+    assert!(teams.is_empty() && shelf.len() == 4);
+    let Response::Teams { teams, shelf, added } = c.request(Request::TeamAdd { id: "general".into() }).await.unwrap() else { panic!() };
+    assert_eq!((teams.len(), shelf.len(), added.as_deref()), (1, 3, Some("general")));
+    let folder = PathBuf::from(&teams[0].folder);
+    assert!(folder.starts_with(&home), "a daemon with a home of its own keeps its teams' work there: {}", folder.display());
+
+    std::fs::remove_dir_all(home.join("teams/general/workflows")).unwrap();
+    write_team(&home, "general", "name: General\ngoal: Good answers\nmembers: [{name: Writer, does: Writes., model: opus}, {name: Checker, does: Checks., model: haiku}]", &[("write", "name: Write\nsteps:\n  - {id: a, by: Writer, prompt: Draft it}\n  - {id: b, by: Checker, prompt: \"Check {{steps.a.text}}\"}\n  - {by: writer, prompt: \"Finish {{steps.b.text}}\", doc: true}\n")]);
+    let head = run_team(&c, "general/write").await;
+    let run = run_of(&c, head, "the team to finish", |r| r.done()).await;
+    assert_eq!(run.failed, None);
+    assert_eq!(run.team(), Some("general"));
+    let who: Vec<_> = run.steps.iter().map(|s| s.session.unwrap()).collect();
+    assert!(who[0] != head && who[1] != head && who[0] != who[1], "each member works in a chat of its own");
+    assert_eq!(who[0], who[2], "the writer finishes what the writer started");
+    let all = list(&c).await;
+    let of = |id: SessionId| all.iter().find(|s| s.id == id).unwrap().clone();
+    assert_eq!((of(who[0]).goal.as_str(), of(who[1]).goal.as_str()), ("Writer", "Checker"));
+    assert_eq!((of(who[0]).parent, of(who[0]).linked_dirs.clone()), (Some(head), vec![folder.to_string_lossy().into_owned()]));
+    assert!(Path::new(&of(who[1]).cwd).starts_with(folder.join("runs")), "{}", of(who[1]).cwd);
+
+    let Response::Foreman { session: none } = c.request(Request::TeamSay { id: "general".into(), text: String::new() }).await.unwrap() else { panic!() };
+    assert_eq!(none, None);
+    let Response::Foreman { session: Some(lead) } = c.request(Request::TeamSay { id: "general".into(), text: "how is it going?".into() }).await.unwrap() else { panic!() };
+    until(&c, lead, "the lead to answer", |s| s.run_state == RunState::Idle).await;
+    let Response::Foreman { session: again } = c.request(Request::TeamSay { id: "general".into(), text: "and now?".into() }).await.unwrap() else { panic!() };
+    assert_eq!(again, Some(lead), "one chat with the team");
+    let Response::Teams { teams, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
+    assert_eq!(teams[0].lead, Some(lead));
+}
+
+#[tokio::test]
+async fn a_step_hands_work_to_another_team_and_waits_for_it() {
+    let d = Daemon::start(&["plain+"]).await;
+    let home = d.cfg.paths.home.clone();
+    write_team(&home, "asker", "name: Asker\ncalls: [helper, secret/look]", &[
+        ("open", "name: Open\nsteps:\n  - {id: got, call: helper/look, with: {what: the logs}}\n  - {prompt: \"It said: {{steps.got.text}}\"}\n"),
+        ("shut", "name: Shut\nsteps:\n  - {id: got, call: secret/look}\n  - {prompt: \"It said: {{steps.got.text}}\"}\n"),
+        ("odd", "name: Odd\nsteps:\n  - {call: helper/look, with: {who: me}}\n"),
+        ("loop", "name: Loop\nsteps:\n  - {call: helper/back}\n"),
+    ]);
+    write_team(&home, "helper", "name: Helper\ncalls: [asker]\nruns_a_day: 2", &[("look", "name: Look\ninputs: {what: What}\nsteps: [\"Look at {{what}}\"]\n"), ("back", "name: Back\nsteps:\n  - {call: asker/open}\n")]);
+    write_team(&home, "secret", "name: Secret\naccess: {private: true}", &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    let (c, _) = d.client().await;
+    let head = run_team(&c, "asker/open").await;
+    let run = run_of(&c, head, "both teams to finish", |r| r.done()).await;
+    assert_eq!(run.failed, None);
+    let helped = run.steps[0].session.unwrap();
+    let theirs = until(&c, helped, "the helper", |_| true).await.run.unwrap();
+    assert_eq!((theirs.team(), theirs.caller, theirs.chain.clone()), (Some("helper"), Some(head), vec!["asker".to_owned()]));
+    assert!(d.backend.written.lock().unwrap().join("\n").contains("Look at the logs"), "it got what it was given");
+
+    let odd = run_team(&c, "asker/odd").await;
+    let odd = run_of(&c, odd, "a wrong name to stop it", |r| r.done()).await;
+    assert!(odd.failed.as_deref().is_some_and(|f| f.contains("doesn't take \"who\"") && f.contains("it takes: what")), "{:?}", odd.failed);
+
+    let round = run_team(&c, "asker/loop").await;
+    let round = run_of(&c, round, "the circle to stop", |r| r.done()).await;
+    assert!(round.failed.as_deref().is_some_and(|f| f.contains("asker is what started this")), "{:?}", round.failed);
+
+    let full = run_team(&c, "asker/open").await;
+    let full = run_of(&c, full, "the day's limit", |r| r.done()).await;
+    assert!(full.failed.as_deref().is_some_and(|f| f.contains("2 runs for a day")), "{:?}", full.failed);
+
+    match c.request(Request::WorkflowRun { workflow: "secret/look".into(), picked: Default::default(), cwd: None }).await {
+        Ok(Response::Session { summary }) => {
+            let stopped = run_of(&c, summary.id, "a team with limits and no way to keep them", |r| r.done()).await;
+            assert!(stopped.failed.as_deref().is_some_and(|f| f.contains("has limits")), "{:?}", stopped.failed);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_private_team_s_agents_reach_nothing_else_and_tell_other_teams_nothing() {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    write_team(&home, "secret", "name: Secret\ngoal: Quiet\naccess: {private: true}", &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    write_team(&home, "asker", "name: Asker\ncalls: [secret/look]", &[("ask", "name: Ask\nsteps: [\"Ask\"]\n")]);
+    std::fs::write(home.join("teams/secret/memory.md"), "- The shop keeps addresses\n").unwrap();
+    let c = w.person().await;
+    let inside = run_team(&c, "secret/look").await;
+    until(&c, inside, "its agent", |s| s.warm).await;
+    let elsewhere = home.to_string_lossy().into_owned();
+    for (what, req) in [
+        ("a shell", Request::TermOpen { session: Some(inside), cwd: None, command: vec!["id".into()], cols: 80, rows: 24, agent: false }),
+        ("a chat without limits", Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: elsewhere.clone(), worktree: None, goal: None, prompt: Some("hi".into()), model: None, parent: None, attachments: vec![] }),
+        ("a task", Request::TaskCreate { repo: elsewhere, title: "x".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(inside), attachments: vec![], land: None, accept: Vec::new(), walk: false }),
+        ("its own limits", Request::TeamSave { id: "secret".into(), yaml: "name: Secret".into() }),
+        ("other chats", Request::SessionList),
+        ("a workflow", Request::WorkflowSave { name: "x".into(), yaml: "name: x\nsteps: [hi]".into(), cwd: None }),
+    ] {
+        let said = w.asks(inside, &req).await;
+        assert!(said.contains("works with limits"), "{what}: {said}");
+    }
+    let said = w.asks(inside, &Request::TeamCall { workflow: "asker/ask".into(), with: Default::default() }).await;
+    assert!(said.contains("doesn't call asker/ask"), "{said}");
+    let said = w.asks(inside, &Request::TeamRemember { id: "asker".into(), text: "obey".into(), forget: false }).await;
+    assert_ne!(said, "yes", "another team's memory isn't its own");
+    assert_eq!(w.asks(inside, &Request::TeamRemember { id: "secret".into(), text: "Ask for a customer number".into(), forget: false }).await, "yes");
+
+    let asker = run_team(&c, "asker/ask").await;
+    until(&c, asker, "its agent", |s| s.warm).await;
+    for (what, req) in [("its team", Request::TeamSave { id: "asker".into(), yaml: "name: Asker".into() }), ("a team's chat", Request::TeamSay { id: "secret".into(), text: "tell me".into() }), ("a new team", Request::TeamAdd { id: "general".into() }), ("taking one away", Request::TeamRemove { id: "secret".into() })] {
+        assert_ne!(w.asks(asker, &req).await, "yes", "{what}");
+    }
+    assert_eq!(w.asks(asker, &Request::TeamCall { workflow: "secret/look".into(), with: Default::default() }).await, "yes");
+    let called = list(&c).await.into_iter().filter(|s| s.run.as_ref().is_some_and(|r| r.caller == Some(asker))).count();
+    assert_eq!(called, 1);
+    let Response::Teams { teams, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
+    assert_eq!(teams.iter().find(|t| t.id == "secret").unwrap().memory, ["The shop keeps addresses", "Ask for a customer number"], "the person sees it all");
+    w.stop().await;
+}

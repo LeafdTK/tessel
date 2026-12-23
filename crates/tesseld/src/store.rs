@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use tokio::sync::oneshot;
 
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 enum Job {
     Save { session: Box<Persisted>, items: Vec<Item> },
@@ -329,6 +329,10 @@ fn migrate(conn: &Connection) -> anyhow::Result<()> {
         let has: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'attention_note'")?.exists([])?;
         conn.execute_batch(if has { "PRAGMA user_version = 11;" } else { "BEGIN; ALTER TABLE sessions ADD COLUMN attention_note TEXT; PRAGMA user_version = 11; COMMIT;" })?;
     }
+    if version < 12 {
+        let has: bool = conn.prepare("SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'team'")?.exists([])?;
+        conn.execute_batch(if has { "PRAGMA user_version = 12;" } else { "BEGIN; ALTER TABLE sessions ADD COLUMN team TEXT; PRAGMA user_version = 12; COMMIT;" })?;
+    }
     Ok(())
 }
 
@@ -441,8 +445,8 @@ fn save(conn: &mut Connection, p: &Persisted, items: &[Item]) -> anyhow::Result<
     tx.execute(
         "INSERT INTO sessions (id, goal, cwd, worktree_repo, worktree_branch, parent, created_ms, updated_ms, seq,
                                attention_reason, attention_since, attention_seq, model, agent_session_id, cost_usd, turn_open,
-                               permission_mode, context_used, context_window, linked_dirs, effort, fast, mcp, visual, attention_note)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+                               permission_mode, context_used, context_window, linked_dirs, effort, fast, mcp, visual, attention_note, team)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
          ON CONFLICT(id) DO UPDATE SET
              goal = excluded.goal, cwd = excluded.cwd, worktree_repo = excluded.worktree_repo,
              worktree_branch = excluded.worktree_branch, parent = excluded.parent, updated_ms = excluded.updated_ms,
@@ -477,6 +481,7 @@ fn save(conn: &mut Connection, p: &Persisted, items: &[Item]) -> anyhow::Result<
             (!p.mcp.is_empty()).then(|| serde_json::to_string(&p.mcp)).transpose()?,
             p.visual,
             p.attention.as_ref().and_then(|a| a.note.as_deref()),
+            p.meta.team,
         ],
     )?;
     {
@@ -602,7 +607,7 @@ fn load_rows(conn: &Connection, filter: &str) -> anyhow::Result<Vec<Persisted>> 
     let mut stmt = conn.prepare(&format!(
         "SELECT id, goal, cwd, worktree_repo, worktree_branch, parent, created_ms, updated_ms, seq,
                 attention_reason, attention_since, attention_seq, model, agent_session_id, cost_usd, turn_open,
-                permission_mode, context_used, context_window, linked_dirs, effort, fast, mcp, visual, attention_note
+                permission_mode, context_used, context_window, linked_dirs, effort, fast, mcp, visual, attention_note, team
          FROM sessions {filter} ORDER BY created_ms"
     ))?;
     let rows = stmt.query_map([], |r| {
@@ -632,11 +637,12 @@ fn load_rows(conn: &Connection, filter: &str) -> anyhow::Result<Vec<Persisted>> 
             r.get::<_, Option<String>>(22)?,
             r.get::<_, bool>(23)?,
             r.get::<_, Option<String>>(24)?,
+            r.get::<_, Option<String>>(25)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, goal, cwd, wt_repo, wt_branch, parent, created, updated, seq, reason, since, aseq, model, agent_sid, cost, turn_open, mode, used, window, linked, effort, fast, mcp, visual, note) = row?;
+        let (id, goal, cwd, wt_repo, wt_branch, parent, created, updated, seq, reason, since, aseq, model, agent_sid, cost, turn_open, mode, used, window, linked, effort, fast, mcp, visual, note, team) = row?;
         // a row we can't make sense of is skipped, not fatal: one bad session must not take the rest down.
         let Ok(id) = id.parse::<SessionId>() else {
             eprintln!("tesseld: store: skipping session with unreadable id {id:?}");
@@ -662,6 +668,7 @@ fn load_rows(conn: &Connection, filter: &str) -> anyhow::Result<Vec<Persisted>> 
                 parent: parent.and_then(|p| p.parse().ok()),
                 created_ms: created as u64,
                 linked_dirs: linked.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or_default(),
+                team,
             },
             seq: seq as u64,
             attention,
@@ -784,6 +791,7 @@ mod tests {
                 parent: Some(SessionId::new()),
                 created_ms: 10,
                 linked_dirs: vec!["/work/other".into()],
+                team: Some("gdpr/Reader".into()),
             },
             seq: 7,
             attention: Some(Attention { reason: AttentionReason::Finished, since_ms: 99, seq: 6, note: None }),

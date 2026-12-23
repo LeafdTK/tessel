@@ -28,14 +28,7 @@ steps:
     by: Writer
     doc: true
     prompt: |
-      Asked for: {{what}}
-      Who reads it: {{reader}}
-
-      Your draft:
-
-      {{steps.draft.text}}
-
-      What a first reader said:
+      Someone read your draft cold. What they said:
 
       {{steps.read.text}}
 

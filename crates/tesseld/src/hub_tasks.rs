@@ -713,6 +713,7 @@ impl Hub {
             fork: None,
             task: Some(id.to_owned()),
             linked: Vec::new(),
+            team: None,
         };
         let name = self.free_name(id, &title, &create.cwd);
         let also: Vec<String> = self.tasks.get(id).map(|t| t.also.iter().map(|a| a.repo.clone()).collect()).unwrap_or_default();
@@ -761,6 +762,7 @@ impl Hub {
             fork: None,
             task: Some(id.to_owned()),
             linked: Vec::new(),
+            team: None,
         };
         let result = self.create_session(create, repo, None);
         self.task_started(id, &result);

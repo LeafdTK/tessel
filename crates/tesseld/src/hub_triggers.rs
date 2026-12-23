@@ -41,6 +41,7 @@ impl Hub {
                 }
             }
         }
+        out.extend(crate::team::triggered(&self.cfg.paths.home).into_iter().map(|w| (w, None)));
         self.triggers.workflows = out;
     }
 
@@ -190,6 +191,9 @@ impl Hub {
         }
         let label = event.get("title").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         picked.insert("event".into(), Pick { value: event, label });
+        if let Some((team, _)) = tessel_proto::team::split(&w.id) {
+            self.team_has_room(team)?;
+        }
         self.run_workflow(w.id.clone(), picked, cwd)
     }
 

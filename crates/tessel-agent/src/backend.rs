@@ -61,6 +61,8 @@ pub struct Guard {
     pub allow: Vec<String>,
     pub ask: Vec<String>,
     pub deny: Vec<String>,
+    pub strict: bool,
+    pub only: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

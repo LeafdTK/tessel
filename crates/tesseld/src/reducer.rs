@@ -115,6 +115,7 @@ pub struct Meta {
     pub created_ms: Millis,
     /// other folders the agent may work in besides `cwd`.
     pub linked_dirs: Vec<String>,
+    pub team: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

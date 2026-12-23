@@ -130,6 +130,7 @@ impl Hub {
             fork: None,
             task: None,
             linked: Vec::new(),
+            team: None,
         };
         self.foreman_new = true;
         let made = self.create_session(create, repo.clone(), None);

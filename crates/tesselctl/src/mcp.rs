@@ -125,6 +125,16 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             }, "required": ["op"]}
         },
         {
+            "name": "tessel_team",
+            "description": "Your team's work with other teams. call (workflow: \"team/what\", with: what it takes, by name) hands work over; status says how what was handed over went; remember (text) keeps one line the team needs next time.",
+            "inputSchema": {"type": "object", "properties": {
+                "op": {"type": "string", "enum": ["call", "status", "remember"]},
+                "workflow": {"type": "string"},
+                "with": {"type": "object", "additionalProperties": {"type": "string"}},
+                "text": {"type": "string"}
+            }, "required": ["op"]}
+        },
+        {
             "name": "tessel_slack",
             "description": "Read a Slack channel through tessel (use this, not other Slack tools) and file a task for each thing asked there. Skips what's filed already.",
             "inputSchema": {"type": "object", "properties": {
@@ -365,6 +375,28 @@ impl Server {
                 let op: SurfaceOp = serde_json::from_value(op).map_err(|e| anyhow::anyhow!("that isn't a surface op: {e}"))?;
                 self.ask(Request::SurfaceOp { session, op }).await?;
                 "done: it's on screen".to_owned()
+            }
+            "tessel_team" => {
+                let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_owned();
+                match s("op").as_str() {
+                    "remember" => {
+                        let id = std::env::var("TESSEL_TEAM").map_err(|_| anyhow::anyhow!("this agent isn't in a team"))?;
+                        self.ask(Request::TeamRemember { id, text: s("text"), forget: false }).await?;
+                        "kept: the team gets it from now on".to_owned()
+                    }
+                    op @ ("call" | "status") => {
+                        let workflow = if op == "call" { s("workflow") } else { String::new() };
+                        if op == "call" && workflow.is_empty() {
+                            anyhow::bail!("say which work, like general/look-into");
+                        }
+                        let with = args.get("with").and_then(Value::as_object).map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_owned))).collect()).unwrap_or_default();
+                        match self.ask(Request::TeamCall { workflow, with }).await? {
+                            Response::Said { text } => text,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
+                    other => anyhow::bail!("tessel_team has no op {other}: call, status, remember"),
+                }
             }
             "tessel_workflow_save" => {
                 let name = args.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -622,7 +654,8 @@ pub async fn serve() -> anyhow::Result<()> {
                 let ruled = std::env::current_dir().is_ok_and(|d| tessel_proto::proof::has_house_rules(&d));
                 let all = tools();
                 let slack = !cfg!(target_os = "macos") || std::fs::read_to_string(tessel_proto::local::home().join("keys.toml")).is_ok_and(|k| k.lines().any(|l| l.trim().trim_start_matches("name").trim_start_matches([' ', '=']).trim_matches('"') == "slack"));
-                let listed: Vec<&Value> = all.as_array().into_iter().flatten().filter(|t| (ruled || t["name"] != "tessel_prove") && (slack || t["name"] != "tessel_slack")).collect();
+                let teamed = std::env::var_os("TESSEL_TEAM").is_some();
+                let listed: Vec<&Value> = all.as_array().into_iter().flatten().filter(|t| (ruled || t["name"] != "tessel_prove") && (slack || t["name"] != "tessel_slack") && (teamed || t["name"] != "tessel_team")).collect();
                 Ok(json!({"tools": listed}))
             }
             "tools/call" => {
