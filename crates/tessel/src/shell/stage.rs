@@ -1724,7 +1724,7 @@ impl Shell {
                     .hover(|d| d.border_color(p.tertiary))
                     .on_click(move |_, _, cx| super::open_url(cx, &url)),
             );
-        } else if let Some(sha) = &t.landed {
+        } else if let Some(sha) = t.landed.as_ref().filter(|_| !t.walk) {
             bar = bar.child(chip(&p, Some(glyph(&p, "git-merge")), short_id(sha)));
         }
         if let Some(from) = self.task_hops(t).into_iter().find(|h| !matches!(h.icon, "git-pull-request" | "git-merge")) {
@@ -1742,11 +1742,12 @@ impl Shell {
 
     fn task_rail(&self, t: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
-        if t.spec.trim().is_empty() && t.notes.is_empty() {
+        let asked = !t.walk && !t.spec.trim().is_empty();
+        if !asked && t.notes.is_empty() {
             return None;
         }
         let mut rail = v_flex().w_full().gap(theme::z(24.));
-        if !t.spec.trim().is_empty() {
+        if asked {
             let key = format!("task-asked-{}", t.id);
             let open = self.stage_open.contains(&key);
             let spec = t.spec.trim().replace('`', "");

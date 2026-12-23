@@ -114,6 +114,11 @@ struct Line {
     under: Option<String>,
 }
 
+fn repo_page(pr: &str) -> Option<String> {
+    let (repo, n) = pr.split_once("/pull/")?;
+    (repo.starts_with("https://") && !n.is_empty()).then(|| repo.to_owned())
+}
+
 fn plain(text: &str) -> String {
     let text = first_sentences(&text.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" "), 180);
     text.trim_end_matches('.').to_owned()
@@ -555,6 +560,9 @@ impl Shell {
             theme::button(&p, format!("goal-{name}"), label, None, kind).on_click(cx.listener(move |this, _, _, cx| this.act_task(&id, act.clone(), cx))).test_support().into_any_element()
         };
         let mut out = Vec::new();
+        if let Some(url) = self.tasks.iter().filter(|t| t.parent.as_deref() == Some(goal.id.as_str())).find_map(|t| t.pr.as_deref().and_then(repo_page)) {
+            out.push(theme::button(&p, "goal-github", "GitHub", None, theme::ButtonKind::Secondary).on_click(move |_, _, cx| super::open_url(cx, &url)).test_support().into_any_element());
+        }
         if let Some(s) = goal.session {
             out.push(
                 theme::button(&p, "goal-chat", "Open chat", None, theme::ButtonKind::Secondary)
@@ -1012,6 +1020,13 @@ mod tests {
         assert_eq!(due_text(at(28, 23, 59), now), "Due 28 Jun");
         assert_eq!(due_text(at(9, 23, 59), now), "1 day late");
         assert_eq!(due_text(at(7, 23, 59), now), "3 days late");
+    }
+
+    #[test]
+    fn a_goal_links_to_its_repository() {
+        assert_eq!(repo_page("https://github.com/acme/ports/pull/15").as_deref(), Some("https://github.com/acme/ports"));
+        assert_eq!(repo_page("https://github.com/acme/ports"), None);
+        assert_eq!(repo_page("file:///tmp/pull/1"), None);
     }
 
     #[test]
