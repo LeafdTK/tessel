@@ -8,6 +8,7 @@ type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 const RAIL: f32 = 300.;
 const MAT: f32 = theme::R_CARD;
 const MAT_PAD: f32 = 12.;
+const SHOT_H: f32 = 480.;
 
 pub(crate) enum Focus<'a> {
     Now,
@@ -347,6 +348,15 @@ impl Shell {
         }
     }
 
+    fn shot_shape(&self, path: &str) -> Option<(u32, u32)> {
+        if let Some(i) = self.shots.get(path).and_then(Option::as_ref) {
+            return png_shape(&i.bytes);
+        }
+        let mut head = [0u8; 24];
+        std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut head).ok()?;
+        png_shape(&head)
+    }
+
     fn stage_task(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let swatched = t.options.iter().any(|o| !o.shots.is_empty());
@@ -474,6 +484,7 @@ impl Shell {
         let screens = screens_of(pictures);
         let at = self.stage_shot.filter(|i| *i < pictures.len()).or(screens.first().copied()).unwrap_or(0);
         let shot = self.shot_src(&pictures[at]);
+        let shape = self.shot_shape(&pictures[at]);
         let (screen, wide) = picture_of(&pictures[at]);
         let name = caption.map(str::to_owned).or_else(|| (screens.len() < 2).then(|| screen.clone()));
         let sizes: Vec<(usize, u32)> = pictures.iter().enumerate().filter_map(|(i, s)| picture_of(s).1.map(|w| (i, w))).filter(|(i, _)| picture_of(&pictures[*i]).0 == screen).collect();
@@ -506,16 +517,31 @@ impl Shell {
                 .id("stage-shot")
                 .test_support()
                 .w_full()
-                .h(theme::z(420.))
+                .h(theme::z(SHOT_H))
                 .relative()
                 .rounded(theme::z(MAT))
                 .overflow_hidden()
                 .bg(p.fill)
                 .child(div().absolute().inset_0().child(self.mat_el(MAT, cx)))
-                .child(div().relative().size_full().p(theme::z(MAT_PAD)).child(div().size_full().rounded(theme::z(theme::nested(MAT, MAT_PAD))).overflow_hidden().bg(p.window).shadow_md().map(|d| match shot {
-                    Some(src) => d.child(img(src).size_full().object_fit(ObjectFit::Contain)),
-                    None => d.flex().items_center().justify_center().set(Type::Body).text_color(p.secondary).child("Loading…"),
-                }))),
+                .child(
+                    div().absolute().inset_0().flex().items_center().justify_center().p(theme::z(MAT_PAD)).child(
+                        div()
+                            .relative()
+                            .h_full()
+                            .map(|d| match shape {
+                                Some((w, h)) => d.w(theme::z((SHOT_H - MAT_PAD * 2.) * w as f32 / h.max(1) as f32)).max_w_full(),
+                                None => d.w_full(),
+                            })
+                            .rounded(theme::z(theme::nested(MAT, MAT_PAD)))
+                            .overflow_hidden()
+                            .bg(p.window)
+                            .shadow_md()
+                            .map(|d| match shot {
+                                Some(src) => d.child(div().absolute().inset_0().child(img(src).size_full().object_fit(ObjectFit::Contain))),
+                                None => d.flex().items_center().justify_center().set(Type::Body).text_color(p.secondary).child("Loading…"),
+                            }),
+                    ),
+                ),
         );
         if screens.len() > 1 {
             let mut strip = h_flex().id("stage-strip").w_full().gap(theme::z(8.)).items_start().overflow_x_scroll();
@@ -1078,6 +1104,11 @@ fn draft_reason(t: &Task) -> Option<String> {
 
 fn draft_pr(t: &Task) -> bool {
     pr_open(t) && draft_reason(t).is_some()
+}
+
+fn png_shape(bytes: &[u8]) -> Option<(u32, u32)> {
+    let side = |at: usize| bytes.get(at..at + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).filter(|n| *n > 0);
+    bytes.starts_with(b"\x89PNG").then(|| Some((side(16)?, side(20)?))).flatten()
 }
 
 fn walk_ask(ask: &str) -> Option<(String, String)> {
