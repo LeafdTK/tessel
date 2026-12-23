@@ -14,7 +14,7 @@ const CARD_MOST: f32 = 320.;
 const GAP: f32 = 16.;
 const LINK: f32 = 16.;
 const FACES: usize = 6;
-const BUSY: usize = 2;
+const BUSY: usize = 3;
 const GOALS: usize = 3;
 const RUNS: usize = 3;
 const LANE: f32 = 9.;
@@ -476,9 +476,7 @@ impl Shell {
         let fits = ((w - f32::from(theme::z(28. + 26.))) / f32::from(theme::z(26.))).floor().max(1.) as usize;
         let faces = if shown.len() <= FACES.min(fits + 1) { shown.len() } else { FACES.min(fits) };
         let over = shown.len() - faces;
-        let mut busy: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Working && !team.goals.iter().any(|g| g.id == a.key)).collect();
-        busy.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
-        busy.truncate(BUSY);
+        let busy = listed(agents, &team.goals.iter().map(|g| g.id.as_str()).collect::<Vec<_>>());
         let open = key.clone();
         v_flex()
             .id(SharedString::from(format!("map-team-{name}")))
@@ -525,7 +523,7 @@ impl Shell {
                     v_flex()
                         .w_full()
                         .gap(theme::z(4.))
-                        .children(busy.into_iter().map(|a| h_flex().w_full().gap(theme::z(8.)).items_center().child(face(&a.key, theme::z(16.), a.mood, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(a.on.clone()))))
+                        .children(busy.into_iter().map(|a| h_flex().w_full().gap(theme::z(8.)).items_center().child(face(&a.key, theme::z(16.), a.mood, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(if a.mood == Mood::Needs { p.label } else { p.secondary }).child(a.on.clone()))))
                         .when(done > 0, |d| d.child(div().when(under, |d| d.pl(theme::z(24.))).set(Type::Subheadline).text_color(p.secondary).child(format!("{done} done today")))),
                 )
             })
@@ -676,6 +674,13 @@ fn calls_drawn(places: Places, from: Vec<String>, calls: Vec<super::teams::Call>
     .inset_0()
 }
 
+fn listed<'a>(agents: &'a [Agent], goals: &[&str]) -> Vec<&'a Agent> {
+    let mut out: Vec<&Agent> = agents.iter().filter(|a| a.mood == Mood::Needs || (a.mood == Mood::Working && !goals.contains(&a.key.as_str()))).collect();
+    out.sort_by_key(|a| (a.mood != Mood::Needs, std::cmp::Reverse(a.at_ms)));
+    out.truncate(BUSY);
+    out
+}
+
 fn quiet_names(names: &[String]) -> String {
     match names.len() {
         0..=6 => names.join(", "),
@@ -696,4 +701,16 @@ pub(crate) fn counts(sum: Tally, p: &Palette) -> Div {
         .children(one(sum.checking, "checking", super::frame::Mark::Checking, p.secondary))
         .children(one(sum.asking, if sum.asking == 1 { "needs you" } else { "need you" }, super::frame::Mark::Needs, p.label))
         .when(sum == Tally::default(), |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child("Nothing running")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Agent, Mood, Opens, listed};
+
+    #[test]
+    fn a_project_lists_what_needs_you_before_what_is_working() {
+        let agent = |key: &str, mood: Mood, at_ms: u64| Agent { key: key.into(), role: String::new(), on: String::new(), doing: String::new(), mood, checking: false, opens: Opens::Task(key.into()), at_ms };
+        let all = [agent("old", Mood::Working, 1), agent("ask", Mood::Needs, 0), agent("new", Mood::Working, 5), agent("goal", Mood::Working, 9), agent("done", Mood::Done, 9)];
+        assert_eq!(listed(&all, &["goal"]).iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["ask", "new", "old"]);
+    }
 }
