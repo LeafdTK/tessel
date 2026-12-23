@@ -441,7 +441,8 @@ impl Shell {
 
         let day = today_from(now);
         let landed = tasks.iter().filter(|t| self.mark_of(t) == Mark::Done && !self.is_goal(t) && self.goal_since(t) >= day).count();
-        let used = self.used_text(tasks.iter().copied().filter(|t| t.updated_ms >= day));
+        let metered = self.metrics.as_ref().filter(|_| self.board_project.is_none()).map(|m| m.tokens_today.input + m.tokens_today.output + m.tokens_today.cache_write).filter(|n| *n > 0);
+        let used = metered.map(|n| format!("{} tokens", super::stage::tokens(n))).or_else(|| self.used_text(tasks.iter().copied().filter(|t| t.updated_ms >= day)));
         let foot = h_flex()
             .w_full()
             .gap(theme::z(18.))

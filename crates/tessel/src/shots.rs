@@ -284,7 +284,7 @@ fn metrics() -> Metrics {
         ready: 1,
         dropped: 1,
         cost_per_landed: 0.41,
-        tokens_today: Default::default(),
+        tokens_today: tessel_proto::TurnUsage { input: 1_460_000, output: 5_120_000, ..Default::default() },
         week_today: Some(0.06),
         machine: Some(tessel_proto::views::Machine { cpus: 10, load: 3.2, disk_free: 41_000_000_000, disk_total: 494_000_000_000, agents: 2 }),
         waste: 0.22,
