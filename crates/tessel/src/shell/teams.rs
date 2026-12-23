@@ -500,6 +500,7 @@ impl Shell {
         let p = self.palette.get();
         let (lead, line) = self.crew_line(t, s);
         let lined = map.as_ref().is_none_or(|m| m.line);
+        let code = t.problems.is_empty() && s.jobs.first().is_some_and(|j| j.code && j.mark == Mark::Needs);
         let (needs, busy) = (s.tally.asking, s.tally.busy());
         let tight = map.is_some();
         let key = map.map(|m| m.key);
@@ -544,7 +545,7 @@ impl Shell {
                     .gap(theme::z(8.))
                     .items_center()
                     .children(lead.map(|(m, live)| mark(m, live, &p)))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(if asks { p.label } else { p.secondary }).child(line)),
+                    .child(div().flex_1().min_w_0().truncate().set(if code { Type::Code } else { Type::Body }).text_color(if asks { p.label } else { p.secondary }).child(line)),
             ))
             .child(
                 h_flex()
