@@ -195,6 +195,7 @@ impl Shell {
             Lane::Needs => (Mood::Needs, s.activity.clone().filter(|_| s.asking.is_some()).or_else(|| s.attention.as_ref().and_then(|a| a.note.clone()))),
             Lane::Working => (Mood::Working, s.activity.as_deref().map(sentence)),
             Lane::Snoozed => (Mood::Waiting, None),
+            _ if self.chat_mark(s) == super::frame::Mark::Fix => (Mood::Waiting, Some(self.with_fixes(s, String::new()))),
             _ => (Mood::Done, None),
         };
         self.card_shell(format!("work-chat-{id}"), title, &id.to_string(), mood, "Chat".into(), (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())))
