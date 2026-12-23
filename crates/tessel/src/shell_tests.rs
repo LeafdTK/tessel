@@ -5032,6 +5032,19 @@ fn a_task_started_when_its_agent_did(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_task_is_dropped_from_the_bar_until_it_is_over(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    for (id, may) in [("gb08", true), ("gb05", true), ("gb09", true), ("gb01", false), ("gb11", false)] {
+        rig.shell.update(cx, |s, cx| {
+            s.stage_pick_now(Some(id.into()));
+            cx.notify();
+        });
+        rig.settle(cx);
+        assert_eq!(rig.exists(cx, SharedString::from(format!("task-drop-{id}"))), may, "{id}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_draft_is_as_old_as_the_day_it_was_added(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     let mut draft = crate::shots::tasks(false).into_iter().find(|t| t.state == tessel_proto::task::TaskState::Draft).unwrap();

@@ -415,6 +415,7 @@ impl Shell {
                 }
                 row = row.child(act("decide", "Let it decide", theme::ButtonKind::Secondary, TaskAct::Decide, cx)).child(ask(id.clone(), "Something else", theme::ButtonKind::Ghost, cx));
             }
+            TaskState::Review if open && (lacks(t) || blocked(t)) && land.filter(|_| own).is_none() => return None,
             TaskState::Review if blocked(t) => {
                 row = row.when(!open, |d| d.child(ask(id.clone(), "Answer", theme::ButtonKind::Primary, cx)));
                 if let Some(word) = land.filter(|_| own) {
@@ -463,10 +464,6 @@ impl Shell {
             _ => {
                 row = row.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
             }
-        }
-        if own && !t.state.finished() {
-            let i = id.clone();
-            row = row.child(answer_button(&p, SharedString::from(format!("task-drop-{id}")), "Drop", theme::ButtonKind::Ghost, small, cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))));
         }
         Some(row.into_any_element())
     }
@@ -518,6 +515,10 @@ impl Shell {
         let id = t.id.clone();
         let small = |id: String, label: &str, on_click: Click| theme::button(&p, SharedString::from(id), label.to_owned(), None, theme::ButtonKind::Secondary).on_click(on_click).test_support().into_any_element();
         let mut out = Vec::new();
+        if !t.state.finished() {
+            let i = id.clone();
+            out.push(theme::button(&p, SharedString::from(format!("task-drop-{id}")), "Drop the task", None, theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, window, cx| this.answer_task(&i, true, window, cx))).test_support().into_any_element());
+        }
         if let Some(url) = t.source.clone() {
             out.push(small(format!("task-source-{id}"), if url.contains("slack.com") { "Slack" } else { "Source" }, Box::new(move |_, _, cx| super::open_url(cx, &url))));
         }
