@@ -526,6 +526,7 @@ const SCREENS: &[Screen] = &[
     },
     Screen { name: "chat-context", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-queued", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-queued-drag", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-limit", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-pr-failed", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-pr-ready", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
@@ -676,6 +677,19 @@ const SCREENS: &[Screen] = &[
 fn goal_scene(name: &str) -> Option<&'static str> {
     let name = name.strip_prefix("goal-")?;
     goal::GOALS.into_iter().find(|g| name.starts_with(g))
+}
+
+fn drag_queued(cx: &mut VisualTestAppContext, window: &WindowHandle<Shell>) {
+    use gpui_kit::{InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, point};
+    let _ = cx.update_window((*window).into(), |_, window, cx| {
+        let (Some(last), Some(first)) = (window.try_find(("queued", 2usize)), window.try_find(("queued", 0usize))) else { return };
+        let (from, to) = (last.bounds().center(), first.bounds().origin + point(px(90.), px(1.)));
+        window.dispatch_event(MouseDownEvent { button: MouseButton::Left, position: from, modifiers: Default::default(), click_count: 1, first_mouse: false }.to_platform_input(), cx);
+        for position in [from - point(px(0.), px(8.)), to, to] {
+            window.dispatch_event(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Default::default() }.to_platform_input(), cx);
+            window.render_frame(cx);
+        }
+    });
 }
 
 fn settle(cx: &mut VisualTestAppContext, window: &WindowHandle<Shell>) {
@@ -1125,14 +1139,19 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = events.send(UiEvent::Answer { tag: "files.find", result: Ok(found) });
         settle(cx, &window);
     }
-    if screen.name == "chat-queued" {
+    if screen.name.starts_with("chat-queued") {
+        crate::bridge::MOVES_QUEUED.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut all = sessions(shot);
         if let Some(s) = all.first_mut() {
             s.run_state = RunState::Working;
             s.attention = None;
-            s.queued = vec!["Also keep coupons off gift cards".into(), "Then run the checkout tests again and show me the diff".into()];
+            s.queued = vec!["Also keep coupons off gift cards".into(), "Then run the checkout tests again and show me the diff".into(), "Write the release note".into()];
         }
         let _ = events.send(UiEvent::Sessions(all));
+        settle(cx, &window);
+        if screen.name == "chat-queued-drag" {
+            drag_queued(cx, &window);
+        }
     }
     if screen.name == "board-talk" || screen.name == "board-asked" {
         let talk = screen.name == "board-talk";

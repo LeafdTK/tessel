@@ -364,11 +364,19 @@ impl Shell {
         let mut queued = v_flex().w_full().gap(theme::z(2.)).children(self.archived_el(cx)).children(self.waiting_el(cx));
         let sends = self.model.open_summary().is_some_and(|s| s.run_state.is_busy() && s.waiting.is_none());
         if let Some((session, items)) = open.filter(|(_, q)| !q.is_empty()) {
+            let n = items.len();
+            let movable = n > 1 && crate::bridge::MOVES_QUEUED.load(std::sync::atomic::Ordering::Relaxed);
+            let drag = self.queue_drag.as_ref().filter(|d| d.session == session && cx.has_active_drag());
+            let held = drag.and_then(|d| d.at(&items));
+            let slot = drag.and_then(|d| d.lands(&items).and(d.slot));
+            let mut rows = v_flex().id("queued-rows").relative().w_full().gap(theme::z(QUEUE_GAP));
             for (i, text) in items.into_iter().enumerate() {
                 let edit = text.clone();
                 let gone = text.clone();
                 let now = text.clone();
-                queued = queued.child(
+                let words = SharedString::from(text.split_whitespace().collect::<Vec<_>>().join(" "));
+                let group = SharedString::from(format!("queued-{i}"));
+                rows = rows.child(
                     h_flex()
                         .id(("queued", i))
                         .test_support()
@@ -380,7 +388,48 @@ impl Shell {
                         .items_center()
                         .rounded(theme::z(6.))
                         .hover(|d| d.bg(p.hover))
-                        .child(Icon::empty().path("icons/clock.svg").size(theme::z(12.)).text_color(p.tertiary))
+                        .when(movable, |d| {
+                            let (me, ghost, moved) = (cx.entity().downgrade(), words.clone(), text.clone());
+                            d.group(group.clone())
+                                .aria_label(words.clone())
+                                .tab_index(0)
+                                .focus_visible(|d| d.bg(p.hover).shadow(vec![BoxShadow { color: p.accent, offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5), inset: true }]))
+                                .when(held == Some(i), |d| d.opacity(0.4))
+                                .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                                    let held = ev.keystroke.modifiers;
+                                    let up = match ev.keystroke.key.as_str() {
+                                        "up" => true,
+                                        "down" => false,
+                                        _ => return,
+                                    };
+                                    if held.modified() && held != Modifiers::alt() {
+                                        return;
+                                    }
+                                    cx.stop_propagation();
+                                    let Some(to) = (if up { i.checked_sub(1) } else { Some(i + 1).filter(|to| *to < n) }) else { return };
+                                    if held.alt {
+                                        this.move_queued(session, i, moved.clone(), to, cx);
+                                    }
+                                    if up { window.focus_prev(cx) } else { window.focus_next(cx) }
+                                }))
+                                .on_drag(QueueMove { session, from: i, text: text.clone(), slot: None }, move |start, held, _, cx| {
+                                    let _ = me.update(cx, |this, _| this.queue_drag = Some(start.clone()));
+                                    cx.new(|_| QueueGhost(ghost.clone(), held, p))
+                                })
+                        })
+                        .child(
+                            div()
+                                .id(("queued-grip", i))
+                                .relative()
+                                .flex_shrink_0()
+                                .size(theme::z(12.))
+                                .child(div().when(movable, |d| d.group_hover(group.clone(), |d| d.opacity(0.))).child(Icon::empty().path("icons/clock.svg").size(theme::z(12.)).text_color(p.tertiary)))
+                                .when(movable, |d| {
+                                    d.cursor_grab()
+                                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Drag to move, or press ⌥↑ and ⌥↓").build(w, cx))
+                                        .child(div().absolute().inset_0().opacity(0.).group_hover(group.clone(), |d| d.opacity(1.)).child(Icon::empty().path("icons/grip-vertical.svg").size(theme::z(12.)).text_color(p.secondary)))
+                                }),
+                        )
                         .child(
                             div()
                                 .id(("queued-edit", i))
@@ -403,7 +452,7 @@ impl Shell {
                                     }
                                     cx.notify();
                                 }))
-                                .child(text.split_whitespace().collect::<Vec<_>>().join(" ")),
+                                .child(words),
                         )
                         .when(sends, |d| {
                             d.child(
@@ -437,6 +486,34 @@ impl Shell {
                         ),
                 );
             }
+            queued = queued.child(
+                rows.when(movable, |d| {
+                    d.on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<QueueMove>, _, cx| {
+                        let (b, at) = (ev.bounds, ev.event.position);
+                        let slot = b.contains(&at).then(|| ((at.y - b.top()) / b.size.height * n as f32).round() as usize);
+                        let next = Some(QueueMove { slot, ..ev.drag(cx).clone() });
+                        if this.queue_drag != next {
+                            this.queue_drag = next;
+                            cx.notify();
+                        }
+                    }))
+                    .on_drop(cx.listener(|this, _: &QueueMove, _, cx| this.drop_queued(cx)))
+                })
+                .children(slot.map(|s| {
+                    let part = s as f32 / n as f32;
+                    div()
+                        .id("queued-line")
+                        .test_support()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(relative(part))
+                        .mt(theme::z(QUEUE_GAP * (part - 0.5)) - px(1.))
+                        .h(px(2.))
+                        .rounded_full()
+                        .bg(p.accent)
+                })),
+            );
         }
         div()
             .id("composer")
@@ -800,6 +877,74 @@ pub(crate) fn round(p: &Palette, id: impl Into<SharedString>, icon: &str, label:
 
 pub(crate) const HINT: &str = "Tell the agent what to do. @ for files, / for commands";
 pub(crate) const SHORT_HINT: &str = "Tell the agent what to do";
+const QUEUE_GAP: f32 = 2.;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct QueueMove {
+    session: SessionId,
+    from: usize,
+    text: String,
+    slot: Option<usize>,
+}
+
+impl QueueMove {
+    fn at(&self, queued: &[String]) -> Option<usize> {
+        if queued.get(self.from) == Some(&self.text) { Some(self.from) } else { queued.iter().position(|m| *m == self.text) }
+    }
+
+    fn lands(&self, queued: &[String]) -> Option<usize> {
+        let (slot, from) = (self.slot?, self.at(queued)?);
+        let to = if slot > from { slot - 1 } else { slot };
+        (to != from).then_some(to)
+    }
+}
+
+struct QueueGhost(SharedString, Point<Pixels>, Palette);
+
+impl Render for QueueGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.2;
+        div().pl(self.1.x + px(10.)).pt(self.1.y + px(10.)).child(
+            div()
+                .max_w(theme::z(320.))
+                .px(theme::z(10.))
+                .py(theme::z(4.))
+                .rounded(theme::z(theme::R_TILE))
+                .border_1()
+                .border_color(p.separator)
+                .bg(p.raised)
+                .shadow_md()
+                .truncate()
+                .set(Type::Subheadline)
+                .text_color(p.label)
+                .child(self.0.clone()),
+        )
+    }
+}
+
+impl Shell {
+    fn move_queued(&mut self, session: SessionId, index: usize, text: String, to: usize, cx: &mut Context<Self>) {
+        if let Some(q) = self.model.sessions.iter_mut().find(|s| s.id == session).map(|s| &mut s.queued)
+            && q.get(index) == Some(&text)
+            && to < q.len()
+        {
+            let m = q.remove(index);
+            q.insert(to, m);
+            self.cmd(Cmd::MoveQueued { session, index, text, to });
+            cx.notify();
+        }
+    }
+
+    fn drop_queued(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.queue_drag.take() else { return };
+        let place = self.model.summary(d.session).and_then(|s| d.at(&s.queued).zip(d.lands(&s.queued)));
+        if let Some((from, to)) = place {
+            self.move_queued(d.session, from, d.text, to, cx);
+        }
+        cx.notify();
+    }
+}
+
 const RESTORE_HINT: &str = "Send a message to restore this chat";
 const HINT_ROOM: f32 = 24.;
 

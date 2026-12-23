@@ -33,6 +33,7 @@ pub enum Cmd {
     Fork { session: SessionId, workspace: bool, before: Option<tessel_proto::ItemId>, draft: Option<String>, send: Option<String> },
     Send { session: SessionId, text: String, attachments: Vec<Attachment>, queue: bool },
     Unqueue { session: SessionId, index: usize, text: String },
+    MoveQueued { session: SessionId, index: usize, text: String, to: usize },
     Snooze { session: SessionId, until_ms: Option<u64> },
     SetModel { session: SessionId, model: String },
     SetEffort { session: SessionId, effort: Option<String> },
@@ -92,6 +93,7 @@ impl Cmd {
             | Cmd::Fork { session, .. }
             | Cmd::Send { session, .. }
             | Cmd::Unqueue { session, .. }
+            | Cmd::MoveQueued { session, .. }
             | Cmd::Snooze { session, .. }
             | Cmd::SetModel { session, .. }
             | Cmd::SetEffort { session, .. }
@@ -354,6 +356,7 @@ async fn run(home: PathBuf, cmds: mpsc::UnboundedReceiver<Cmd>, ui: mpsc::Unboun
                 }
                 CARRIES_TURNS.store(welcome.capabilities.iter().any(|c| c == "carry-turns"), std::sync::atomic::Ordering::Relaxed);
                 STARTS_FROM.store(welcome.capabilities.iter().any(|c| c == "start-from"), std::sync::atomic::Ordering::Relaxed);
+                MOVES_QUEUED.store(welcome.proto_minor >= 64, std::sync::atomic::Ordering::Relaxed);
                 open.many = welcome.proto_minor >= 13;
                 backoff = Duration::from_millis(100);
                 if ui.send(UiEvent::On { host: host.clone(), via }).is_err() || ui.send(UiEvent::Connected).is_err() {
@@ -685,6 +688,7 @@ async fn session(
                     },
                     Cmd::Send { session, text, attachments, queue } => client.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session, text, attachments, queue }).await.map(drop),
                     Cmd::Unqueue { session, index, text } => client.request(Request::SessionUnqueue { session, index, text }).await.map(drop),
+                    Cmd::MoveQueued { session, index, text, to } => client.request(Request::SessionQueueMove { session, index, text, to }).await.map(drop),
                     Cmd::Snooze { session, until_ms } => client.request(Request::SessionSnooze { session, until_ms }).await.map(drop),
                     Cmd::SetModel { session, model } => client.request(Request::SessionSetModel { cmd_id: Uuid::new_v4(), session, model }).await.map(drop),
                     Cmd::SetEffort { session, effort } => client.request(Request::SessionSetEffort { cmd_id: Uuid::new_v4(), session, effort }).await.map(drop),
@@ -870,6 +874,7 @@ async fn session(
 /// asked the daemon to hand over to the one on disk, once per run.
 pub(crate) static CARRIES_TURNS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub(crate) static STARTS_FROM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static MOVES_QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static ASKED_RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

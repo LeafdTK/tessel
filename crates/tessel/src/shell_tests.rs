@@ -367,6 +367,74 @@ fn what_you_send_while_it_works_waits_above_the_field_and_can_be_taken_back(cx: 
 }
 
 #[gpui_kit::test]
+fn what_waits_can_be_put_in_another_order_by_hand_or_by_key(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, point, px};
+    let mut working = session(1, "Coupons", RunState::Working, None);
+    working.queued = vec!["gift cards".into(), "the diff".into(), "the docs".into()];
+    let mut rig = Rig::with_sessions(cx, working.clone(), vec![]);
+    let order = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.model.summary(sid(1)).unwrap().queued.clone());
+    let row = |rig: &mut Rig, cx: &mut TestAppContext, i: usize| cx.update_window(rig.window, |_, window, _| window.find(("queued", i)).bounds()).unwrap();
+    let mouse = |rig: &mut Rig, cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+        cx.update_window(rig.window, |_, window, cx| {
+            window.dispatch_event(ev, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    let to = |position| gpui_kit::MouseMoveEvent { position, pressed_button: Some(gpui_kit::MouseButton::Left), modifiers: Default::default() }.to_platform_input();
+    let down = |position| gpui_kit::MouseDownEvent { button: gpui_kit::MouseButton::Left, position, modifiers: Default::default(), click_count: 1, first_mouse: false }.to_platform_input();
+    let up = |position| gpui_kit::MouseUpEvent { button: gpui_kit::MouseButton::Left, position, modifiers: Default::default(), click_count: 1 }.to_platform_input();
+
+    let (first, last) = (row(&mut rig, cx, 0), row(&mut rig, cx, 2));
+    let below = point(last.center().x, last.bottom() - px(2.));
+    for ev in [down(first.center()), to(first.center() + point(px(0.), px(6.))), to(below), up(below)] {
+        mouse(&mut rig, cx, ev);
+    }
+    assert!(rig.asked().is_empty() && order(&rig, cx) == working.queued, "an older daemon can't move them");
+
+    crate::bridge::MOVES_QUEUED.store(true, std::sync::atomic::Ordering::Relaxed);
+    rig.settle(cx);
+    for ev in [down(first.center()), to(first.center() + point(px(0.), px(6.)))] {
+        mouse(&mut rig, cx, ev);
+    }
+    assert!(!rig.exists(cx, "queued-line"), "where it already is isn't a place to go");
+    mouse(&mut rig, cx, to(below));
+    assert!(rig.exists(cx, "queued-line"));
+    mouse(&mut rig, cx, to(first.center()));
+    mouse(&mut rig, cx, up(first.center()));
+    assert!(rig.asked().is_empty(), "let go where it was, it neither moves nor opens for editing");
+
+    for ev in [down(first.center()), to(below)] {
+        mouse(&mut rig, cx, ev);
+    }
+    mouse(&mut rig, cx, to(below));
+    mouse(&mut rig, cx, up(below));
+    assert!(matches!(rig.asked().as_slice(), [Cmd::MoveQueued { index: 0, text, to: 2, .. }] if text == "gift cards"));
+    assert_eq!(order(&rig, cx), ["the diff", "the docs", "gift cards"]);
+    assert!(!rig.exists(cx, "queued-line"));
+
+    rig.click(cx, "composer");
+    rig.press(cx, "shift-tab");
+    rig.press(cx, "alt-up");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::MoveQueued { index: 2, text, to: 1, .. }] if text == "gift cards"));
+    rig.press(cx, "alt-up");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::MoveQueued { index: 1, text, to: 0, .. }] if text == "gift cards"), "the keys stay with the message they moved");
+    rig.press(cx, "alt-up");
+    assert!(rig.asked().is_empty(), "it's already first");
+    rig.press(cx, "down");
+    rig.press(cx, "alt-down");
+    assert!(matches!(rig.asked().as_slice(), [Cmd::MoveQueued { index: 1, text, to: 2, .. }] if text == "the diff"));
+    assert_eq!(order(&rig, cx), ["gift cards", "the docs", "the diff"]);
+
+    working.queued.truncate(1);
+    rig.feed(cx, vec![UiEvent::Sessions(vec![working])]);
+    rig.click(cx, "composer");
+    rig.press(cx, "shift-tab");
+    rig.press(cx, "alt-down");
+    assert!(rig.asked().is_empty(), "one message has nowhere to go");
+}
+
+#[gpui_kit::test]
 fn command_return_sends_into_the_turn_that_is_running(cx: &mut TestAppContext) {
     let working = session(1, "Coupons", RunState::Working, None);
     let mut rig = Rig::with_sessions(cx, working, vec![]);

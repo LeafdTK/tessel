@@ -435,6 +435,7 @@ pub struct Shell {
     /// files that will go with the next message.
     pub(crate) attachments: Vec<Attachment>,
     pub(crate) queued_files: Vec<(SessionId, String, Vec<Attachment>)>,
+    pub(crate) queue_drag: Option<composer::QueueMove>,
     /// which changes the changes list shows: "all" uncommitted, this "session"'s, or the last "turn"'s.
     pub(crate) changes_scope: &'static str,
     /// narrows the changes list by path.
@@ -1036,6 +1037,7 @@ impl Shell {
             ws_parked: HashMap::new(),
             attachments: Vec::new(),
             queued_files: Vec::new(),
+            queue_drag: None,
             changes_scope: "all",
             changes_search,
             files_search,
