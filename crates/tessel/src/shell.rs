@@ -671,6 +671,9 @@ impl Shell {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.change_task(window, cx);
                 }
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&remarks.input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = ev {

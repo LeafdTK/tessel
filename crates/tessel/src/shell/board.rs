@@ -216,16 +216,19 @@ impl Shell {
     }
 
     pub(crate) fn change_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = self.changing_task.take();
-        let dropping = self.dropping_task && picked.is_some();
-        let Some(id) = picked.or_else(|| self.open_question()) else { return };
+        let dropping = self.dropping_task && self.changing_task.is_some();
         let text = self.task_change.read(cx).value().trim().to_owned();
+        if text.is_empty() && !dropping {
+            self.task_change.update(cx, |s, cx| s.focus(window, cx));
+            return;
+        }
+        let Some(id) = self.changing_task.take().or_else(|| self.open_question()) else { return };
         self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
         self.answer_prompt(window, cx);
         if dropping {
             self.act_task(&id, TaskAct::Drop { why: text }, cx);
             self.stage_pick_now(None);
-        } else if !text.is_empty() {
+        } else {
             self.act_task(&id, TaskAct::Change { text }, cx);
         }
         cx.notify();

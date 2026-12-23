@@ -3382,6 +3382,9 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     rig.click(cx, "board-row-t1");
     rig.click(cx, "task-change-t1");
     assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-rule"), "asking for a change opens where you write it");
+    rig.click(cx, "task-change-send");
+    assert!(rig.exists(cx, "task-change-rule") && acted(&mut rig).is_none(), "sending nothing keeps the form open");
+    assert!(cx.update_window(rig.window, |_, window, cx| gpui_kit::Focusable::focus_handle(rig.shell.read(cx).task_change.read(cx), cx).is_focused(window)).unwrap(), "and waits for the words");
     rig.click(cx, "task-change-cancel");
     assert!(!rig.exists(cx, "task-change"));
     rig.click(cx, "stage-all");

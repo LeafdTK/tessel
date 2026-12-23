@@ -194,6 +194,7 @@ impl Shell {
         let p = self.palette.get();
         let changing = self.changing_task.as_deref() == Some(t.id.as_str());
         let dropping = changing && self.dropping_task;
+        let ready = dropping || !self.task_change.read(cx).value().trim().is_empty();
         let field = div().flex_1().min_w(theme::z(220.)).h(theme::z(36.)).flex().items_center().rounded(theme::z(theme::R_CONTROL)).border_1().border_color(p.separator).bg(p.window).set(Type::Body).child(div().w_full().child(Input::new(&self.task_change).id("task-change").appearance(false)));
         h_flex()
             .w_full()
@@ -202,8 +203,8 @@ impl Shell {
             .gap(theme::z(8.))
             .items_center()
             .child(field)
-            .child(theme::button(&p, "task-change-send", if dropping { "Drop" } else { "Send" }, None, theme::ButtonKind::Primary).h(theme::z(36.)).px(theme::z(16.)).on_click(cx.listener(|this, _, window, cx| this.change_task(window, cx))).test_support())
-            .when(changing && !dropping, |d| d.child(theme::button(&p, "task-change-rule", "Send and remember", None, theme::ButtonKind::Secondary).h(theme::z(36.)).on_click(cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx))).test_support()))
+            .child(theme::button(&p, "task-change-send", if dropping { "Drop" } else { "Send" }, None, theme::when(ready, theme::ButtonKind::Primary)).h(theme::z(36.)).px(theme::z(16.)).on_click(cx.listener(|this, _, window, cx| this.change_task(window, cx))).test_support())
+            .when(changing && !dropping, |d| d.child(theme::button(&p, "task-change-rule", "Send and remember", None, theme::when(ready, theme::ButtonKind::Secondary)).h(theme::z(36.)).on_click(cx.listener(|this, _, window, cx| this.change_task_and_teach(window, cx))).test_support()))
             .when(changing, |d| d.child(theme::button(&p, "task-change-cancel", "Cancel", None, theme::ButtonKind::Ghost).h(theme::z(36.)).on_click(cx.listener(|this, _, window, cx| this.cancel_answer(window, cx))).test_support()))
             .into_any_element()
     }
