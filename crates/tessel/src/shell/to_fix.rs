@@ -279,6 +279,7 @@ impl Shell {
     pub(crate) fn with_fixes(&self, s: &SessionSummary, what: String) -> String {
         match self.chat_state(s, &self.palette.get()) {
             Mark::Fix(_) => {}
+            Mark::Task(frame::Mark::Needs) if self.tasks.iter().any(|t| t.session == Some(s.id) && t.ask.as_ref().is_some_and(|a| a.trim_end().ends_with('?'))) => return "Asked you a question".to_owned(),
             Mark::Task(kind) if kind != frame::Mark::Working => return kind.name().to_owned(),
             _ => return what,
         }
