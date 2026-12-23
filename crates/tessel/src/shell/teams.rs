@@ -542,7 +542,14 @@ impl Shell {
                     .child(div().flex_1().min_w_0().truncate().set(Type::Headline).text_color(p.label).child(t.name.clone()))
                     .when(t.private(), |d| d.child(Icon::empty().path("icons/lock.svg").size(theme::z(13.)).flex_shrink_0().text_color(p.tertiary))),
             )
-            .child(self.crew_faces(t, Some(s), 22.))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(theme::z(8.))
+                    .items_center()
+                    .child(self.crew_faces(t, Some(s), 22.).flex_1().min_w_0())
+                    .when(needs + busy > 0 && s.done > 0 && !tight, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("{} done this week", s.done)))),
+            )
             .when(lined, |d| d.child(
                 h_flex()
                     .w_full()
@@ -566,8 +573,7 @@ impl Shell {
                         (0, 0) => div().text_color(p.secondary).child("Nothing done this week").into_any_element(),
                         (0, n) => div().text_color(p.secondary).child(format!("{n} done this week")).into_any_element(),
                         _ => super::map::counts(s.tally, &p).into_any_element(),
-                    })
-                    .when(needs + busy > 0 && s.done > 0 && !tight && s.tally.kinds() < 3, |d| d.child(div().flex_1()).child(div().flex_shrink_0().text_color(p.secondary).child(format!("{} done this week", s.done)))),
+                    }),
             )
             .into_any_element()
     }
