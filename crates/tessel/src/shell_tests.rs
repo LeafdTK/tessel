@@ -3884,6 +3884,10 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     assert!(rig.exists(cx, "map-you"), "{}", pick(&rig, cx));
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "shop"})).unwrap();
     assert!(rig.exists(cx, "team-page"));
+    rig.click(cx, "work-new");
+    assert!(!rig.exists(cx, "team-page"));
+    rig.click(cx, "work-back");
+    assert!(rig.exists(cx, "team-page"), "a new task leads back to its project");
 }
 
 #[gpui_kit::test]

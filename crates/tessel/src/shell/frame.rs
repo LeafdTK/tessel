@@ -413,7 +413,6 @@ impl Shell {
 
     fn place(&self, cx: &mut Context<Self>) -> Place {
         let p = self.palette.get();
-        let map = |id: &str| Crumb { id: id.into(), project: false, long: false, label: "Map".into(), go: Box::new(|this, cx| this.zoom_out(cx)) };
         match self.stage_focus() {
             Focus::Now => Place { acts: vec![self.scope(cx), self.new_task("now-new", None, cx)], ..Place::named("Now") },
             Focus::All => {
@@ -430,18 +429,18 @@ impl Shell {
             Focus::Map => Place { side: Some(self.map_counts()), acts: vec![self.scope(cx), self.new_task("map-new", None, cx)], ..Place::named("Map") },
             Focus::Issues => Place { acts: vec![self.scope(cx)], ..Place::named("Issues") },
             Focus::Rules => Place { acts: vec![self.scope(cx)], ..Place::named("Rules") },
-            Focus::New => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }], ..Place::named("New task") },
+            Focus::New => Place { crumbs: vec![self.board_repo().map_or_else(|| Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }, |r| self.team_crumb("work-back", &r))], ..Place::named("New task") },
             Focus::Talk => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Now".into(), go: to("now") }], side: self.talk_said(), ..Place::named("Chat") },
             Focus::Teams => Place { side: self.teams_said(), acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Teams") },
             Focus::Room(t) => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Teams".into(), go: to("teams") }], lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);
                 let lead = super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p).into_any_element();
-                Place { crumbs: vec![map("work-back")], lead: Some(lead), side: Some(self.team_counts(repo)), acts: vec![self.new_task("work-new", Some(repo.to_owned()), cx)], title: name }
+                Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Map".into(), go: Box::new(|this, cx| this.zoom_out(cx)) }], lead: Some(lead), side: Some(self.team_counts(repo)), acts: vec![self.new_task("work-new", Some(repo.to_owned()), cx)], title: name }
             }
-            Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![map("work-map"), self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
+            Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
             Focus::Task(t) => {
-                let mut crumbs = vec![map("work-map"), self.team_crumb("work-team", &t.repo)];
+                let mut crumbs = vec![self.team_crumb("work-team", &t.repo)];
                 if let Some(goal) = t.parent.as_ref().and_then(|g| self.tasks.iter().find(|x| &x.id == g)) {
                     crumbs.push(Crumb { id: format!("task-goal-{}", t.id), project: false, long: true, label: goal.title.clone(), go: to(&goal.id) });
                 }

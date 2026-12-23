@@ -223,7 +223,7 @@ impl Shell {
             Focus::Team(_) => "team".into(),
             Focus::Task(_) => "team".to_owned(),
             Focus::All => "all".into(),
-            Focus::New => "all".into(),
+            Focus::New => if self.board_repo().is_some() { "team" } else { "all" }.into(),
             Focus::Issues => "issues".into(),
             Focus::Rules => "rules".into(),
             Focus::Talk => "now".into(),
@@ -264,6 +264,7 @@ impl Shell {
         let on = match self.stage_focus() {
             Focus::Team(repo) => Some(repo.to_owned()),
             Focus::Task(t) => Some(t.repo.clone()),
+            Focus::New => self.board_repo(),
             _ => None,
         };
 
