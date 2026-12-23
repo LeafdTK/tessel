@@ -1,0 +1,27 @@
+name: Build a feature
+description: A spec first, then the change, tested and reviewed.
+icon: hammer
+title: "{{what}}"
+inputs:
+  what: { label: What it should do, type: long, placeholder: Export the table as CSV }
+  repo: { label: Repository, type: text, placeholder: ~/code/app }
+steps:
+  - id: spec
+    name: Write the spec
+    by: Planner
+    prompt: |
+      Someone wants this built in {{repo}}:
+
+      {{what}}
+
+      Read the code it touches first. Then write the spec a builder who hasn't seen this conversation can work from:
+      - what a person can do once it's there, step by step, and what they see at each step
+      - the edges: nothing to show, a lot to show, long names, something failing halfway
+      - what already exists in the code that it should use, with file names
+      - how to check it, as things to do in the running app
+      - what is deliberately left out
+      Settle what you can from the code. Your final message is the spec and nothing else.
+  - name: File the work
+    task: "{{what}}"
+    repo: "{{repo}}"
+    spec: "{{steps.spec.text}}"

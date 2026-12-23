@@ -170,6 +170,10 @@ pub struct Step {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub with: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +184,7 @@ pub enum StepDoes {
     Shell(String),
     Task(String),
     Checkup(String),
+    Call(String),
     #[serde(other)]
     Unknown,
 }
@@ -208,9 +213,17 @@ pub struct Run {
     pub failed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<SessionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<SessionId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<String>,
 }
 
 impl Run {
+    pub fn team(&self) -> Option<&str> {
+        crate::team::split(&self.workflow).map(|(team, _)| team)
+    }
+
     pub fn done(&self) -> bool {
         self.finished_ms.is_some()
     }

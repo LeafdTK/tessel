@@ -1,0 +1,23 @@
+name: Fix a bug
+description: Reproduces it, finds the cause, then fixes that.
+icon: bug
+title: "{{what}}"
+inputs:
+  what: { label: What goes wrong, type: long, placeholder: Saving twice makes two copies }
+  repo: { label: Repository, type: text, placeholder: ~/code/app }
+steps:
+  - id: cause
+    name: Find the cause
+    by: Planner
+    prompt: |
+      This goes wrong in {{repo}}:
+
+      {{what}}
+
+      Find out why. Reproduce it if you can, follow the code from the symptom to the cause, and check your explanation against what the code really does. Don't change anything.
+
+      Your final message is for the person who fixes it: how to reproduce it, the cause with file and line, the smallest fix that removes the cause and not only the symptom, other places with the same mistake, and the test that would have caught it. If you couldn't find the cause, say what you ruled out.
+  - name: File the fix
+    task: "Fix: {{what}}"
+    repo: "{{repo}}"
+    spec: "{{steps.cause.text}}"

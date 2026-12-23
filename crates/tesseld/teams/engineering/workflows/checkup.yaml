@@ -1,0 +1,8 @@
+name: Check a repository
+description: Runs what it has, and files whatever is broken.
+icon: activity
+title: "Checkup of {{repo}}"
+inputs:
+  repo: { label: Repository, type: text, placeholder: ~/code/app }
+steps:
+  - checkup: "{{repo}}"

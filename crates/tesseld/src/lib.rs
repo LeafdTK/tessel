@@ -48,6 +48,7 @@ pub mod ship;
 pub mod slack;
 pub mod start;
 pub mod store;
+pub mod team;
 pub mod term;
 pub mod triggers;
 pub mod views;

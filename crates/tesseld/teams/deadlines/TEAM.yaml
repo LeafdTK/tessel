@@ -1,0 +1,12 @@
+name: Deadlines
+about: Keeps the list of what's due, starts the team that does the work early enough, and tells you what needs you today.
+goal: Nothing is late, and you hear about it once.
+icon: calendar
+kind: Everyday
+members:
+  - name: Keeper
+    model: sonnet
+    does: Knows every date on the list, what has to happen before each one, and which team does it.
+calls: [gdpr/requests, general]
+access: {}
+runs_a_day: 4

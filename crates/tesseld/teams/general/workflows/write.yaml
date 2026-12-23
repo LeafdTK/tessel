@@ -1,0 +1,42 @@
+name: Write something
+description: A draft, read by someone who wasn't there, then the final version.
+icon: pencil
+title: "{{what}}"
+inputs:
+  what: { label: What to write, type: long, placeholder: A short announcement of the new pricing }
+  reader: { label: Who reads it, type: text, optional: true, placeholder: Customers on the old plan }
+steps:
+  - id: draft
+    name: Draft
+    by: Writer
+    prompt: |
+      Write this: {{what}}
+      Who reads it: {{reader}}
+
+      Decide what the reader should know or do once they've read it, and build it around that. Use what you can find in the folders you have; mark anything you had to assume.
+  - id: read
+    name: Read it cold
+    by: Checker
+    prompt: |
+      Somebody asked for this: {{what}}
+      Who reads it: {{reader}}
+
+      Read the draft below as that person. Say where you got lost, what you didn't believe, what's missing, and what could go. Quote the line each time.
+
+      {{steps.draft.text}}
+  - name: Finish it
+    by: Writer
+    doc: true
+    prompt: |
+      Asked for: {{what}}
+      Who reads it: {{reader}}
+
+      Your draft:
+
+      {{steps.draft.text}}
+
+      What a first reader said:
+
+      {{steps.read.text}}
+
+      Write the final version. Take the comments that make it better and leave the rest. If something had to be assumed, say what in one line above it.

@@ -1,0 +1,38 @@
+name: Look into something
+description: An answer with its sources, checked by someone who didn't write it.
+icon: search
+title: "{{question}}"
+inputs:
+  question: { label: What you want to know, type: long, placeholder: Which of these three databases fits us }
+steps:
+  - id: found
+    name: Research
+    by: Researcher
+    prompt: |
+      {{question}}
+
+      Work out what a good answer needs before you start looking. Then find it, from primary sources where they exist. Write down each thing you found with its link, how sure you are, and where sources disagree.
+  - id: checked
+    name: Check
+    by: Checker
+    prompt: |
+      The question was: {{question}}
+
+      Go through what was found below. Open the sources for every claim the answer hangs on. List what is wrong, what is out of date, what the source doesn't really say, and what the question asks that nobody answered. If it all holds, say so.
+
+      {{steps.found.text}}
+  - name: Answer
+    by: Writer
+    doc: true
+    prompt: |
+      The question was: {{question}}
+
+      What was found:
+
+      {{steps.found.text}}
+
+      What the check says about it:
+
+      {{steps.checked.text}}
+
+      Write the answer. Leave out what the check knocked down. Start with the answer itself in a sentence or two, then what it rests on with links, then what is still uncertain. As short as it can be while still being enough to act on.

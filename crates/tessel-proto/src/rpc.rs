@@ -386,6 +386,32 @@ pub enum Request {
         repo: String,
         slug: String,
     },
+    Teams,
+    TeamAdd {
+        id: String,
+    },
+    TeamSave {
+        id: String,
+        yaml: String,
+    },
+    TeamRemove {
+        id: String,
+    },
+    TeamSay {
+        id: String,
+        text: String,
+    },
+    TeamCall {
+        workflow: String,
+        #[serde(default)]
+        with: std::collections::BTreeMap<String, String>,
+    },
+    TeamRemember {
+        id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forget: bool,
+    },
     TaskEvents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<i64>,
@@ -1250,6 +1276,13 @@ pub enum Response {
         default: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         used: Vec<crate::design::DesignUse>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        added: Option<String>,
+    },
+    Teams {
+        teams: Vec<crate::team::Team>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shelf: Vec<crate::team::Team>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         added: Option<String>,
     },

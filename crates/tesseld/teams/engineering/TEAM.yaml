@@ -1,0 +1,23 @@
+name: Engineering
+about: Plans, builds, tests and reviews changes to your code, and opens the pull requests.
+goal: Every change works when someone uses it, not only when its tests pass.
+icon: hammer
+kind: Code
+members:
+  - name: Planner
+    role: plan
+    does: Turns what you asked for into a spec that says what changes, for whom, and how to tell it works. Reads the code before writing a line of it.
+  - name: Builder
+    role: build
+    does: Writes the change in a workspace of its own, in the style of the code around it.
+  - name: Tester
+    role: test
+    does: Runs the app and uses the change the way a person would.
+  - name: Designer
+    role: look
+    does: Looks at every screen the change touches and sends back what looks wrong.
+  - name: Reviewer
+    role: review
+    does: Reads the whole change without having seen it before, and looks for what breaks.
+projects: []
+calls: [general]

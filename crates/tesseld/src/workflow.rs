@@ -6,7 +6,7 @@ use tessel_proto::{Choice, Input, InputKind, Options, Pick, Step, StepDoes, Work
 
 const TOP: [&str; 11] = ["name", "icon", "description", "say", "title", "folder", "model", "effort", "inputs", "steps", "on"];
 const INPUT_KEYS: [&str; 6] = ["label", "type", "optional", "options", "placeholder", "default"];
-const STEP_KEYS: [&str; 13] = ["id", "name", "prompt", "ask", "shell", "task", "checkup", "repo", "spec", "fresh", "doc", "model", "effort"];
+const STEP_KEYS: [&str; 16] = ["id", "name", "prompt", "ask", "shell", "task", "checkup", "call", "with", "by", "repo", "spec", "fresh", "doc", "model", "effort"];
 
 pub fn dir(home: &Path) -> PathBuf {
     home.join("workflows")
@@ -51,11 +51,16 @@ pub fn parse(id: &str, path: &str, text: &str) -> Result<Workflow, String> {
     texts.extend(w.title.iter().map(|t| ("title".to_owned(), t.clone())));
     texts.extend(w.folder.iter().map(|t| ("folder".to_owned(), t.clone())));
     for s in &w.steps {
-        if let StepDoes::Prompt(t) | StepDoes::Ask(t) | StepDoes::Shell(t) | StepDoes::Task(t) | StepDoes::Checkup(t) = &s.does {
+        if let StepDoes::Prompt(t) | StepDoes::Ask(t) | StepDoes::Shell(t) | StepDoes::Task(t) | StepDoes::Checkup(t) | StepDoes::Call(t) = &s.does {
             texts.push((format!("step \"{}\"", s.name), t.clone()));
         }
-        for t in s.spec.iter().chain(s.repo.iter()) {
+        for t in s.spec.iter().chain(s.repo.iter()).chain(s.with.values()) {
             texts.push((format!("step \"{}\"", s.name), t.clone()));
+        }
+        if let StepDoes::Call(to) = &s.does
+            && tessel_proto::team::split(to).is_none()
+        {
+            problems.push(format!("step \"{}\" calls a team's workflow: name both, like `call: general/look-into`", s.name));
         }
         if matches!(s.does, StepDoes::Task(_)) && s.repo.as_deref().is_none_or(|r| r.trim().is_empty()) {
             problems.push(format!("step \"{}\" files a task: say which repository with `repo:`", s.name));
@@ -227,7 +232,7 @@ fn steps(v: &Yaml, problems: &mut Vec<String>) -> Vec<Step> {
     };
     let mut out = Vec::new();
     for (n, item) in items.into_iter().enumerate() {
-        let mut step = Step { id: format!("step{}", n + 1), name: String::new(), does: StepDoes::Unknown, fresh: false, doc: false, model: None, effort: None, repo: None, spec: None };
+        let mut step = Step { id: format!("step{}", n + 1), name: String::new(), does: StepDoes::Unknown, fresh: false, doc: false, model: None, effort: None, repo: None, spec: None, by: None, with: Default::default() };
         match item {
             Yaml::String(s) => step.does = StepDoes::Prompt(s.clone()),
             Yaml::Mapping(m) => {
@@ -242,6 +247,12 @@ fn steps(v: &Yaml, problems: &mut Vec<String>) -> Vec<Step> {
                         "shell" => does.push(StepDoes::Shell(text_of(v))),
                         "task" => does.push(StepDoes::Task(text_of(v))),
                         "checkup" => does.push(StepDoes::Checkup(text_of(v))),
+                        "call" => does.push(StepDoes::Call(text_of(v))),
+                        "by" => step.by = Some(text_of(v)).filter(|b| !b.is_empty()),
+                        "with" => match v {
+                            Yaml::Mapping(m) => step.with = m.iter().map(|(k, v)| (text_of(k), text_of(v))).collect(),
+                            _ => problems.push(format!("step {}: `with` is what the other team is given, by name", n + 1)),
+                        },
                         "repo" => step.repo = Some(text_of(v)),
                         "spec" => step.spec = Some(text_of(v)),
                         "fresh" => step.fresh = v.as_bool().unwrap_or(false),
@@ -265,6 +276,7 @@ fn steps(v: &Yaml, problems: &mut Vec<String>) -> Vec<Step> {
                 StepDoes::Shell(c) => c.split_whitespace().next().map_or_else(|| "Run".to_owned(), |w| format!("Run {w}")),
                 StepDoes::Task(t) => format!("File: {}", name_from(t)),
                 StepDoes::Checkup(r) => format!("Check {}", std::path::Path::new(r.trim()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                StepDoes::Call(to) => format!("Ask {}", to.split('/').next().unwrap_or(to).replace('-', " ")),
                 StepDoes::Prompt(t) => name_from(t),
                 StepDoes::Unknown => format!("Step {}", n + 1),
             };
@@ -439,6 +451,9 @@ pub fn load_all(home: &Path, cwd: Option<&Path>) -> Vec<Workflow> {
 }
 
 pub fn find(home: &Path, cwd: Option<&Path>, id: &str) -> Option<Workflow> {
+    if tessel_proto::team::split(id).is_some() {
+        return crate::team::workflow_named(home, id);
+    }
     load_all(home, cwd).into_iter().find(|w| w.id == id)
 }
 

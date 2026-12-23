@@ -1949,6 +1949,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 });
                 return None;
             }
+            Request::Teams => Ok(self.teams(None)),
+            Request::TeamAdd { id } => crate::team::add(&self.cfg.paths.home, &id).map(|added| self.teams(Some(added))).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
+            Request::TeamSave { id, yaml } => crate::team::save(&self.cfg.paths.home, &id, &yaml).map(|_| self.teams(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
+            Request::TeamRemove { id } => crate::team::remove(&self.cfg.paths.home, &id).map(|()| self.teams(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
+            Request::TeamRemember { id, text, forget } => crate::team::remember(&self.cfg.paths.home, &id, &text, forget).map(|()| self.teams(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
+            Request::TeamSay { .. } | Request::TeamCall { .. } => Err(RpcError::new(ErrorCode::Invalid, "teams can't be spoken to yet")),
             Request::DesignRemove { slug } => crate::design::remove(&self.cfg.paths.home, &slug).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignDefault { slug } => crate::design::set_default(&self.cfg.paths.home, slug.as_deref()).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignUse { repo, slug } => {
@@ -3419,6 +3425,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             finished_ms: None,
             failed: None,
             head: Some(head),
+            caller: None,
+            chain: Vec::new(),
         };
         self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None });
         self.start_step(head);
@@ -3494,7 +3502,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 }
                 message = Some(text);
             }
-            StepDoes::Unknown => problem = Some("this step doesn't say what to do".into()),
+            StepDoes::Call(_) | StepDoes::Unknown => problem = Some("this step doesn't say what to do".into()),
         }
         let (from, cost_from) = self.sessions.get(&session).map_or((0, 0.0), |l| (l.state.items().len(), l.state.cost_usd()));
         if let Some(rl) = self.runs.get_mut(&run_id) {
@@ -4039,6 +4047,8 @@ mod slack_reads;
 #[path = "hub_calendar.rs"]
 mod calendar_state;
 
+#[path = "hub_teams.rs"]
+mod teams;
 #[path = "hub_support.rs"]
 mod support_state;
 

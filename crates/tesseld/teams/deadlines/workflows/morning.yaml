@@ -1,0 +1,18 @@
+name: Go through the list
+description: What's due, what was started, what needs you.
+icon: calendar
+title: What's due
+on:
+  cron: "0 8 * * 1-5"
+steps:
+  - name: Go through the list
+    by: Keeper
+    prompt: |
+      The list is deadlines.md in your team's folder: one line per deadline, with its date, what is due and which team does it. If there's no such file, make it with this line and say what it's for: "- every weekday: data requests (gdpr/requests)".
+
+      It is {{event.time}} now (year, month, day, hour, minute). For everything that is due today or has to be started now to be done in time:
+      - if a team does it, start it with tessel_team, once, unless the list says it was started already
+      - if only a person can do it, put it under what needs them
+      Then bring the list up to date: what was started and when, what is finished, and the next date for what comes back. Never remove a line that isn't done.
+
+      Your final message is what the person reads with their coffee: first what needs them today, then what was started, then what's coming this week. One line each. If nothing needs them, that's the first line.
