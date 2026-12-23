@@ -418,11 +418,11 @@ impl Shell {
                                     .id(SharedString::from(format!("fix-name-{}", f.id)))
                                     .set(if raw { Type::Code } else { Type::Callout })
                                     .text_color(p.label)
-                                    .map(|d| if open { d } else { d.truncate() })
+                                    .map(|d| if open { d } else { d.line_clamp(2).text_ellipsis() })
                                     .child(f.title.clone())
                                     .when_some(command.filter(|_| !raw), |d, c| d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(c.clone()).build(window, cx))),
                             )
-                            .when(!f.detail.is_empty(), |d| d.child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(f.detail.clone()))),
+                            .when(!f.detail.is_empty(), |d| d.child(div().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(f.detail.clone()))),
                     )
                     .when(away.is_some(), |d| d.child(Icon::empty().path("icons/arrow-up-right.svg").size(px(12.)).flex_shrink_0().text_color(p.tertiary)))
                     .when(more, |d| d.child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).flex_shrink_0().text_color(p.tertiary))),
