@@ -65,6 +65,9 @@ pub fn load(workspace: &Path, root: &Path) -> WorkspaceScripts {
 }
 
 pub fn merged(workspace: &Path, root: &Path) -> (toml::Table, Vec<String>) {
+    if let Some(h) = crate::held::of(workspace).or_else(|| crate::held::of(root)) {
+        return h.settings();
+    }
     let mut merged = toml::Table::new();
     let mut from = Vec::new();
     for path in sources(workspace, root) {
@@ -78,7 +81,7 @@ pub fn merged(workspace: &Path, root: &Path) -> (toml::Table, Vec<String>) {
 }
 
 /// a later table's keys over an earlier one's, tables merged key by key.
-fn merge(into: &mut toml::Table, from: toml::Table) {
+pub(crate) fn merge(into: &mut toml::Table, from: toml::Table) {
     for (k, v) in from {
         match (into.get_mut(&k), v) {
             (Some(Value::Table(a)), Value::Table(b)) => merge(a, b),
@@ -171,13 +174,26 @@ pub fn to_toml(s: &WorkspaceScripts) -> String {
     toml::to_string_pretty(&file).unwrap_or_default()
 }
 
+pub fn with_scripts(before: &str, s: &WorkspaceScripts) -> String {
+    let mut file: toml::Table = before.parse().unwrap_or_default();
+    let new: toml::Table = to_toml(s).parse().unwrap_or_default();
+    for part in ["scripts", "files"] {
+        match new.get(part) {
+            Some(v) => file.insert(part.into(), v.clone()),
+            None => file.remove(part),
+        };
+    }
+    toml::to_string_pretty(&file).unwrap_or_default()
+}
+
 /// write a repository's scripts: this machine's file, or the shared one.
 pub fn save(s: &WorkspaceScripts, workspace: &Path, root: &Path, local: bool) -> std::io::Result<PathBuf> {
     let path = if local { root.join(LOCAL) } else { workspace.join(SHARED) };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&path, to_toml(s))?;
+    let before = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::write(&path, with_scripts(&before, s))?;
     Ok(path)
 }
 

@@ -46,6 +46,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
       --always         and stop asking for the commands it offers, in this repository
   tesselctl allowed [--repo DIR] [--json]   what's always allowed, by repository
   tesselctl allowed rm ID                   ask about it again
+  tesselctl seal [DIR] [--accept MARK]      what changed in a sealed repository's settings since you accepted them
   tesselctl deny SESSION [REQUEST] [--message TEXT]
   tesselctl interrupt SESSION
   tesselctl carry-on SESSION on|off         after a usage limit resets, carry on by itself (on unless you turn it off)
@@ -1429,6 +1430,33 @@ async fn run() -> anyhow::Result<()> {
             let Response::Allowed { allowed } = client.request(Request::AllowedList { repo }).await? else { bail!("unexpected reply") };
             list(allowed)?;
         }
+        "seal" => {
+            let accept = args.opt("--accept")?;
+            if accept.is_some() {
+                not_from_claude_on_a_host()?;
+            }
+            let folder = args.rest.first().cloned().unwrap_or_else(|| ".".into());
+            let folder = if ON_HOST.load(std::sync::atomic::Ordering::Relaxed) { folder } else { PathBuf::from(&folder).canonicalize().with_context(|| format!("no folder {folder}"))?.to_string_lossy().into_owned() };
+            let took = accept.is_some();
+            let Response::Seal { root, sealed, changes, mark } = client.request(Request::Seal { folder, accept }).await? else { bail!("unexpected reply") };
+            if json {
+                println!("{}", serde_json::json!({"root": root, "sealed": sealed, "changes": changes, "mark": mark}));
+                return Ok(());
+            }
+            match (mark, sealed) {
+                (Some(mark), _) => {
+                    println!("{root} is sealed, and these aren't accepted yet:");
+                    for c in &changes {
+                        println!("  {c}");
+                    }
+                    println!("to accept them: tesselctl seal {root} --accept {mark}");
+                }
+                (None, true) if took => println!("accepted: {root} is still sealed, with its new settings"),
+                (None, false) if took => println!("accepted: {root} isn't sealed any more"),
+                (None, true) => println!("{root} is sealed, and nothing changed since you accepted its settings"),
+                (None, false) => println!("{root} isn't sealed"),
+            }
+        }
         "interrupt" => {
             let session = resolve(&client, &args.next("a session")?).await?;
             client.request(Request::SessionInterrupt { cmd_id: Uuid::new_v4(), session }).await?;
@@ -2142,7 +2170,7 @@ fn pending_line(p: &PermissionRequest) -> String {
 
 fn not_from_claude_on_a_host() -> anyhow::Result<()> {
     if ON_HOST.load(std::sync::atomic::Ordering::Relaxed) && std::env::var_os("CLAUDECODE").is_some() {
-        bail!("only a person can change what's always allowed: use the app, or a terminal of your own");
+        bail!("only a person can change this: use the app, or a terminal of your own");
     }
     Ok(())
 }

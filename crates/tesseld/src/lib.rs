@@ -17,6 +17,7 @@ pub mod checkup;
 pub mod calendar;
 pub mod ci;
 pub mod egress;
+pub mod held;
 pub mod evidence;
 pub mod grades;
 pub mod guard;

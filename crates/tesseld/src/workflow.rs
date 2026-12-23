@@ -432,24 +432,26 @@ fn repo_of(cwd: &Path) -> Option<PathBuf> {
 }
 
 pub fn load_all(home: &Path, cwd: Option<&Path>) -> Vec<Workflow> {
-    let mut dirs = vec![(dir(home), None)];
+    let read = |d: PathBuf| -> Vec<(PathBuf, String)> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yaml" | "yml"))).collect();
+        files.sort();
+        files.into_iter().map(|f| (f.clone(), std::fs::read_to_string(f).unwrap_or_default())).collect()
+    };
+    let mut dirs = vec![(read(dir(home)), None)];
     if let Some(repo) = cwd.and_then(repo_of) {
-        let name = repo.file_name().map(|n| n.to_string_lossy().into_owned());
-        dirs.push((repo.join(".tessel").join("workflows"), name));
+        let held = crate::held::of(&repo);
+        let name = held.as_ref().map_or(repo.as_path(), |h| &h.root).file_name().map(|n| n.to_string_lossy().into_owned());
+        dirs.push((held.map_or_else(|| read(repo.join(".tessel").join("workflows")), |h| h.workflows()), name));
     }
     let mut out: Vec<Workflow> = Vec::new();
-    for (d, from) in dirs {
-        let Ok(entries) = std::fs::read_dir(&d) else { continue };
-        let mut files: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yaml" | "yml"))).collect();
-        files.sort();
-        for f in files {
+    for (files, from) in dirs {
+        for (f, text) in files {
             let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let id = match &from {
                 Some(repo) if out.iter().any(|w| w.id == stem) => format!("{repo}:{stem}"),
                 _ => stem.clone(),
             };
             let path = f.to_string_lossy().into_owned();
-            let text = std::fs::read_to_string(&f).unwrap_or_default();
             out.push(parse(&id, &path, &text).unwrap_or_else(|e| Workflow { id, path, name: stem.replace(['-', '_'], " "), problems: vec![format!("it can't be read: {e}")], ..Default::default() }));
         }
     }

@@ -173,6 +173,7 @@ impl Hub {
             | Request::DeletedSessions
             | Request::AllowedList { .. }
             | Request::AllowedRemove { .. }
+            | Request::Seal { .. }
             | Request::ModelList
             | Request::Workflows { .. }
             | Request::WorkflowOptions { .. }

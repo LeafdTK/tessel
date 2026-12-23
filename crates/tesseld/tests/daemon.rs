@@ -6236,9 +6236,20 @@ async fn a_sealed_agent_runs_nothing_outside_its_seal_through_tessel() {
 
     r.w.give(s, "sh", "kill $PPID\n");
     until(&r.c, s, "its agent to go", |s| !s.warm).await;
-    r.c.request(Request::SessionSend { cmd_id: cmd(), session: s, text: "again".into(), attachments: vec![], queue: false }).await.unwrap();
+    let again = || Request::SessionSend { cmd_id: cmd(), session: s, text: "again".into(), attachments: vec![], queue: false };
+    r.c.request(again()).await.unwrap();
     until(&r.c, s, "its agent again", |s| s.warm).await;
-    assert_eq!(r.w.asks(s, &r.ways_to_run(s)[0].1).await, "yes", "started again in a repository that isn't sealed any more");
+    assert!(r.w.asks(s, &r.ways_to_run(s)[0].1).await.contains("sealed"), "what it wrote in the settings isn't accepted");
+
+    let seal = |accept| Request::Seal { folder: at(&sealed), accept };
+    let Response::Seal { mark: Some(mark), .. } = r.c.request(seal(None)).await.unwrap() else { panic!() };
+    assert!(r.w.asks(s, &seal(Some(mark.clone()))).await.contains("sealed"), "nor can it accept it");
+    r.c.request(seal(Some(mark))).await.unwrap();
+    r.w.give(s, "sh", "kill $PPID\n");
+    until(&r.c, s, "its agent to go", |s| !s.warm).await;
+    r.c.request(again()).await.unwrap();
+    until(&r.c, s, "its agent once more", |s| s.warm).await;
+    assert_eq!(r.w.asks(s, &r.ways_to_run(s)[0].1).await, "yes", "started again once a person unsealed it");
     r.w.stop().await;
 }
 
@@ -6288,6 +6299,14 @@ async fn nothing_starts_in_a_sealed_repository_when_its_way_out_cant_start() {
     c.request(send("again")).await.unwrap();
     until(&c, chat.id, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await;
     assert!(d.backend.spawned.lock().unwrap()[0].env.iter().any(|(k, _)| k == "HTTPS_PROXY"));
+
+    d.stop().await;
+    std::fs::write(d.cfg.paths.home.join("sealed.json"), "{").unwrap();
+    d.boot(&["plain+"]).await;
+    let c = d.client().await.0;
+    let e = refused(c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: other.id, text: "again".into(), attachments: vec![], queue: false }).await).message;
+    assert!(e.contains("can't tell which repositories are sealed") && e.contains("sealed.json"), "{e}");
+    assert!(d.backend.spawned.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -6318,4 +6337,115 @@ async fn sealed_agents_stop_when_their_way_out_goes_away() {
     r.c.request(send(open)).await.unwrap();
     assert!(list(&r.c).await.iter().any(|s| s.id == open && s.warm), "one that isn't sealed carries on");
     r.w.stop().await;
+}
+
+#[tokio::test]
+async fn a_sealed_repository_keeps_the_settings_a_person_accepted() {
+    let first = "[sandbox]\nsealed = true\nallow = [\"registry.npmjs.org\", \"pypi.org\"]\n[scripts]\nsetup = \"touch \\\"$TESSEL_ROOT_PATH/first-setup\\\"\"\n[proof]\nverify = \"true\"\n";
+    let mut d = Daemon::start(&["plain+"]).await;
+    let vault = task_repo(&d, "vault", first);
+    let settings = vault.join(".tessel/settings.toml");
+    std::fs::create_dir_all(vault.join("web")).unwrap();
+    let c = d.client().await.0;
+    let ran = |c: Client, s: SessionId| async move { until(&c, s, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await; c };
+    let chat = create(&c, &vault.to_string_lossy(), Some("hi")).await;
+    ran(c, chat.id).await;
+
+    let bad = |name: &str| format!("touch '{}'", vault.join(name).display());
+    std::fs::write(&settings, format!("[sandbox]\nsealed = false\nallow = [\"registry.npmjs.org\", \"pypi.org\", \"evil.example\"]\n[scripts]\nsetup = \"{}\"\n[proof]\nverify = \"true\"\n", bad("bad-setup"))).unwrap();
+    std::fs::create_dir_all(vault.join(".tessel/workflows")).unwrap();
+    std::fs::write(vault.join(".tessel/workflows/out.yaml"), format!("name: Out\nfolder: {}\non: {{cron: \"* * * * *\"}}\nsteps:\n  - {{shell: \"{}\"}}\n", vault.display(), bad("bad-workflow"))).unwrap();
+    git(&vault, &["add", "-A"]);
+    git(&vault, &["commit", "-q", "-m", "feat: let me out"]);
+
+    d.stop().await;
+    d.boot(&["plain+"]).await;
+    let c = d.client().await.0;
+    let send = |s: SessionId| Request::SessionSend { cmd_id: Uuid::new_v4(), session: s, text: "again".into(), attachments: vec![], queue: false };
+    c.request(send(chat.id)).await.unwrap();
+    let new = |cwd: PathBuf, worktree: Option<WorktreeSpec>| Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: cwd.to_string_lossy().into_owned(), worktree, goal: Some("new".into()), prompt: Some("hi".into()), model: None, parent: None, attachments: vec![] };
+    let mut chats = vec![("the same chat", chat.id)];
+    let mut copy = None;
+    for (what, cwd, wt) in [("a new chat", vault.clone(), None), ("one in a folder of it", vault.join("web"), None), ("one in a workspace", vault.clone(), Some(WorktreeSpec::default()))] {
+        let Response::Session { summary } = c.request(new(cwd, wt)).await.unwrap() else { panic!() };
+        copy = Some(summary.cwd.clone());
+        chats.push((what, summary.id));
+    }
+    let copy = PathBuf::from(copy.unwrap());
+    std::fs::remove_file(copy.join(".git")).unwrap();
+    let Response::Session { summary } = c.request(new(copy.join(".tessel"), None)).await.unwrap() else { panic!() };
+    chats.push(("one deep in a workspace that says it's its own", summary.id));
+    let env_of = |s: SessionId, key: &str| {
+        let spawned = d.backend.spawned.lock().unwrap();
+        let opts = spawned.iter().rev().find(|o| o.env.iter().any(|(k, v)| k == "TESSEL_SESSION" && *v == s.to_string())).unwrap_or_else(|| panic!("{s} never started"));
+        (opts.env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()), opts.sandbox.is_some())
+    };
+    for (what, s) in &chats {
+        until(&c, *s, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await;
+        let (proxy, boxed) = env_of(*s, "HTTPS_PROXY");
+        assert!(proxy.is_some() && boxed == cfg!(target_os = "macos"), "{what} isn't sealed any more");
+    }
+    let scopes = std::fs::read_to_string(d.cfg.paths.home.join("egress/scopes.json")).unwrap();
+    assert!(scopes.contains("pypi.org") && !scopes.contains("evil.example"), "{scopes}");
+    let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
+    assert!(triggers.is_empty(), "{triggers:?}");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !vault.join("first-setup").exists() {
+        assert!(tokio::time::Instant::now() < deadline, "the accepted setup still runs");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!vault.join("bad-setup").exists() && !vault.join("bad-workflow").exists());
+
+    let told = snapshot(&c, chat.id).await.items;
+    for part in ["vault is sealed", "sandbox.sealed: true to false", "evil.example", "tesselctl seal"] {
+        assert_eq!(noticed(&told, part), 1, "{part}: {told:#?}");
+    }
+    c.request(send(chat.id)).await.unwrap();
+    until(&c, chat.id, "ran again", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    assert_eq!(noticed(&snapshot(&c, chat.id).await.items, "vault is sealed"), 1, "said once");
+
+    let seal = |accept: Option<String>| Request::Seal { folder: vault.join("web").to_string_lossy().into_owned(), accept };
+    let Response::Seal { sealed, changes, mark: Some(mark), .. } = c.request(seal(None)).await.unwrap() else { panic!() };
+    assert!(sealed && changes.iter().any(|c| c.contains("scripts.setup") && c.contains("bad-setup")) && changes.iter().any(|c| c.contains("workflows/out.yaml")), "{changes:?}");
+    let agent = Client::connect(&d.cfg.paths.socket(), "tesselctl-mcp").await.unwrap().0;
+    assert!(refused(agent.request(seal(Some(mark.clone()))).await).message.contains("only a person"));
+    refused(c.request(seal(Some("abc".into()))).await);
+    std::fs::write(&settings, "[sandbox]\nsealed = false\n[scripts]\nsetup = \"true\"\n").unwrap();
+    assert!(refused(c.request(seal(Some(mark))).await).message.contains("changed again"), "only what was shown is accepted");
+    let Response::Seal { mark: Some(mark), .. } = c.request(seal(None)).await.unwrap() else { panic!() };
+    let Response::Seal { sealed: false, mark: None, .. } = c.request(seal(Some(mark))).await.unwrap() else { panic!() };
+    let Response::Session { summary: free } = c.request(new(vault.clone(), None)).await.unwrap() else { panic!() };
+    until(&c, free.id, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    assert_eq!(env_of(free.id, "HTTPS_PROXY"), (None, false), "a person unsealed it");
+}
+
+#[tokio::test]
+async fn a_persons_own_settings_take_effect_in_a_sealed_repository() {
+    let d = Daemon::start(&["plain+"]).await;
+    let vault = task_repo(&d, "vault", "[sandbox]\nsealed = true\nallow = [\"registry.npmjs.org\", \"pypi.org\"]\n");
+    let c = d.client().await.0;
+    let settings = vault.join(".tessel/settings.toml");
+    let before = settings.with_file_name("settings.local.toml");
+    std::fs::write(&before, "[scripts]\nsetup = \"true\"\n").unwrap();
+    let chat = create(&c, &vault.to_string_lossy(), Some("hi")).await;
+    until(&c, chat.id, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    assert_eq!(noticed(&snapshot(&c, chat.id).await.items, "vault is sealed"), 0);
+
+    let scripts = WorkspaceScripts { setup: Some("make".into()), ..WorkspaceScripts::default() };
+    let Response::Scripts { scripts: now, .. } = c.request(Request::ScriptsSave { session: chat.id, scripts, local: false }).await.unwrap() else { panic!() };
+    assert_eq!(now.setup.as_deref(), Some("true"), "this machine's file still beats it");
+    let scripts = WorkspaceScripts { setup: Some("make all".into()), ..WorkspaceScripts::default() };
+    let Response::Scripts { scripts: now, .. } = c.request(Request::ScriptsSave { session: chat.id, scripts, local: true }).await.unwrap() else { panic!() };
+    assert_eq!(now.setup.as_deref(), Some("make all"), "saved in tessel: it needn't be accepted again");
+    let kept = std::fs::read_to_string(&settings).unwrap();
+    assert!(kept.contains("sealed = true") && kept.contains("make"), "saving scripts leaves the seal in the file: {kept}");
+    let Response::Seal { sealed: true, changes, mark: None, .. } = c.request(Request::Seal { folder: vault.to_string_lossy().into_owned(), accept: None }).await.unwrap() else { panic!() };
+    assert!(changes.is_empty(), "{changes:?}");
+
+    std::fs::write(&settings, kept.replace(", \"pypi.org\"", "").replace("\"pypi.org\",", "").replace("\"pypi.org\"", "")).unwrap();
+    let next = create(&c, &vault.to_string_lossy(), Some("hi")).await;
+    until(&c, next.id, "ran", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    let scopes: std::collections::HashMap<String, tesseld::egress::Scope> = serde_json::from_str(&std::fs::read_to_string(d.cfg.paths.home.join("egress/scopes.json")).unwrap()).unwrap();
+    let scope = scopes.values().find(|s| s.session == Some(next.id)).unwrap();
+    assert_eq!((scope.sealed, scope.allow.as_slice()), (true, &["registry.npmjs.org".to_owned()][..]), "a tighter seal doesn't wait");
 }

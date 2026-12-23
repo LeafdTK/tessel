@@ -2529,7 +2529,12 @@ impl Hub {
             return Err(why);
         }
         let Some(eg) = &self.egress else { return Ok((Vec::new(), None)) };
-        let sb = crate::sandbox::config(std::path::Path::new(cwd), std::path::Path::new(repo));
+        let root = crate::held::sealed_root(std::path::Path::new(cwd), std::path::Path::new(repo));
+        if let Some(root) = &root {
+            crate::held::keep(&self.cfg.paths.home, root, std::path::Path::new(cwd))?;
+        }
+        let repo = root.as_deref().unwrap_or(std::path::Path::new(repo));
+        let sb = crate::sandbox::Sandbox { sealed: root.is_some(), ..crate::sandbox::config(std::path::Path::new(cwd), repo) };
         let keys: Vec<_> = crate::keys::load(&self.cfg.paths.home).into_iter().filter(crate::keys::for_agents).collect();
         let brokered = keys.iter().any(|k| crate::keys::secret(&self.cfg.paths.home, &k.name).is_some());
         if !brokered && !sb.sealed {
@@ -2543,7 +2548,7 @@ impl Hub {
         let env = eg.env(&token, sb.sealed, &keys);
         let profile = (sb.sealed && cfg!(target_os = "macos")).then(|| {
             let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
-            crate::sandbox::profile(std::path::Path::new(cwd), std::path::Path::new(repo), &home, &self.cfg.paths.home, &eg.open_ports())
+            crate::sandbox::profile(std::path::Path::new(cwd), repo, &home, &self.cfg.paths.home, &eg.open_ports())
         });
         Ok((env, profile))
     }

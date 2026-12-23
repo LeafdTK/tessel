@@ -127,6 +127,11 @@ pub enum Request {
         cmd_id: Uuid,
         id: String,
     },
+    Seal {
+        folder: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accept: Option<String>,
+    },
     /// switch the model for the rest of the session (an alias like `sonnet`, or a full id).
     SessionSetModel {
         cmd_id: Uuid,
@@ -1309,6 +1314,14 @@ pub enum Response {
     },
     Allowed {
         allowed: Vec<crate::Allowed>,
+    },
+    Seal {
+        root: String,
+        sealed: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
     },
     /// the daemon handed over to a new one: its pid, and what carried on.
     Restarted {

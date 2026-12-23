@@ -368,6 +368,8 @@ pub struct Hub {
     heard_ts: VecDeque<String>,
     egress: Option<crate::egress::Egress>,
     seal_down: Option<String>,
+    seal_unread: Option<String>,
+    seal_shown: HashMap<std::path::PathBuf, (String, crate::held::Files)>,
     triggers: triggers_state::State,
     asks: HashMap<(SessionId, String), (ClientId, u64)>,
     choices_kept: HashMap<String, (Millis, Vec<tessel_proto::Choice>)>,
@@ -549,6 +551,8 @@ impl Hub {
             heard_ts: VecDeque::new(),
             egress: None,
             seal_down: None,
+            seal_unread: None,
+            seal_shown: HashMap::new(),
             triggers: Default::default(),
             asks: HashMap::new(),
             choices_kept: HashMap::new(),
@@ -566,6 +570,10 @@ impl Hub {
         hub.usage = std::fs::read_to_string(hub.cfg.paths.home.join("usage.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         hub.settings = load_settings(&hub.cfg.paths.settings());
         hub.meter = crate::meter::load(&hub.cfg.paths.home);
+        if let Err(e) = crate::held::load(&hub.cfg.paths.home) {
+            eprintln!("tesseld: no agent starts: {e}");
+            hub.seal_unread = Some(e);
+        }
         let tx = hub.tx.clone();
         let lost = move |why| {
             let _ = tx.send(HubMsg::SealLost(why));
@@ -2283,16 +2291,22 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 });
                 return None;
             }
+            Request::Seal { folder, accept } => self.seal(client, &folder, accept),
             Request::ScriptsSave { session, scripts, local } => {
                 let Some(live) = self.sessions.get(&session) else { return Some(Err(not_found(session))) };
                 let (cwd, root) = (live.state.meta.cwd.clone(), live.state.meta.worktree.as_ref().map(|w| w.repo.clone()));
                 let port = self.ports.of(&cwd);
                 let root = root.unwrap_or_else(|| cwd.clone());
+                let (person, home) = (self.is_person(client), self.cfg.paths.home.clone());
                 // answered with what the workspace has now, so the window shows it at once.
                 return self.in_workdir(client, id, session, move |dir| async move {
                     tokio::task::spawn_blocking(move || {
                         let root = std::path::Path::new(&root);
                         crate::setup::save(&scripts, &dir, root, local).map_err(|e| RpcError::new(ErrorCode::Internal, format!("couldn't write the settings: {e}")))?;
+                        if person && (local || dir == root) {
+                            let name = if local { crate::setup::LOCAL } else { crate::setup::SHARED };
+                            crate::held::saved(&home, root, name, |before| crate::setup::with_scripts(before, &scripts)).map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+                        }
                         Ok(Response::Scripts { scripts: crate::setup::load(&dir, root), port })
                     })
                     .await
@@ -2982,6 +2996,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return Err(RpcError::new(ErrorCode::Conflict, why));
             }
         };
+        self.say_what_waits(session);
         if self.tasks.values().any(|t| t.walk && t.session == Some(session)) {
             crate::worktree::own_target(Path::new(&cwd0), Path::new(&repo0));
         } else {
