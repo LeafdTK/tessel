@@ -13,6 +13,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 pub const ALWAYS: [&str; 4] = ["anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai"];
 const USES_KEPT: usize = 500;
+const OPEN_PORTS: std::ops::RangeInclusive<u16> = 27610..=27625;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Scope {
@@ -30,6 +31,7 @@ struct Ca {
 
 struct Shared {
     dir: PathBuf,
+    open: u16,
     keys: RwLock<Vec<(KeyInfo, String)>>,
     scopes: RwLock<HashMap<String, Scope>>,
     uses: Mutex<VecDeque<KeyUse>>,
@@ -41,6 +43,7 @@ struct Shared {
 #[derive(Clone)]
 pub struct Egress {
     pub port: u16,
+    pub sealed_port: u16,
     shared: Arc<Shared>,
 }
 
@@ -145,6 +148,30 @@ pub fn allowed_host(scope: &Scope, keys: &[(KeyInfo, String)], host: &str) -> bo
         || keys.iter().any(|(k, _)| k.hosts.iter().any(|h| crate::keys::host_matches(h, host)))
 }
 
+fn open_ports(own: u16) -> Vec<u16> {
+    OPEN_PORTS.chain(Some(own).filter(|p| !OPEN_PORTS.contains(p))).collect()
+}
+
+async fn open_listener() -> std::io::Result<TcpListener> {
+    for port in OPEN_PORTS {
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", port)).await {
+            return Ok(l);
+        }
+    }
+    TcpListener::bind(("127.0.0.1", 0)).await
+}
+
+fn listen(shared: Arc<Shared>, listener: TcpListener, sealed: bool) {
+    tokio::spawn(async move {
+        while let Ok((conn, _)) = listener.accept().await {
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let _ = serve(shared, conn, sealed).await;
+            });
+        }
+    });
+}
+
 impl Egress {
     pub async fn start(dir: PathBuf, keys: Vec<(KeyInfo, String)>) -> std::io::Result<Self> {
         Self::start_with(dir, keys, Vec::new()).await
@@ -152,8 +179,8 @@ impl Egress {
 
     pub async fn start_with(dir: PathBuf, keys: Vec<(KeyInfo, String)>, extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>) -> std::io::Result<Self> {
         std::fs::create_dir_all(&dir)?;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let port = listener.local_addr()?.port();
+        let (listener, sealed) = (open_listener().await?, TcpListener::bind(("127.0.0.1", 0)).await?);
+        let (port, sealed_port) = (listener.local_addr()?.port(), sealed.local_addr()?.port());
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         for r in extra_roots {
@@ -168,6 +195,7 @@ impl Egress {
         let scopes = std::fs::read_to_string(dir.join("scopes.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let shared = Arc::new(Shared {
             dir: dir.clone(),
+            open: port,
             keys: RwLock::new(Vec::new()),
             scopes: RwLock::new(scopes),
             uses: Mutex::new(VecDeque::new()),
@@ -175,21 +203,18 @@ impl Egress {
             leaves: Mutex::new(HashMap::new()),
             upstream: Arc::new(upstream),
         });
-        let egress = Egress { port, shared };
+        let egress = Egress { port, sealed_port, shared };
         egress.set_keys(keys);
         let roots = system_roots();
         let ca = std::fs::read_to_string(dir.join("ca.pem")).unwrap_or_default();
         std::fs::write(dir.join("bundle.pem"), format!("{roots}\n{ca}"))?;
-        let shared = egress.shared.clone();
-        tokio::spawn(async move {
-            while let Ok((conn, _)) = listener.accept().await {
-                let shared = shared.clone();
-                tokio::spawn(async move {
-                    let _ = serve(shared, conn).await;
-                });
-            }
-        });
+        listen(egress.shared.clone(), listener, false);
+        listen(egress.shared.clone(), sealed, true);
         Ok(egress)
+    }
+
+    pub fn open_ports(&self) -> Vec<u16> {
+        open_ports(self.port)
     }
 
     pub fn set_keys(&self, keys: Vec<(KeyInfo, String)>) {
@@ -232,7 +257,7 @@ impl Egress {
     }
 
     pub fn env(&self, token: &str, sealed: bool, keys: &[KeyInfo]) -> Vec<(String, String)> {
-        let proxy = format!("http://tessel:{token}@127.0.0.1:{}", self.port);
+        let proxy = format!("http://tessel:{token}@127.0.0.1:{}", if sealed { self.sealed_port } else { self.port });
         let bundle = self.shared.dir.join("bundle.pem").to_string_lossy().into_owned();
         let ca = self.certificate().to_string_lossy().into_owned();
         let no_proxy = if sealed { "localhost,127.0.0.1,::1".to_owned() } else { "localhost,127.0.0.1,::1,anthropic.com,.anthropic.com,claude.ai,.claude.ai".to_owned() };
@@ -309,11 +334,22 @@ fn token_of(headers: &[(String, String)]) -> Option<String> {
     String::from_utf8(raw).ok()?.split_once(':').map(|(_, t)| t.to_owned())
 }
 
-async fn serve(shared: Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> {
+async fn reach(shared: &Shared, scope: &Scope, host: &str, port: u16) -> std::io::Result<Option<TcpStream>> {
+    let up = TcpStream::connect((host, port)).await?;
+    let way_out = up.peer_addr()?.ip().is_loopback() && open_ports(shared.open).contains(&port);
+    Ok((!(scope.sealed && way_out)).then_some(up))
+}
+
+async fn serve(shared: Arc<Shared>, mut conn: TcpStream, sealed: bool) -> std::io::Result<()> {
     let (first, headers, rest) = read_head(&mut conn).await?;
     let mut parts = first.split_whitespace();
     let (method, target) = (parts.next().unwrap_or("").to_owned(), parts.next().unwrap_or("").to_owned());
-    let scope = token_of(&headers).and_then(|t| shared.scopes.read().unwrap().get(&t).cloned()).unwrap_or(Scope { session: None, sealed: false, allow: Vec::new() });
+    let known = token_of(&headers).and_then(|t| shared.scopes.read().unwrap().get(&t).cloned());
+    let scope = match known {
+        Some(s) if s.sealed || !sealed => s,
+        _ if sealed => return conn.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nproxy-authenticate: Basic realm=\"tessel\"\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await,
+        _ => Scope { session: None, sealed: false, allow: Vec::new() },
+    };
     let keys = shared.keys.read().unwrap().clone();
     if method.eq_ignore_ascii_case("CONNECT") {
         let (host, port) = target.rsplit_once(':').map(|(h, p)| (h.trim_matches(['[', ']']).to_owned(), p.parse().unwrap_or(443))).unwrap_or((target.clone(), 443));
@@ -330,7 +366,7 @@ async fn serve(shared: Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> 
                 broker(shared, conn, host, port, k, secret, scope).await
             }
             None => {
-                let mut up = TcpStream::connect((host.as_str(), port)).await?;
+                let Some(mut up) = reach(&shared, &scope, &host, port).await? else { return conn.write_all(b"HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n").await };
                 conn.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
                 if !rest.is_empty() {
                     up.write_all(&rest).await?;
@@ -347,7 +383,7 @@ async fn serve(shared: Arc<Shared>, mut conn: TcpStream) -> std::io::Result<()> 
             conn.write_all(b"HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n").await?;
             return Ok(());
         }
-        let mut up = TcpStream::connect((host.as_str(), port)).await?;
+        let Some(mut up) = reach(&shared, &scope, &host, port).await? else { return conn.write_all(b"HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n").await };
         let mut head = format!("{method} {path} HTTP/1.1\r\n");
         for (k, v) in headers.iter().filter(|(k, _)| k != "proxy-authorization" && k != "proxy-connection" && k != "connection") {
             head.push_str(&format!("{k}: {v}\r\n"));
@@ -554,6 +590,59 @@ mod tests {
         c.read_to_string(&mut out).await.unwrap();
         assert!(out.starts_with("HTTP/1.1 403") && out.contains("sealed"), "{out}");
         assert!(eg.uses().iter().any(|u| !u.allowed && u.host == "example.com"));
+    }
+
+    fn given(eg: &Egress, token: &str, sealed: bool) -> u16 {
+        let env = eg.env(token, sealed, &[]);
+        env.iter().find(|(k, _)| k == "HTTPS_PROXY").unwrap().1.rsplit_once(':').unwrap().1.parse().unwrap()
+    }
+
+    async fn says(port: u16, first: &str, token: Option<&str>) -> String {
+        let mut c = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let auth = token.map(|t| format!("proxy-authorization: Basic {}\r\n", base64::engine::general_purpose::STANDARD.encode(format!("tessel:{t}")))).unwrap_or_default();
+        c.write_all(format!("{first} HTTP/1.1\r\nhost: x\r\n{auth}\r\n").as_bytes()).await.unwrap();
+        let mut buf = vec![0u8; 512];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), c.read(&mut buf)).await.unwrap().unwrap();
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+
+    #[tokio::test]
+    async fn a_sealed_agent_that_drops_its_token_is_refused_and_an_open_one_carries_on() {
+        let (there, _) = upstream().await;
+        let dir = tempfile::tempdir().unwrap();
+        let eg = Egress::start(dir.path().to_path_buf(), vec![]).await.unwrap();
+        let sealed = eg.scope(Scope { session: Some(SessionId::new()), sealed: true, allow: vec![] });
+        let open = eg.scope(Scope { session: Some(SessionId::new()), sealed: false, allow: vec![] });
+        let at = given(&eg, &sealed, true);
+        for first in [format!("CONNECT 0.0.0.0:{there}"), format!("GET http://0.0.0.0:{there}/")] {
+            assert!(says(at, &first, Some(&sealed)).await.starts_with("HTTP/1.1 403"), "{first}: it isn't allowed there");
+            for token in [None, Some("made-up"), Some(open.as_str())] {
+                let said = says(at, &first, token).await;
+                assert!(said.starts_with("HTTP/1.1 407") && said.to_lowercase().contains("proxy-authenticate: basic"), "{first} with {token:?}: {said}");
+            }
+        }
+        assert!(says(at, &format!("CONNECT localhost:{there}"), Some(&sealed)).await.starts_with("HTTP/1.1 200"));
+
+        let free = given(&eg, &open, false);
+        for token in [None, Some(open.as_str())] {
+            assert!(says(free, &format!("CONNECT 0.0.0.0:{there}"), token).await.starts_with("HTTP/1.1 200"), "browsers on Linux never send one: {token:?}");
+        }
+        for host in ["localhost", "127.0.0.1"] {
+            let said = says(at, &format!("CONNECT {host}:{free}"), Some(&sealed)).await;
+            assert!(said.starts_with("HTTP/1.1 403"), "nor through the open agents' way out: {said}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn git_sends_its_token_only_once_asked_and_still_gets_through_as_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let eg = Egress::start(dir.path().to_path_buf(), vec![]).await.unwrap();
+        let me = SessionId::new();
+        let token = eg.scope(Scope { session: Some(me), sealed: true, allow: vec![] });
+        let mut git = tokio::process::Command::new("git");
+        git.args(["ls-remote", "https://elsewhere.invalid/x.git"]).envs(eg.env(&token, true, &[])).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_TERMINAL_PROMPT", "0");
+        assert!(!git.output().await.unwrap().status.success());
+        assert!(eg.uses().iter().any(|u| u.session == Some(me) && u.host == "elsewhere.invalid" && !u.allowed), "{:?}", eg.uses());
     }
 
     #[test]

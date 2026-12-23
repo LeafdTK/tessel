@@ -2530,7 +2530,7 @@ impl Hub {
         let env = eg.env(&token, sb.sealed, &keys);
         let profile = (sb.sealed && cfg!(target_os = "macos")).then(|| {
             let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
-            crate::sandbox::profile(std::path::Path::new(cwd), std::path::Path::new(repo), &home, &self.cfg.paths.home)
+            crate::sandbox::profile(std::path::Path::new(cwd), std::path::Path::new(repo), &home, &self.cfg.paths.home, &eg.open_ports())
         });
         (env, profile)
     }

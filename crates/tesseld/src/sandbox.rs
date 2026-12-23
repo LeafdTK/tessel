@@ -23,15 +23,15 @@ fn real(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-pub fn profile(work: &Path, repo: &Path, home: &Path, tessel_home: &Path) -> String {
-    profile_with(work, repo, home, tessel_home, false)
+pub fn profile(work: &Path, repo: &Path, home: &Path, tessel_home: &Path, ways_out: &[u16]) -> String {
+    profile_with(work, repo, home, tessel_home, Some(ways_out))
 }
 
 pub fn tester(work: &Path, repo: &Path, home: &Path, tessel_home: &Path) -> String {
-    profile_with(work, repo, home, tessel_home, true)
+    profile_with(work, repo, home, tessel_home, None)
 }
 
-fn profile_with(work: &Path, repo: &Path, home: &Path, tessel_home: &Path, net: bool) -> String {
+fn profile_with(work: &Path, repo: &Path, home: &Path, tessel_home: &Path, sealed: Option<&[u16]>) -> String {
     let writable: Vec<PathBuf> = [
         real(work),
         real(&repo.join(".git")),
@@ -62,8 +62,11 @@ fn profile_with(work: &Path, repo: &Path, home: &Path, tessel_home: &Path, net: 
     .into_iter()
     .collect();
     let mut p = String::from("(version 1)\n(allow default)\n");
-    if !net {
+    if let Some(ways_out) = sealed {
         p.push_str("(deny network*)\n(allow network* (remote ip \"localhost:*\"))\n(allow network-outbound (remote unix-socket))\n(allow network-bind (local ip \"*:*\"))\n(allow network-inbound (local ip \"*:*\"))\n");
+        for port in ways_out {
+            p.push_str(&format!("(deny network-outbound (remote ip \"localhost:{port}\"))\n"));
+        }
     }
     p.push_str("(deny file-write*)\n(allow file-write*\n");
     for w in &writable {
@@ -101,7 +104,14 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         std::fs::write(home.join(".ssh/id"), "secret").unwrap();
-        let profile = profile(&work, &repo, &home, &th);
+        let listening = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (server, way_out) = (listening(), listening());
+        let port = |l: &std::net::TcpListener| l.local_addr().unwrap().port();
+        let profile = profile(&work, &repo, &home, &th, &[port(&way_out)]);
+        for host in ["127.0.0.1", "localhost"] {
+            assert!(run(&profile, &format!("/usr/bin/nc -z -w 5 {host} {}", port(&server)), &[]).0, "a server of its own on {host}");
+            assert!(!run(&profile, &format!("/usr/bin/nc -z -w 5 {host} {}", port(&way_out)), &[]).0, "not the way out open agents have, on {host}");
+        }
         let w = work.to_string_lossy().into_owned();
         assert!(run(&profile, &format!("echo hi > '{w}/a.txt'"), &[]).0, "its own workspace");
         assert!(run(&profile, &format!("echo hi > '{}/objects'", repo.join(".git").display()), &[]).0, "its repository's git dir, to commit");

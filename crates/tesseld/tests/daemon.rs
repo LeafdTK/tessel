@@ -2247,6 +2247,7 @@ async fn agents_get_placeholders_never_secrets_and_a_sealed_repository_seals_the
     assert!(spawned.env.iter().any(|(k, v)| k == "NO_PROXY" && !v.contains("anthropic")), "even its model goes through the allow list");
     if cfg!(target_os = "macos") {
         let profile = spawned.sandbox.expect("sealed by macOS");
+        assert!(profile.contains("(deny network-outbound (remote ip \"localhost:27610\"))"), "the way out open agents have is shut");
         assert!(profile.contains("(deny network*)") && profile.contains(&*std::fs::canonicalize(&repo).unwrap().to_string_lossy()));
     }
 }
@@ -5377,7 +5378,8 @@ async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(theirs.exists() && !made.exists(), "only what the person typed ran");
+    assert!(!made.exists(), "what the agent typed ran");
+    assert!(theirs.exists(), "what the person typed didn't");
     assert_eq!(list(&c).await.len(), 1);
 
     assert_eq!(w.asks(s, &task(Some(s), None)).await, "yes", "it files tasks");
