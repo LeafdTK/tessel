@@ -1354,6 +1354,10 @@ async fn closing_a_running_terminal_hangs_it_up() {
     };
     c.request(Request::TermClose { term: info.id }).await.unwrap();
     events_until(&mut ev, "hung up and forgotten", |e| matches!(e, Event::TermRemoved { term } if *term == info.id)).await;
+    let Response::Term { info } = c.request(Request::TermOpen { session: None, cwd: Some(d.cwd()), command: vec!["trap '' HUP; echo deaf; while :; do sleep 1; done".into()], cols: 40, rows: 10, agent: false }).await.unwrap() else { panic!() };
+    c.request(Request::TermWait { term: info.id, text: Some("deaf".into()), timeout_ms: 4000 }).await.unwrap();
+    c.request(Request::TermClose { term: info.id }).await.unwrap();
+    events_until(&mut ev, "stopped though it ignores being hung up on", |e| matches!(e, Event::TermRemoved { term } if *term == info.id)).await;
     d.stop().await;
 }
 

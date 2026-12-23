@@ -28,6 +28,7 @@ pub const SCROLLBACK: usize = 10_000;
 /// what one wake-up reads at most before passing it on: big enough that a
 /// flood of output is a few large messages, small enough to stay responsive.
 const BATCH: usize = 256 * 1024;
+const GRACE: Duration = Duration::from_secs(3);
 
 pub enum Cmd {
     Input(Vec<u8>),
@@ -231,13 +232,21 @@ fn run(mut info: TermInfo, master: OwnedFd, wake: OwnedFd, mut child: Option<Chi
 
     let mut exited = info.exited.is_some() || !program;
     let mut handoff = None;
+    let mut force_at: Option<Instant> = None;
     let mut waiters: Vec<Waiter> = Vec::new();
     let (mut title, mut pwd) = (String::new(), String::new());
     let mut buf = vec![0u8; 64 * 1024];
     let mut chunk: Vec<u8> = Vec::with_capacity(BATCH);
 
     loop {
-        let timeout = waiters.iter().map(|w| w.deadline.saturating_duration_since(Instant::now())).min().map_or(-1, |d| d.as_millis().min(i32::MAX as u128) as i32);
+        if exited {
+            force_at = None;
+        }
+        if force_at.is_some_and(|at| at <= Instant::now()) {
+            force_at = None;
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+        }
+        let timeout = waiters.iter().map(|w| w.deadline).chain(force_at).map(|at| at.saturating_duration_since(Instant::now())).min().map_or(-1, |d| d.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
         let mut fds = [
             libc::pollfd { fd: wake.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: if exited { -1 } else { fd }, events: libc::POLLIN | if out.borrow().is_empty() { 0 } else { libc::POLLOUT }, revents: 0 },
@@ -287,6 +296,7 @@ fn run(mut info: TermInfo, master: OwnedFd, wake: OwnedFd, mut child: Option<Chi
                 Cmd::Hangup => {
                     if program && !exited {
                         unsafe { libc::kill(-pid, libc::SIGHUP) };
+                        force_at.get_or_insert_with(|| Instant::now() + GRACE);
                     }
                 }
                 Cmd::Quit => quit = true,
