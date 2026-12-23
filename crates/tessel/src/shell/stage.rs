@@ -21,8 +21,9 @@ pub(crate) enum Focus<'a> {
 }
 
 fn said_el(text: &str) -> Div {
-    let least = (text.chars().count() as f32 * 5.5).min(200.);
-    div().flex_1().min_w(theme::z(least)).truncate().set(Type::Subheadline)
+    let room = text.chars().count() as f32 * 6.5;
+    let said = div().truncate().set(Type::Subheadline);
+    if room <= 200. { said.flex_shrink_0() } else { said.flex_1().min_w(theme::z(200.)) }
 }
 
 impl Shell {
