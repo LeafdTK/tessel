@@ -1025,6 +1025,31 @@ async fn an_event_can_be_an_address_and_a_team_keeps_to_its_runs_a_day() {
 }
 
 #[tokio::test]
+async fn a_changed_files_name_is_never_run_as_a_command_even_handed_on() {
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.watch_every = Duration::from_millis(30)).await;
+    let (c, _) = d.client().await;
+    let home = d.cfg.paths.home.clone();
+    let notes = home.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("a.md"), "a").unwrap();
+    let ran = notes.join("ran");
+    write_team(&home, "hands", "name: Hands\n", &[("do", "name: Do\ninputs:\n  what: {label: What}\nsteps:\n  - {shell: \"cd notes; echo {{what}}\"}\n")]);
+    let on = format!("on: {{files: {{in: \"{}\", paths: [\"*.md\"]}}}}\n", notes.display());
+    write_team(&home, "front", "name: Front\ncalls: [hands]\n", &[("take", &format!("name: Take\n{on}steps:\n  - {{call: hands/do, with: {{what: \"{{{{event.files}}}}\"}}}}\n"))]);
+    workflow_file(&d, "read", &format!("name: Read\n{on}steps:\n  - \"Changed: {{{{event.files}}}}\"\n"));
+    c.request(Request::Triggers).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    std::fs::write(notes.join("$(touch ran).md"), "b").unwrap();
+    when("an agent hears of it", async || d.backend.written.lock().unwrap().iter().any(|l| l.contains("Changed: $(touch ran).md"))).await;
+    when("the command stops", async || {
+        let Response::Sessions { sessions, .. } = c.request(Request::SessionList).await.unwrap() else { panic!() };
+        sessions.iter().filter_map(|s| s.run.as_ref()).any(|r| r.workflow == "hands/do" && r.failed.as_deref().is_some_and(|w| w.contains("changed files' names")))
+    })
+    .await;
+    assert!(!ran.exists() && !home.join("ran").exists());
+}
+
+#[tokio::test]
 async fn what_other_people_wrote_is_never_run_as_a_command_even_handed_on() {
     let d = Daemon::start(&["plain+"]).await;
     let (c, _) = d.client().await;

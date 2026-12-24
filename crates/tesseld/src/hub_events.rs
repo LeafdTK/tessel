@@ -294,7 +294,15 @@ impl Hub {
         }
     }
 
+    fn runs_of(&self, session: SessionId) -> impl Iterator<Item = &RunLive> {
+        self.runs.iter().filter(move |(id, r)| **id == session || r.run.steps.iter().any(|s| s.session == Some(session))).map(|(_, r)| r)
+    }
+
     pub(super) fn outside_of(&self, session: SessionId) -> Option<String> {
-        self.runs.iter().filter(|(id, r)| **id == session || r.run.steps.iter().any(|s| s.session == Some(session))).find_map(|(_, r)| r.outside.clone())
+        self.runs_of(session).find_map(|r| r.outside.clone())
+    }
+
+    pub(super) fn by_files(&self, session: SessionId) -> bool {
+        self.runs_of(session).any(|r| r.by_files)
     }
 }

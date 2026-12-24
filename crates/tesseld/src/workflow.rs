@@ -109,6 +109,15 @@ pub fn parse(id: &str, path: &str, text: &str) -> Result<Workflow, String> {
             }
         }
     }
+    if w.on.iter().any(|t| matches!(t, tessel_proto::Trigger::Files { .. })) {
+        for s in &w.steps {
+            if let StepDoes::Shell(t) | StepDoes::Checkup(t) = &s.does
+                && mentions(t, &only_the_event())
+            {
+                problems.push(format!("step \"{}\" would put the changed files' names in a command, and a name can hold a command of its own: let an agent's step (prompt:) work on them instead", s.name));
+            }
+        }
+    }
     problems.dedup();
     w.problems = problems;
     Ok(w)
@@ -401,7 +410,11 @@ pub fn render(text: &str, picked: &BTreeMap<String, Pick>, steps: &HashMap<Strin
 }
 
 pub fn from_outside(text: &str, theirs: &BTreeSet<String>) -> bool {
-    !step_refs(text).is_empty() || tessel_proto::workflow::names_in(text).iter().any(|n| theirs.contains(n))
+    !step_refs(text).is_empty() || mentions(text, theirs)
+}
+
+pub fn mentions(text: &str, names: &BTreeSet<String>) -> bool {
+    tessel_proto::workflow::names_in(text).iter().any(|n| names.contains(n))
 }
 
 pub fn only_the_event() -> BTreeSet<String> {
@@ -563,7 +576,11 @@ steps:
             }
             assert!(said("steps: [{shell: make}, {task: \"Fix {{event.title}}\", repo: ~/x, spec: \"{{event.body}}\"}]").problems.is_empty());
         }
-        assert!(parse("x", "/x.yaml", "on: {files: {in: ~/x, paths: [a]}}\nsteps: [{shell: \"echo {{event.title}}\"}]").unwrap().problems.is_empty());
+        let files = |step: &str| parse("x", "/x.yaml", &format!("on: {{files: {{in: ~/x, paths: [a]}}}}\nsteps: [{{id: a, prompt: \"See {{{{event.files}}}}\"}}, {step}]")).unwrap().problems;
+        for bad in ["{shell: \"echo {{event.title}}\"}", "{checkup: \"lint {{event.files}}\"}"] {
+            assert!(files(bad)[0].contains("files' names in a command"), "{bad}");
+        }
+        assert!(files("{shell: \"echo {{steps.a.text}}\"}").is_empty() && files("{shell: make}").is_empty());
         assert_eq!(parse("x", "/x.yaml", "on: {event: linear/assigned}\nsteps: [Hi]").unwrap().on, [tessel_proto::Trigger::Event { event: "linear/assigned".into() }]);
         for bad in ["linear", "linear/", "/x", "a b/c", "a/b/c"] {
             assert!(parse("x", "/x.yaml", &format!("on: {{event: \"{bad}\"}}\nsteps: [Hi]")).unwrap().problems[0].contains("like linear/assigned"), "{bad}");
