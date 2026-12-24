@@ -46,6 +46,7 @@ pub struct Config {
     pub place_retry: Duration,
     pub limit_margin: Duration,
     pub tick: Duration,
+    pub apps: std::path::PathBuf,
     pub watch_every: Duration,
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
     pub tools_bin: Option<std::path::PathBuf>,
@@ -76,6 +77,7 @@ impl Config {
             place_retry: Duration::from_secs(20),
             limit_margin: Duration::from_secs(60),
             tick: Duration::from_millis(500),
+            apps: crate::projects::expand("~/apps"),
             watch_every: Duration::from_secs(5),
             tools_bin: None,
             titles: false,
@@ -3032,6 +3034,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         workspace_env.extend(egress_env);
         let tasked = self.tasks.values().any(|t| t.session == Some(session));
         let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + tmp.map_or("", |_| rest::TMP_NOTE) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
+        let foreman = self.is_foreman(session).then(|| if self.is_everywhere(session) { "everywhere" } else { "here" });
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
         if !Path::new(&cwd).is_dir() {
@@ -3080,6 +3083,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     ]
                     .into_iter()
                     .chain(team.as_ref().map(|(t, _)| ("TESSEL_TEAM".to_owned(), t.id.clone())))
+                    .chain(foreman.map(|f| ("TESSEL_FOREMAN".to_owned(), f.to_owned())))
                     .collect(),
                     note: format!("{}{brief}", profile.note()),
                     servers: profile.mcp.iter().filter(|m| !m.slug().is_empty() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&m.slug()))).map(|m| (m.slug(), m.config())).collect(),

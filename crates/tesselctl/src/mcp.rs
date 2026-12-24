@@ -415,18 +415,16 @@ impl Server {
                     "add" => {
                         let repo = match s("repo").trim() {
                             "" => std::env::current_dir()?.to_string_lossy().into_owned(),
-                            want => {
-                                let want = want.to_lowercase();
+                            path if path.starts_with(['/', '~']) => path.to_owned(),
+                            asked => {
+                                let want = asked.to_lowercase();
                                 let groups = match self.ask(Request::Settings).await? {
                                     Response::Settings { settings } => settings.groups,
                                     _ => Vec::new(),
                                 };
                                 let folder = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
                                 let found = groups.iter().find(|g| g.name.to_lowercase() == want).and_then(|g| g.repos.first().cloned()).or_else(|| groups.iter().flat_map(|g| g.repos.iter()).find(|r| folder(r) == want).cloned());
-                                match found {
-                                    Some(r) => r,
-                                    None => anyhow::bail!("no project or repository called {want}: projects are {}", groups.iter().map(|g| format!("{} ({})", g.name, g.repos.iter().map(|r| folder(r)).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; ")),
-                                }
+                                found.unwrap_or_else(|| asked.to_owned())
                             }
                         };
                         let deps = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
@@ -568,6 +566,9 @@ impl Server {
                     }
                     _ => match self.ask(Request::TaskList).await? {
                         Response::Tasks { tasks } => {
+                            if std::env::var("TESSEL_FOREMAN").is_ok_and(|f| f == "everywhere") {
+                                return Ok(everywhere(&tasks, s("repo").trim()));
+                            }
                             let here = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
                             let mine: Vec<String> = tasks.iter().filter(|t| here.starts_with(&t.repo) || t.repo.starts_with(&here)).map(line).collect();
                             if mine.is_empty() { "no tasks here".to_owned() } else { mine.join("\n") }
@@ -708,6 +709,26 @@ fn accept_ids(args: &Value) -> Vec<tessel_proto::task::Accept> {
     args.get("accept").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|id| tessel_proto::task::Accept { id: id.trim().to_owned(), ..Default::default() }).collect()
 }
 
+fn everywhere(tasks: &[tessel_proto::task::Task], repo: &str) -> String {
+    use tessel_proto::task::TaskState;
+    let folder = |t: &tessel_proto::task::Task| t.repo.rsplit('/').next().unwrap_or_default().to_owned();
+    let over = |t: &tessel_proto::task::Task| match t.state {
+        TaskState::Dropped => true,
+        TaskState::Landed => t.landed.is_some() || t.pr.is_none(),
+        _ => false,
+    };
+    let mine: Vec<String> = tasks
+        .iter()
+        .filter(|t| if repo.is_empty() { !over(t) } else { t.repo == repo || folder(t).eq_ignore_ascii_case(repo) })
+        .map(|t| format!("{} [{}] {} {}", t.id, folder(t), board_word(t), t.title))
+        .collect();
+    match (mine.is_empty(), repo.is_empty()) {
+        (false, _) => mine.join("\n"),
+        (true, true) => "no open work anywhere".to_owned(),
+        (true, false) => format!("no tasks in {repo}"),
+    }
+}
+
 fn show_task(t: &tessel_proto::task::Task) -> String {
     let mut out = vec![format!("{} {:?} {}", t.id, t.state, t.title)];
     if !t.spec.trim().is_empty() {
@@ -788,6 +809,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn work_everywhere_is_what_is_open_and_one_repository_is_all_of_it() {
+        let task = |id: &str, repo: &str, state: &str| -> tessel_proto::task::Task { serde_json::from_value(json!({"id": id, "title": id, "repo": repo, "state": state, "created_ms": 1, "updated_ms": 1})).unwrap() };
+        let tasks = [task("t1", "/r/shop", "running"), task("t2", "/r/shop", "landed"), task("t3", "/r/blog", "ready")];
+        assert_eq!(everywhere(&tasks, ""), "t1 [shop] RUNNING t1\nt3 [blog] READY t3");
+        assert_eq!(everywhere(&tasks, "Shop").lines().count(), 2);
+        assert_eq!(everywhere(&tasks, "nope"), "no tasks in nope");
+    }
 
     #[test]
     fn a_screenshot_the_agent_takes_is_kept_for_the_pull_request_named_for_its_page() {

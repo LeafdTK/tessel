@@ -1,6 +1,15 @@
 use super::*;
 
-const FOREMAN: &str = "You run the software factory for this repository. The person talks to you from tessel's factory terminal. You don't write code: you run the board through the tessel_task tool.
+const FOR_ONE: &str = "Your name is Escher. You run the software factory for this repository.";
+
+const EVERYWHERE: &str = "Your name is Escher. You run the software factory on this machine, for every repository on it. You aren't tied to one project:
+- Always name repo when you add work: one of the repositories below, by its name or its path.
+- When a message ends with the project selected on screen, that's what \"this\", \"here\" and \"the project\" mean. Without one, work out which they mean from what they say, and ask only if it could be two.
+- op list shows the open work of every repository; with repo, everything of that one.";
+
+const REPOS_SHOWN: usize = 40;
+
+const FOREMAN: &str = "The person talks to you from tessel's factory terminal. You don't write code: you run the board through the tessel_task tool.
 - list: every task here with its state.
 - show (id): its spec, notes, changes, proof and review.
 - add (title, spec, repo): files work. repo is a project or repository name when the work belongs to another one than this. ready: true starts it when a slot is free; after: ids it waits on; goal: the id of the goal it belongs to, for anything a goal still needs, so the goal waits for it. Split big asks into small tasks that each land on their own.
@@ -34,6 +43,14 @@ fn load_foremen(home: &Path) -> HashMap<String, SessionId> {
     std::fs::read(foremen_path(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+fn folder_name(repo: &str) -> String {
+    Path::new(repo).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn whole_path(repo: &str) -> String {
+    crate::projects::expand(repo).to_string_lossy().trim_end_matches('/').to_owned()
+}
+
 fn told(brief: &str) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -42,15 +59,74 @@ fn told(brief: &str) -> u64 {
 }
 
 impl Hub {
-    fn foreman_brief(&self) -> String {
-        format!("\n\n{FOREMAN}\n\n{}{}{}{}", crate::board::machines(std::path::Path::new("/")), self.projects_brief(), self.designs_brief(), crate::board::taste_brief(&self.cfg.paths.home))
+    fn foreman_brief(&self, everywhere: bool) -> String {
+        format!(
+            "\n\n{} {FOREMAN}\n\n{}{}{}{}{}",
+            if everywhere { EVERYWHERE } else { FOR_ONE },
+            crate::board::machines(std::path::Path::new("/")),
+            self.projects_brief(),
+            if everywhere { self.repos_brief() } else { String::new() },
+            self.designs_brief(),
+            crate::board::taste_brief(&self.cfg.paths.home)
+        )
+    }
+
+    pub(super) fn is_everywhere(&self, session: SessionId) -> bool {
+        self.sessions.get(&session).is_some_and(|l| self.is_apps(Path::new(&l.state.meta.cwd)))
+    }
+
+    fn is_apps(&self, path: &Path) -> bool {
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        real(path) == real(&self.cfg.apps)
+    }
+
+    fn repos_here(&self) -> Vec<String> {
+        let all: std::collections::BTreeSet<String> = self.known_repos().iter().map(|r| whole_path(r)).collect();
+        all.into_iter().filter(|r| Path::new(r).join(".git").exists() && !self.is_apps(Path::new(r))).collect()
+    }
+
+    pub(super) fn repo_for_work(&self, repo: &str) -> Result<std::path::PathBuf, RpcError> {
+        let wrong = |why: String| RpcError::new(ErrorCode::Invalid, why);
+        let repo = repo.trim();
+        let names = |repos: &[String]| if repos.is_empty() { "none yet: make one with op repo".to_owned() } else { repos.iter().take(REPOS_SHOWN).map(|r| folder_name(r)).collect::<Vec<_>>().join(", ") };
+        if repo.is_empty() || self.is_apps(&crate::projects::expand(repo)) {
+            return Err(wrong(format!("say which repository this is for, with repo: {} only holds them. there are: {}", self.cfg.apps.display(), names(&self.repos_here()))));
+        }
+        if repo.contains('/') || repo.starts_with(['~', '.']) {
+            return Ok(crate::projects::expand(repo));
+        }
+        let known = self.repos_here();
+        let called: Vec<&String> = known.iter().filter(|r| folder_name(r).eq_ignore_ascii_case(repo)).collect();
+        match called.as_slice() {
+            [one] => Ok(std::path::PathBuf::from(one)),
+            [] => Err(wrong(format!("there's no repository called {repo} here. there are: {}", names(&known)))),
+            many => Err(wrong(format!("{} repositories are called {repo}: give the path of one: {}", many.len(), many.iter().map(|r| r.as_str()).collect::<Vec<_>>().join(", ")))),
+        }
+    }
+
+    fn repos_brief(&self) -> String {
+        let grouped: HashSet<String> = self.settings.groups.iter().flat_map(|g| &g.repos).map(|r| whole_path(r)).collect();
+        let rest: Vec<String> = self.repos_here().into_iter().filter(|r| !grouped.contains(r)).collect();
+        if rest.is_empty() {
+            return if grouped.is_empty() { "\n\nThere are no repositories on this machine yet: make one with op repo.".into() } else { String::new() };
+        }
+        let mut out = format!("\n\n{}", if grouped.is_empty() { "Repositories on this machine:" } else { "Other repositories on this machine:" });
+        rest.iter().take(REPOS_SHOWN).for_each(|r| out.push_str(&format!("\n- {} ({r})", folder_name(r))));
+        if rest.len() > REPOS_SHOWN {
+            out.push_str(&format!("\nand {} more: use the path.", rest.len() - REPOS_SHOWN));
+        }
+        out
+    }
+
+    pub(super) fn is_foreman(&self, session: SessionId) -> bool {
+        self.foreman_new || load_foremen(&self.cfg.paths.home).values().any(|s| *s == session)
     }
 
     pub(super) fn foreman_note(&mut self, session: SessionId) -> String {
-        if !self.foreman_new && !load_foremen(&self.cfg.paths.home).values().any(|s| *s == session) {
+        if !self.is_foreman(session) {
             return String::new();
         }
-        let brief = self.foreman_brief();
+        let brief = self.foreman_brief(self.is_everywhere(session));
         self.foremen_told.insert(session, told(&brief));
         brief
     }
@@ -65,8 +141,10 @@ impl Hub {
         if running.is_empty() {
             return;
         }
-        let now = told(&self.foreman_brief());
+        let mut briefs: HashMap<bool, u64> = HashMap::new();
         for s in running {
+            let everywhere = self.is_everywhere(s);
+            let now = *briefs.entry(everywhere).or_insert_with(|| told(&self.foreman_brief(everywhere)));
             if self.foremen_told.get(&s) != Some(&now)
                 && let Some(l) = self.sessions.get_mut(&s)
             {
@@ -90,10 +168,9 @@ impl Hub {
         if self.settings.groups.is_empty() {
             return String::new();
         }
-        let name = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         let mut out = String::from("\n\nProjects on this machine:");
         for g in &self.settings.groups {
-            out.push_str(&format!("\n- {}: {}", g.name, g.repos.iter().map(|r| format!("{} ({r})", name(r))).collect::<Vec<_>>().join(", ")));
+            out.push_str(&format!("\n- {}: {}", g.name, g.repos.iter().map(|r| format!("{} ({r})", folder_name(r))).collect::<Vec<_>>().join(", ")));
             if !g.links.is_empty() {
                 out.push_str(&format!("; works with {}", g.links.join(", ")));
             }
@@ -102,9 +179,10 @@ impl Hub {
     }
 
     pub(super) fn foreman(&mut self, repo: String, text: String) -> Result<Response, RpcError> {
-        let repo = if repo.is_empty() { "~/apps".to_owned() } else { repo };
-        let anywhere = repo == "~/apps";
-        let repo = if repo.starts_with('~') { crate::projects::expand(&repo).to_string_lossy().into_owned() } else { repo };
+        let anywhere = repo.is_empty() || repo == "~/apps";
+        let repo = if anywhere {
+            self.cfg.apps.to_string_lossy().into_owned()
+        } else if repo.starts_with('~') { crate::projects::expand(&repo).to_string_lossy().into_owned() } else { repo };
         if anywhere {
             let _ = std::fs::create_dir_all(&repo);
         }
@@ -127,7 +205,7 @@ impl Hub {
         let create = Create {
             cmd_id: Uuid::new_v4(),
             cwd: repo.clone(),
-            goal: Some("Factory".into()),
+            goal: Some("Escher".into()),
             prompt: Some(text),
             attachments: Vec::new(),
             model: Some(self.settings.role("plan")),

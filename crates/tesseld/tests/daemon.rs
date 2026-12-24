@@ -118,6 +118,7 @@ impl Daemon {
         let tmp = tempfile::Builder::new().prefix("ph").tempdir_in("/tmp").unwrap();
         let mut cfg = Config::new(Paths::at(tmp.path()));
         cfg.tick = Duration::from_millis(20);
+        cfg.apps = tmp.path().join("apps");
         std::fs::write(cfg.paths.settings(), r#"{"land": "main"}"#).unwrap();
         tweak(&mut cfg);
         let mut d = Self { cfg, backend: Arc::new(ReplayBackend::new(vec![fixture("plain")])), running: None, _tmp: Some(tmp) };
@@ -5375,6 +5376,7 @@ impl Working {
         let tmp = tempfile::Builder::new().prefix("ph").tempdir_in("/tmp").unwrap();
         let mut cfg = Config::new(Paths::at(tmp.path()));
         cfg.tick = Duration::from_millis(20);
+        cfg.apps = tmp.path().join("apps");
         cfg.tools_bin = Some(PathBuf::from("/bin/echo"));
         tweak(&mut cfg);
         let jobs = tmp.path().join("jobs");
@@ -5628,6 +5630,43 @@ async fn the_foreman_changes_the_settings_its_told_about_and_no_others() {
     let Response::Settings { settings: after } = c.request(Request::Settings).await.unwrap() else { panic!() };
     assert_eq!(after, settings);
     w.stop().await;
+}
+
+#[tokio::test]
+async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
+    let (shop, blog, other) = (d.cfg.apps.join("shop"), d.cfg.apps.join("blog"), d.cfg.paths.home.join("else/blog"));
+    for repo in [&shop, &blog] {
+        std::fs::create_dir_all(repo).unwrap();
+        git(repo, &["init", "-q", "-b", "main"]);
+    }
+    std::fs::create_dir_all(d.cfg.apps.join("just-a-folder")).unwrap();
+    let (c, _) = d.client().await;
+    let Response::Foreman { session: Some(s) } = c.request(Request::Foreman { repo: String::new(), text: "hi".into() }).await.unwrap() else { panic!() };
+    let made = until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    assert_eq!((made.goal.as_str(), Path::new(&made.cwd)), ("Escher", d.cfg.apps.as_path()));
+    let tools = d.backend.spawned.lock().unwrap()[0].tools.clone().unwrap();
+    assert!(tools.note.contains("Your name is Escher. You run the software factory on this machine"), "{}", tools.note);
+    assert!(tools.note.contains(&format!("- shop ({})", shop.display())) && !tools.note.contains("just-a-folder"), "{}", tools.note);
+    assert!(tools.env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "everywhere"));
+
+    let add = |repo: &str| Request::TaskCreate { repo: repo.into(), title: "Fix it".into(), spec: "It broke".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    for nowhere in ["", &d.cfg.apps.to_string_lossy(), &d.cfg.apps.canonicalize().unwrap().to_string_lossy()] {
+        let said = c.request(add(nowhere)).await.unwrap_err().to_string();
+        assert!(said.contains("say which repository") && said.contains("blog, shop"), "{nowhere:?}: {said}");
+    }
+    let said = c.request(add("nope")).await.unwrap_err().to_string();
+    assert!(said.contains("no repository called nope") && said.contains("shop"), "{said}");
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    assert!(tasks.is_empty(), "nothing was filed: {tasks:?}");
+
+    let Response::Task { task } = c.request(add("Shop")).await.unwrap() else { panic!() };
+    assert_eq!(Path::new(&task.repo).canonicalize().unwrap(), shop.canonicalize().unwrap());
+    std::fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]);
+    let Response::Task { .. } = c.request(add(&other.to_string_lossy())).await.unwrap() else { panic!() };
+    let said = c.request(add("blog")).await.unwrap_err().to_string();
+    assert!(said.contains("2 repositories are called blog"), "{said}");
 }
 
 fn write_team(home: &Path, id: &str, team: &str, flows: &[(&str, &str)]) {

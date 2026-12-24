@@ -168,7 +168,7 @@ impl Hub {
         if title.is_empty() {
             return Err(RpcError::new(ErrorCode::Invalid, "a task needs a title"));
         }
-        let repo = crate::projects::expand(&repo);
+        let repo = self.repo_for_work(&repo)?;
         if !repo.is_dir() {
             return Err(RpcError::new(ErrorCode::Invalid, format!("{} isn't a folder here", repo.display())));
         }
@@ -263,6 +263,9 @@ impl Hub {
         let mut all: Vec<String> = self.settings.groups.iter().flat_map(|g| g.repos.clone()).collect();
         all.extend(self.settings.projects.clone().unwrap_or_default());
         all.extend(self.tasks.values().map(|t| t.repo.clone()));
+        let chats = self.sessions.values().map(|l| &l.state.meta).filter(|m| m.team.is_none()).map(|m| m.worktree.as_ref().map_or_else(|| m.cwd.clone(), |w| w.repo.clone()));
+        let apps = std::fs::read_dir(&self.cfg.apps).into_iter().flatten().flatten().map(|e| e.path().to_string_lossy().into_owned());
+        all.extend(chats.chain(apps).filter(|r| Path::new(r).join(".git").is_dir()));
         all.sort();
         all.dedup();
         all
@@ -1281,9 +1284,10 @@ Then stop."
         self.slack_says(id, text.to_owned());
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let all: HashMap<String, SessionId> = std::fs::read(self.cfg.paths.home.join("foreman.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let filed = t.filed_by.or_else(|| t.parent.as_ref().and_then(|p| self.tasks.get(p)).and_then(|p| p.filed_by)).filter(|s| all.values().any(|f| f == s));
         let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.contains(&t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
         let text = format!("Report from task {} ({}): {text}\n\nIf there's follow-up work worth doing, file it; otherwise just note it in one line.", t.id, t.title);
-        match group.iter().find_map(|r| all.get(r).copied()).filter(|s| self.sessions.contains_key(s)) {
+        match filed.or_else(|| group.iter().find_map(|r| all.get(r).copied())).filter(|s| self.sessions.contains_key(s)) {
             Some(s) => {
                 let _ = self.send_user(s, Uuid::new_v4(), text, Vec::new());
             }
