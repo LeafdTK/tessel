@@ -1009,7 +1009,7 @@ impl Shell {
             out.push(rail_part(&p, "Schedule", None, when));
         }
         let icon = |yes: bool| Icon::empty().path(if yes { "icons/check.svg" } else { "icons/minus.svg" }).size(theme::z(13.)).flex_shrink_0().text_color(if yes { p.secondary } else { p.tertiary });
-        let mut limits: Vec<AnyElement> = reach(t).into_iter().map(|(yes, text)| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(2.)).child(icon(yes))).child(div().flex_1().min_w_0().set(Type::Body).text_color(if yes { p.label } else { p.secondary }).child(text)).into_any_element()).collect();
+        let mut limits: Vec<AnyElement> = self.reach_of(t).into_iter().map(|(yes, text)| h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(2.)).child(icon(yes))).child(div().flex_1().min_w_0().set(Type::Body).text_color(if yes { p.label } else { p.secondary }).child(text)).into_any_element()).collect();
         if t.access.is_some() {
             limits.push(h_flex().w_full().items_start().gap(theme::z(8.)).child(div().pt(theme::z(2.)).child(Icon::empty().path("icons/hand.svg").size(theme::z(13.)).text_color(p.secondary))).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child("Asks you for anything else")).into_any_element());
         }

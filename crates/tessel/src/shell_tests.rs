@@ -3699,6 +3699,22 @@ fn a_connection_is_added_signed_in_to_limited_and_removed(cx: &mut TestAppContex
     rig.feed(cx, vec![answer(vec![linear.clone()], vec![], vec![], None)]);
     assert_eq!(rig.shell.read_with(cx, |s, _| s.connection_page.waiting().len()), 0, "nothing depends on it, so it isn't on Now");
 
+    let desk = tessel_proto::team::Team { id: "desk".into(), name: "Desk".into(), access: Some(tessel_proto::team::Access { servers: [("linear".to_owned(), vec!["list_issues".to_owned()])].into(), ..Default::default() }), ..Default::default() };
+    let teams = |here: Vec<tessel_proto::team::Team>| UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams: here, shelf: vec![], added: None, drafts: vec![] }) };
+    rig.feed(cx, vec![teams(vec![desk.clone()]), answer(vec![], vec![linear.clone(), stripe.clone()], vec![], None)]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.connections_waiting().iter().map(|c| c.id.clone()).collect::<Vec<_>>()), ["linear"], "a team uses it and it was never connected");
+    assert!(rig.shell.read_with(cx, |s, _| s.reach_of(&desk).iter().any(|(_, said)| said == "List issues in Linear")));
+    rig.asked();
+    rig.shell.update(cx, |s, cx| s.connection_get("linear", cx));
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionAdd { id }, .. } if id == "linear")));
+    let off = Connection { status: Status::Off, server: "npx linear".into(), problems: vec!["its file changed: look it over, and turn it on again".into()], ..linear.clone() };
+    rig.feed(cx, vec![answer(vec![off], vec![], vec![], None)]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.connections_waiting().len()), 1);
+    rig.asked();
+    rig.click(cx, "connection-on");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionMode { id, mode: Mode::Ask }, .. } if id == "linear")));
+    rig.feed(cx, vec![teams(vec![])]);
+
     rig.feed(cx, vec![answer(vec![stripe.clone()], vec![linear], vec![], Some("stripe"))]);
     assert!(rig.asked().is_empty(), "a key is typed, so no browser opens");
     rig.click(cx, "connection-key");

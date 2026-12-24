@@ -241,23 +241,75 @@ impl Shell {
         }
     }
 
+    pub(crate) fn reach_of(&self, t: &tessel_proto::team::Team) -> Vec<(bool, String)> {
+        let mut out = super::teams::reach(t);
+        let known = self.connection_page.known.iter().flat_map(|k| k.on.iter().chain(&k.shelf));
+        for c in known.filter(|c| t.access.as_ref().is_some_and(|a| a.servers.contains_key(&c.id))) {
+            let end = format!(" in {}", c.id.replace('-', " "));
+            for (_, said) in &mut out {
+                if let Some(start) = said.strip_suffix(&end) {
+                    *said = format!("{start} in {}", c.name);
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn unconnected(&self, t: &tessel_proto::team::Team) -> Vec<&Connection> {
+        let (Some(known), Some(access)) = (&self.connection_page.known, &t.access) else { return Vec::new() };
+        let elsewhere = |id: &str| self.seen_server(id).is_some() || self.profile.as_ref().is_some_and(|p| p.mcp.iter().any(|m| m.slug() == id)) || self.profile_found.iter().flatten().any(|m| m.name == id);
+        let off = known.on.iter().filter(|c| !matches!(c.status, Status::On | Status::Checking | Status::Unknown));
+        let shelf = known.shelf.iter().filter(|c| !elsewhere(&c.id));
+        off.chain(shelf).filter(|c| access.servers.contains_key(&c.id)).collect()
+    }
+
+    pub(crate) fn connections_waiting(&self) -> Vec<&Connection> {
+        let mut out = self.connection_page.waiting();
+        for c in self.crews().iter().flat_map(|t| self.unconnected(t)) {
+            if !out.iter().any(|x| x.id == c.id) {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    pub(crate) fn connection_look(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.settings_section = "connections";
+        self.connection_page.open = Some(id.to_owned());
+        self.settings_asks();
+        self.open_settings(cx);
+    }
+
+    pub(crate) fn connection_get(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.connection_look(id, cx);
+        let page = &self.connection_page;
+        if page.busy.is_some() {
+            return;
+        }
+        match page.find(id) {
+            None => self.connection_ask(id, Request::ConnectionAdd { id: id.to_owned() }, cx),
+            Some(c) if c.status == Status::SignIn && c.sign_in == SignIn::Browser => self.connection_sign_in(id, cx),
+            Some(_) => {}
+        }
+    }
+
     pub(crate) fn connection_need(&self, c: &Connection, roomy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let waits: Vec<String> = c.teams.iter().map(|t| self.crew(t).map_or_else(|| t.clone(), |t| t.name.clone())).collect();
+        let mut waits: Vec<String> = c.teams.iter().map(|t| self.crew(t).map_or_else(|| t.clone(), |t| t.name.clone())).collect();
+        if waits.is_empty() {
+            waits = self.crews().iter().filter(|t| t.access.as_ref().is_some_and(|a| a.servers.contains_key(&c.id))).map(|t| t.name.clone()).collect();
+        }
+        let new = self.connection_page.find(&c.id).is_none();
         let what = if waits.is_empty() { "Work that starts on it is waiting".to_owned() } else { format!("{} can't use it until then", super::teams::joined(&waits)) };
         let (title, act) = match (&c.status, c.sign_in) {
             (Status::Failed { .. }, _) => (format!("{} can't be reached", c.name), "Look"),
+            (Status::Off, _) if new => (format!("Connect {}", c.name), "Connect"),
             (Status::Off, _) => (format!("{} is off", c.name), "Look"),
             (_, SignIn::Key) => (format!("{} needs a key", c.name), "Add key"),
             _ => (format!("Sign in to {}{}", c.name, if c.used_ms.is_some() { " again" } else { "" }), "Sign in"),
         };
         let id = c.id.clone();
-        let see = move |this: &mut Shell, cx: &mut Context<Shell>| {
-            this.settings_section = "connections";
-            this.connection_page.open = Some(id.clone());
-            this.settings_asks();
-            this.open_settings(cx);
-        };
+        let see = move |this: &mut Shell, cx: &mut Context<Shell>| if new { this.connection_get(&id, cx) } else { this.connection_look(&id, cx) };
         let row = see.clone();
         self.need_row(format!("now-connection-{}", c.id), super::avatar::letter(&c.name, 22., theme::R_TILE, &p).into_any_element(), &title, &what, false, roomy)
             .child(self.act_button(format!("now-connection-see-{}", c.id), act, move |this, _, cx| see(this, cx), cx))

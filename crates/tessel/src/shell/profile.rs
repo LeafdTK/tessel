@@ -68,7 +68,7 @@ pub(crate) fn with_link(mut p: Profile, link: Link) -> Profile {
 }
 
 impl Shell {
-    fn seen_server(&self, slug: &str) -> Option<&str> {
+    pub(crate) fn seen_server(&self, slug: &str) -> Option<&str> {
         let ran = self.model.sessions.iter().filter_map(|s| Some((s.updated_ms, s.mcp.iter().find(|m| m.name == slug)?)));
         ran.max_by_key(|(at, _)| *at).map(|(_, m)| m.status.as_str())
     }

@@ -1,4 +1,4 @@
-use super::teams::{CREW, as_yaml, face_key, reach};
+use super::teams::{CREW, as_yaml, face_key};
 use super::*;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Textarea, TextareaState};
@@ -292,7 +292,7 @@ impl Shell {
             .of
             .as_ref()
             .filter(|t| f.reach != Reach::Any && t.access.is_some())
-            .map(|t| reach(&Crew { access: t.access.clone().map(|a| Access { web: false, ..a }), ..t.clone() }).into_iter().skip(1).filter(|(yes, _)| *yes).map(|(_, s)| s).collect())
+            .map(|t| self.reach_of(&Crew { access: t.access.clone().map(|a| Access { web: false, ..a }), ..t.clone() }).into_iter().skip(1).filter(|(yes, _)| *yes).map(|(_, s)| s).collect())
             .unwrap_or_default();
         let private = (f.reach == Reach::Folder).then(|| {
             h_flex()

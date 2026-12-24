@@ -357,7 +357,7 @@ impl Shell {
         let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_wants(s)).collect();
         let broken: Vec<&tessel_proto::team::Team> = self.crews().iter().filter(|t| !t.problems.is_empty() && self.on_board(&frame::Thing::Team(t))).collect();
         let drafts: &[tessel_proto::team::TeamDraft] = if self.board_project.is_none() { &self.teams_page.drafts } else { &[] };
-        let cut_off = if self.board_project.is_none() { self.connection_page.waiting() } else { Vec::new() };
+        let cut_off = if self.board_project.is_none() { self.connections_waiting() } else { Vec::new() };
         let needs_total = drafts.len() + cut_off.len() + broken.len() + asks.len() + talks.len();
         let roomy = needs_total <= ROOMY_UNTIL;
         let mut needs: Vec<AnyElement> = drafts.iter().take(NEEDS_SHOWN).map(|d| self.draft_need(d, roomy, cx)).collect();

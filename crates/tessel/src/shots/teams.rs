@@ -98,7 +98,7 @@ fn proposed() -> TeamDraft {
             {"name": "Handler", "does": "Reads the invoices folder and the mail, works out which are late, and drafts a short reminder for each."},
             {"name": "Checker", "does": "Checks every name, amount and date against the invoice before you see the draft."}
         ],
-        "access": {"private": true, "folders": ["/Users/you/invoices"], "servers": {"mail": ["search", "create_draft"]}}, "runs_a_day": 2,
+        "access": {"private": true, "folders": ["/Users/you/invoices"], "servers": {"mail": ["search", "create_draft"], "stripe": ["list_invoices"]}}, "runs_a_day": 2,
         "workflows": [flow("invoices/morning", "Chase late invoices", "file-text", "", json!([step("Find and draft", "Handler"), step("Check", "Checker")]), json!([{"kind": "cron", "at": "0 9 * * 1"}]))]}]))
     .remove(0);
     TeamDraft { team, why: "You've asked me to chase invoices three Mondays in a row. This team can have the reminders waiting as drafts when you start.".into(), at_ms: now() - 4 * MIN, ..Default::default() }

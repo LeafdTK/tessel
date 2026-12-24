@@ -973,6 +973,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     } {
         let _ = window.update(cx, |s, _, _| s.settings_adding = Some(form));
     }
+    if screen.name.ends_with("-proposed") {
+        let _ = events.send(UiEvent::Answer { tag: "connections", result: Ok(connections::answer(screen.name)) });
+    }
     if screen.name == "now-connection" || screen.name.starts_with("connections-") {
         let _ = events.send(UiEvent::Answer { tag: "teams", result: Ok(teams::answer("teams")) });
         let _ = events.send(UiEvent::Answer { tag: "connections", result: Ok(connections::answer(screen.name)) });
