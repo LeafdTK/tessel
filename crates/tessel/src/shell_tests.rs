@@ -3541,6 +3541,27 @@ fn the_app_opens_on_home_when_the_factory_is_on(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escher_is_one_agent_for_every_project(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    rig.asked();
+    rig.click(cx, "stage-escher");
+    assert!(rig.exists(cx, "talk") && rig.exists(cx, "escher-hello"), "the sidebar opens the chat, with ways to begin");
+    rig.click(cx, "escher-start-1");
+    rig.click(cx, "talk-send");
+    let said = |rig: &mut Rig| rig.asked().into_iter().find_map(|c| match c {
+        Cmd::Ask { req: tessel_proto::Request::Foreman { repo, text }, .. } => Some((repo, text)),
+        _ => None,
+    });
+    assert_eq!(said(&mut rig), Some((String::new(), "Build a new app".to_owned())), "no project is needed");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "gb05"})).unwrap();
+    rig.shell.update(cx, |s, _| s.ask_foreman("why is this slow?".into()));
+    let (repo, text) = said(&mut rig).unwrap();
+    assert_eq!(repo, "");
+    assert!(text.contains("The project selected on screen: lantern (") && text.contains("The task selected on screen: gb05 ("), "{text}");
+    assert_eq!(crate::shell::stage::foreman_plain(&text), "why is this slow?", "what goes along isn't shown");
+}
+
+#[gpui_kit::test]
 fn designs_are_looked_at_added_chosen_and_removed(cx: &mut TestAppContext) {
     use tessel_proto::Request;
     use tessel_proto::design::{Design, DesignUse, Pattern, Token};
@@ -3858,7 +3879,7 @@ fn the_factory_board_lists_the_work_and_its_actions_run_from_the_palette(cx: &mu
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::TaskAct { id, act: TaskAct::Change { text } }, .. } if id == "run1" && text == "smaller")), "the task showing, when none is named");
     assert!(exec(&mut rig, cx, "task.act", serde_json::json!({"act": "fly"})).is_err());
     let titles = rig.shell.read_with(cx, |s, _| s.palette_items().into_iter().map(|i| i.title.to_string()).collect::<Vec<_>>());
-    assert!(titles.iter().any(|t| t == "Factory: Talk to the factory agent") && titles.iter().any(|t| t == "Drop this task") && titles.iter().any(|t| t == "Task: Task que1"), "{titles:?}");
+    assert!(titles.iter().any(|t| t == "Factory: Talk to Escher") && titles.iter().any(|t| t == "Drop this task") && titles.iter().any(|t| t == "Task: Task que1"), "{titles:?}");
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "talk"})).unwrap();
     rig.settle(cx);
     assert!(rig.exists(cx, "talk"));

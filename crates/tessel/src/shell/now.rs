@@ -124,7 +124,7 @@ impl Shell {
             .child(div().flex_1().min_w_0().text_size(theme::z(15.)).child(Input::new(&self.talk_input).id("talk-input").appearance(false)))
             .child(super::composer::submit(&p, "talk-send", "Send", !self.talk_input.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx))).test_support());
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
-        let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
+        let busy = self.escher_busy();
         let asked = items.iter().rposition(|it| matches!(it.body, ItemBody::User { .. }));
         let mut col = v_flex().w_full().gap(theme::z(12.)).child(field);
         if let Some(at) = asked {

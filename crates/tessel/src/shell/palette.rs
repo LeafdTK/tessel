@@ -192,7 +192,7 @@ impl Shell {
         let mut items = vec![
             item("Factory: All work".into(), None, "layout-grid", "factory.show", json!({"view": "all"})),
             item("Factory: New task".into(), None, "square-pen", "factory.show", json!({"view": "new"})),
-            item("Factory: Talk to the factory agent".into(), None, "message-square", "factory.show", json!({"view": "talk"})),
+            item("Factory: Talk to Escher".into(), None, "message-square", "factory.show", json!({"view": "talk"})),
             item("Factory: Teams".into(), None, "users", "factory.show", json!({"view": "teams"})),
             item("Factory: Issues".into(), None, "circle-dot", "factory.show", json!({"view": "issues"})),
             item("Factory: Rules".into(), None, "book-open", "factory.show", json!({"view": "rules"})),

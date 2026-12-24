@@ -38,6 +38,7 @@ mod usage;
 pub(crate) mod starts;
 pub(crate) mod to_fix;
 mod board;
+mod escher;
 pub(crate) mod face;
 pub(crate) mod frame;
 mod goal;
@@ -596,7 +597,7 @@ impl Shell {
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let teams_page = teams::Teams::new(window, cx);
-        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask tessel to build, fix or find something"));
+        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tell Escher what you want done"));
         let runs_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
 
         // the `/` and `@` menus get their keys before the message box does:

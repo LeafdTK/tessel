@@ -235,7 +235,7 @@ impl Shell {
             Focus::New => if self.board_repo().is_some() { "team" } else { "all" }.into(),
             Focus::Issues => "issues".into(),
             Focus::Rules => "rules".into(),
-            Focus::Talk => "now".into(),
+            Focus::Talk => "talk".into(),
             Focus::Teams => "teams".into(),
             Focus::Room(_) => "room".into(),
         };
@@ -245,7 +245,6 @@ impl Shell {
                 match pick {
                     "issues" => this.ask_issues(),
                     "rules" => this.ask_rules(),
-                    "talk" => this.talk_focus = true,
                     "teams" => this.ask_teams(),
                     _ => {}
                 }
@@ -263,6 +262,7 @@ impl Shell {
             .flex_shrink_0()
             .gap(theme::z(1.))
             .child(div().mx(theme::z(theme::SIDE_INSET)).mb(theme::z(6.)).child(self.host_picker(cx)))
+            .child(self.escher_row(focus_id == "talk", cx))
             .child(nav_row("stage-now", "clock", "Now".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
             .child(nav_row("stage-all", "list", "Runs".into(), focus_id == "all").on_click(pick("all", cx)).test_support())
             .child(nav_row("stage-teams", "users", "Teams".into(), focus_id == "teams").on_click(pick("teams", cx)).test_support())
@@ -838,9 +838,9 @@ fn own_command(cmd: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn foreman_plain(text: &str) -> String {
+    let text = ["\n\nTasks mentioned:", "\n\nThe project selected on screen", "\n\nThe task selected on screen"].iter().fold(text, |t, end| t.split(end).next().unwrap_or(t));
     let text = if text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
-    let text = text.split("\n\nTasks mentioned:").next().unwrap_or(text);
-    text.split("\n\nThe task selected on screen").next().unwrap_or(text).trim().to_owned()
+    text.trim().to_owned()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1224,7 +1224,7 @@ impl Shell {
         let p = self.palette.get();
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
         let t = self.transcript_opts;
-        let log = self.talk_log(&items);
+        let log = if items.is_empty() { self.escher_hello(cx) } else { self.talk_log(&items).into_any_element() };
         let field = h_flex()
             .w_full()
             .h(theme::z(44.))
@@ -1258,8 +1258,7 @@ impl Shell {
 
     pub(crate) fn talk_said(&self) -> Option<AnyElement> {
         let p = self.palette.get();
-        let busy = self.foreman.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).is_some_and(|s| matches!(s.run_state, tessel_proto::RunState::Starting | tessel_proto::RunState::Working));
-        if busy {
+        if self.escher_busy() {
             return Some(h_flex().gap(theme::z(8.)).items_center().child(super::frame::mark(super::frame::Mark::Working, true, &p)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Working")).into_any_element());
         }
         let (ok, said) = self.factory_said.clone().filter(|(_, s)| !s.is_empty())?;
@@ -1309,19 +1308,10 @@ impl Shell {
             let named: Vec<String> = refs.iter().filter_map(|id| self.tasks.iter().find(|t| &t.id == id)).map(|t| format!("{} ({}, {:?})", t.id, t.title, t.state)).collect();
             text.push_str(&format!("\n\nTasks mentioned: {}", named.join("; ")));
         }
-        if self.ask_foreman(text) {
-            self.talk_input.update(cx, |s, cx| s.set_value("", window, cx));
-            self.factory_said = None;
-        } else {
-            self.factory_said = Some((false, "Pick a project first.".into()));
-        }
+        self.ask_foreman(text);
+        self.talk_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.factory_said = None;
         cx.notify();
-    }
-
-    pub(crate) fn ask_foreman(&mut self, text: String) -> bool {
-        let Some(repo) = self.board_repo() else { return false };
-        self.cmd(Cmd::Ask { tag: "foreman", req: Request::Foreman { repo, text } });
-        true
     }
 
     pub(crate) fn foreman_answer(&mut self, result: Result<tessel_proto::Response, String>) {
