@@ -1221,33 +1221,17 @@ impl Shell {
     }
 
     fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
         let t = self.transcript_opts;
         let log = if items.is_empty() { self.escher_hello(cx) } else { self.talk_log(&items).into_any_element() };
-        let field = h_flex()
-            .w_full()
-            .h(theme::z(44.))
-            .pl(theme::z(6.))
-            .pr(theme::z(6.))
-            .gap(theme::z(8.))
-            .items_center()
-            .rounded(theme::z(theme::by_height(44.)))
-            .border_1()
-            .border_color(p.separator)
-            .bg(p.raised)
-            .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.talk_input).id("talk-input").appearance(false)))
-            .child(
-                super::composer::submit(&p, "talk-send", "Send", !self.talk_input.read(cx).value().trim().is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx)))
-                    .test_support(),
-            );
+        let field = self.talk_field(cx);
+        let at = self.tail("talk", items.len());
         v_flex()
             .id("talk")
             .test_support()
             .size_full()
             .min_w_0()
-            .child(div().id("talk-log").flex_1().min_h_0().flex().flex_col().justify_end().overflow_y_scroll().child(log))
+            .child(div().id("talk-log").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().track_scroll(&at).child(v_flex().w_full().min_h(relative(1.)).justify_end().child(log)))
             .child(div().flex_shrink_0().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.talk_focus = true;

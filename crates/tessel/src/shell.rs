@@ -40,6 +40,7 @@ pub(crate) mod to_fix;
 mod board;
 mod dock;
 mod escher;
+mod feed;
 mod glide;
 pub(crate) mod face;
 pub(crate) mod frame;
@@ -503,6 +504,7 @@ pub struct Shell {
 
     ticker: Ticker,
     pub(crate) glides: glide::Glides,
+    pub(crate) tails: RefCell<HashMap<String, feed::Tail>>,
     window_active: bool,
     pub(crate) error: Option<String>,
     pub(crate) notice: notice::Notice,
@@ -1099,6 +1101,7 @@ impl Shell {
             prompt_ghost: Vec::new(),
             ticker: Ticker::default(),
             glides: Default::default(),
+            tails: Default::default(),
             window_active: true,
             error: None,
             notice: notice::Notice::default(),

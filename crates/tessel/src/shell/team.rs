@@ -81,6 +81,16 @@ impl Shell {
             .into_any_element()
     }
 
+    pub(crate) fn with_talk(&self, page: AnyElement, talk: AnyElement) -> AnyElement {
+        let p = self.palette.get();
+        h_flex()
+            .size_full()
+            .items_stretch()
+            .child(div().flex_1().min_w_0().h_full().child(page))
+            .child(div().w(theme::z(super::feed::TALK_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).child(talk))
+            .into_any_element()
+    }
+
     pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], led: Option<&str>, plan: bool, cx: &mut Context<Self>) -> AnyElement {
         use super::frame::Thing;
         let p = self.palette.get();
@@ -364,12 +374,20 @@ impl Shell {
 
     pub(crate) fn team_page(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
         let team = self.team_named(repo);
-        let under = [self.rail_goals(&team.goals, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
+        let said = self.repo_said(repo);
+        let beside = self.room_beside();
+        let brief = if beside { None } else { self.conversation_brief(&said, cx) };
+        let under = [brief, self.rail_goals(&team.goals, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
         let quiet = (team.tasks.is_empty() && team.chats.is_empty()).then(|| {
             let past: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.walk && !self.is_goal(t) && t.state.finished()).collect();
             self.goal_tasks("Earlier", &past, cx).map(|x| super::task_page::pieces(&self.palette.get(), vec![x]).into_any_element()).unwrap_or_else(|| super::board::page_note(&self.palette.get(), "No tasks yet".into()))
         });
-        self.work_page("team-page", Work { under, kids: self.planners(&team).chain(team.tasks.iter().copied()).collect(), chats: team.chats.clone(), quiet }, cx)
+        let page = self.work_page("team-page", Work { under, kids: self.planners(&team).chain(team.tasks.iter().copied()).collect(), chats: team.chats.clone(), quiet }, cx);
+        if !beside {
+            return page;
+        }
+        let talk = self.conversation(repo, &said, cx);
+        self.with_talk(page, talk)
     }
 }
 

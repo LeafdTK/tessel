@@ -1027,7 +1027,7 @@ impl Shell {
         let tabs = (!broken).then(|| h_flex().gap(theme::z(20.)).child(tab("room-work", "Work", (listed > 0).then(|| listed.to_string()), Room::Work, cx)).child(tab("room-chat", "Chat", None, Room::Chat, cx)).into_any_element());
         let head = Head { mark: mark(kind, kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, big: true, says: String::new(), under, tabs };
         let body = if room == Room::Chat && !broken { Body::Fills(self.room_chat(t, cx)) } else { Body::Scrolls(self.room_work(t, &s, cx)) };
-        self.detail(format!("room-{}", t.id), head, None, body, self.room_rail(t, &s, cx))
+        self.detail(format!("room-{}", t.id), head, None, body, self.room_rail(t, &s, cx), None)
     }
 
     fn room_work(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {

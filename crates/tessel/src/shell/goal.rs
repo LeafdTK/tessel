@@ -37,6 +37,10 @@ pub(crate) struct GoalView {
 }
 
 impl GoalView {
+    pub(super) fn log(&self) -> impl Iterator<Item = &TaskEvent> {
+        self.log.values()
+    }
+
     fn watched(&self) -> bool {
         self.drawn.get().is_some_and(|at| at.elapsed() < WATCHED)
     }
@@ -107,25 +111,17 @@ impl Lane {
     }
 }
 
-#[derive(Debug, PartialEq)]
-struct Line {
-    at_ms: u64,
-    task: String,
-    text: String,
-    under: Option<String>,
-}
-
 fn repo_page(pr: &str) -> Option<String> {
     let (repo, n) = pr.split_once("/pull/")?;
     (repo.starts_with("https://") && !n.is_empty()).then(|| repo.to_owned())
 }
 
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let text = first_sentences(&text.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" "), 180);
     text.trim_end_matches('.').to_owned()
 }
 
-fn sent_back(detail: &str, proof: Option<&str>) -> String {
+pub(super) fn sent_back(detail: &str, proof: Option<&str>) -> String {
     if let Some(why) = detail.strip_prefix("sent back by the reviewer: ") {
         return plain(why);
     }
@@ -147,54 +143,11 @@ pub(crate) fn needs(ask: &str) -> String {
     if what.starts_with("Needs ") { what } else { format!("Needs you: {what}") }
 }
 
-fn timeline(goal: &Task, kids: &[&Task], log: &BTreeMap<i64, TaskEvent>) -> Vec<Line> {
-    let mut events: Vec<&TaskEvent> = log.values().collect();
-    events.sort_by_key(|e| (e.at_ms, e.id));
-    let mut said: HashSet<(String, &'static str)> = HashSet::new();
-    let mut proofs: HashMap<&str, &str> = HashMap::new();
-    let mut out = Vec::new();
-    for e in events {
-        let own = e.task_id == goal.id;
-        let Some(t) = (if own { Some(goal) } else { kids.iter().find(|k| k.id == e.task_id).copied() }) else { continue };
-        let mut first = |what: &'static str| said.insert((e.task_id.clone(), what));
-        let d = e.detail.as_str();
-        let titled = (!own).then(|| t.title.clone());
-        let got = match e.kind {
-            Kind::Created if own => Some(("Goal set".to_owned(), None)),
-            Kind::Dispatched if own => first("start").then(|| ("Planning started".to_owned(), None)),
-            Kind::Split if d.starts_with("its planner filed") => None,
-            Kind::Split => Some((sentence(d.split([':', ',']).next().unwrap_or(d)), None)),
-            Kind::Dispatched => first("start").then(|| (if t.walk { "Final check started".to_owned() } else { format!("Started: {}", t.title) }, None)),
-            Kind::Recovered => d.strip_prefix("started again in a fresh sandbox").map(|why| (format!("Started again: {}", t.title), Some(plain(&sentence(why.rsplit(": ").next().unwrap_or(why)))))),
-            Kind::Proof if !own => {
-                proofs.insert(&t.id, d);
-                None
-            }
-            Kind::SentBack if own => Some((plain(&sentence(d)), None)),
-            Kind::SentBack => Some((format!("Sent back: {}", sent_back(d, proofs.get(t.id.as_str()).copied())), titled)),
-            Kind::Asked | Kind::Escalated | Kind::Held | Kind::SetAside => Some((needs(d.strip_prefix("set aside for you: ").unwrap_or(d)), titled)),
-            Kind::Chose | Kind::Changed => Some((plain(&sentence(d.strip_suffix(": proving it").unwrap_or(d))), titled)),
-            Kind::OpenedPr => first("pr").then(|| (format!("Pull request opened: {}", t.title), None)),
-            Kind::Landed | Kind::Merged if !first("landed") => None,
-            Kind::Landed if own => Some(("Goal done".to_owned(), None)),
-            Kind::Landed if t.walk => Some((format!("Final check: {}", walked(&t.tried).unwrap_or_else(|| plain(d))), None)),
-            Kind::Landed | Kind::Merged => Some((format!("Merged: {}", t.title), None)),
-            Kind::Dropped => Some((if own { "Dropped".to_owned() } else { format!("Dropped: {}", t.title) }, None)),
-            _ => None,
-        };
-        if let Some((text, under)) = got {
-            out.push(Line { at_ms: e.at_ms, task: t.id.clone(), text, under });
-        }
-    }
-    out.reverse();
-    out
-}
-
 fn settled(goal: &Task, kids: &[&Task]) -> bool {
     goal.state.finished() || (goal.state == TaskState::Review && !kids.is_empty() && kids.iter().all(|k| k.state.finished() && !pr_open(k)))
 }
 
-fn walked(tried: &[Tried]) -> Option<String> {
+pub(super) fn walked(tried: &[Tried]) -> Option<String> {
     let real = tried.iter().filter(|t| t.ok && !matches!(t.how, Some(How::StandIn | How::NotRun))).count();
     (!tried.is_empty()).then(|| format!("{real} of {} work", tried.len()))
 }
@@ -327,6 +280,10 @@ pub(super) fn last_lines(output: &[String], across: usize, room: usize) -> Vec<S
 }
 
 impl Shell {
+    pub(crate) fn room_beside(&self) -> bool {
+        self.stage_w.get() >= f32::from(theme::z(LANES_LEAST + super::feed::TALK_W))
+    }
+
     pub(crate) fn is_goal(&self, t: &Task) -> bool {
         t.parent.is_none() && (t.plan || self.tasks.iter().any(|k| k.parent.as_deref() == Some(t.id.as_str())))
     }
@@ -484,7 +441,8 @@ impl Shell {
         let split = kids.iter().any(|k| k.state != TaskState::Dropped);
         let list = self.goal_list(goal, &kids, cx);
         let asked = self.goal_asked(goal, cx);
-        let lines = timeline(goal, &kids, &self.goal.log).len();
+        let talk = self.goal_said(goal);
+        let beside = self.room_beside();
         let count = (!goal.accept.is_empty()).then(|| {
             let works = goal.accept.iter().filter(|a| proven(&a.id, goal, &kids).is_some_and(|t| t.ok && !matches!(t.how, Some(How::StandIn | How::NotRun)))).count();
             format!("{works} of {}", goal.accept.len())
@@ -493,13 +451,13 @@ impl Shell {
         if !over && list.is_some() {
             parts.push((Part::Brief, count));
         }
-        if lines > 0 {
-            parts.push((Part::Activity, Some(lines.to_string())));
+        if !talk.is_empty() && !beside {
+            parts.push((Part::Activity, None));
         }
         let part = parts.iter().map(|(part, _)| *part).find(|x| *x == self.stage_part).unwrap_or_default();
         let mut all: Vec<Piece> = Vec::new();
         match part {
-            Part::Activity => all.extend(self.goal_timeline(goal, &kids, cx)),
+            Part::Activity => all.push((SharedString::default(), None, div().w_full().max_w(theme::z(640.)).child(self.feed(&talk, cx)).into_any_element())),
             Part::Brief => all.extend(list.map(|(_, side, body)| (SharedString::default(), side, body))),
             _ => {
                 let led = self.goal_led(goal, &kids);
@@ -522,13 +480,19 @@ impl Shell {
         }
         let learned = self.goal.lessons.iter().rev().map(|l| sentence(&l.why)).collect();
         let mut rail = vec![self.goal_facts(goal)];
-        if !over {
-            rail.extend(self.rail_memory(&goal.repo, learned, cx));
+        let memory = if over { None } else { self.rail_memory(&goal.repo, learned, cx) };
+        if beside {
+            if part == Part::Overview {
+                all.extend(memory.map(|m| (SharedString::default(), None, m)));
+            }
+        } else {
+            rail.extend(memory);
         }
         let head = self.goal_head(goal, &kids, cx);
         let tabs = self.part_tabs(parts, part, cx);
         let body = div().relative().w_full().child(measure).child(pieces(&p, all)).into_any_element();
-        self.detail("goal-page".into(), Head { tabs, ..head }, Some(LANES_LEAST), Body::Scrolls(body), rail)
+        let talk = beside.then(|| self.conversation(&goal.id, &talk, cx));
+        self.detail("goal-page".into(), Head { tabs, ..head }, Some(LANES_LEAST), Body::Scrolls(body), rail, talk)
     }
 
     pub(crate) fn goal_led<'a>(&self, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Task> {
@@ -819,44 +783,6 @@ impl Shell {
         Some((title.into(), Some(side), list.into_any_element()))
     }
 
-    fn goal_timeline(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<Piece> {
-        let p = self.palette.get();
-        let now = now_ms();
-        let mut lines = timeline(goal, kids, &self.goal.log);
-        if lines.is_empty() {
-            return None;
-        }
-        let key = "goal-timeline".to_owned();
-        let open = self.stage_open.contains(&key);
-        let long = lines.len() > LINES + 2;
-        if long && !open {
-            lines.truncate(LINES);
-        }
-        let clock = if lines.iter().any(|l| days_apart(l.at_ms, now) > 0) { 72. } else { 40. };
-        let mut list = page_card(&p);
-        for (i, l) in lines.into_iter().enumerate() {
-            let own = l.task == goal.id;
-            let id = l.task.clone();
-            list = list.child(
-                page_row(&p, i)
-                    .id(SharedString::from(format!("goal-line-{i}")))
-                    .test_support()
-                    .items_start()
-                    .py(theme::z(14.))
-                    .when(!own, |d| {
-                        d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                            this.stage_pick_now(Some(id.clone()));
-                            cx.notify();
-                        }))
-                    })
-                    .child(div().w(theme::z(clock)).flex_shrink_0().set(Type::Body).font_features(theme::tabular()).text_color(p.tertiary).child(when(l.at_ms, now)))
-                    .child(v_flex().flex_1().min_w_0().gap(theme::z(4.)).child(div().w_full().set(Type::Body).text_color(p.label).child(l.text)).children(l.under.map(|u| div().w_full().set(Type::Subheadline).text_color(p.secondary).child(u)))),
-            );
-        }
-        let more = long.then(|| self.goal_more(key, open, "Show all", "Show less", cx));
-        Some((SharedString::default(), None, v_flex().w_full().gap(theme::z(8.)).items_start().child(list).children(more).into_any_element()))
-    }
-
     fn goal_list(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<Piece> {
         if goal.accept.is_empty() {
             return None;
@@ -938,38 +864,41 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::feed::{Said, Who, said};
     use crate::shots::goal::{events, family};
     use std::prelude::v1::test;
 
-    fn log(ids: &[&str]) -> BTreeMap<i64, TaskEvent> {
-        ids.iter().flat_map(|id| events(id)).map(|e| (e.id, e)).collect()
-    }
-
-    fn lines(scene: &str) -> Vec<(String, Option<String>)> {
+    fn conversation(scene: &str) -> Vec<Said> {
         let all = family(scene);
-        let ids: Vec<&str> = all.iter().map(|t| t.id.as_str()).collect();
-        let kids: Vec<&Task> = all[1..].iter().collect();
-        timeline(&all[0], &kids, &log(&ids)).into_iter().map(|l| (l.text, l.under)).collect()
+        let events: Vec<TaskEvent> = all.iter().flat_map(|t| events(&t.id)).collect();
+        said(events.iter(), |id| all.iter().position(|t| t.id == id).map(|i| (&all[i], i == 0)))
     }
 
     #[test]
-    fn the_timeline_says_what_happened_newest_first() {
-        let busy = lines("busy");
-        assert!(busy[0].0.starts_with("Needs you: How far back should a search look by default?"), "{busy:?}");
-        assert_eq!(busy.last().unwrap().0, "Goal set");
-        let has = |text: &str| busy.iter().any(|l| l.0 == text);
-        assert!(has("Split into 10 tasks") && has("Planning started") && has("Merged: Read kubeconfig and list its clusters") && has("Dropped: A settings window for fonts"), "{busy:?}");
-        assert!(busy.iter().any(|l| l.0.starts_with("Sent back: the export breaks on empty rows") && l.1.as_deref() == Some("Export the rows on screen to CSV")), "{busy:?}");
-        let done = lines("done");
-        assert_eq!((done[0].0.as_str(), done[1].0.as_str()), ("Goal done", "Final check: 7 of 8 work"));
+    fn agents_say_what_they_hand_each_other() {
+        let busy = conversation("busy");
+        let has = |who: Who, to: Option<Who>, text: &str| busy.iter().any(|s| s.who == who && s.to == to && s.text.starts_with(text));
+        let builder = |id: &str| Who::Builder(id.into());
+        let planner = Who::Planner("goal-busy".into());
+        assert_eq!((busy[0].who.clone(), busy[0].to.clone()), (Who::You, Some(planner.clone())));
+        assert!(has(planner.clone(), None, "Split into 10 tasks"), "{busy:?}");
+        assert!(has(planner, Some(builder("gb05")), "Search across every pod"), "work handed out");
+        assert!(has(Who::Checker, Some(builder("gb03")), "The list drops lines above 4,000 a second"), "{busy:?}");
+        assert!(has(Who::Reviewer, Some(builder("gb06")), "The export breaks on empty rows"), "{busy:?}");
+        assert!(has(builder("gb08"), Some(Who::You), "How far back should a search look by default?"), "{busy:?}");
+        assert!(has(Who::Escher, Some(builder("gb05")), "Gave it a fresh computer"), "{busy:?}");
+        assert!(has(builder("gb02"), None, "Merged “Read kubeconfig"), "{busy:?}");
+        let done = conversation("done");
+        assert!(done.iter().any(|s| matches!(s.who, Who::Tester(_)) && s.text == "7 of 8 work"), "{done:?}");
+        assert!(done.iter().any(|s| s.who == Who::You && s.text == "Show the pod's name beside each match"), "{done:?}");
     }
 
     #[test]
-    fn nothing_is_said_without_an_event_for_it() {
+    fn the_same_thing_is_said_once() {
         let all = family("busy");
-        let kids: Vec<&Task> = all[1..].iter().collect();
-        assert_eq!(timeline(&all[0], &kids, &BTreeMap::new()), vec![]);
-        assert_eq!(timeline(&all[0], &[], &log(&["gb01", "gd01"])), vec![], "another goal's events are not this one's");
+        let ask = events("gb08").into_iter().find(|e| e.kind == Kind::Asked).unwrap();
+        let again: Vec<TaskEvent> = (0..50).map(|i| TaskEvent { id: 900 + i, at_ms: ask.at_ms + i as u64, ..ask.clone() }).collect();
+        assert_eq!(said(again.iter(), |id| all.iter().find(|t| t.id == id).map(|t| (t, false))).len(), 1);
     }
 
     #[test]

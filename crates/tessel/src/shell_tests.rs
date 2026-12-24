@@ -3562,6 +3562,24 @@ fn escher_is_one_agent_for_every_project(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_agents_say_is_beside_the_board_when_there_is_room(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    widen(&mut rig, cx, 1500.);
+    assert!(rig.exists(cx, "conversation") && rig.exists(cx, "said-0") && rig.exists(cx, "goal-board"));
+    assert!(!rig.exists(cx, "task-part-activity"), "it isn't behind a tab as well");
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.talk_input.update(cx, |i, cx| i.set_value("why is this slow?", window, cx)))).unwrap();
+    rig.asked();
+    rig.click(cx, "talk-send");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::Foreman { text, .. }, .. } if text.starts_with("why is this slow?"))));
+    assert!(rig.exists(cx, "conversation") && rig.exists(cx, "goal-board"), "you stay on the page you asked from");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "lantern"})).unwrap();
+    assert!(rig.exists(cx, "conversation") && rig.exists(cx, "goal-board"), "a project has it too");
+    widen(&mut rig, cx, 1000.);
+    assert!(!rig.exists(cx, "conversation"));
+}
+
+#[gpui_kit::test]
 fn computers_stay_at_the_bottom_of_home_projects_and_goals(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     answer_goal(&mut rig, cx);
@@ -4092,6 +4110,11 @@ fn watching(cx: &mut TestAppContext, scene: &str) -> Rig {
     rig
 }
 
+fn widen(rig: &mut Rig, cx: &mut TestAppContext, w: f32) {
+    cx.simulate_window_resize(rig.window, gpui_kit::size(gpui_kit::px(w), gpui_kit::px(1000.)));
+    rig.settle(cx);
+}
+
 fn run_command(rig: &mut Rig, cx: &mut TestAppContext, cmd: &str, args: serde_json::Value) -> Result<(), String> {
     let done = cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec(cmd, &args, window, cx))).unwrap();
     rig.settle(cx);
@@ -4150,12 +4173,13 @@ fn a_goal_s_machines_are_looked_at_only_while_its_page_is_shown(cx: &mut TestApp
 fn a_goal_s_card_opens_its_task_and_its_task_leads_back(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     answer_goal(&mut rig, cx);
+    widen(&mut rig, cx, 1000.);
     assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "computer-gb05") && !rig.exists(cx, "goal-item-search"));
     assert!(rig.exists(cx, "goal-asked"), "what was asked for stays in the overview");
     rig.click(cx, "task-part-brief");
     assert!(!rig.exists(cx, "goal-asked") && rig.exists(cx, "goal-item-search") && !rig.exists(cx, "goal-board"), "one part at a time");
     rig.click(cx, "task-part-activity");
-    assert!(rig.exists(cx, "goal-line-0") && !rig.exists(cx, "goal-item-search"));
+    assert!(rig.exists(cx, "said-0") && !rig.exists(cx, "goal-item-search"));
     rig.click(cx, "task-part-overview");
     assert!(!rig.exists(cx, "goal-card-gb11"), "a dropped task is not work that is done");
     rig.click(cx, "goal-card-gb08");
