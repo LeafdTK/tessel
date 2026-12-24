@@ -583,13 +583,13 @@ impl Shell {
             n => format!("{n} {one}s"),
         };
         let c = &f.carry;
-        let skip = |cx: &mut Context<Self>| act("flow-skip-sign-in", "Skip", if matches!(f.sign_in, SignIn::Needed) { theme::ButtonKind::Ghost } else { theme::ButtonKind::Secondary }).on_click(cx.listener(|this, _, _, cx| this.flow_skip_sign_in(cx)));
+        let skip = |cx: &mut Context<Self>| act("flow-skip-sign-in", "Skip", theme::ButtonKind::Ghost).on_click(cx.listener(|this, _, _, cx| this.flow_skip_sign_in(cx)));
         let sign_in: AnyElement = match &f.sign_in {
             SignIn::Needed | SignIn::Later => {
                 let needed = matches!(f.sign_in, SignIn::Needed);
                 let about = match (inv.claude, needed || f.existing.is_some()) {
                     (_, false) => "Skipped. Sign in there later from Settings › Hosts.",
-                    (true, true) => "Needs its own sign-in.\nSharing this one would sign you out here.",
+                    (true, true) => "Needs its own sign-in.\nSharing this Mac's would sign you out here.",
                     (false, true) => "Claude Code isn't on this Mac, so paste a token from one that has it.",
                 };
                 let main = if needed { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary };

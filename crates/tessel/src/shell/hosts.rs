@@ -1219,7 +1219,7 @@ impl Shell {
             let lookup = net.lookup;
             block = block.child(self.setting_row(
                 "Public directory",
-                if own { "Finds a sandbox by its key. Off, your own server does it." } else { "Finds a sandbox by its key. Turning it off needs your own server." },
+                if own { "Where this Mac looks up a sandbox's address. Off, your own server does it." } else { "Where this Mac looks up a sandbox's address. You can turn it off with a helper server of your own." },
                 Switch::new("net-lookup").checked(lookup).disabled(!own).on_click(cx.listener(|this, on: &bool, window, cx| {
                     let on = *on;
                     this.set_net(|n| n.lookup = on, window, cx);
