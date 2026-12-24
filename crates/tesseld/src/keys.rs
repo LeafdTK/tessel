@@ -150,14 +150,22 @@ pub fn secret(home: &Path, name: &str) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned()).filter(|s| !s.is_empty())
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn keychain_line(name: &str, value: &str) -> Result<String, String> {
+    const MOST: usize = 4000;
+    if name.chars().chain(value.chars()).any(char::is_control) {
+        return Err("a key is one line".into());
+    }
+    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let line = format!("add-generic-password -U -s tessel -a {} -l {} -w {}\n", quote(&format!("key:{name}")), quote(&format!("tessel: {name} key")), quote(value));
+    if line.len() > MOST { Err("that key is too long for the keychain".into()) } else { Ok(line) }
+}
+
 #[cfg(target_os = "macos")]
 pub fn store(home: &Path, name: &str, value: &str) -> Result<(), String> {
     let _ = home;
     use std::io::Write as _;
-    if value.contains('\n') {
-        return Err("a key is one line".into());
-    }
-    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let line = keychain_line(name, value)?;
     let mut child = std::process::Command::new("security")
         .arg("-i")
         .stdin(std::process::Stdio::piped())
@@ -165,7 +173,6 @@ pub fn store(home: &Path, name: &str, value: &str) -> Result<(), String> {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let line = format!("add-generic-password -U -s tessel -a {} -l {} -w {}\n", quote(&format!("key:{name}")), quote(&format!("tessel: {name} key")), quote(value));
     child.stdin.take().ok_or("no stdin")?.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if out.status.success() && out.stderr.is_empty() { Ok(()) } else { Err(format!("the keychain refused it: {}", String::from_utf8_lossy(&out.stderr).trim())) }
@@ -204,6 +211,18 @@ pub fn forget(home: &Path, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_never_spills_into_a_second_command() {
+        let line = keychain_line("github", "a\"b\\c").unwrap();
+        assert!(line.ends_with("-w \"a\\\"b\\\\c\"\n") && line.matches('\n').count() == 1, "{line}");
+        assert!(keychain_line("github", &"k".repeat(3800)).is_ok());
+        for bad in ["k".repeat(5000), "\"".repeat(2100), "a\nb".into(), "a\rb".into()] {
+            assert!(keychain_line("github", &bad).is_err());
+        }
+        assert!(keychain_line("x\ny", "k").is_err());
+        assert!(keychain_line(&"n".repeat(100), &"k".repeat(PIECE)).is_ok());
+    }
 
     fn github() -> KeyInfo {
         KeyInfo {
