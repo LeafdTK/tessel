@@ -2,7 +2,7 @@ use super::face::{Mood, face};
 use super::*;
 use tessel_proto::{Request, RunState};
 
-pub(crate) const NAME: &str = "Escher";
+pub(crate) const NAME: &str = tessel_proto::MAIN_AGENT;
 const STARTS: [&str; 3] = ["What needs me today?", "Build a new app", "Set up a team for work that repeats"];
 
 impl Shell {

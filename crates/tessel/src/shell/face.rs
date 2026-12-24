@@ -8,7 +8,12 @@ pub(crate) enum Mood {
     Done,
 }
 
-const HUES: [f32; 7] = [0.60, 0.70, 0.78, 0.87, 0.50, 0.44, 0.65];
+const HUES: [f32; 7] = [0.60, 0.68, 0.92, 0.87, 0.50, 0.44, 0.64];
+const MAIN: f32 = 0.78;
+
+fn hue(key: &str) -> f32 {
+    if key == tessel_proto::MAIN_AGENT { MAIN } else { HUES[(seed(key) % HUES.len() as u64) as usize] }
+}
 
 fn seed(key: &str) -> u64 {
     key.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
@@ -30,7 +35,7 @@ fn tiles(seed: u64) -> [[bool; 5]; 5] {
 
 pub(crate) fn face(key: &str, size: Pixels, mood: Mood, p: &Palette) -> Div {
     let seed = seed(key);
-    let hue = HUES[(seed % HUES.len() as u64) as usize];
+    let hue = hue(key);
     let dark = p.dark;
     let asks = theme::needs(p);
     let faded = matches!(mood, Mood::Waiting | Mood::Done);
@@ -87,6 +92,14 @@ mod tests {
         assert_ne!(tiles(seed("t1a2b")), tiles(seed("t1a2c")));
         for row in tiles(seed("gb05")) {
             assert_eq!((row[0], row[1]), (row[4], row[3]));
+        }
+    }
+
+    #[test]
+    fn nobody_else_has_the_main_agents_colour() {
+        assert_eq!(hue(tessel_proto::MAIN_AGENT), MAIN);
+        for i in 0..500 {
+            assert!((hue(&format!("t{i:x}")) - MAIN).abs() >= 0.08);
         }
     }
 }

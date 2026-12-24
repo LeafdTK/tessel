@@ -840,7 +840,7 @@ fn own_command(cmd: &str) -> Option<&'static str> {
 
 pub(crate) fn foreman_plain(text: &str) -> String {
     let text = ["\n\nTasks mentioned:", "\n\nThe project selected on screen", "\n\nThe task selected on screen", "\n\nThe team selected on screen"].iter().fold(text, |t, end| t.split(end).next().unwrap_or(t));
-    let text = if text.starts_with("Your name is Escher. You run the software factory") || text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
+    let text = if text.starts_with(&format!("Your name is {}. You run the software factory", tessel_proto::MAIN_AGENT)) || text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
     text.trim().to_owned()
 }
 

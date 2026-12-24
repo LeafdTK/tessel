@@ -604,7 +604,7 @@ impl Shell {
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let teams_page = teams::Teams::new(window, cx);
-        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tell Escher what you want done"));
+        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder(format!("Tell {} what you want done", tessel_proto::MAIN_AGENT)));
         let runs_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
 
         // the `/` and `@` menus get their keys before the message box does:
