@@ -978,12 +978,12 @@ pub struct LeanSetup {
 }
 
 pub fn lean_default(role: &str) -> LeanSetup {
-    let low = Some("low".to_owned());
+    let effort = |e: &str| Some(e.to_owned());
     match role {
-        "build" => LeanSetup { effort: low, web: false, subagents: false, talks: false },
-        "plan" => LeanSetup { effort: None, web: true, subagents: true, talks: false },
-        "look" => LeanSetup { effort: Some("medium".to_owned()), web: false, subagents: false, talks: false },
-        "test" | "triage" => LeanSetup { effort: low, web: false, subagents: false, talks: false },
+        "build" | "plan" => LeanSetup { effort: None, web: true, subagents: true, talks: false },
+        "test" => LeanSetup { effort: effort("medium"), web: true, subagents: false, talks: false },
+        "look" => LeanSetup { effort: effort("medium"), web: false, subagents: false, talks: false },
+        "triage" => LeanSetup { effort: effort("low"), web: false, subagents: false, talks: false },
         _ => LeanSetup::default(),
     }
 }
@@ -1678,3 +1678,25 @@ pub enum ProjectHow {
 
 /// the most a file sent whole (`FsBytes`) can be: base64 of it fits in a frame.
 pub const MAX_BYTES: u64 = 22 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_builder_is_a_whole_engineer_and_only_short_jobs_think_less() {
+        let of = |role: &str| {
+            let l = lean_default(role);
+            (l.effort, l.web, l.subagents, l.talks)
+        };
+        let some = |e: &str| Some(e.to_owned());
+        assert_eq!(of("build"), (None, true, true, false));
+        assert_eq!(of("plan"), of("build"));
+        assert_eq!(of("test"), (some("medium"), true, false, false));
+        assert_eq!(of("look"), (some("medium"), false, false, false));
+        assert_eq!(of("triage"), (some("low"), false, false, false));
+        assert_eq!(of("review"), (None, false, false, false));
+        let less = DaemonSettings { lean_roles: [("build".to_owned(), LeanRole { effort: some("low"), web: Some(false), subagents: None })].into(), ..Default::default() };
+        assert_eq!(less.lean_for("build"), Some(LeanSetup { effort: some("low"), web: false, subagents: true, talks: false }), "the person can still set it");
+    }
+}

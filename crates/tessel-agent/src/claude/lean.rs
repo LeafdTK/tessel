@@ -14,7 +14,7 @@ pub const BASH_CHARS: u32 = 12_000;
 pub const COMPACT_AT: u32 = 200_000;
 
 const NEVER: [&str; 11] = ["NotebookEdit", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "DesignSync", "EnterWorktree", "ExitWorktree", "Workflow"];
-const WEB: [&str; 2] = ["WebSearch", "WebFetch"];
+pub const WEB: [&str; 2] = ["WebSearch", "WebFetch"];
 const SUBAGENTS: [&str; 4] = ["Task", "Agent", "SendMessage", "ListAgents"];
 
 const CARRIED: [&str; 5] = ["permissions", "env", "apiKeyHelper", "effortLevel", "modelSettings"];

@@ -310,8 +310,13 @@ impl ClaudeBackend {
             args.extend(["-p".into(), profile.clone(), self.program.to_string_lossy().into_owned()]);
         }
         let system = if job.lean.is_some() { format!("{}{}", job.system, super::lean::JOB_NOTE) } else { job.system.clone() };
+        let mut tools: Vec<&str> = job.tools.split(',').filter(|t| !t.is_empty()).collect();
+        if job.lean.as_ref().is_some_and(|l| l.web) {
+            tools.extend(super::lean::WEB.iter().filter(|w| !job.tools.split(',').any(|t| t == **w)));
+        }
+        let tools = tools.join(",");
         args.extend(
-            ["-p", "--model", &job.model, "--output-format", "json", "--tools", &job.tools, "--strict-mcp-config", "--setting-sources", "", "--system-prompt", &system]
+            ["-p", "--model", &job.model, "--output-format", "json", "--tools", &tools, "--strict-mcp-config", "--setting-sources", "", "--system-prompt", &system]
                 .into_iter()
                 .map(str::to_owned),
         );
@@ -1087,10 +1092,13 @@ mod tests {
         assert!(args.iter().any(|a| a == "--strict-mcp-config"), "no MCP servers but tessel's own");
         assert!(args.iter().any(|a| a == "--exclude-dynamic-system-prompt-sections"));
         assert_eq!(value_of(&args, "--autocompact"), Some("200000"));
-        assert_eq!(value_of(&args, "--effort"), Some("low"));
+        assert_eq!(value_of(&args, "--effort"), None, "a builder thinks as much as its model does");
         let denied: Vec<&str> = value_of(&args, "--disallowedTools").unwrap().split(',').collect();
-        for t in ["WebSearch", "WebFetch", "NotebookEdit", "Task", "Workflow"] {
+        for t in ["NotebookEdit", "EnterWorktree", "Workflow"] {
             assert!(denied.contains(&t), "{t} is denied to a build worker");
+        }
+        for t in ["WebSearch", "WebFetch", "Task", "Agent"] {
+            assert!(!denied.contains(&t), "a builder looks things up and hands parts on: {t}");
         }
         assert!(!denied.contains(&"Bash") && !denied.contains(&"Edit") && !denied.iter().any(|d| d.starts_with("mcp__")));
         assert!(args.windows(2).any(|w| w == ["--allowedTools", "mcp__tessel"]), "tessel's tools stay");
@@ -1134,10 +1142,12 @@ mod tests {
         assert!(!plain.iter().any(|a| a == "--effort"));
         assert!(!value_of(&plain, "--system-prompt").unwrap().contains("Work silently"));
         let lean = backend.job_args(&crate::backend::Job { lean: tessel_proto::DaemonSettings::default().lean_for("test"), ..job.clone() });
-        assert_eq!(value_of(&lean, "--effort"), Some("low"));
+        assert_eq!(value_of(&lean, "--effort"), Some("medium"));
+        assert_eq!((value_of(&plain, "--tools"), value_of(&lean, "--tools")), (Some("Read,Grep,Glob"), Some("Read,Grep,Glob,WebSearch,WebFetch")), "a tester can look things up");
         assert!(value_of(&lean, "--system-prompt").unwrap().ends_with(super::super::lean::JOB_NOTE));
         let review = backend.job_args(&crate::backend::Job { lean: tessel_proto::DaemonSettings::default().lean_for("review"), ..job });
         assert!(!review.iter().any(|a| a == "--effort"), "the final review thinks as it did");
+        assert_eq!(value_of(&review, "--tools"), Some("Read,Grep,Glob"));
         let off = tessel_proto::DaemonSettings { lean: false, ..Default::default() };
         assert!(off.lean_for("build").is_none(), "lean can be turned off");
     }
