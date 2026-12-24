@@ -882,6 +882,10 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     let window = cx
         .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
         .map_err(|e| format!("opening a window: {e:#}"))?;
+    let _ = cx.update_window(window.into(), |_, window, cx| {
+        use gpui_kit::InputEvent as _;
+        window.dispatch_event(gpui_kit::MouseMoveEvent { position: gpui_kit::point(px(1.), px(1.)), pressed_button: None, modifiers: Default::default() }.to_platform_input(), cx)
+    });
     let _ = window.update(cx, |s, _, _| s.hosts = crate::shell::hosts::HostsView::new(scratch.clone()));
     let settings = DaemonSettings { paused: screen.name.ends_with("-paused"), week_cap: screen.name.ends_with("-resting").then_some(60), notify: Some(chosen(screen.name)), groups: if screen.name.starts_with("settings-design") { ["/Users/you/code/shop", "/Users/you/code/api", "/Users/you/tessel/projects/inventory-sync-for-the-warehouse"].map(|r| tessel_proto::Group { name: r.rsplit('/').next().unwrap_or(r).to_owned(), repos: vec![r.to_owned()], links: Vec::new() }).to_vec() } else { Vec::new() }, ..DaemonSettings::default() };
     for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(settings), UiEvent::Sessions(if teams::scene(screen.name) && real_tasks().is_none() { sessions(shot).into_iter().chain(teams::sessions(screen.name)).filter(|_| screen.name != "teams-empty").collect() } else if screen.name == "board-empty" || real_tasks().is_some() { Vec::new() } else { with_archived(screen.name, sessions(shot)) }), snapshot(shot)] {
@@ -1226,6 +1230,8 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let mut all = sessions(shot);
         if let Some(s) = all.first_mut() {
             s.run_state = RunState::Working;
+            s.activity = Some("editing coupon.rs".into());
+            s.activity_since_ms = Some(now() - 42_000);
             s.attention = None;
             s.queued = vec!["Also keep coupons off gift cards".into(), "Then run the checkout tests again and show me the diff".into(), "Write the release note".into()];
         }
