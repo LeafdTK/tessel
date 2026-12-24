@@ -39,6 +39,7 @@ pub(crate) mod starts;
 pub(crate) mod to_fix;
 mod board;
 mod dock;
+mod draft;
 mod escher;
 mod feed;
 mod glide;

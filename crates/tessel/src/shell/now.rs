@@ -167,7 +167,7 @@ impl Shell {
         col.into_any_element()
     }
 
-    fn need_row(&self, key: String, who: AnyElement, title: &str, lead: &str, mono: bool, roomy: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    pub(crate) fn need_row(&self, key: String, who: AnyElement, title: &str, lead: &str, mono: bool, roomy: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
         let p = self.palette.get();
         let lead = lead.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ");
         frame::row(&p, key).cursor_pointer().child(frame::lead(who)).child(
@@ -356,9 +356,11 @@ impl Shell {
         let asks: Vec<&Task> = tasks.iter().copied().filter(|t| self.wants_you(t)).collect();
         let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_wants(s)).collect();
         let broken: Vec<&tessel_proto::team::Team> = self.crews().iter().filter(|t| !t.problems.is_empty() && self.on_board(&frame::Thing::Team(t))).collect();
-        let needs_total = broken.len() + asks.len() + talks.len();
+        let drafts: &[tessel_proto::team::TeamDraft] = if self.board_project.is_none() { &self.teams_page.drafts } else { &[] };
+        let needs_total = drafts.len() + broken.len() + asks.len() + talks.len();
         let roomy = needs_total <= ROOMY_UNTIL;
-        let mut needs: Vec<AnyElement> = broken.into_iter().take(NEEDS_SHOWN).map(|t| self.team_need(t, roomy, cx)).collect();
+        let mut needs: Vec<AnyElement> = drafts.iter().take(NEEDS_SHOWN).map(|d| self.draft_need(d, roomy, cx)).collect();
+        needs.extend(broken.into_iter().take(NEEDS_SHOWN - needs.len()).map(|t| self.team_need(t, roomy, cx)));
         let waiting = self.sorted(asks.into_iter().map(frame::Thing::Task).chain(talks.into_iter().map(frame::Thing::Chat)).map(|x| (x, Mark::Needs)).collect());
         for (x, _) in waiting.into_iter().take(NEEDS_SHOWN - needs.len()) {
             match x {

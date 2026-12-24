@@ -4842,6 +4842,25 @@ fn a_room_talks_to_the_main_agent_about_its_team(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_team_escher_proposes_is_yours_to_set_up(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams-proposed");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    assert!(rig.exists(cx, "now-draft-invoices"), "it waits on Now");
+    rig.click(cx, "now-draft-see-invoices");
+    assert!(rig.exists(cx, "draft-invoices"));
+    team_asks(&mut rig);
+    rig.click(cx, "draft-yes-invoices");
+    rig.click(cx, "draft-no-invoices");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamDecide { id, yes: true }] if id == "invoices"), "one answer, once");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Err("the proposal changed since you looked".into()) }]);
+    rig.click(cx, "draft-no-invoices");
+    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamDecide { id, yes: false }] if id == "invoices"));
+    let Response::Teams { teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf: vec![], added: None, drafts: vec![] }) }]);
+    assert!(!rig.exists(cx, "draft-invoices"));
+}
+
+#[gpui_kit::test]
 fn a_teams_workflow_runs_from_its_room_and_you_stay_there(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     rig.click(cx, "stage-team-general");

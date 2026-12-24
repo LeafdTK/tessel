@@ -1,14 +1,14 @@
 use super::{chat, now, sid};
 use serde_json::{Value, json};
 use tessel_proto::item::{Item, ItemBody, ToolStatus};
-use tessel_proto::team::Team;
+use tessel_proto::team::{Team, TeamDraft};
 use tessel_proto::{ItemId, Response, RunState, SessionSnapshot, SessionSummary};
 
 const MIN: u64 = 60_000;
 const HOUR: u64 = 60 * MIN;
 
 pub fn scene(name: &str) -> bool {
-    name.starts_with("teams") || name.starts_with("room-") || name.starts_with("map-teams")
+    name.starts_with("teams") || name.ends_with("-proposed") || name.starts_with("room-") || name.starts_with("map-teams")
 }
 
 pub fn room(name: &str) -> Option<&'static str> {
@@ -95,6 +95,18 @@ fn plenty() -> Vec<Team> {
     read(Value::Array(more.into_iter().map(|(id, name, kind, icon, about, who)| json!({"id": id, "name": name, "kind": kind, "icon": icon, "about": about, "goal": about, "members": who.iter().map(|w| json!({"name": w})).collect::<Vec<_>>()})).collect()))
 }
 
+fn proposed() -> TeamDraft {
+    let team = read(json!([{"id": "invoices", "name": "Late invoices", "icon": "inbox", "about": "Finds invoices that are late and drafts the reminders.",
+        "members": [
+            {"name": "Handler", "does": "Reads the invoices folder and the mail, works out which are late, and drafts a short reminder for each."},
+            {"name": "Checker", "does": "Checks every name, amount and date against the invoice before you see the draft."}
+        ],
+        "access": {"private": true, "folders": ["/Users/you/invoices"], "servers": {"mail": ["search", "create_draft"]}}, "runs_a_day": 2,
+        "workflows": [flow("invoices/morning", "Chase late invoices", "file-text", "", json!([step("Find and draft", "Handler"), step("Check", "Checker")]), json!([{"kind": "cron", "at": "0 9 * * 1"}]))]}]))
+    .remove(0);
+    TeamDraft { team, why: "You've asked me to chase invoices three Mondays in a row. This team can have the reminders waiting as drafts when you start.".into(), at_ms: now() - 4 * MIN, ..Default::default() }
+}
+
 pub fn answer(name: &str) -> Response {
     let all = read(all());
     let (mut teams, mut shelf) = match name {
@@ -110,7 +122,7 @@ pub fn answer(name: &str) -> Response {
         teams.extend(read(Value::Array(vec![long()])));
     }
     shelf.iter_mut().for_each(|t| t.lead = None);
-    Response::Teams { teams, shelf, added: None, drafts: vec![] }
+    Response::Teams { teams, shelf, added: None, drafts: if name.ends_with("-proposed") { vec![proposed()] } else { vec![] } }
 }
 
 fn run(n: u128, workflow: &str, name: &str, goal: &str, steps: &[(&str, &str)], ago: u64) -> SessionSummary {

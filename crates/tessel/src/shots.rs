@@ -602,6 +602,9 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "teams", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "teams-proposed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "escher-proposed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "now-proposed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "now"}"#)] },
     Screen { name: "teams-few", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-broken", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
@@ -981,6 +984,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                     s.teams_page.room = crate::shell::teams::Room::Chat;
                 }
             });
+        }
+        if screen.name == "escher-proposed" {
+            let _ = window.update(cx, |s, _, _| s.stage_pick = Some("talk".into()));
         }
         if screen.name == "map-teams-over" {
             let _ = window.update(cx, |s, _, _| s.map_under("deadlines", true));

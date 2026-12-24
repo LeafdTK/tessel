@@ -713,11 +713,14 @@ impl Shell {
             .collect();
         let shelf: Vec<AnyElement> = shown.into_iter().map(|t| self.shelf_card(t, cx)).collect();
         let mut all = Vec::new();
-        let alone = self.teams_page.shelf.is_empty();
+        let alone = self.teams_page.shelf.is_empty() && self.teams_page.drafts.is_empty();
         let mine = (!cards.is_empty()).then(|| self.grid(cards).into_any_element());
         let (only, mine) = if alone { (mine, None) } else { (None, mine) };
+        let drafts = self.draft_cards(cx);
+        let proposed = drafts.is_some();
+        all.extend(drafts.map(|d| (SharedString::from(format!("Proposed by {}", super::escher::NAME)), None, d)));
         all.extend(mine.map(|m| ("Your teams".into(), None, m)));
-        if !alone {
+        if !self.teams_page.shelf.is_empty() {
             let body = if shelf.is_empty() { div().set(Type::Body).text_color(p.secondary).child(format!("Nothing called “{find}”")).into_any_element() } else { self.grid(shelf).into_any_element() };
             all.push(("Ready to add".into(), self.shelf_tools(cx), body));
         }
@@ -725,7 +728,7 @@ impl Shell {
         page()
             .id("teams")
             .test_support()
-            .children(self.teams_page.wrong.clone().map(|w| self.notice_line(w)))
+            .children(self.teams_page.wrong.clone().filter(|_| !proposed).map(|w| self.notice_line(w)))
             .children(only)
             .child(pieces(&p, all))
             .when(none, |d| d.child(super::board::page_note(&p, "This machine's tessel is too old for teams".into())))

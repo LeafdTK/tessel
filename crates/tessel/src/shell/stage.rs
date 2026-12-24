@@ -258,7 +258,7 @@ impl Shell {
                 .child(theme::side_icon(&p, icon))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
-        let need_count = self.tally(|x| self.on_board(x)).asking;
+        let need_count = self.tally(|x| self.on_board(x)).asking + if self.board_project.is_none() { self.teams_page.drafts.len() } else { 0 };
         let nav = v_flex()
             .flex_shrink_0()
             .gap(theme::z(1.))
@@ -1186,16 +1186,6 @@ impl Shell {
         let plain = foreman_plain;
         let t = self.transcript_opts;
         let mut log = v_flex().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).py(theme::z(20.)).gap(theme::z(16.));
-        if items.is_empty() {
-            log = log.child(
-                v_flex()
-                    .w_full()
-                    .py(theme::z(40.))
-                    .gap(theme::z(6.))
-                    .items_center()
-                    .child(div().set(Type::Body).text_color(p.secondary).child("Nothing said yet")),
-            );
-        }
         let start = items.len().saturating_sub(80);
         for it in &items[start..] {
             match &it.body {
@@ -1227,7 +1217,8 @@ impl Shell {
     fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
         let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
         let t = self.transcript_opts;
-        let log = if items.is_empty() { self.escher_hello(cx) } else { self.talk_log(&items).into_any_element() };
+        let drafts = self.draft_cards(cx);
+        let log = if items.is_empty() && drafts.is_none() { self.escher_hello(cx) } else { self.talk_log(&items).children(drafts).into_any_element() };
         let field = self.talk_field(cx);
         let at = self.tail("talk", items.len());
         v_flex()
