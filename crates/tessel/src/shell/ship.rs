@@ -89,7 +89,7 @@ impl Shell {
                 .py_2()
                 .gap(px(8.))
                 .items_center()
-                .child(div().flex_1().min_w_0().set(Type::Callout).text_color(ink).child(text.clone()))
+                .child(div().flex_1().min_w_0().set(Type::Callout).text_color(ink).child(if r.is_err() { refused(&text) } else { text.clone() }))
                 .when_some(url, |d, url| d.child(theme::button(&p, "shipped-open", "Open", Some("arrow-up-right"), theme::ButtonKind::Ghost).test_support().on_click(move |_, _, cx| super::open_url(cx, &url))))
                 .when(self.rewound, |d| {
                     d.child(theme::button(&p, "shipped-undo", "Undo", None, theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, _, cx| this.rewind(None, cx))))
@@ -183,5 +183,23 @@ impl Shell {
                 .child(menu)
                 .into_any_element(),
         )
+    }
+}
+
+fn refused(said: &str) -> String {
+    match said.strip_prefix("proof failed: ").and_then(|rest| rest.split_once(' ')).and_then(|(n, _)| n.parse::<usize>().ok()) {
+        Some(1) => "The checks found 1 thing to fix".into(),
+        Some(n) => format!("The checks found {n} things to fix"),
+        None => super::notice::spoken(said),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_held_ship_says_how_much_there_is_to_fix() {
+        assert_eq!(super::refused("proof failed: 2 blocking. fix them, prove it again, or ship anyway"), "The checks found 2 things to fix");
+        assert_eq!(super::refused("proof failed: 1 blocking. fix them, prove it again, or ship anyway"), "The checks found 1 thing to fix");
+        assert_eq!(super::refused("there's nothing to push yet"), "There's nothing to push yet");
     }
 }

@@ -1366,7 +1366,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                 s.notice.task = Some("tab12".into());
                 s.task_answer(Err("tab12 is landed: it's merged already: file a new task for more".into()));
             } else {
-                s.failed_in(Some(sid(1)), "Couldn't run the setup script: npm isn't installed on this Mac.".into());
+                s.failed_in(Some(sid(1)), "logo.svg can't be attached. pictures and PDFs can; for anything else, mention its path".into());
             }
         });
     }

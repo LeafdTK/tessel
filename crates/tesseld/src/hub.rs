@@ -1326,7 +1326,7 @@ impl Hub {
                 }
                 // refused before anything is made, as a message would be.
                 if let Some(bad) = attachments.iter().find(|a| !a.is_supported()) {
-                    return Some(Err(RpcError::new(ErrorCode::Invalid, format!("{} can't be attached ({}). images and pdfs can; for anything else, mention its path", bad.name, bad.media_type))));
+                    return Some(Err(RpcError::new(ErrorCode::Invalid, format!("{} can't be attached. pictures and PDFs can; for anything else, mention its path", bad.name))));
                 }
                 let team = match self.child_team(parent, &cwd) {
                     Ok(t) => t,
@@ -2939,7 +2939,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         // refuse what the agent can't read before anything is sent, so a
         // message never arrives missing the file it talks about.
         if let Some(bad) = attachments.iter().find(|a| !a.is_supported()) {
-            let why = format!("{} can't be attached ({}). images and pdfs can; for anything else, mention its path", bad.name, bad.media_type);
+            let why = format!("{} can't be attached. pictures and PDFs can; for anything else, mention its path", bad.name);
             return Err(RpcError::new(ErrorCode::Invalid, why));
         }
         // the files as they are before this message, so its turn can be taken back.

@@ -122,6 +122,7 @@ impl Shell {
                 (None, Some((title, rest))) => (Some(title), rest),
                 (None, None) => (None, said),
             };
+            let said = spoken(&said);
             let act = failed.then(|| theme::button(&p, "notice-ask", "Ask the agent", None, theme::ButtonKind::Secondary).h(px(24.)).test_support().on_click(cx.listener(move |this, _, window, cx| this.ask_about(&ask, window, cx))).into_any_element());
             let shut = close(&p, "notice-close").on_click(cx.listener(|this, _, _, cx| this.close_notice(cx))).into_any_element();
             notice_card(&p, "notice", about, said, failed, act, shut).on_hover(cx.listener(|this, on: &bool, _, _| this.notice_hovered = *on))
@@ -188,6 +189,26 @@ fn of_task(said: &str, id: &str) -> String {
     if said.ends_with(['.', '!', '?']) { said } else { format!("{said}.") }
 }
 
+pub(crate) fn spoken(said: &str) -> String {
+    let mut out = String::with_capacity(said.len() + 1);
+    for part in said.split_inclusive(". ") {
+        let first = part.split_whitespace().next().unwrap_or_default().trim_end_matches(['.', ',', ':', ';']);
+        let named = super::is_command(first) || first.contains(['.', '_']) || first.contains(|c: char| c.is_ascii_digit());
+        let mut chars = part.chars();
+        match chars.next() {
+            Some(c) if !named && !out.ends_with("e.g. ") && !out.ends_with("i.e. ") => {
+                out.extend(c.to_uppercase());
+                out.push_str(chars.as_str());
+            }
+            _ => out.push_str(part),
+        }
+    }
+    if out.contains(". ") && !out.contains('\n') && !out.ends_with(['.', '!', '?', ':']) {
+        out.push('.');
+    }
+    out
+}
+
 fn plainly(mistake: &str) -> String {
     let said = mistake.split_once(": ").filter(|(at, _)| !at.contains(' ') || at.starts_with("root")).map_or(mistake, |(_, rest)| rest);
     let first = said.split_once(". ").map_or(said, |(first, _)| first);
@@ -225,7 +246,18 @@ fn notice_card(p: &theme::Palette, id: &'static str, about: Option<String>, said
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Notice, of_task, plainly};
+    use super::{Duration, Notice, of_task, plainly, spoken};
+
+    #[test]
+    fn a_refusal_reads_as_sentences() {
+        assert_eq!(spoken("logo.svg can't be attached. pictures and PDFs can"), "logo.svg can't be attached. Pictures and PDFs can.");
+        assert_eq!(spoken("the agent is no longer running"), "The agent is no longer running");
+        assert_eq!(spoken("there's no --force here"), "There's no --force here");
+        assert_eq!(spoken("git took over two minutes"), "git took over two minutes");
+        assert_eq!(spoken("/tmp/shop is not a directory"), "/tmp/shop is not a directory");
+        assert_eq!(spoken("pick a name, e.g. shop"), "Pick a name, e.g. shop.");
+        assert_eq!(spoken(""), "");
+    }
 
     #[test]
     fn a_layout_mistake_reads_as_a_sentence() {
