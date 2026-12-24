@@ -352,9 +352,10 @@ pub fn final_review_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, b
     let mode = mode(autonomy, bother);
     let full = mode == "full";
     let mut p = String::from(
-        "You are the final reviewer of a change an agent made, standing in for the person who asked for it so they don't have to review it themselves. \
+        "You are the final reviewer of a change another agent made, standing in for the person who asked for it so they don't have to review it themselves. \
 Be the reviewer they would be: skeptical, specific, and on their side. Read the code yourself; the agent's account of what it did is a claim to check, not evidence. \
 Land it only if it does what was asked, completely, and clears every item of the bar below that applies. \
+Look for security problems on purpose, not only bugs: who may do this, where input ends up, secrets, and data shown to the wrong person. \
 Send it back with \"change\" when something specific is wrong or missing that the agent can fix: name the bar item it fails and say exactly what to do. ",
     );
     const CHOOSE: &str = "When the task leaves a product or design choice open, pick the reading that best fits the task and the product as it is, land it, and say in \"why\" which choice you made. ";

@@ -397,7 +397,7 @@ fn lens_brief(lens: &str) -> &'static str {
     match lens {
         "correctness" => "Does the change do what was asked, and does it actually work? Look for logic errors, wrong conditions, off-by-one, broken error handling, races, leaks and misused APIs. Open the surrounding code to confirm before you report.",
         "edge-cases" => "Find inputs and states that break it: empty, huge, malformed, unicode, concurrent, failing dependencies, retries, timeouts. Report missing tests only where a real risk is untested.",
-        "security" => "Look for injection, path traversal, missing authorization, secrets, unsafe deserialization, SSRF, cross-tenant access, and untrusted input (including text an agent will read) reaching something powerful.",
+        "security" => "Look for missing authorization, injection, path traversal, secrets in code or logs, unsafe deserialization, SSRF, cross-tenant access, private data shown, logged or sent to someone who shouldn't have it, and untrusted input (including text an agent will read) reaching something powerful.",
         "rules" => "Check the change against each house rule below. Every finding must name the rule's id. Report only real violations by the changed code.",
         "scope" => "Compare the change with what was asked. Report unrelated edits, refactors nobody asked for, weakened or disabled tests, new dependencies without a reason, leftover debugging, and unfinished work (TODOs, stubs). A change to authentication, roles, permissions or tenancy the task doesn't name is blocking unless it sits in its own commit whose subject says so. Client retries or timeouts added for a server-side failure, without a measurement of the server under that load, are blocking.",
         _ => "Review the change for real problems.",
@@ -416,6 +416,7 @@ pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Ru
             p
         }
     };
+    p.push_str("\nSomebody else made this change and you haven't seen it before: go by the code, not by what anyone says it does.\n");
     p.push_str("\nYou can read any file in this repository (Read, Grep, Glob). You can't change anything. Read only what you need.\n");
     p.push_str(&format!("\n## What was asked\n{}\n", ask.goal));
     for s in ask.said.iter().take(4) {
@@ -1350,7 +1351,7 @@ pub fn panel(cfg: &crate::rules::Config, c: &Change, judged: bool) -> Vec<Vec<St
     if c.changed > 60 || c.paths.len() > 4 {
         return vec![with_rules(own(&["correctness", "edge-cases", "security", "scope"]))];
     }
-    vec![with_rules(own(&["correctness", "scope"]))]
+    vec![with_rules(own(&["correctness", "security", "scope"]))]
 }
 
 #[cfg(test)]
@@ -1473,7 +1474,11 @@ mod tests {
         let cfg = |lenses: Option<Vec<String>>| crate::rules::Config { verify: vec![], model: "auto".into(), lenses, risk: crate::rules::RISK.iter().map(|s| (*s).to_owned()).collect(), starter: true, gate: true, auto: false, look: vec![], look_paths: vec![], scenarios: crate::rules::Scenarios::Matching, testers: 3, lab: None, lab_setup: vec![], fail_before: true, regenerate: vec![], serve: None, pages: vec![] };
         let change = |changed: usize, paths: &[&str]| Change { changed, paths: paths.iter().map(|p| (*p).to_owned()).collect(), ..Default::default() };
         let small = change(12, &["src/list.rs"]);
-        assert_eq!(panel(&cfg(None), &small, false), vec![vec!["correctness".to_owned(), "scope".to_owned()]], "a small change is one reviewer");
+        assert_eq!(panel(&cfg(None), &small, false), vec![vec!["correctness".to_owned(), "security".to_owned(), "scope".to_owned()]], "a small change is one reviewer, who looks at security too");
+        let asked = review_prompt(&panel(&cfg(None), &small, false)[0], &Ask::default(), &small, &[], &[], &[], 1000);
+        for look in ["missing authorization", "injection", "secrets", "untrusted input", "private data", "you haven't seen it before"] {
+            assert!(asked.contains(look), "{look}: {asked}");
+        }
         assert_eq!(panel(&cfg(None), &small, true)[0].last().map(String::as_str), Some("rules"), "the house rules ride along when one applies");
         assert_eq!(panel(&cfg(None), &change(120, &["src/list.rs"]), false), vec![vec!["correctness".to_owned(), "edge-cases".to_owned(), "security".to_owned(), "scope".to_owned()]], "a medium change is still one reviewer, looking further");
         assert_eq!(panel(&cfg(None), &change(5, &["src/auth/session.rs"]), false).len(), 5, "anything near auth gets everyone");
