@@ -633,7 +633,7 @@ impl Shell {
                     .mt_auto()
                     .pt(theme::z(4.))
                     .gap(theme::z(12.))
-                    .items_end()
+                    .items_center()
                     .child(div().flex_1().min_w_0().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(who))
                     .child(
                         theme::button(&p, SharedString::from(format!("team-add-{}", t.id)), if busy { "Adding…" } else { "Add" }, None, theme::ButtonKind::Secondary)
