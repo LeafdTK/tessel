@@ -135,7 +135,7 @@ impl Shell {
                     cx.notify();
                 }))
                 .into_any_element();
-            notice_card(&p, "ui-error", None, format!("Interface file has a mistake: {}", plainly(e)), true, Some(act), shut)
+            notice_card(&p, "ui-error", None, format!("The interface file has a mistake. {}", plainly(e)), true, Some(act), shut)
         });
         (notice.is_some() || layout.is_some()).then(|| v_flex().w_full().min_w_0().gap(px(6.)).children(layout).children(notice).into_any_element())
     }
@@ -212,7 +212,9 @@ pub(crate) fn spoken(said: &str) -> String {
 fn plainly(mistake: &str) -> String {
     let said = mistake.split_once(": ").filter(|(at, _)| !at.contains(' ') || at.starts_with("root")).map_or(mistake, |(_, rest)| rest);
     let first = said.split_once(". ").map_or(said, |(first, _)| first);
-    format!("{}.", super::sentence(first.trim_end_matches('.')))
+    let (first, near) = first.split_once(" (did you mean ").map_or((first, None), |(first, near)| (first, near.strip_suffix("?)")));
+    let first = format!("{}.", super::sentence(first.trim_end_matches('.')));
+    near.map_or(first.clone(), |near| format!("{first} Did you mean {near}?"))
 }
 
 fn notice_card(p: &theme::Palette, id: &'static str, about: Option<String>, said: String, failed: bool, act: Option<AnyElement>, shut: AnyElement) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
@@ -262,7 +264,7 @@ mod tests {
     #[test]
     fn a_layout_mistake_reads_as_a_sentence() {
         let e = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).unwrap_err();
-        assert_eq!(plainly(&e), "There is no \"pannes\" component (did you mean \"panel\"?).");
+        assert_eq!(plainly(&e), "There is no \"pannes\" component. Did you mean \"panel\"?");
         assert_eq!(plainly("theme.size: 3 is out of range. use \"compact\""), "3 is out of range.");
     }
 

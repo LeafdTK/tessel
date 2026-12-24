@@ -554,7 +554,7 @@ impl Shell {
         } else {
             v_flex()
                 .gap_4()
-                .child(field("Address", "It can't ask for a password, so sign in with an SSH key.", &f.ssh, "host-form-ssh"))
+                .child(field("Address", "Sign in with an SSH key; a password won't work.", &f.ssh, "host-form-ssh"))
                 .child(h_flex().gap_3().child(div().flex_1().child(field("Name", "", &f.name, "host-form-name"))).child(div().flex_1().child(field("SSH key (optional)", "", &f.key, "host-form-key"))))
         }
     }

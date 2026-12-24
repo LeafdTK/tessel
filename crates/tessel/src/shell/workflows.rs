@@ -734,7 +734,7 @@ impl Shell {
         if actions.is_empty() {
             actions.push(theme::button(&p, "doc-new-workflow", "New workflow", Some("plus"), theme::ButtonKind::Secondary).test_support().on_click(cx.listener(|this, _, window, cx| this.author_workflow(window, cx))).into_any_element());
         }
-        self.nothing_here("file-text", "No doc from a workflow yet", actions).into_any_element()
+        self.nothing_here("file-text", "No docs yet", actions).into_any_element()
     }
 
     fn save_doc(&mut self, text: String, cx: &mut Context<Self>) {
