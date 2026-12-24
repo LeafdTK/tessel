@@ -25,12 +25,12 @@ goal: No invoice is more than a week late without you knowing.
 icon: receipt
 kind: Money
 members:
-  - name: Finder
-    model: sonnet
-    does: Reads the invoices and works out which ones are late.
-  - name: Writer
+  - name: Clerk
     model: opus
-    does: Drafts a short, friendly reminder for each one.
+    does: Works out which invoices are late and drafts a short, friendly reminder for each one.
+  - name: Checker
+    model: opus
+    does: Hasn't seen the reminders before. Compares each one with its invoice and what was paid.
 calls: [general/look-into]
 runs_a_day: 3
 access:
@@ -46,6 +46,27 @@ access:
 | `runs_a_day` | How often it may start in a day. 20 if you don't say |
 | `light` | `true` starts its agents without your skills, connected tools and own `CLAUDE.md`. Teams with limits always start that way |
 | `access` | Its limits. Leave it out and the team works like any other chat |
+
+### Who's in it
+
+Most teams are one agent, or one and a checker. A member is separate only when
+there's a reason it has to be:
+
+- it checks work it didn't do, with fresh eyes
+- its work is independent and runs at the same time
+
+If the reason is different access, like private data, make it a team of its own:
+`access` is for the whole team.
+
+Never one member per step. Whoever does a job looks things up, does it, tries it
+out, and hands parts to subagents of its own when that helps (a team with
+`access` has none).
+
+- Good: a Clerk who finds the late invoices and drafts the reminders, and a
+  Checker who hasn't seen them before.
+- Bad: a Finder, a Writer and a Sender who pass one invoice along.
+
+### What it may touch
 
 With `access`, a team's agents get their own folder and nothing else until you
 add it. They have no shell, and only a person can change the limits.
@@ -68,18 +89,21 @@ name: Chase late invoices
 on:
   cron: "0 9 * * 1"
 steps:
-  - id: late
-    by: Finder
+  - id: drafts
+    by: Clerk
     enough: Nothing is late
     prompt: |
-      List the invoices that are more than 14 days late.
+      Find the invoices that are more than 14 days late and draft a reminder
+      for each one. Your final message is the reminders, each with its invoice.
       If there are none, your final message is only: Nothing is late
-  - by: Writer
+  - by: Checker
     doc: true
     prompt: |
-      Draft a reminder for each of these:
+      Compare each reminder below with its invoice: the name, the amount, the
+      dates, and whether it was paid since. Your final message is the reminders
+      with what was wrong put right.
 
-      {{steps.late.text}}
+      {{steps.drafts.text}}
 ```
 
 - `by` is the member who does the step. Each member has one chat for the whole

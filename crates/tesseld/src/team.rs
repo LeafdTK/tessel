@@ -532,6 +532,9 @@ const HOW_TEAMS_ARE_USED: &str = "\n\nTeams are agents who do one kind of work, 
 - It's software to build: a task or a goal, as above.
 - It's a one-off no team is for: do it yourself, or give it to the general team if it's here. Never propose a team for a one-off.
 - It will come back (every week, or each time something arrives) and no team fits: propose one with op propose (id, why, yaml, workflows: {name: yaml}). Read op guide first. For a ready-made one, id and why are enough. Give it only the access the work needs.
+Most teams are one agent, or one and a checker. A member is separate only when it checks work it didn't do, or when its work is independent and runs at the same time. Different access (private data) is a team of its own, as access is for a whole team. Never one member per step: whoever does a job looks things up, does it, tries it out, and hands parts to subagents of its own when that helps.
+- Good: a Clerk who finds the late invoices and writes the reminders, and a Checker who hasn't seen them before.
+- Bad: a Finder, a Writer and a Sender who pass one invoice along.
 The person decides about a proposal in the app, and you hear what they chose. Nothing of it exists or runs before that. You can't add or change a team yourself: say what you'd change, and they do it.";
 
 fn takes(w: &Workflow) -> String {
@@ -726,6 +729,7 @@ mod tests {
         let some = brief(&shelf[1..2], &shelf[2..]);
         assert!(some.contains("General (general): Finds things out") && some.contains("- general/look-into: ") && some.contains("with: question"), "{some}");
         assert!(!some.contains("- general: "), "{some}");
+        assert!(some.contains("Most teams are one agent, or one and a checker") && some.contains("- Good: ") && some.contains("- Bad: "), "{some}");
     }
 
     #[test]
@@ -802,6 +806,7 @@ mod tests {
         let t = parse("invoices", blocks[0]).unwrap();
         assert!(t.problems.is_empty(), "{:?}", t.problems);
         assert_eq!((t.members.len(), t.runs_a_day), (2, Some(3)));
+        assert!(guide.contains("### Who's in it") && guide.contains("Never one member per step"));
         let w = crate::workflow::parse("chase", "/chase.yaml", blocks[1]).unwrap();
         assert!(w.problems.is_empty(), "{:?}", w.problems);
         assert!(w.steps.iter().all(|s| t.members.iter().any(|m| Some(&m.name) == s.by.as_ref())));
