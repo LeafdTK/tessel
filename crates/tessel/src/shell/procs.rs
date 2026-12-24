@@ -103,7 +103,8 @@ impl Shell {
         let rows = &self.procs.rows;
         let left = rows.iter().filter(|r| r.left_behind).count();
         let total: u64 = rows.iter().map(|r| r.rss_bytes).sum();
-        let mut summary = vec![format!("{} running", rows.len())];
+        let count: usize = rows.iter().map(|r| r.children as usize + 1).sum();
+        let mut summary = vec![format!("{count} process{}", if count == 1 { "" } else { "es" })];
         if total > 0 {
             summary.push(bytes(total));
         }
