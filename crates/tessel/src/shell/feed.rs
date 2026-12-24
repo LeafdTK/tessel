@@ -30,6 +30,8 @@ pub(crate) struct Said {
     pub who: Who,
     pub to: Option<Who>,
     pub text: String,
+    pub about: Option<String>,
+    pub back: u32,
     pub task: Option<String>,
     pub sour: bool,
 }
@@ -44,6 +46,7 @@ pub(crate) struct Tail {
 enum Many {
     Started,
     Merged,
+    Dropped,
 }
 
 impl Many {
@@ -54,7 +57,12 @@ impl Many {
             [one, two] => format!("“{one}” and “{two}”"),
             [one, two, rest @ ..] => format!("“{one}”, “{two}” and {} more", rest.len()),
         };
-        format!("{} {what}", if self == Many::Started { "Started" } else { "Merged" })
+        let did = match self {
+            Many::Started => "Started",
+            Many::Merged => "Merged",
+            Many::Dropped => "Never mind",
+        };
+        format!("{did} {what}")
     }
 }
 
@@ -62,15 +70,17 @@ struct Beat {
     who: Who,
     to: Option<Who>,
     text: String,
+    about: bool,
     sour: bool,
     many: Option<Many>,
 }
 
 fn event_says(e: &TaskEvent, t: &Task, goal: bool, proof: Option<&str>) -> Option<Beat> {
     let d = e.detail.as_str();
-    let beat = |who: Who, to: Option<Who>, text: String, sour: bool| Some(Beat { who, to, text, sour, many: None });
+    let beat = |who: Who, to: Option<Who>, text: String, sour: bool| Some(Beat { who, to, text, about: false, sour, many: None });
     let tell = |text: String, sour: bool| beat(Who::Escher, None, text, sour);
-    let many = |m: Many| Some(Beat { who: Who::Escher, to: None, text: m.told(std::slice::from_ref(&t.title)), sour: false, many: Some(m) });
+    let on = |b: Option<Beat>| b.map(|b| Beat { about: true, ..b });
+    let many = |m: Many| Some(Beat { who: Who::Escher, to: None, text: m.told(std::slice::from_ref(&t.title)), about: false, sour: false, many: Some(m) });
     match e.kind {
         Kind::Created if goal => beat(Who::You, Some(Who::Escher), t.title.clone(), false),
         Kind::Dispatched if goal => None,
@@ -83,17 +93,21 @@ fn event_says(e: &TaskEvent, t: &Task, goal: bool, proof: Option<&str>) -> Optio
             tell(format!("“{}” has a fresh computer. {}", t.title, sentence(&plain(why.rsplit(": ").next().unwrap_or(why)))), false)
         }
         Kind::SentBack if goal => tell(format!("The tester found something. {}", sentence(&plain(d))), true),
-        Kind::SentBack => tell(format!("“{}” went back to be fixed. {}", t.title, sentence(&sent_back(d, proof))), true),
+        Kind::SentBack => on(tell(sentence(&sent_back(d, proof)), true)),
         Kind::Asked | Kind::Escalated | Kind::Held | Kind::SetAside => {
             let me = if goal { Who::Planner(t.id.clone()) } else if t.walk { Who::Tester(t.id.clone()) } else { Who::Builder(t.id.clone()) };
-            beat(me, Some(Who::You), sentence(&plain(&super::stage::needs_split(d.strip_prefix("set aside for you: ").unwrap_or(d)).0)), true)
+            let asks = beat(me, Some(Who::You), sentence(&plain(&if d.starts_with("checked: ") { d.to_owned() } else { super::stage::needs_split(d.strip_prefix("set aside for you: ").unwrap_or(d)).0 })), true);
+            if goal { asks } else { on(asks) }
         }
-        Kind::Chose if d.starts_with("decided without you: ") => tell(format!("Decided for “{}”: {}", t.title, plain(d.trim_start_matches("decided without you: "))), false),
+        Kind::Chose if d.starts_with("decided without you: ") => {
+            let chose = tell(format!("Decided: {}", plain(d.trim_start_matches("decided without you: "))), false);
+            if goal { chose } else { on(chose) }
+        }
         Kind::Changed => beat(Who::You, Some(if goal { Who::Planner(t.id.clone()) } else { Who::Builder(t.id.clone()) }), sentence(&plain(d.strip_prefix("you asked for a change: ")?.trim_end_matches(": proving it"))), false),
         Kind::Landed if goal => tell("Done. Every task is in".to_owned(), false),
         Kind::Landed if t.walk => tell(walked(&t.tried).map_or_else(|| sentence(&plain(d)), |w| format!("The tester finished: {w}")), false),
         Kind::Landed | Kind::Merged => many(Many::Merged),
-        Kind::Dropped if d.starts_with("dropped by you") => beat(Who::You, Some(Who::Escher), format!("Never mind “{}”", t.title), false),
+        Kind::Dropped if d.starts_with("dropped by you") => Some(Beat { who: Who::You, to: Some(Who::Escher), ..many(Many::Dropped)? }),
         _ => None,
     }
 }
@@ -131,7 +145,14 @@ pub(crate) fn said<'a>(events: impl Iterator<Item = &'a TaskEvent>, find: impl F
             continue;
         }
         run = b.many.map(|m| (m, vec![t.title.clone()]));
-        out.push(Said { at_ms: e.at_ms, who: b.who, to: b.to, text: b.text, task: Some(t.id.clone()), sour: b.sour });
+        let mut back = 0;
+        if e.kind == Kind::SentBack && !goal {
+            back = 1;
+            if let Some(i) = out.iter().position(|s| s.back > 0 && s.task.as_deref() == Some(t.id.as_str())) {
+                back += out.remove(i).back;
+            }
+        }
+        out.push(Said { at_ms: e.at_ms, who: b.who, to: b.to, text: b.text, about: b.about.then(|| t.title.clone()), back, task: Some(t.id.clone()), sour: b.sour });
     }
     out
 }
@@ -172,11 +193,11 @@ impl Shell {
                 ItemBody::User { text, .. } => {
                     mine = text.split(what.as_str()).nth(1).is_some_and(|r| r.lines().next().unwrap_or(r).ends_with(&here));
                     if mine {
-                        out.push(Said { at_ms: it.created_ms, who: Who::You, to: Some(Who::Escher), text: self.by_name(&super::stage::foreman_plain(text)), task: None, sour: false });
+                        out.push(Said { at_ms: it.created_ms, who: Who::You, to: Some(Who::Escher), text: self.by_name(&super::stage::foreman_plain(text)), about: None, back: 0, task: None, sour: false });
                     }
                 }
                 ItemBody::Text { text, .. } if mine && it.parent.is_none() && !text.trim().is_empty() => {
-                    out.push(Said { at_ms: it.created_ms, who: Who::Escher, to: Some(Who::You), text: self.by_name(text.trim()), task: None, sour: false });
+                    out.push(Said { at_ms: it.created_ms, who: Who::Escher, to: Some(Who::You), text: self.by_name(text.trim()), about: None, back: 0, task: None, sour: false });
                 }
                 _ => {}
             }
@@ -205,8 +226,8 @@ impl Shell {
         items
             .iter()
             .filter_map(|it| match &it.body {
-                ItemBody::User { text, .. } if engine_told(text).is_none() => Some(Said { at_ms: it.created_ms, who: Who::You, to: Some(lead()), text: self.by_name(&super::stage::foreman_plain(text)), task: None, sour: false }),
-                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => Some(Said { at_ms: it.created_ms, who: lead(), to: Some(Who::You), text: self.by_name(text.trim()), task: None, sour: false }),
+                ItemBody::User { text, .. } if engine_told(text).is_none() => Some(Said { at_ms: it.created_ms, who: Who::You, to: Some(lead()), text: self.by_name(&super::stage::foreman_plain(text)), about: None, back: 0, task: None, sour: false }),
+                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => Some(Said { at_ms: it.created_ms, who: lead(), to: Some(Who::You), text: self.by_name(text.trim()), about: None, back: 0, task: None, sour: false }),
                 _ => None,
             })
             .collect()
@@ -217,7 +238,7 @@ impl Shell {
         let Some(flow) = t.workflows.iter().find(|w| w.id == run.workflow) else { return Vec::new() };
         let by = |i: usize| flow.steps.get(i).and_then(|x| x.by.as_deref()).and_then(|n| t.member(n)).map(|m| Who::Member(super::teams::face_key(t, m), m.name.clone()));
         let title = self.chat_title(s);
-        let line = |at_ms: u64, who: Who, to: Option<Who>, text: String, sour: bool| Said { at_ms, who, to, text, task: None, sour };
+        let line = |at_ms: u64, who: Who, to: Option<Who>, text: String, sour: bool| Said { at_ms, who, to, text, about: None, back: 0, task: None, sour };
         let mut out = vec![line(run.started_ms, Who::Escher, None, format!("Started “{title}”"), false)];
         let ended = |step: &tessel_proto::RunStep| step.finished_ms.or(run.finished_ms).unwrap_or(run.started_ms);
         for (i, step) in run.steps.iter().enumerate() {
@@ -286,9 +307,24 @@ impl Shell {
                 .when(before.is_some(), |d| d.pt(theme::z(if !same { 16. } else if near { 6. } else { 11. })))
                 .when_some(open, |d, id| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))));
             let said = div().min_w_0().set(Type::Body).line_height(theme::z(18.)).text_color(p.label).map(|d| match s.who {
-                Who::Escher | Who::Lead(_) => d.child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("said-text-{i}")), s.text.clone()).style(theme::prose(&p))),
+                Who::Escher | Who::Lead(_) if s.about.is_none() && !s.text.starts_with("Decided: ") => d.child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("said-text-{i}")), s.text.clone()).style(theme::prose(&p))),
                 _ => d.child(super::now::inline(&s.text, &p)),
             });
+            let said = match &s.about {
+                Some(title) => v_flex()
+                    .min_w_0()
+                    .gap(theme::z(2.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(theme::z(12.))
+                            .items_start()
+                            .child(div().flex_1().min_w_0().set(Type::Body).line_height(theme::z(18.)).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title.clone()))
+                            .children((s.back > 0).then(|| div().flex_shrink_0().set(Type::Subheadline).line_height(theme::z(18.)).font_features(theme::tabular()).text_color(p.failed).child(if s.back == 1 { "Sent back".to_owned() } else { format!("Sent back {} times", s.back) }))),
+                    )
+                    .child(said.text_color(p.secondary)),
+                None => said,
+            };
             let small = |text: String| div().set(Type::Subheadline).text_color(p.secondary).child(text);
             col = col.child(if s.who == Who::You {
                 let named = to.filter(|_| !same && !matches!(s.to, Some(Who::Escher | Who::Lead(_)))).map(|n| small(format!("To {n}")));
@@ -395,7 +431,7 @@ impl Shell {
         let at_ms = all.iter().rev().find(|s| mine(s)).map_or_else(|| self.goal_since(t), |s| s.at_ms);
         all.retain(|s| !mine(s));
         let who = if self.is_goal(t) { Who::Planner(t.id.clone()) } else if t.walk { Who::Tester(t.id.clone()) } else { Who::Builder(t.id.clone()) };
-        all.push(Said { at_ms, who, to: Some(Who::You), text: self.task_says(t), task: Some(t.id.clone()), sour: true });
+        all.push(Said { at_ms, who, to: Some(Who::You), text: self.task_says(t), about: (!self.is_goal(t)).then(|| t.title.clone()), back: 0, task: Some(t.id.clone()), sour: true });
         all
     }
 

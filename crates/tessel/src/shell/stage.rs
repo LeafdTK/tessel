@@ -577,7 +577,7 @@ pub(crate) fn first_sentences(text: &str, most: usize) -> String {
     cut.trim().to_owned()
 }
 
-const NEW_TESTS: &str = "the new tests fail without the change";
+pub(crate) const NEW_TESTS: &str = "the new tests fail without the change";
 
 pub(crate) fn new_tests(command: &str) -> Option<&str> {
     command.strip_prefix(NEW_TESTS)?.trim().strip_prefix('(')?.strip_suffix(')')

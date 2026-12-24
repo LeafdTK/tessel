@@ -116,8 +116,38 @@ fn repo_page(pr: &str) -> Option<String> {
     (repo.starts_with("https://") && !n.is_empty()).then(|| repo.to_owned())
 }
 
+fn in_words(text: &str) -> String {
+    let mut text = text.to_owned();
+    for (kind, word) in tessel_proto::task::OUTCOMES {
+        if let Some(why) = text.strip_prefix(&format!("the check doesn't believe it's {word} yet: ")) {
+            return why.to_owned();
+        }
+        if let Some(why) = text.strip_prefix(&format!("checked: it's really {word}")) {
+            let said = match kind {
+                "cant_reproduce" => "It couldn't be reproduced",
+                "already_done" => "It was already done",
+                "partial" => "Only part of it is done",
+                "no_root_cause" => "No cause was found",
+                _ => "It's blocked",
+            };
+            let why = why.trim_start_matches(['.', ' ']);
+            return if why.is_empty() { said.to_owned() } else { why.to_owned() };
+        }
+    }
+    if let Some(at) = text.find(super::stage::NEW_TESTS)
+        && let Some(end) = text[at..].find(" fails").map(|n| at + n + " fails".len())
+    {
+        text.replace_range(at..end, "its new tests also pass without the change, so they don't test it");
+    }
+    if let Some((tries, why)) = text.strip_prefix("it still fails its checks after ").and_then(|r| r.split_once(": ")) {
+        return format!("stopped after {tries}. {}", sentence(why));
+    }
+    text
+}
+
 pub(super) fn plain(text: &str) -> String {
-    let text = first_sentences(&text.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" "), 180);
+    let text = in_words(&text.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" "));
+    let text = first_sentences(&text, 180);
     text.trim_end_matches('.').to_owned()
 }
 
@@ -126,7 +156,7 @@ pub(super) fn sent_back(detail: &str, proof: Option<&str>) -> String {
         return plain(why);
     }
     if let Some(why) = detail.strip_prefix("stopped it to report what it found: ") {
-        return plain(&format!("stopped after several tries: {why}"));
+        return if why.starts_with("it still fails") { plain(why) } else { plain(&format!("stopped after several tries: {why}")) };
     }
     let Some((before, after)) = detail.split_once(": sent back to fix") else { return plain(detail) };
     if let Some((_, why)) = after.split_once("): ") {
@@ -463,7 +493,7 @@ impl Shell {
         match part {
             Part::Activity => {
                 let field = (self.changing_task.is_none() && self.open_question().is_none()).then(|| self.talk_field(cx));
-                all.push((SharedString::default(), None, v_flex().w_full().max_w(theme::z(640.)).gap(theme::z(20.)).child(self.feed(&talk, cx)).children(field).into_any_element()));
+                all.push((SharedString::default(), None, v_flex().w_full().gap(theme::z(20.)).child(self.feed(&talk, cx)).children(field).into_any_element()));
             }
             Part::Brief => all.extend(list.map(|(_, side, body)| (SharedString::default(), side, body))),
             _ => {
@@ -493,6 +523,9 @@ impl Shell {
                 all.extend(memory.map(|m| (SharedString::default(), None, m)));
             }
         } else {
+            if part == Part::Activity {
+                rail.extend(self.rail_steps(&kids, cx));
+            }
             rail.extend(memory);
         }
         let head = self.goal_head(goal, &kids, cx);
@@ -500,7 +533,33 @@ impl Shell {
         let body = div().relative().w_full().child(measure).child(pieces(&p, all)).into_any_element();
         let under = asked_here.as_ref().and_then(|t| self.question_under(t, goal, cx));
         let talk = beside.then(|| self.conversation(&goal.id, &talk, under, cx));
-        self.detail("goal-page".into(), Head { tabs, ..head }, Some(LANES_LEAST), Body::Scrolls(body), rail, talk)
+        self.detail("goal-page".into(), Head { tabs, ..head }, Some(if part == Part::Overview && split && !over { LANES_LEAST } else { 0. }), Body::Scrolls(body), rail, talk)
+    }
+
+    fn rail_steps(&self, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+        use super::frame::Mark;
+        let p = self.palette.get();
+        let mut kids: Vec<(Mark, &Task)> = kids.iter().filter(|k| k.state != TaskState::Dropped).map(|k| (self.mark_of(k), *k)).collect();
+        kids.sort_by_key(|(m, t)| (match m { Mark::Needs => 0, Mark::Working => 1, _ if t.state.finished() => 3, _ => 2 }, t.created_ms));
+        let rows: Vec<AnyElement> = kids
+            .into_iter()
+            .map(|(m, t)| {
+                let id = t.id.clone();
+                h_flex()
+                    .id(SharedString::from(format!("step-{}", t.id)))
+                    .test_support()
+                    .aria_label(SharedString::from(t.title.clone()))
+                    .w_full()
+                    .gap(theme::z(8.))
+                    .items_start()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
+                    .child(div().h(theme::z(18.)).flex().items_center().child(super::frame::mark(m, self.task_live(t), &p)))
+                    .child(div().flex_1().min_w_0().line_clamp(2).text_ellipsis().set(Type::Body).line_height(theme::z(18.)).text_color(if t.state.finished() { p.secondary } else { p.label }).child(t.title.clone()))
+                    .into_any_element()
+            })
+            .collect();
+        (!rows.is_empty()).then(|| super::team::rail_part(&p, "Tasks", None, rows))
     }
 
     pub(crate) fn goal_led<'a>(&self, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Task> {
@@ -903,7 +962,7 @@ mod tests {
         let told = |text: &str| busy.iter().any(|s| s.who == Who::Escher && s.to.is_none() && s.text.starts_with(text));
         assert_eq!((busy[0].who.clone(), busy[0].to.clone()), (Who::You, Some(Who::Escher)));
         assert!(told("Split into 10 tasks"), "{busy:?}");
-        assert!(busy.iter().any(|s| s.text.contains("went back to be fixed. The list drops lines above 4,000 a second") && s.sour), "{busy:?}");
+        assert!(busy.iter().any(|s| s.back == 1 && s.about.is_some() && s.text.contains("The list drops lines above 4,000 a second") && s.sour), "{busy:?}");
         assert!(busy.iter().any(|s| s.text.contains("The export breaks on empty rows")), "{busy:?}");
         assert!(told("Merged “"), "{busy:?}");
         assert!(busy.iter().any(|s| s.who == Who::Builder("gb08".into()) && s.to == Some(Who::You) && s.text.starts_with("How far back should a search look by default?")), "{busy:?}");
@@ -928,6 +987,20 @@ mod tests {
         assert!(got[0].text.ends_with("and 1 more") && got[0].task.is_none(), "{got:?}");
         let apart = [start("gb01", 1, 1_000), start("gb02", 2, 3_600_000)];
         assert_eq!(said(apart.iter(), find).len(), 2);
+    }
+
+    #[test]
+    fn work_sent_back_again_and_again_is_one_line() {
+        let all = family("busy");
+        let one = events("gb03").into_iter().find(|e| e.kind == Kind::SentBack).unwrap();
+        let why = ["the check doesn't believe it's ALREADY DONE yet: Nothing is committed", "sent back by the reviewer: it has no test", "stopped it to report what it found: it still fails its checks after 2 tries: `the new tests fail without the change (a.test.ts)` fails"];
+        let back: Vec<TaskEvent> = why.iter().enumerate().map(|(i, d)| TaskEvent { id: 900 + i as i64, at_ms: one.at_ms + i as u64, detail: (*d).into(), ..one.clone() }).collect();
+        let got = said(back.iter(), |id| all.iter().find(|t| t.id == id).map(|t| (t, false)));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!((got[0].back, got[0].text.as_str()), (3, "Stopped after 2 tries. Its new tests also pass without the change, so they don't test it"));
+        assert_eq!(sent_back(why[0], None), "Nothing is committed");
+        assert_eq!(plain("checked: it's really MANUALLY BLOCKED. It needs production access."), "It needs production access");
+        assert_eq!(plain("checked: it's really MANUALLY BLOCKED."), "It's blocked");
     }
 
     #[test]
