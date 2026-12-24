@@ -275,8 +275,8 @@ fn due_text(due: u64, now: u64) -> String {
     if due < now {
         return match -left {
             0 => "Due earlier today".to_owned(),
-            1 => "1 day late".to_owned(),
-            n => format!("{n} days late"),
+            1 => "Due yesterday".to_owned(),
+            n => format!("Due {n} days ago"),
         };
     }
     let Some(at) = local(due) else { return String::new() };
@@ -645,7 +645,9 @@ impl Shell {
             facts = facts.child(fact(&p, "Tasks", h_flex().gap(theme::z(8.)).items_center().child(super::frame::portion(self.goal_share(goal), p.secondary)).child(format!("{done} of {all}")).into_any_element()));
         }
         if let Some(due) = goal.due_ms.filter(|_| !goal.state.finished()) {
-            facts = facts.child(fact(&p, "Due", told_text(&p, due_text(due, now_ms()).trim_start_matches("Due ").to_owned())));
+            let when = super::sentence(due_text(due, now_ms()).trim_start_matches("Due "));
+            let late = due < now_ms();
+            facts = facts.child(fact(&p, "Due", if late { div().text_color(theme::needs(&p)).child(when).into_any_element() } else { told_text(&p, when) }));
         }
         let took = self.how_long(goal, over.then(|| kids.iter().map(|k| self.goal_since(k)).max().unwrap_or_else(|| self.goal_since(goal))));
         facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
@@ -1107,8 +1109,8 @@ mod tests {
         assert_eq!(due_text(at(11, 23, 59), now), "Due tomorrow");
         assert_eq!(due_text(at(12, 23, 59), now), "Due Friday");
         assert_eq!(due_text(at(28, 23, 59), now), "Due 28 Jun");
-        assert_eq!(due_text(at(9, 23, 59), now), "1 day late");
-        assert_eq!(due_text(at(7, 23, 59), now), "3 days late");
+        assert_eq!(due_text(at(9, 23, 59), now), "Due yesterday");
+        assert_eq!(due_text(at(7, 23, 59), now), "Due 3 days ago");
     }
 
     #[test]
