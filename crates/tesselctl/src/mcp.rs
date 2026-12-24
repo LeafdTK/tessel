@@ -138,9 +138,11 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_team",
-            "description": "The person's teams. call (workflow: \"team/what\", with: what it takes, by name) hands work over; status says how what was handed over went; guide says how a team and its workflows are written; propose (id, why, yaml: the TEAM.yaml, workflows: each one's YAML by its name) puts a new team to the person, who decides. For a ready-made team, propose with only its id and why. Proposing an id again replaces what waits.",
+            "description": "The person's teams. call (workflow: \"team/what\", with: what it takes, by name) hands work over; ask (team: its id, text) passes on what none of its work fits; status says how what was handed over went; guide says how a team and its workflows are written; propose (id, why, yaml: the TEAM.yaml, workflows: each one's YAML by its name) puts a new team to the person, who decides. For a ready-made team, propose with only its id and why. Proposing an id again replaces what waits.",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["call", "status", "guide", "propose"]},
+                "op": {"type": "string", "enum": ["call", "ask", "status", "guide", "propose"]},
+                "team": {"type": "string"},
+                "text": {"type": "string"},
                 "workflow": {"type": "string"},
                 "with": {"type": "object", "additionalProperties": {"type": "string"}},
                 "id": {"type": "string", "description": "lowercase letters, digits and dashes"},
@@ -410,6 +412,16 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
+                    "ask" => {
+                        let (id, said) = (s("team"), s("text"));
+                        if id.is_empty() || said.is_empty() {
+                            anyhow::bail!("say which team (its id) and what it should hear (text)");
+                        }
+                        match self.ask(Request::TeamSay { id, text: said }).await? {
+                            Response::Said { text } => text,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
                     "guide" => format!("{TEAM_GUIDE}\n## Everything a workflow can have\n\n{}", tessel_proto::workflow::FORMAT),
                     "propose" => {
                         let id = s("id");
@@ -424,7 +436,7 @@ impl Server {
                             Err(e) => anyhow::bail!("not proposed: {e:#}. op guide says how a team is written"),
                         }
                     }
-                    other => anyhow::bail!("tessel_team has no op {other}: call, status, remember, guide, propose"),
+                    other => anyhow::bail!("tessel_team has no op {other}: call, ask, status, remember, guide, propose"),
                 }
             }
             "tessel_workflow_save" => {
@@ -871,7 +883,7 @@ mod tests {
         };
         assert_eq!(ops(false, false), None, "an ordinary agent has none");
         assert_eq!(ops(true, false), Some(json!(["call", "status", "remember"])));
-        assert_eq!(ops(false, true), Some(json!(["call", "status", "guide", "propose"])));
+        assert_eq!(ops(false, true), Some(json!(["call", "ask", "status", "guide", "propose"])));
     }
 
     #[test]

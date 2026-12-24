@@ -130,13 +130,16 @@ tesselctl team remember invoices "we invoice in euros"
 
 Only you can add, change or remove a team. An agent that tries is told so.
 
-## Teams Escher proposes
+## Your main agent
 
-Tell Escher, your main agent, what you want done. It hands the work to a team
-that does that kind of thing, and when something will come back and no team fits,
-it proposes one. You see who would be in it, what it could reach and when it
-would run, and nothing of it exists until you say yes. Proposals wait on the
-Teams page, ten at most, and in the terminal:
+Tell your main agent what you want done, on a team's page too. It starts the
+team's work that fits, or passes what you said to whoever leads the team, who
+does it with what the team can reach. What a private team answers, only you see.
+
+When something will come back and no team fits, it proposes one. You see who
+would be in it, what it could reach and when it would run, and nothing of it
+exists until you say yes. Proposals wait on the Teams page, ten at most, and in
+the terminal:
 
 ```
 tesselctl team show invoices

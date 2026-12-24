@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeMap;
 use tessel_proto::team::{Team, split};
-use tessel_proto::{Pick, Workflow};
+use tessel_proto::{ItemBody, Pick, Workflow};
 
 const CHAIN_MAX: usize = 3;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -184,7 +184,47 @@ impl Hub {
     }
 
     pub(super) fn team_say(&mut self, client: ClientId, id: &str, text: String) -> Result<Response, RpcError> {
-        self.only_a_person(client)?;
+        let Some(main) = self.asking_agent(client).filter(|_| self.asks_as_foreman(client)) else {
+            self.only_a_person(client)?;
+            return self.tell_lead(id, text);
+        };
+        if text.trim().is_empty() {
+            return Err(RpcError::new(ErrorCode::Invalid, "say what the team should hear"));
+        }
+        let Response::Foreman { session: Some(lead) } = self.tell_lead(id, crate::team::passed_on(text.trim()))? else {
+            return Err(RpcError::new(ErrorCode::Internal, "the team didn't hear it"));
+        };
+        let (name, private) = crate::team::load(&self.cfg.paths.home, id).map_or_else(|| (id.to_owned(), true), |t| (t.name.clone(), t.private()));
+        if private {
+            self.team_asks.remove(&lead);
+            return Ok(Response::Said { text: format!("passed on to {name}. it's private, so only the person sees what it answers") });
+        }
+        self.team_asks.insert(lead, main);
+        Ok(Response::Said { text: format!("passed on to {name}. you hear when it answers") })
+    }
+
+    pub(super) fn lead_answered(&mut self, lead: SessionId) {
+        if !self.team_asks.contains_key(&lead) || self.runs.values().any(|r| r.run.caller == Some(lead) && !r.run.done()) {
+            return;
+        }
+        let Some(main) = self.team_asks.remove(&lead).filter(|m| self.sessions.contains_key(m) && self.is_foreman(*m)) else { return };
+        let Some(t) = self.named_team(lead).and_then(|(id, _)| crate::team::load(&self.cfg.paths.home, &id)).filter(|t| !t.private()) else { return };
+        let Some(live) = self.sessions.get(&lead) else { return };
+        let said = live.state.items().iter().rev().take_while(|i| !matches!(i.body, ItemBody::User { .. })).find_map(|i| match &i.body {
+            ItemBody::Text { text, .. } if i.parent.is_none() && !text.trim().is_empty() => Some(text.trim().chars().take(SAID_MAX).collect::<String>()),
+            _ => None,
+        });
+        let went = match said {
+            _ if live.state.errored() => "stopped with an error".to_owned(),
+            Some(said) => format!("answered:\n{said}"),
+            None => "finished without saying anything".to_owned(),
+        };
+        if let Err(e) = self.tell_chat(main, format!("{} {went}\n\nTell the person what matters about it in a line or two.", t.name)) {
+            eprintln!("tesseld: telling the main agent what a team answered: {}", e.message);
+        }
+    }
+
+    fn tell_lead(&mut self, id: &str, text: String) -> Result<Response, RpcError> {
         let t = crate::team::load(&self.cfg.paths.home, id).ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there's no team {id}")))?;
         let mut leads = load_leads(&self.cfg.paths.home);
         let live = leads.get(id).copied().filter(|s| self.sessions.contains_key(s));
@@ -344,6 +384,7 @@ impl Hub {
     }
 
     pub(super) fn run_chat_gone(&mut self, session: SessionId) {
+        self.team_asks.remove(&session);
         let cut: Vec<SessionId> = self.runs.iter().filter(|(id, r)| !r.run.done() && (**id == session || r.run.steps.get(r.run.at).is_some_and(|s| s.session == Some(session)))).map(|(id, _)| *id).collect();
         for id in cut {
             self.fail_run(id, "its chat was deleted".into());

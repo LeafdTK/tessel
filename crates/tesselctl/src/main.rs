@@ -1189,6 +1189,7 @@ async fn run() -> anyhow::Result<()> {
             };
             match client.request(req).await? {
                 Response::Session { summary } => println!("{}  {}", summary.id, summary.goal),
+                Response::Said { text } => println!("{text}"),
                 Response::Foreman { session } => println!("{}", session.map_or_else(|| "no chat with it yet".to_owned(), |s| s.to_string())),
                 Response::Teams { teams, drafts, .. } if op == "show" => {
                     let want = named()?;

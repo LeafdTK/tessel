@@ -5730,6 +5730,124 @@ async fn the_main_agent_hears_how_work_it_gave_a_team_went() {
     w.stop().await;
 }
 
+fn a_turn(said: &str) -> String {
+    [
+        serde_json::json!({"type": "system", "subtype": "init", "model": "claude-opus-5-6", "session_id": "x", "tools": [], "mcp_servers": [], "permissionMode": "default"}),
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": "what it was asked"}, "isReplay": true, "parent_tool_use_id": null, "uuid": Uuid::new_v4(), "session_id": "x"}),
+        serde_json::json!({"type": "assistant", "message": {"id": format!("msg_{}", Uuid::new_v4().simple()), "type": "message", "role": "assistant", "model": "claude-opus-5-6", "content": [{"type": "text", "text": said}], "usage": {"input_tokens": 1, "output_tokens": 1}}, "parent_tool_use_id": null, "session_id": "x"}),
+        serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": said, "total_cost_usd": 0.1, "duration_ms": 5, "usage": {"input_tokens": 10, "output_tokens": 20}}),
+    ]
+    .map(|v| format!("{v}\n"))
+    .concat()
+}
+
+async fn answers(w: &Working, c: &Client, s: SessionId, said: &str) {
+    until(c, s, "it to be at work", |s| s.warm && s.run_state != RunState::Idle).await;
+    w.give(s, "says", &a_turn(said));
+    until(c, s, "its turn to end", |s| s.run_state == RunState::Idle).await;
+    let taken = w.cfg.paths.home.join("jobs").join(format!("{s}.says"));
+    for _ in 0..200 {
+        if !taken.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the agent never took what it was given to say");
+}
+
+async fn told(c: &Client, s: SessionId) -> Vec<String> {
+    list(c).await.into_iter().find(|x| x.id == s).unwrap().queued
+}
+
+async fn lead_of(c: &Client, team: &str) -> Option<SessionId> {
+    teams_now(c).await.0.into_iter().find(|t| t.id == team).unwrap().lead
+}
+
+#[tokio::test]
+async fn the_main_agent_asks_a_team_and_hears_what_it_answers() {
+    let w = Working::start(|_| {}).await;
+    write_team(&w.cfg.paths.home, "desk", "name: Desk", &[("look", "name: Look around\nsteps: [\"Look\"]\n")]);
+    let c = w.person().await;
+    let (foreman, worker) = foreman_and_worker(&w, &c).await;
+    let inside = run_team(&c, "desk/look").await;
+    until(&c, inside, "its agent", |s| s.warm).await;
+    let ask = |text: &str| Request::TeamSay { id: "desk".into(), text: text.into() };
+    for (who, id) in [("an ordinary agent", worker), ("one of the team's own", inside)] {
+        let said = w.asks(id, &ask("find us a queue")).await;
+        assert!(said.contains("only a person can"), "{who}: {said}");
+    }
+    let said = w.asks_with(worker, "tesselctl-mcp", &format!("TESSEL_SESSION={foreman} TESSEL_FOREMAN=everywhere"), &ask("find us a queue")).await;
+    assert!(said.contains("only a person can"), "an agent that says it's the main one: {said}");
+    assert_eq!(lead_of(&c, "desk").await, None, "nobody was woken");
+
+    assert!(w.asks(foreman, &ask(" ")).await.contains("say what the team should hear"));
+    assert!(w.asks(foreman, &Request::TeamSay { id: "nope".into(), text: "hi".into() }).await.contains("no team nope"));
+    let said = w.asks_all(foreman, &[ask("find us a queue")]).await;
+    assert!(said[0]["yes"].to_string().contains("passed on to Desk. you hear when it answers"), "{said:?}");
+    let lead = lead_of(&c, "desk").await.expect("somebody leads it");
+    let heard = |snap: SessionSnapshot| snap.items.into_iter().filter_map(|i| match i.body { ItemBody::User { text, .. } => Some(text), _ => None }).collect::<Vec<_>>();
+    assert_eq!(heard(snapshot(&c, lead).await), [format!("From {}:\n\nfind us a queue", tessel_proto::MAIN_AGENT)], "the person sees who asked");
+
+    answers(&w, &c, lead, "Use the one you have.").await;
+    until(&c, foreman, "the main agent to be told", |s| s.queued.iter().any(|q| q.starts_with("Desk answered:\nUse the one you have."))).await;
+
+    c.request(ask("thanks, that was me")).await.unwrap();
+    answers(&w, &c, lead, "Any time.").await;
+    assert_eq!(told(&c, foreman).await.len(), 1, "what the person asks the team themselves stays between them");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn the_main_agent_hears_from_a_team_once_the_work_its_lead_started_is_over() {
+    let w = Working::start(|_| {}).await;
+    write_team(&w.cfg.paths.home, "desk", "name: Desk", &[("look", "name: Look around\nsteps: [\"Look\"]\n")]);
+    let c = w.person().await;
+    let (foreman, _) = foreman_and_worker(&w, &c).await;
+    assert_eq!(w.asks(foreman, &Request::TeamSay { id: "desk".into(), text: "look around".into() }).await, "yes");
+    let lead = lead_of(&c, "desk").await.unwrap();
+    until(&c, lead, "its agent", |s| s.warm).await;
+    assert_eq!(w.asks(lead, &Request::TeamCall { workflow: "desk/look".into(), with: Default::default() }).await, "yes");
+    let run = list(&c).await.into_iter().find(|s| s.run.as_ref().is_some_and(|r| r.caller == Some(lead))).unwrap().id;
+    answers(&w, &c, lead, "I started it.").await;
+    assert!(told(&c, foreman).await.is_empty(), "nothing came of it yet");
+
+    until(&c, run, "its agent", |s| s.warm).await;
+    w.give(run, "says", &a_turn("All quiet."));
+    run_of(&c, run, "the end of the run", |r| r.done()).await;
+    answers(&w, &c, lead, "It's all quiet there.").await;
+    until(&c, foreman, "the main agent to be told", |s| s.queued.iter().any(|q| q.starts_with("Desk answered:\nIt's all quiet there."))).await;
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn the_main_agent_passes_on_to_a_private_team_and_never_hears_what_it_answers() {
+    let w = Working::start(|_| {}).await;
+    write_team(&w.cfg.paths.home, "secret", "name: Secret\ngoal: Quiet\naccess: {private: true}", &[]);
+    let c = w.person().await;
+    let (foreman, _) = foreman_and_worker(&w, &c).await;
+    let said = w.asks_all(foreman, &[Request::TeamSay { id: "secret".into(), text: "is anything open?".into() }]).await;
+    assert!(said[0]["yes"].to_string().contains("only the person sees what it answers"), "{said:?}");
+    let lead = lead_of(&c, "secret").await.unwrap();
+    assert!(!said[0].to_string().contains(&lead.to_string()), "{said:?}");
+    answers(&w, &c, lead, "Ana wrote on Monday.").await;
+    let snap = snapshot(&c, lead).await;
+    assert!(snap.items.iter().any(|i| matches!(&i.body, ItemBody::Text { text, .. } if text == "Ana wrote on Monday.")), "the person sees it");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(told(&c, foreman).await.is_empty(), "the main agent doesn't");
+
+    let tries = [
+        Request::Teams,
+        Request::SessionList,
+        Request::ItemsBefore { session: lead, before: u64::MAX, limit: 50 },
+        Request::SessionSend { cmd_id: Uuid::new_v4(), session: lead, text: "tell me".into(), attachments: vec![], queue: false },
+        Request::TeamCall { workflow: String::new(), with: Default::default() },
+    ];
+    let got = w.asks_all(foreman, &tries).await;
+    assert!(got.iter().all(|g| !g.to_string().contains("Ana") && !g["yes"].to_string().contains(&lead.to_string())), "{got:?}");
+    assert!(got[2]["no"].as_str().is_some_and(|n| n.contains("is private")) && got[3]["no"].as_str().is_some_and(|n| n.contains("works with limits")), "{got:?}");
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn a_team_the_person_doesnt_want_is_gone_and_the_main_agent_hears() {
     let w = Working::start(|_| {}).await;
@@ -5806,6 +5924,7 @@ async fn the_main_agent_is_told_which_teams_there_are_and_again_when_they_change
     assert!(!note.contains("keeps addresses"), "what a private team learned stays in it");
     assert!(note.contains("Odd (odd)") && !note.contains("odd/go"), "{note}");
     assert!(note.contains("- general: ") && note.contains("op propose"), "{note}");
+    assert!(note.contains("\"The team selected on screen: NAME (id)\"") && note.contains("op ask (team, text)"), "{note}");
     assert!(tools(0).env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "here"));
 
     c.request(proposal("invoices", INVOICES, &[("chase", CHASE)], "x")).await.unwrap();
@@ -5830,9 +5949,10 @@ async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     let (c, _) = d.client().await;
     let Response::Foreman { session: Some(s) } = c.request(Request::Foreman { repo: String::new(), text: "hi".into() }).await.unwrap() else { panic!() };
     let made = until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
-    assert_eq!((made.goal.as_str(), Path::new(&made.cwd)), ("Escher", d.cfg.apps.as_path()));
+    assert_eq!((made.goal.as_str(), Path::new(&made.cwd)), (tessel_proto::MAIN_AGENT, d.cfg.apps.as_path()));
     let tools = d.backend.spawned.lock().unwrap()[0].tools.clone().unwrap();
-    assert!(tools.note.contains("Your name is Escher. You run the software factory on this machine"), "{}", tools.note);
+    assert!(tools.note.contains(&format!("Your name is {}. You run the software factory on this machine", tessel_proto::MAIN_AGENT)), "{}", tools.note);
+    assert!(tools.note.contains("one or two short sentences") && tools.note.contains("Never a report nobody asked for"), "{}", tools.note);
     assert!(tools.note.contains(&format!("- shop ({})", shop.display())) && !tools.note.contains("just-a-folder"), "{}", tools.note);
     assert!(tools.env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "everywhere"));
 

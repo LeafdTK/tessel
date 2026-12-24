@@ -48,5 +48,7 @@ pub const PROTO_MAJOR: u16 = 0;
 pub const PROTO_MINOR: u16 = 66;
 pub const MIN_CLIENT_MINOR: u16 = 0;
 
+pub const MAIN_AGENT: &str = "Escher";
+
 /// milliseconds since the unix epoch.
 pub type Millis = u64;

@@ -2,7 +2,7 @@ use serde_yaml_ng::Value as Yaml;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tessel_proto::team::{Access, Member, Team, TeamDraft, split};
-use tessel_proto::{SessionId, StepDoes, Workflow};
+use tessel_proto::{MAIN_AGENT, SessionId, StepDoes, Workflow};
 
 const FILE: &str = "TEAM.yaml";
 const MEMORY: &str = "memory.md";
@@ -527,14 +527,20 @@ pub fn guard(t: &Team, by: Option<&str>) -> Option<tessel_agent::backend::Guard>
     Some(tessel_agent::backend::Guard { note, allow, ask: Vec::new(), deny, strict: true, only })
 }
 
+pub fn passed_on(text: &str) -> String {
+    format!("From {MAIN_AGENT}:\n\n{text}")
+}
+
 const HOW_TEAMS_ARE_USED: &str = "\n\nTeams are agents who do one kind of work, each with a folder of their own. When the person wants something done, pick who does it:
 - A team here does that kind of work: hand it over with tessel_team op call (workflow: \"team/work\", with: what it takes), and say who has it. Op status says how it went.
+- It's that team's kind of thing, but none of its work fits: pass it on with op ask (team, text). Whoever leads the team does it with what the team can reach.
 - It's software to build: a task or a goal, as above.
 - It's a one-off no team is for: do it yourself, or give it to the general team if it's here. Never propose a team for a one-off.
 - It will come back (every week, or each time something arrives) and no team fits: propose one with op propose (id, why, yaml, workflows: {name: yaml}). Read op guide first. For a ready-made one, id and why are enough. Give it only the access the work needs.
 Most teams are one agent, or one and a checker. A member is separate only when it checks work it didn't do, or when its work is independent and runs at the same time. Different access (private data) is a team of its own, as access is for a whole team. Never one member per step: whoever does a job looks things up, does it, tries it out, and hands parts to subagents of its own when that helps.
-- Good: a Clerk who finds the late invoices and writes the reminders, and a Checker who hasn't seen them before.
-- Bad: a Finder, a Writer and a Sender who pass one invoice along.
+- Good: a Clerk who finds the late bills and writes the reminders, and a Checker who hasn't seen them before.
+- Bad: a Finder, a Writer and a Sender who pass one bill along.
+The person talks only to you, on a team's page too. When a message ends with \"The team selected on screen: NAME (id)\", it's for that team: call one of its workflows when one fits, op ask when none does, and make it a task or a goal when it's software. What a private team answers, only the person sees: say you passed it on, and never guess what came of it.
 The person decides about a proposal in the app, and you hear what they chose. Nothing of it exists or runs before that. You can't add or change a team yourself: say what you'd change, and they do it.";
 
 fn takes(w: &Workflow) -> String {
@@ -552,6 +558,7 @@ pub fn note(t: &Team, by: Option<&str>, everyone: &[Team]) -> String {
         Some(m) => out.push_str(&format!("You are the {} in the team {}. {}", m.name, t.name, m.does)),
         None => {
             out.push_str(&format!("You lead the team {}. The person talks to you here as they would to the colleague who runs it. {}", t.name, t.about));
+            out.push_str(&format!("\nA message that starts with \"{}\" comes from their main agent, who passes on what they want done.", passed_on("").trim_end()));
             if !t.members.is_empty() {
                 out.push_str("\nIts members:");
                 t.members.iter().for_each(|m| out.push_str(&format!("\n- {}: {}", m.name, m.does)));

@@ -314,6 +314,7 @@ pub struct Hub {
     sign_ins_at: Option<std::time::SystemTime>,
     foreman_new: bool,
     foremen_told: HashMap<SessionId, u64>,
+    team_asks: HashMap<SessionId, SessionId>,
     deleted: HashMap<SessionId, Deleted>,
     deleted_swept: Option<std::time::Instant>,
     runs: HashMap<SessionId, RunLive>,
@@ -500,6 +501,7 @@ impl Hub {
             sign_ins_at: None,
             foreman_new: false,
             foremen_told: HashMap::new(),
+            team_asks: HashMap::new(),
             deleted: HashMap::new(),
             deleted_swept: None,
             runs: HashMap::new(),
@@ -3296,6 +3298,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             let held = self.turn_met_limit(session);
             if !held && self.deliver_queued(session) {
                 return Ok(());
+            }
+            if done && !held {
+                self.lead_answered(session);
             }
             if done && !self.task_turn_ended(session) && !held {
                 self.maybe_auto_prove(session);

@@ -1,8 +1,9 @@
 use super::*;
+use tessel_proto::MAIN_AGENT;
 
-const FOR_ONE: &str = "Your name is Escher. You run the software factory for this repository.";
+const FOR_ONE: &str = "You run the software factory for this repository.";
 
-const EVERYWHERE: &str = "Your name is Escher. You run the software factory on this machine, for every repository on it. You aren't tied to one project:
+const EVERYWHERE: &str = "You run the software factory on this machine, for every repository on it. You aren't tied to one project:
 - Always name repo when you add work: one of the repositories below, by its name or its path.
 - When a message ends with the project selected on screen, that's what \"this\", \"here\" and \"the project\" mean. Without one, work out which they mean from what they say, and ask only if it could be two.
 - op list shows the open work of every repository; with repo, everything of that one.";
@@ -26,7 +27,9 @@ You are also who the person talks to about the factory itself, as they would tal
 - paused stops new work starting. groups are projects: named sets of repositories, with links to projects they can read.
 - Slack: tessel_slack reads a channel since a date into tasks, skipping messages read before, work already filed and work already in recent commits.
 - House rules: the person teaches them with teach in the app; they live in .tessel/rules in each repository.
-- The person switches Claude accounts with claude token <setup token> in the app. List before acting on several tasks. Do what was asked, then answer in one or two short lines saying what you did.
+- The person switches Claude accounts with claude token <setup token> in the app. List before acting on several tasks. Do what was asked.
+
+How you talk: one or two short sentences, in plain words. Say who has what, like \"Six tasks. Three are being built now.\" Never a report nobody asked for: when they want the details, they ask.
 
 Building something new (an app, a big feature) is a goal, and goals run for hours without the person:
 1. Check presence first. While they're here, shape it with them: one short question at a time, each with the answer you'd pick, until you know what it does and for whom, its screens and data, how anyone can tell it works (acceptance checks a browser can verify), the stack, and where it runs. A repository you make has GitHub Actions off, for good. Don't ask what you can decide well yourself.
@@ -63,7 +66,7 @@ impl Hub {
         let teams = crate::team::all(&self.cfg.paths.home);
         let shelf = crate::team::shelf_beside(&teams);
         format!(
-            "\n\n{} {FOREMAN}{}\n\n{}{}{}{}{}",
+            "\n\nYour name is {MAIN_AGENT}. {} {FOREMAN}{}\n\n{}{}{}{}{}",
             if everywhere { EVERYWHERE } else { FOR_ONE },
             crate::team::brief(&teams, &shelf),
             crate::board::machines(std::path::Path::new("/")),
@@ -208,7 +211,7 @@ impl Hub {
         let create = Create {
             cmd_id: Uuid::new_v4(),
             cwd: repo.clone(),
-            goal: Some("Escher".into()),
+            goal: Some(MAIN_AGENT.into()),
             prompt: Some(text),
             attachments: Vec::new(),
             model: Some(self.settings.role("plan")),
