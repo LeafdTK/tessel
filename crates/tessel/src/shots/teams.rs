@@ -161,7 +161,7 @@ pub fn sessions(name: &str) -> Vec<SessionSummary> {
         let mut asks = gdpr(78, "Data requests, week 52", 3, 2 * MIN);
         asks.asking = Some(tessel_proto::RequestId::from("p1"));
         asks.run_state = RunState::NeedsPermission;
-        asks.activity = Some("wants to: send the reply to “Delete my account please” in mail".into());
+        asks.activity = Some("wants to: send reply in mail: Re: Delete my account please".into());
         out.push(asks);
     }
     if name == "map-teams"

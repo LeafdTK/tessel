@@ -188,7 +188,7 @@ impl Shell {
         several.then(|| div().w(theme::z(112.)).flex_shrink_0().text_right().truncate().set(Type::Subheadline).text_color(self.palette.get().secondary).child(super::projects::folder_name(repo)).into_any_element())
     }
 
-    fn act_button(&self, id: String, label: impl Into<SharedString>, on: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn act_button(&self, id: String, label: impl Into<SharedString>, on: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         theme::button(&self.palette.get(), SharedString::from(id), label, None, theme::ButtonKind::Secondary)
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
@@ -209,9 +209,9 @@ impl Shell {
             frame::Thing::Task(t) => self.need_answer(t, at, cx),
             frame::Thing::Team(t) => self.team_fix(t, at, cx),
             frame::Thing::Chat(s) if s.asking.is_none() || tight => self.chat_answer(s, at, cx),
-            frame::Thing::Chat(s) if s.activity.as_ref().is_some_and(|a| a.chars().count() > ALLOW_IN_A_ROW) => {
+            frame::Thing::Chat(s) if !super::asks::told_whole(s) => {
                 let id = s.id;
-                self.act_button(format!("{at}-read-{id}"), "Read it all", move |this, window, cx| this.open_chat(id, window, cx), cx)
+                self.act_button(format!("{at}-read-{id}"), "Review", move |this, window, cx| this.open_chat(id, window, cx), cx)
             }
             frame::Thing::Chat(s) => self.allow_or_deny(s.id, at, cx),
         }
@@ -675,7 +675,6 @@ pub(crate) fn inline(text: &str, p: &Palette) -> StyledText {
 
 const NEEDS_SHOWN: usize = 6;
 const ROOMY_UNTIL: usize = 3;
-const ALLOW_IN_A_ROW: usize = 90;
 const DECIDED_SHOWN: usize = 5;
 const DECIDED_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
 const RUNNING_SHOWN: usize = 8;

@@ -655,11 +655,27 @@ fn the_overview_shows_every_session_and_picking_a_card_opens_it(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_long_request_can_be_read_to_its_end(cx: &mut TestAppContext) {
+    let blocked = session(1, "Answer Ana", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
+    let reply = |lines: usize| PermissionRequest { tool: "mcp__mail__send_reply".into(), input: serde_json::json!({"to": "ana@example.com", "body": "A line of the reply\n".repeat(lines)}), ..permission("p1") };
+    let mut rig = Rig::with_sessions(cx, blocked.clone(), vec![reply(3)]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "ask-whole-0") && !rig.exists(cx, "ask-more"), "all of it fits");
+    rig.feed(cx, vec![snapshot(blocked, vec![PermissionRequest { request_id: RequestId::from("p2"), ..reply(80) }])]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "ask-more"), "says there is more below");
+    cx.update_window(rig.window, |_, window, cx| window.scroll("ask-whole-0", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-5000.))), cx)).unwrap();
+    rig.settle(cx);
+    assert!(!rig.exists(cx, "ask-more"), "read to the end");
+}
+
+#[gpui_kit::test]
 fn the_overview_puts_who_needs_you_first_and_answers_from_the_card(cx: &mut TestAppContext) {
     let idle = session(1, "Fix login", RunState::Idle, None);
     let mut rig = Rig::with_sessions(cx, idle.clone(), vec![]);
     let mut asks = session(3, "Write the docs", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
     asks.asking = Some(RequestId::from("r9"));
+    asks.activity = Some("wants to: running rm -rf build".into());
     let mut plan = session(4, "Plan it", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
     plan.activity = Some("has a plan for you to review".into());
     plan.attention.as_mut().unwrap().since_ms = 5;
@@ -4726,6 +4742,11 @@ fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
     rig.click(cx, "team-gdpr");
     assert!(rig.exists(cx, "team-needs"));
     rig.asked();
+    assert!(!rig.exists(cx, SharedString::from(format!("team-allow-{s}"))), "a reply isn't sent before it could be read");
+    assert!(rig.exists(cx, SharedString::from(format!("team-read-{s}"))));
+    let mut runs = crate::shots::teams::sessions("teams").into_iter().find(|x| x.id == s).unwrap();
+    runs.activity = Some("wants to: running rm -rf build".into());
+    rig.feed(cx, vec![UiEvent::Session(runs)]);
     rig.click(cx, SharedString::from(format!("team-allow-{s}")));
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Answer { session, decision: PermissionDecision::Allow { .. }, .. } if *session == s)));
     rig.click(cx, SharedString::from(format!("team-deny-{s}")));

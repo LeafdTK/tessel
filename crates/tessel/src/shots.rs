@@ -428,7 +428,7 @@ const INFRA: &str = "https://hackclub.slack.com/archives/C0INFRA/p1765500000";
 fn slack_answer() -> SessionSummary {
     let mut s = chat(6, "Debug: PVC alert on msw", RunState::Working, 0.21, None);
     s.origin = Some(tessel_proto::Origin { kind: "slack".into(), label: "#infra".into(), link: Some(INFRA.into()) });
-    s.activity = Some("kubectl rollout restart deploy/msw-api -n msw".into());
+    s.activity = Some("wants to: running kubectl rollout restart deploy/msw-api -n msw".into());
     s.asking = Some(tessel_proto::RequestId("r1".into()));
     s
 }
@@ -687,6 +687,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-hosts-many", launch: Launch::default, calls: &[("app.settings", r#"{"section": "hosts"}"#)] },
     Screen { name: "settings-customize", launch: Launch::default, calls: &[("app.settings", r#"{"section": "customize"}"#)] },
     Screen { name: "chat-working", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
+    Screen { name: "chat-reply", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-permission", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-question", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
     Screen { name: "chat-plan", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[] },
@@ -1280,7 +1281,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let issue = |n: u64, title: &str| tessel_proto::task::IssueInfo { number: n, title: title.into(), url: format!("https://github.com/you/shop/issues/{n}"), labels: vec![] };
         let _ = events.send(UiEvent::Answer { tag: "issues", result: Ok(Response::IssueList { issues: vec![issue(57, "Search field clips its placeholder"), issue(61, "Cart badge doesn't update after removing an item"), issue(64, "Add Apple Pay at checkout"), issue(66, "Product images load slowly on 3G")] }) });
     }
-    if let Some(kind) = screen.name.strip_prefix("chat-").filter(|k| ["working", "permission", "question", "plan", "failed", "stalled"].contains(k)).or_else(|| screen.name.ends_with("-surfaces").then_some("surfaces")) {
+    if let Some(kind) = screen.name.strip_prefix("chat-").filter(|k| ["working", "permission", "reply", "question", "plan", "failed", "stalled"].contains(k)).or_else(|| screen.name.ends_with("-surfaces").then_some("surfaces")) {
         let snap = demo::busy(sessions(shot).remove(0), kind);
         if let UiEvent::Snapshot(s) = &snap {
             let _ = events.send(UiEvent::Session(s.summary.clone()));

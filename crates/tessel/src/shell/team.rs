@@ -208,7 +208,10 @@ impl Shell {
         self.card_shell(format!("work-chat-{id}"), title, &id.to_string(), mood, self.chat_agent_name(s), (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())))
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
             .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if code { Type::Code } else { Type::Subheadline }).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
-            .when(s.asking.is_some(), |d| {
+            .when(s.asking.is_some() && !super::asks::told_whole(s), |d| {
+                d.child(v_flex().w_full().pt(theme::z(4.)).child(self.act_button(format!("work-read-{id}"), "Review", move |this, window, cx| this.open_chat(id, window, cx), cx)))
+            })
+            .when(s.asking.is_some() && super::asks::told_whole(s), |d| {
                 let small = |id: String, label: &'static str, kind| theme::button(&p, SharedString::from(id), label, None, kind).w_full().justify_center();
                 d.child(
                     v_flex()

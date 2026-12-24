@@ -150,10 +150,13 @@ fn models() -> Vec<ModelInfo> {
 
 const PLAN: &str = "1. A `Coupon` type with percent and fixed kinds\n2. Check codes on the server\n3. A field in the cart, with the error under it\n\n**Not included:** stacking several coupons.";
 
+const REPLY: &str = "Hi Ana,\n\nThanks for writing. We've found everything we hold under this address: your account, 14 orders, and two support conversations.\n\nWe've deleted the account and both conversations today. The orders stay for seven years, because tax law asks us to keep invoices, and nothing else is done with them. After that they're deleted too.\n\nIf you ever used another address with us, send it over and we'll look there as well.\n\nYou can also complain to your data protection authority if you think we got this wrong.\n\nSam";
+
 fn pending(kind: &str) -> Vec<PermissionRequest> {
     let base = |tool: &str, input: Value| PermissionRequest { request_id: RequestId::from("r1"), tool_item: None, tool: tool.into(), input, description: None, is_question: false, plan: None, suggestions: vec![], always: vec![] };
     match kind {
         "permission" => vec![PermissionRequest { always: ["kubectl rollout restart *", "kubectl rollout status *"].map(|r| tessel_proto::AllowRule { tool: "Bash".into(), rule: r.into() }).into(), ..base("Bash", json!({"command": "kubectl rollout restart deploy/shop-api -n production && kubectl rollout status deploy/shop-api -n production --timeout=120s", "description": "Restart the shop's API"})) }],
+        "reply" => vec![PermissionRequest { always: vec![tessel_proto::AllowRule { tool: "mcp__mail__send_reply".into(), rule: String::new() }], ..base("mcp__mail__send_reply", json!({"to": "ana@example.com", "subject": "Re: Delete my account please", "body": REPLY})) }],
         "question" => vec![PermissionRequest {
             is_question: true,
             ..base("AskUserQuestion", json!({"questions": [
@@ -182,7 +185,7 @@ pub fn busy(mut summary: SessionSummary, kind: &str) -> UiEvent {
     ];
     let attention = |reason| Some(Attention { reason, since_ms: now() - 240_000, seq: 6, note: None });
     match kind {
-        "permission" => {
+        "permission" | "reply" => {
             summary.run_state = RunState::NeedsPermission;
             summary.attention = attention(AttentionReason::NeedsPermission);
         }

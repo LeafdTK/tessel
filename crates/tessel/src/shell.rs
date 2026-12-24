@@ -10,6 +10,7 @@
 
 pub(crate) mod compose;
 pub(crate) mod composer;
+mod asks;
 mod exec;
 mod mentions;
 mod backdrop;
@@ -520,6 +521,7 @@ pub struct Shell {
     pub(crate) confirm_purge: Option<SessionId>,
     /// answers picked so far for a question that has several parts.
     answers: HashMap<RequestId, serde_json::Map<String, serde_json::Value>>,
+    ask_scrolls: std::cell::RefCell<HashMap<RequestId, gpui::ScrollHandle>>,
     open_on_launch: Option<String>,
     panel_on_launch: Option<String>,
     file_on_launch: Option<String>,
@@ -1110,6 +1112,7 @@ impl Shell {
             ask_inputs: Default::default(),
             confirm_purge: None,
             answers: HashMap::new(),
+            ask_scrolls: Default::default(),
             open_on_launch: launch.open,
             panel_on_launch: launch.panel,
             file_on_launch: launch.file,
@@ -1867,7 +1870,7 @@ impl Shell {
         let sid = s.id;
         let small = |what: &str, label: &'static str, kind: theme::ButtonKind| theme::button(&p, SharedString::from(format!("card-{what}-{sid}")), label, None, kind).test_support();
         let row = h_flex().flex_shrink_0().gap(px(6.));
-        if want == Want::Permission && s.asking.is_some() {
+        if want == Want::Permission && s.asking.is_some() && asks::told_whole(s) {
             let on = |allow: bool| {
                 cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -1894,6 +1897,7 @@ impl Shell {
     }
 
     fn answer(&mut self, request_id: RequestId, decision: PermissionDecision) {
+        self.ask_scrolls.borrow_mut().remove(&request_id);
         if let Some(session) = self.model.open.as_ref().map(|o| o.id) {
             self.answers.remove(&request_id);
             self.cmd(Cmd::Answer { session, request_id, decision });
@@ -2923,22 +2927,14 @@ impl Shell {
                         ),
                 );
             } else {
-                let detail = req
-                    .input
-                    .get("command")
-                    .or_else(|| req.input.get("file_path"))
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| req.input.to_string());
                 let (allow, deny) = (req.request_id.clone(), req.request_id.clone());
-                let (_, kind, what, _) = tool_parts(&req.tool, &req.input);
+                let (kind, what) = asks::title(req);
                 card = card
                     // what it wants, the way a tool row says it.
                     .child(
                         ask_head(&p, kind).child(div().min_w_0().truncate().text_color(p.secondary).child(what)),
                     )
-                    // the whole of it, as it'll run.
-                    .child(div().ml(px(ASK_INDENT)).px(px(10.)).py(px(8.)).rounded(px(theme::R_TILE)).bg(p.label.opacity(0.05)).set(Type::Code).text_color(p.secondary).line_clamp(6).child(detail))
+                    .children(asks::whole_el(ix, req, self.ask_scrolls.borrow_mut().entry(req.request_id.clone()).or_default(), &p))
                     .children(self.always_el(ix, req, cx))
                     .child(
                         ask_foot()
@@ -3863,10 +3859,8 @@ pub(crate) fn tool_parts(tool: &str, input: &serde_json::Value) -> (&'static str
             _ => ("users", "Looked at".into(), "what it handed over".into(), false),
         },
         t if t.starts_with("mcp__") => {
-            let mut parts = t.trim_start_matches("mcp__").splitn(2, "__");
-            let server = parts.next().unwrap_or_default().to_owned();
-            let name = parts.next().unwrap_or_default().replace('_', " ");
-            ("plug", server, name, false)
+            let (name, server) = tessel_proto::activity::outside_tool(t).unwrap_or_else(|| (t.rsplit("__").next().unwrap_or(t).replace('_', " "), "tessel".into()));
+            ("plug", sentence(&server), name, false)
         }
         t => ("wrench", t.to_owned(), summarize_tool(t, input), false),
     }
