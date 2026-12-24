@@ -11,6 +11,7 @@ use tessel_proto::task::{Task, TaskState};
 const TILE: f32 = 228.;
 const WIDEST: f32 = 300.;
 const SCREEN: f32 = 124.;
+const BARE: f32 = 42.;
 const GAP: f32 = 12.;
 const ROUND: f32 = 6.;
 const SHOWN: usize = 8;
@@ -87,13 +88,14 @@ impl Shell {
             })
             .test_support();
         let tiles = open.then(|| {
+            let tall = if seats.awake.iter().take(SHOWN).any(|x| self.shows(x)) { SCREEN } else { BARE };
             let mut all: Vec<AnyElement> = seats.awake.iter().take(SHOWN).map(|x| match x {
-                Thing::Task(t) => self.computer(t, cx),
-                Thing::Chat(s) => self.chat_computer(s, cx),
+                Thing::Task(t) => self.computer(t, tall, cx),
+                Thing::Chat(s) => self.chat_computer(s, tall, cx),
                 Thing::Team(_) => div().into_any_element(),
             }).collect();
             let more = on.saturating_sub(SHOWN);
-            all.extend(seats.asleep.iter().take(SHOWN.saturating_sub(on)).map(|t| self.computer(t, cx)));
+            all.extend(seats.asleep.iter().take(SHOWN.saturating_sub(on)).map(|t| self.computer(t, tall, cx)));
             h_flex()
                 .id("computers")
                 .test_support()
@@ -104,14 +106,22 @@ impl Shell {
                 .pb(theme::z(14.))
                 .gap(theme::z(GAP))
                 .children(all)
-                .when(more > 0, |d| d.child(h_flex().flex_shrink_0().h(theme::z(SCREEN)).px(theme::z(12.)).items_center().set(Type::Body).text_color(p.secondary).child(format!("{more} more"))))
+                .when(more > 0, |d| d.child(h_flex().flex_shrink_0().h(theme::z(tall)).px(theme::z(12.)).items_center().set(Type::Body).text_color(p.secondary).child(format!("{more} more"))))
         });
         Some(v_flex().id("dock").test_support().w_full().flex_shrink_0().border_t_1().border_color(p.separator).child(head).children(tiles).into_any_element())
     }
 
-    fn glass(&self, asleep: bool) -> Div {
+    fn shows(&self, x: &Thing<'_>) -> bool {
+        match x {
+            Thing::Task(t) => self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some() || (t.state == TaskState::Running && command(&m.look).is_some_and(|(_, code)| code || !m.look.output.is_empty()))),
+            Thing::Chat(s) => self.steps(s.id, 2).len() > 1,
+            Thing::Team(_) => false,
+        }
+    }
+
+    fn glass(&self, asleep: bool, tall: f32) -> Div {
         let p = self.palette.get();
-        div().w_full().h(theme::z(SCREEN)).flex_shrink_0().overflow_hidden().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(if asleep { p.fill } else { p.raised })
+        div().w_full().h(theme::z(tall)).flex_shrink_0().overflow_hidden().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(if asleep { p.fill } else { p.raised })
     }
 
     fn tile(&self, id: String, agent: &Agent, said: String, screen: AnyElement, cx: &mut Context<Self>) -> AnyElement {
@@ -142,7 +152,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn computer(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+    fn computer(&self, t: &Task, tall: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let mut agent = self.agent_of(t);
         if let Some(chat) = t.session.filter(|_| self.is_goal(t)) {
@@ -161,41 +171,41 @@ impl Shell {
                 .child(div().absolute().inset_0().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator)),
             None if asleep => {
                 let waits = if Lane::of(t) == Lane::Needs { "Waiting for your answer".to_owned() } else { Some(self.goal_card_line(t)).filter(|l| !l.is_empty()).unwrap_or_else(|| "Up next".to_owned()) };
-                self.glass(true).child(div().p(theme::z(12.)).child(div().w_full().line_clamp(4).text_ellipsis().set(Type::Body).text_color(p.secondary).child(waits)))
+                self.glass(true, tall).child(div().p(theme::z(12.)).child(div().w_full().line_clamp(if tall < SCREEN { 1 } else { 4 }).text_ellipsis().set(Type::Body).text_color(p.secondary).child(waits)))
             }
             None => {
                 let look = m.map(|m| &m.look).filter(|_| t.state == TaskState::Running);
                 let (said, code) = look.and_then(command).unwrap_or_else(|| (self.goal_doing(t), false));
-                self.typed(said, code, look.map(|l| l.output.as_slice()).unwrap_or_default())
+                self.typed(said, code, look.map(|l| l.output.as_slice()).unwrap_or_default(), tall)
             }
         };
         self.tile(format!("computer-{}", t.id), &agent, if self.is_goal(t) { agent.doing.clone() } else { t.title.clone() }, screen.into_any_element(), cx)
     }
 
-    fn chat_computer(&self, s: &SessionSummary, cx: &mut Context<Self>) -> AnyElement {
+    fn chat_computer(&self, s: &SessionSummary, tall: f32, cx: &mut Context<Self>) -> AnyElement {
         let (key, role) = self.chat_who(s);
         let agent = Agent { key, role, on: self.chat_title(s), doing: s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence), mood: Mood::Working, opens: Opens::Chat(s.id), at_ms: s.updated_ms, made_ms: s.created_ms };
         let steps = self.steps(s.id, 6);
         let lines: Vec<String> = steps.iter().rev().skip(1).rev().map(|x| format!("{} {}", x.verb, x.what).trim().to_owned()).collect();
         let (said, code) = steps.last().map_or_else(|| (agent.doing.clone(), false), |x| (format!("{} {}", x.verb, x.what).trim().to_owned(), false));
-        let screen = self.typed(said, code, &lines).into_any_element();
+        let screen = self.typed(said, code, &lines, tall).into_any_element();
         self.tile(format!("computer-{}", s.id), &agent, agent.on.clone(), screen, cx)
     }
 
-    fn typed(&self, said: String, code: bool, output: &[String]) -> Div {
+    fn typed(&self, said: String, code: bool, output: &[String], tall: f32) -> Div {
         let p = self.palette.get();
-        let (w, tall) = (f32::from(theme::z(TILE)), f32::from(theme::z(SCREEN)));
+        let (w, high) = (f32::from(theme::z(TILE)), f32::from(theme::z(tall)));
         let across = |glyph: f32| ((w - f32::from(theme::z(26.))) / f32::from(theme::z(glyph))).floor() as usize;
         let head = rows(&said, across(7.6)).min(3) as f32 * f32::from(theme::z(19.));
-        let room = ((tall - f32::from(theme::z(33.)) - head) / f32::from(theme::z(15.))).floor().clamp(0., 6.) as usize;
+        let room = ((high - f32::from(theme::z(33.)) - head) / f32::from(theme::z(15.))).floor().clamp(0., 6.) as usize;
         let output = last_lines(output, across(6.8), room);
-        self.glass(false).child(
+        self.glass(false, tall).child(
             v_flex()
                 .size_full()
                 .p(theme::z(12.))
                 .gap(theme::z(8.))
                 .overflow_hidden()
-                .child(div().w_full().flex_shrink_0().set(if code { Type::Code } else { Type::Body }).text_color(p.label).line_clamp(3).text_ellipsis().child(said))
+                .child(div().w_full().flex_shrink_0().set(if code { Type::Code } else { Type::Body }).text_color(p.label).line_clamp(if tall < SCREEN { 1 } else { 3 }).text_ellipsis().child(said))
                 .when(!output.is_empty(), |d| {
                     d.child(v_flex().w_full().flex_1().min_h_0().overflow_hidden().justify_end().set(Type::Code).text_size(theme::z(11.)).line_height(theme::z(15.)).text_color(p.secondary).children(output.into_iter().map(|l| div().w_full().child(l))))
                 }),
