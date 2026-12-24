@@ -78,6 +78,16 @@ pub fn split(workflow: &str) -> Option<(&str, &str)> {
     workflow.split_once('/').filter(|(team, name)| !team.is_empty() && !name.is_empty() && !name.contains('/'))
 }
 
+impl Member {
+    pub fn roles(&self) -> impl Iterator<Item = &str> {
+        self.role.as_deref().unwrap_or_default().split(',').map(str::trim).filter(|r| !r.is_empty())
+    }
+
+    pub fn has_role(&self, role: &str) -> bool {
+        self.roles().any(|r| r == role.trim())
+    }
+}
+
 impl Team {
     pub fn member(&self, name: &str) -> Option<&Member> {
         self.members.iter().find(|m| m.name.eq_ignore_ascii_case(name.trim()))
@@ -106,6 +116,19 @@ impl Team {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_member_has_one_role_several_or_none() {
+        let of = |role: Option<&str>| Member { name: "A".into(), role: role.map(str::to_owned), ..Default::default() };
+        assert!(of(Some("build")).has_role("build") && !of(Some("build")).has_role("plan"));
+        let both = of(Some("plan, build"));
+        assert!(both.has_role("plan") && both.has_role("build") && !both.has_role("review") && !both.has_role("plan, build"));
+        assert!(of(Some("plan,build")).has_role("build"));
+        assert!(!of(None).has_role("build") && !of(None).has_role("") && !both.has_role(""));
+        let sent = serde_json::to_value(&both).unwrap();
+        assert_eq!(sent["role"], "plan, build");
+        assert_eq!(serde_json::from_value::<Member>(sent).unwrap(), both);
+    }
 
     #[test]
     fn a_team_calls_only_what_it_lists() {

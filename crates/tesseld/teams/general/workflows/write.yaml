@@ -7,13 +7,13 @@ inputs:
   reader: { label: Who reads it, type: text, optional: true, placeholder: Customers on the old plan }
 steps:
   - id: draft
-    name: Draft
-    by: Writer
+    name: Research and draft
+    by: Generalist
     prompt: |
       Write this: {{what}}
       Who reads it: {{reader}}
 
-      Decide what the reader should know or do once they've read it, and build it around that. Use what you can find in the folders you have; mark anything you had to assume.
+      Decide what the reader should know or do once they've read it, and build it around that. Use what you can find in the folders you have, and look up the facts it needs. Mark anything you had to assume.
   - id: read
     name: Read it cold
     by: Checker
@@ -21,11 +21,11 @@ steps:
       Somebody asked for this: {{what}}
       Who reads it: {{reader}}
 
-      Read the draft below as that person. Say where you got lost, what you didn't believe, what's missing, and what could go. Quote the line each time.
+      Read the draft below as that person. Say where you got lost, what you didn't believe, what's missing, and what could go. Quote the line each time. Look up any fact that would embarrass whoever sends it if it were wrong.
 
       {{steps.draft.text}}
   - name: Finish it
-    by: Writer
+    by: Generalist
     doc: true
     prompt: |
       Someone read your draft cold. What they said:

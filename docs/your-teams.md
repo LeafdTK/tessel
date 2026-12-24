@@ -40,7 +40,7 @@ access:
 | Key | What it does |
 | --- | --- |
 | `name`, `about`, `goal`, `icon`, `kind` | What you see, and what its agents are told the team is for |
-| `members` | `name`, `does`, and optionally `model` and `role` |
+| `members` | `name`, `does`, and optionally `model` and `role`: one of build, plan, check, look, test, review, triage and support, or several: `role: plan, build` |
 | `projects` | The repositories whose tasks are this team's |
 | `calls` | Which teams, or single pieces of their work, it may start |
 | `runs_a_day` | How often it may start in a day. 20 if you don't say |

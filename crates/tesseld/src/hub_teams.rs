@@ -323,7 +323,7 @@ impl Hub {
         let id = rl.run.team().ok_or_else(|| no("only a team's work has members"))?.to_owned();
         let t = crate::team::load(&self.cfg.paths.home, &id).ok_or_else(|| no(format!("there's no team {id} any more")))?;
         let m = t.member(by).ok_or_else(|| no(format!("{by} isn't in the team {}", t.name)))?;
-        let model = m.model.clone().or_else(|| m.role.as_deref().map(|r| self.settings.role(r)).filter(|r| r != "auto")).or(model);
+        let model = m.model.clone().or_else(|| m.roles().map(|r| self.settings.role(r)).find(|r| r != "auto")).or(model);
         let create = Create {
             cmd_id: Uuid::new_v4(),
             cwd: folder.clone(),

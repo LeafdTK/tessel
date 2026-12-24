@@ -4,7 +4,10 @@ A little, for about three times the money. Measured on 2026-12-23, with the
 General team's **Look into it** workflow against one agent given the same
 question and the same rules about sources.
 
-| | One Opus agent | Team, all Sonnet | Team, all Opus (what ships) |
+The team had a Researcher, a Writer and a Checker then. Since 2026-12-24 one
+Generalist does the first two jobs, and that hasn't been measured.
+
+| | One Opus agent | Team, all Sonnet | Team, all Opus |
 | --- | --- | --- | --- |
 | Score out of 10 | 8.0 | 6.6 | **8.4** |
 | Picked as best | 2 of 10 | 0 of 10 | **8 of 10** |

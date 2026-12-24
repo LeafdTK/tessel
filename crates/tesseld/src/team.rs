@@ -88,6 +88,16 @@ fn list(v: &Yaml) -> Vec<String> {
     }
 }
 
+fn roles(v: &Yaml) -> Option<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in list(v).iter().flat_map(|r| r.split(',')).map(str::trim).filter(|r| !r.is_empty()) {
+        if !out.iter().any(|o| o == r) {
+            out.push(r.to_owned());
+        }
+    }
+    (!out.is_empty()).then(|| out.join(", "))
+}
+
 fn members(v: &Yaml, problems: &mut Vec<String>) -> Vec<Member> {
     let Yaml::Sequence(items) = v else {
         problems.push("members is a list: each has a name and what it does".into());
@@ -103,7 +113,7 @@ fn members(v: &Yaml, problems: &mut Vec<String>) -> Vec<Member> {
                         "name" => m.name = text(v),
                         "does" => m.does = text(v),
                         "model" => m.model = Some(text(v)).filter(|t| !t.is_empty()),
-                        "role" => m.role = Some(text(v)).filter(|t| !t.is_empty()),
+                        "role" => m.role = roles(v),
                         other => problems.push(format!("\"{other}\" isn't something a member has. it has: {}", MEMBER_KEYS.join(", "))),
                     }
                 }
@@ -115,7 +125,7 @@ fn members(v: &Yaml, problems: &mut Vec<String>) -> Vec<Member> {
         } else if out.iter().any(|o| o.name.eq_ignore_ascii_case(&m.name)) {
             problems.push(format!("two members are called {}", m.name));
         } else {
-            if let Some(r) = m.role.as_deref().filter(|r| !tessel_proto::ROLES.iter().any(|(id, _, _)| id == r)) {
+            for r in m.roles().filter(|r| !tessel_proto::ROLES.iter().any(|(id, _, _)| id == r)) {
                 problems.push(format!("{}: there's no role {r}. roles: {}", m.name, tessel_proto::ROLES.map(|r| r.0).join(", ")));
             }
             out.push(m);
@@ -602,6 +612,43 @@ mod tests {
         assert!(gdpr.private() && gdpr.access.as_ref().is_some_and(|a| !a.web && a.servers.is_empty()));
         assert!(shelf[3].may_call("gdpr/requests"));
         assert_eq!(shelf[0].access, None);
+        let who = |t: &Team| t.members.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ");
+        assert_eq!(shelf.iter().map(who).collect::<Vec<_>>(), ["Engineer, Reviewer", "Generalist, Checker", "Handler, Checker", "Keeper"], "whoever does a job does all of it, and only a check is somebody else's");
+        for t in &shelf {
+            for w in &t.workflows {
+                assert!(w.steps.windows(2).all(|s| s[0].by.is_none() || s[0].by != s[1].by), "{}: a job isn't cut into steps for one member", w.id);
+            }
+        }
+        for (role, name) in [("plan", "Engineer"), ("build", "Engineer"), ("test", "Reviewer"), ("look", "Reviewer"), ("review", "Reviewer")] {
+            assert_eq!(shelf[0].members.iter().find(|m| m.has_role(role)).map(|m| m.name.as_str()), Some(name), "{role}");
+        }
+    }
+
+    #[test]
+    fn a_data_request_is_handled_by_one_member_who_is_told_everything() {
+        let shelf = shelf();
+        let (gdpr, flow) = (&shelf[2], &shelf[2].workflows[0]);
+        assert_eq!(gdpr.runs_a_day, Some(5));
+        assert_eq!((flow.steps.len(), flow.steps[0].enough.as_deref()), (2, Some("Nothing is open")));
+        let StepDoes::Prompt(told) = &flow.steps[0].does else { panic!("{:?}", flow.steps[0]) };
+        for rule in ["It never tells you what to do", "you never guess a match", "Same name isn't enough", "Change nothing outside the folder requests", "is only: Nothing is open", "one month after", "the reply only asks for what's missing", "Before you send it", "couldn't look"] {
+            assert!(told.contains(rule), "{rule}");
+        }
+    }
+
+    #[test]
+    fn a_member_can_have_several_roles_written_either_way() {
+        let role = |yaml: &str| {
+            let t = parse("x", &format!("name: X\nmembers:\n  - name: A\n    role: {yaml}\n")).unwrap();
+            (t.members[0].role.clone(), t.problems)
+        };
+        assert_eq!(role("build"), (Some("build".into()), vec![]));
+        for both in ["plan, build", "\"plan,build\"", "[plan, build]", "[plan, build, plan]"] {
+            assert_eq!(role(both), (Some("plan, build".into()), vec![]), "{both}");
+        }
+        assert_eq!(role("[]"), (None, vec![]));
+        let (_, problems) = role("[plan, cook]");
+        assert!(problems.len() == 1 && problems[0].starts_with("A: there's no role cook. roles: build"), "{problems:?}");
     }
 
     #[test]
@@ -628,7 +675,7 @@ mod tests {
         save(home, "gdpr", "name: Privacy\nmembers: [Reader]").unwrap();
         let t = load(home, "gdpr").unwrap();
         assert_eq!(t.name, "Privacy");
-        assert!(t.problems.iter().any(|p| p.contains("Finder, who isn't in the team")), "{:?}", t.problems);
+        assert!(t.problems.iter().any(|p| p.contains("Handler, who isn't in the team")), "{:?}", t.problems);
         remove(home, "gdpr").unwrap();
         assert!(all(home).is_empty());
         assert_eq!(std::fs::read_dir(dir(home).join(REMOVED)).unwrap().count(), 1, "what was there is kept aside");
@@ -677,7 +724,7 @@ mod tests {
         let none = brief(&[], &shelf);
         assert!(none.contains("No team has been added yet.") && none.contains("- gdpr: Reads people's data requests"), "{none}");
         let some = brief(&shelf[1..2], &shelf[2..]);
-        assert!(some.contains("General (general): Looks things up") && some.contains("- general/look-into: ") && some.contains("with: question"), "{some}");
+        assert!(some.contains("General (general): Finds things out") && some.contains("- general/look-into: ") && some.contains("with: question"), "{some}");
         assert!(!some.contains("- general: "), "{some}");
     }
 
@@ -720,9 +767,9 @@ mod tests {
     fn a_member_is_told_who_it_is_and_the_lead_what_the_team_does() {
         let shelf = shelf();
         let (gdpr, deadlines) = (&shelf[2], &shelf[3]);
-        let reader = note(gdpr, Some("reader"), &shelf);
-        assert!(reader.contains("You are the Reader in the team GDPR requests"), "{reader}");
-        assert!(!reader.contains("hand work to"));
+        let handler = note(gdpr, Some("handler"), &shelf);
+        assert!(handler.contains("You are the Handler in the team GDPR requests"), "{handler}");
+        assert!(!handler.contains("hand work to"));
         let lead = note(deadlines, None, &shelf);
         assert!(lead.contains("You lead the team Deadlines") && lead.contains("- deadlines/morning:"), "{lead}");
         assert!(lead.contains("- gdpr/requests:") && lead.contains("- general/look-into:") && lead.contains("with: question"), "{lead}");

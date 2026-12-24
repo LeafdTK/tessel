@@ -1,16 +1,13 @@
 name: General
-about: Looks things up, writes things down, and checks both before you see them.
+about: Finds things out and writes them up, and has someone else check the work before you see it.
 goal: An answer you can act on, with where it came from.
 icon: compass
 kind: Everyday
 light: true
 members:
-  - name: Researcher
+  - name: Generalist
     model: opus
-    does: Goes to the primary source, reads it instead of its summary, and keeps the link beside every claim. Says what it couldn't find.
-  - name: Writer
-    model: opus
-    does: Writes in plain words, with the point first and nothing in it that doesn't help the reader.
+    does: Does the whole job. Goes to the primary source, reads it instead of its summary, keeps the link beside every claim, and writes it up in plain words with the point first. Says what couldn't be found.
   - name: Checker
     model: opus
     does: Hasn't seen the work before. Opens the sources, tries to prove each claim wrong, and names what's missing.

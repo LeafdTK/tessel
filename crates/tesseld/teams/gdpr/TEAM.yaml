@@ -4,15 +4,9 @@ goal: Every request answered within a month, with nothing sent before you've rea
 icon: shield
 kind: Compliance
 members:
-  - name: Reader
-    model: sonnet
-    does: Works out who is asking, which right they're using, when the request arrived and when an answer is due.
-  - name: Finder
+  - name: Handler
     model: opus
-    does: Looks for the person in every place it can reach and writes down what is held and where. Never guesses a match.
-  - name: Drafter
-    model: opus
-    does: Writes the reply in plain words, answering exactly what was asked.
+    does: Takes a request from start to finish. Works out who is asking and what for, finds what is held on them everywhere it can reach, and drafts the reply in plain words. Never guesses a match.
   - name: Checker
     model: opus
     does: Hasn't seen the work before. Compares the reply with the request and the findings, and looks for other people's data in it.
