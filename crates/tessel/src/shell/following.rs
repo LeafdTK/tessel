@@ -24,6 +24,14 @@ pub(crate) fn standing_words(w: &PrWatch) -> String {
     }
 }
 
+pub(crate) fn on_its_way(w: &PrWatch) -> bool {
+    match w.standing {
+        PrStanding::Running => true,
+        PrStanding::Merged | PrStanding::Closed | PrStanding::Failed | PrStanding::Conflicts => false,
+        _ => w.merge,
+    }
+}
+
 pub(crate) fn trouble(w: &PrWatch) -> Option<String> {
     let n = w.number;
     match w.standing {
@@ -84,8 +92,11 @@ impl Shell {
 
     pub(crate) fn pr_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.model.open_summary().filter(|s| !self.show_new && !s.run_state.is_busy() && !self.checks_visible())?;
-        let text = trouble(s.pr.as_ref()?)?;
+        let w = s.pr.as_ref()?;
+        let text = trouble(w)?;
+        let conflicts = w.standing == PrStanding::Conflicts;
         let id = s.id;
+        let kind = if self.task_asks(s).is_some() { theme::ButtonKind::Secondary } else { theme::ButtonKind::Primary };
         let p = self.palette.get();
         Some(
             h_flex()
@@ -98,7 +109,7 @@ impl Shell {
                 .child(frame::mark(Mark::Failed, false, &p))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.label).child(text))
                 .child(theme::button(&p, "pr-look", "Show checks", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| this.show_checks(cx))))
-                .child(theme::button(&p, "pr-fix", "Fix", None, theme::ButtonKind::Primary).test_support().on_click(cx.listener(move |this, _, _, cx| this.fix_pr(id, cx))))
+                .child(theme::button(&p, "pr-fix", if conflicts { "Fix conflicts" } else { "Fix checks" }, None, kind).test_support().on_click(cx.listener(move |this, _, _, cx| this.fix_pr(id, cx))))
                 .into_any_element(),
         )
     }
@@ -106,7 +117,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{standing_words, trouble};
+    use super::{on_its_way, standing_words, trouble};
     use tessel_proto::{PrStanding, PrWatch};
 
     #[test]
@@ -117,5 +128,8 @@ mod tests {
         assert_eq!(trouble(&w(PrStanding::Running, &[], true)), None);
         assert_eq!(standing_words(&w(PrStanding::Running, &[], true)), "#42 merges when ready");
         assert_eq!(standing_words(&w(PrStanding::Merged, &[], false)), "#42 merged");
+        assert!(on_its_way(&w(PrStanding::Running, &[], false)) && on_its_way(&w(PrStanding::Passed, &[], true)));
+        assert!(!on_its_way(&w(PrStanding::Passed, &[], false)), "nothing moves until you merge it");
+        assert!(!on_its_way(&w(PrStanding::Merged, &[], true)) && !on_its_way(&w(PrStanding::Failed, &["test"], true)));
     }
 }

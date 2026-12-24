@@ -234,6 +234,7 @@ impl Shell {
         }
         match own {
             Mark::Check(_) | Mark::Ring(_) if self.fixing(s) => Mark::Fix(p.secondary),
+            Mark::Ring(_) if s.pr.as_ref().is_some_and(super::following::on_its_way) => Mark::Task(frame::Mark::Checking),
             m => m,
         }
     }
