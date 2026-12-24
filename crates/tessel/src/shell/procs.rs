@@ -183,7 +183,7 @@ impl Shell {
     fn proc_row(&self, r: &AgentProcess, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let pid = r.pid;
-        let mark = super::frame::Mark::Rest;
+        let mark = if r.left_behind { super::frame::Mark::Rest } else { super::frame::Mark::Working };
         let sure = self.procs.confirm == Some(pid);
         let group = SharedString::from(format!("proc-{pid}"));
         let mut what = vec![];
@@ -196,9 +196,8 @@ impl Shell {
         what.push(format!("{:.0}%", r.cpu));
         what.push(bytes(r.rss_bytes));
         let left = r.left_behind;
-        let stop = theme::button(&p, SharedString::from(format!("proc-{pid}-stop")), if sure { "Stop it" } else { "Stop" }, None, if sure { ButtonKind::Primary } else { ButtonKind::Secondary })
+        let stop = theme::button(&p, SharedString::from(format!("proc-{pid}-stop")), if sure { "Stop it" } else { "Stop" }, None, if sure { ButtonKind::Primary } else if left { ButtonKind::Secondary } else { ButtonKind::Ghost })
             .test_support()
-            .when(!sure && !left, |b| b.invisible().group_hover(group.clone(), |s| s.visible()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.procs.confirm == Some(pid) {
                     this.procs_stop(pid, cx);
