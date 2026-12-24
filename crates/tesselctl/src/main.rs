@@ -4,6 +4,7 @@
 //! app can do can be done (and tested) from here.
 
 mod calendar;
+mod connection;
 mod machine;
 mod mcp;
 mod remote;
@@ -126,6 +127,13 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl team say TEAM TEXT…             talk to its lead
   tesselctl team save TEAM FILE.yaml        change it, or make a new one
   tesselctl team accept|decline TEAM        a team your main agent proposed (show it first): set it up, or not
+  tesselctl connection [ls]                 the services your agents can use, and the ones ready to add
+  tesselctl connection add ID               one tessel comes with, like linear
+  tesselctl connection new NAME SERVER      any other: the address of an MCP server, or the command that starts one
+  tesselctl connection show|rm ID           its tools and events, or take it away with its key
+  tesselctl connection key ID               pipe its key in: it's kept in the keychain, and agents never see it
+  tesselctl connection mode ID read|ask|go  only look, ask you before changing something (as it starts), or
+                                            don't ask. deleting always asks
   tesselctl fire WORKFLOW [--title T] [--event JSON]   run a workflow as its trigger would (from a webhook,
                                             a script, anything that can run a command)
   tesselctl triggers [--json]               workflows that run by themselves, and when they last did
@@ -1217,6 +1225,7 @@ async fn run() -> anyhow::Result<()> {
                 _ => bail!("unexpected reply"),
             }
         }
+        "connection" | "connections" => connection::run(&client, std::mem::take(&mut args.rest), json).await?,
         "calendar" => {
             let Response::Calendar { calendar } = client.request(Request::Calendar).await? else { bail!("unexpected reply") };
             let now = calendar::now();

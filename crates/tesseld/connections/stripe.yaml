@@ -1,0 +1,9 @@
+name: Stripe
+about: Customers, payments and subscriptions
+kind: Money
+icon: stripe
+server: https://mcp.stripe.com
+sign_in: browser
+tools:
+  read: [stripe_api_read]
+  destroy: [stripe_api_write, send_money, transfer_money, convert_currency]

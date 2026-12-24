@@ -1,0 +1,6 @@
+name: PostHog
+about: Product analytics, flags and experiments
+kind: Data
+icon: posthog
+server: https://mcp.posthog.com/mcp
+sign_in: browser

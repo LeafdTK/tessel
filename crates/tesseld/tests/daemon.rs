@@ -13,6 +13,9 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+#[path = "daemon/connections.rs"]
+mod connections;
+
 fn fixture(name: &str) -> Vec<RecLine> {
     if name.contains('>') {
         return name
@@ -117,6 +120,7 @@ impl Daemon {
         // short path: unix socket paths are capped at ~104 bytes.
         let tmp = tempfile::Builder::new().prefix("ph").tempdir_in("/tmp").unwrap();
         let mut cfg = Config::new(Paths::at(tmp.path()));
+        cfg.secrets = Arc::new(tesseld::keys::InMemory::default());
         cfg.tick = Duration::from_millis(20);
         cfg.apps = tmp.path().join("apps");
         std::fs::write(cfg.paths.settings(), r#"{"land": "main"}"#).unwrap();
@@ -5375,6 +5379,7 @@ impl Working {
     async fn start(tweak: impl FnOnce(&mut Config)) -> Self {
         let tmp = tempfile::Builder::new().prefix("ph").tempdir_in("/tmp").unwrap();
         let mut cfg = Config::new(Paths::at(tmp.path()));
+        cfg.secrets = Arc::new(tesseld::keys::InMemory::default());
         cfg.tick = Duration::from_millis(20);
         cfg.apps = tmp.path().join("apps");
         cfg.tools_bin = Some(PathBuf::from("/bin/echo"));

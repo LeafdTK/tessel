@@ -70,6 +70,79 @@ pub fn allows(k: &KeyInfo, method: &str, path: &str) -> bool {
     method_ok && path_ok
 }
 
+pub trait Secrets: Send + Sync {
+    fn secret(&self, name: &str) -> Option<String>;
+    fn store(&self, name: &str, value: &str) -> Result<(), String>;
+    fn forget(&self, name: &str);
+}
+
+pub struct Kept(pub PathBuf);
+
+const PIECE: usize = 1500;
+const MOST_PIECES: usize = 64;
+
+impl Kept {
+    fn pieces(&self, name: &str) -> usize {
+        secret(&self.0, name).and_then(|s| s.split_once(':')?.0.parse().ok()).unwrap_or(0)
+    }
+}
+
+fn piece(name: &str, i: usize) -> String {
+    if i == 0 { name.to_owned() } else { format!("{name}.{i}") }
+}
+
+impl Secrets for Kept {
+    fn secret(&self, name: &str) -> Option<String> {
+        use base64::Engine as _;
+        let first = secret(&self.0, name)?;
+        let (count, start) = first.split_once(':')?;
+        let count: usize = count.parse().ok().filter(|n| (1..=MOST_PIECES).contains(n))?;
+        let mut all = start.to_owned();
+        for i in 1..count {
+            all.push_str(&secret(&self.0, &piece(name, i))?);
+        }
+        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(all).ok()?).ok()
+    }
+
+    fn store(&self, name: &str, value: &str) -> Result<(), String> {
+        use base64::Engine as _;
+        let whole = base64::engine::general_purpose::STANDARD.encode(value);
+        let parts: Vec<&str> = whole.as_bytes().chunks(PIECE).map(|c| std::str::from_utf8(c).unwrap_or_default()).collect();
+        if parts.is_empty() || parts.len() > MOST_PIECES {
+            return Err("that isn't a key tessel can keep".into());
+        }
+        let before = self.pieces(name);
+        for (i, part) in parts.iter().enumerate().skip(1) {
+            store(&self.0, &piece(name, i), part)?;
+        }
+        store(&self.0, name, &format!("{}:{}", parts.len(), parts[0]))?;
+        (parts.len()..before).for_each(|i| forget(&self.0, &piece(name, i)));
+        Ok(())
+    }
+
+    fn forget(&self, name: &str) {
+        (0..self.pieces(name).max(1)).rev().for_each(|i| forget(&self.0, &piece(name, i)));
+    }
+}
+
+#[derive(Default)]
+pub struct InMemory(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl Secrets for InMemory {
+    fn secret(&self, name: &str) -> Option<String> {
+        self.0.lock().unwrap().get(name).cloned()
+    }
+
+    fn store(&self, name: &str, value: &str) -> Result<(), String> {
+        self.0.lock().unwrap().insert(name.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn forget(&self, name: &str) {
+        self.0.lock().unwrap().remove(name);
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn secret(home: &Path, name: &str) -> Option<String> {
     let _ = home;

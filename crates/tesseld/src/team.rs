@@ -55,11 +55,11 @@ fn works_in(home: &Path, id: &str) -> PathBuf {
     }
 }
 
-fn good_id(id: &str) -> bool {
+pub(crate) fn good_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !id.starts_with('-')
 }
 
-fn plain_file(p: &Path) -> Option<String> {
+pub(crate) fn plain_file(p: &Path) -> Option<String> {
     plain_up_to(p, FILE_MAX)
 }
 
@@ -68,11 +68,11 @@ fn plain_up_to(p: &Path, max: u64) -> Option<String> {
     if !meta.is_file() || meta.len() > max { None } else { std::fs::read_to_string(p).ok() }
 }
 
-fn one_line(said: &str, max: usize) -> String {
+pub(crate) fn one_line(said: &str, max: usize) -> String {
     said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
-fn text(v: &Yaml) -> String {
+pub(crate) fn text(v: &Yaml) -> String {
     match v {
         Yaml::String(s) => s.split_whitespace().collect::<Vec<_>>().join(" "),
         Yaml::Number(n) => n.to_string(),
@@ -81,7 +81,7 @@ fn text(v: &Yaml) -> String {
     }
 }
 
-fn list(v: &Yaml) -> Vec<String> {
+pub(crate) fn list(v: &Yaml) -> Vec<String> {
     match v {
         Yaml::Sequence(items) => items.iter().map(text).filter(|s| !s.is_empty()).collect(),
         other => Some(text(other)).filter(|s| !s.is_empty()).into_iter().collect(),

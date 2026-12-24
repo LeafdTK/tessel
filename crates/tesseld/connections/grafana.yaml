@@ -1,0 +1,6 @@
+name: Grafana Cloud
+about: Dashboards, metrics, logs and alerts
+kind: Monitoring
+icon: grafana
+server: https://mcp.grafana.com/mcp
+sign_in: browser

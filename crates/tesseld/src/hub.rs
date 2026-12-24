@@ -63,11 +63,13 @@ pub struct Config {
     pub calendar_every: Duration,
     pub stall: Duration,
     pub pr_every: Duration,
+    pub secrets: Arc<dyn crate::keys::Secrets>,
 }
 
 impl Config {
     pub fn new(paths: Paths) -> Self {
         Self {
+            secrets: Arc::new(crate::keys::Kept(paths.home.clone())),
             paths,
             build: env!("CARGO_PKG_VERSION").to_owned(),
             idle_reap: Duration::from_secs(15 * 60),
@@ -136,6 +138,7 @@ pub enum HubMsg {
     Mention { repo: String, mention: Box<crate::mentions::Mention>, thread: Box<crate::mentions::Thread> },
     SlackHeard(Box<crate::support::Heard>),
     Calendar(Box<crate::calendar::Heard>),
+    Connection(Box<connections::Heard>),
     SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, api: Arc<dyn crate::slack::Api> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
     SlackRead { repo: String, result: Result<Box<crate::slack::Outcome>, String>, ready: bool, reply: Option<(ClientId, u64)> },
@@ -369,6 +372,7 @@ pub struct Hub {
     checkups: HashSet<String>,
     slack_reads: HashSet<String>,
     calendar: calendar_state::State,
+    connections: connections::State,
     issues_polled: Option<std::time::Instant>,
     mentions_polled: Option<std::time::Instant>,
     asked: HashMap<String, support_state::Asked>,
@@ -502,6 +506,7 @@ impl Hub {
             foreman_new: false,
             foremen_told: HashMap::new(),
             team_asks: HashMap::new(),
+            connections: Default::default(),
             deleted: HashMap::new(),
             deleted_swept: None,
             runs: HashMap::new(),
@@ -698,6 +703,7 @@ impl Hub {
         hub.follows = follow::load(&hub.cfg.paths.home);
         hub.archived = archive_state::load(&hub.cfg.paths.home);
         hub.calendar = calendar_state::load(&hub.cfg.paths.home);
+        hub.connections = connections::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
         for t in hub.tasks.values_mut() {
             t.worker = hub.placed.get(&t.id).map(|at| at.worker.clone());
@@ -1063,6 +1069,7 @@ impl Hub {
             HubMsg::Mention { repo, mention, thread } => self.mentioned(repo, *mention, *thread),
             HubMsg::SlackHeard(heard) => self.slack_heard(*heard),
             HubMsg::Calendar(heard) => self.calendar_heard(*heard),
+            HubMsg::Connection(heard) => self.connection_heard(*heard),
             HubMsg::SupportRead { ask, asker, thread, api } => self.support_read(*ask, asker, thread, api),
             HubMsg::Issues { repo, issues } => {
                 for i in issues {
@@ -2043,8 +2050,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TeamDecide { id, yes } => self.team_decide(client, &id, yes),
             Request::TeamSay { id, text } => self.team_say(client, &id, text),
             Request::TeamCall { workflow, with } => self.team_call(client, &workflow, with),
-            Request::Connections => Ok(self.connections()),
-            Request::ConnectionAdd { .. } | Request::ConnectionNew { .. } | Request::ConnectionRemove { .. } | Request::ConnectionKey { .. } | Request::ConnectionSignIn { .. } | Request::ConnectionSignedIn { .. } | Request::ConnectionMode { .. } => self.connection_change(client),
+            Request::Connections => Ok(self.connections(None)),
+            Request::ConnectionAdd { id } => self.connection_change(client, |home| crate::connection::add(home, &id)),
+            Request::ConnectionNew { name, server } => self.connection_change(client, |home| crate::connection::new(home, &name, &server)),
+            Request::ConnectionRemove { id: which } => return self.connection_remove(client, id, &which),
+            Request::ConnectionKey { id, key } => self.connection_key(client, &id, &key),
+            Request::ConnectionMode { id, mode } => self.connection_mode(client, &id, mode),
+            Request::ConnectionSignIn { .. } | Request::ConnectionSignedIn { .. } => self.only_a_person(client).and_then(|()| Err(RpcError::new(ErrorCode::Invalid, "signing in with the browser isn't here yet"))),
             Request::ConnectionTools { id } | Request::ConnectionCall { id, .. } => Err(RpcError::new(ErrorCode::NotFound, format!("there's no connection {id}"))),
             Request::DesignRemove { slug } => crate::design::remove(&self.cfg.paths.home, &slug).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignDefault { slug } => crate::design::set_default(&self.cfg.paths.home, slug.as_deref()).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
@@ -3480,9 +3492,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 let cwd = cwd.map(std::path::PathBuf::from);
                 tokio::spawn(async move {
                     let result = async {
-                        let s = crate::mcp_call::server_config(&server, &home, cwd.as_deref())?;
-                        let v = crate::mcp_call::call(&s, &tool, args, Duration::from_secs(60)).await.map_err(|e| format!("{server}: {e}"))?;
-                        Ok(crate::mcp_call::choices(&v, label.as_deref(), value.as_deref()))
+                        let s = crate::mcp::server_config(&server, &home, cwd.as_deref())?;
+                        let v = crate::mcp::call(&s, &tool, args, Duration::from_secs(60)).await.map_err(|e| format!("{server}: {e}"))?;
+                        Ok(crate::mcp::choices(&v, label.as_deref(), value.as_deref()))
                     }
                     .await;
                     let _ = tx.send(HubMsg::Choices { client, id, keep, result });
@@ -3499,7 +3511,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         let text = backend.one_shot(prompt, "haiku").await.map_err(|e| e.to_string())?;
                         let json = text.find('[').zip(text.rfind(']')).map(|(a, b)| &text[a..=b]).ok_or("the answer wasn't a list")?;
                         let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
-                        Ok(crate::mcp_call::choices(&v, Some("{{label}}"), Some("{{value}}")))
+                        Ok(crate::mcp::choices(&v, Some("{{label}}"), Some("{{value}}")))
                     }
                     .await;
                     let _ = tx.send(HubMsg::Choices { client, id, keep, result });

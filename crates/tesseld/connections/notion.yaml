@@ -1,0 +1,6 @@
+name: Notion
+about: Pages, databases and comments
+kind: Notes
+icon: notion
+server: https://mcp.notion.com/mcp
+sign_in: browser

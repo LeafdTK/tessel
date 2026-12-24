@@ -1,0 +1,8 @@
+name: Supabase
+about: Databases, migrations and logs
+kind: Data
+icon: supabase
+server: https://mcp.supabase.com/mcp
+sign_in: browser
+tools:
+  destroy: [execute_sql, apply_migration, merge_branch, reset_branch, pause_project]

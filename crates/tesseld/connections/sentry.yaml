@@ -1,0 +1,6 @@
+name: Sentry
+about: Errors, where they come from and who sees them
+kind: Monitoring
+icon: sentry
+server: https://mcp.sentry.dev/mcp
+sign_in: browser

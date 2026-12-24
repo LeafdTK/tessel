@@ -1,0 +1,15 @@
+name: GitHub
+about: Issues, pull requests, code and actions
+kind: Code
+icon: github
+server: https://api.githubcopilot.com/mcp/
+sign_in: key
+key: { from: "https://github.com/settings/personal-access-tokens/new", hosts: [api.github.com] }
+events:
+  assigned:
+    name: An issue is assigned to you
+    every: 5m
+    get: https://api.github.com/issues
+    title: title
+    url: html_url
+    body: body
