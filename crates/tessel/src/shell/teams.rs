@@ -435,7 +435,7 @@ impl Shell {
             }
         };
         let live = self.task_live(t);
-        let who = (live || mark == Mark::Needs).then(|| crew.members.iter().find(|m| m.role.as_deref() == Some(role)).map(|m| m.name.clone())).flatten();
+        let who = (live || mark == Mark::Needs).then(|| crew.members.iter().find(|m| m.has_role(role)).map(|m| m.name.clone())).flatten();
         let line = match mark {
             Mark::Needs => sentence(&self.need_lead(t, false)),
             Mark::Working | Mark::Checking | Mark::Paused => self.goal_doing(t),

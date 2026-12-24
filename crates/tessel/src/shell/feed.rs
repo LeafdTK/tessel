@@ -253,7 +253,7 @@ impl Shell {
     }
 
     fn who_is(&self, who: &Who) -> (String, String) {
-        let role = |id: &str| self.tasks.iter().find(|t| t.id == id).map_or_else(|| "Builder".to_owned(), |t| self.agent_of(t).role);
+        let role = |id: &str| self.tasks.iter().find(|t| t.id == id).map_or_else(|| "Engineer".to_owned(), |t| self.agent_of(t).role);
         match who {
             Who::You => ("you".into(), "you".into()),
             Who::Escher => (escher::NAME.into(), escher::NAME.into()),

@@ -183,7 +183,7 @@ impl Shell {
             let mut peers: Vec<&Task> = self.tasks.iter().filter(|x| x.repo == t.repo && x.parent == t.parent && !x.walk && !self.is_goal(x) && x.state != TaskState::Dropped).collect();
             peers.sort_by_key(|x| (x.created_ms, x.id.clone()));
             let n = peers.iter().position(|x| x.id == t.id).map_or(1, |i| i + 1);
-            format!("Builder {n}")
+            format!("Engineer {n}")
         };
         let doing = match mood {
             Mood::Needs | Mood::Done => t.title.clone(),

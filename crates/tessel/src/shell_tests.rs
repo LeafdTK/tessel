@@ -5335,7 +5335,7 @@ fn work_that_waits_on_you_belongs_to_a_member(cx: &mut TestAppContext) {
     rig.shell.read_with(cx, |s, _| {
         let state = s.crew_state(s.crew("engineering").unwrap());
         let mine: Vec<_> = state.jobs.iter().filter(|j| j.mark == Mark::Needs).collect();
-        assert!(!mine.is_empty() && mine.iter().all(|j| j.who.as_deref() == Some("Builder")), "whoever built it is the one who waits");
+        assert!(!mine.is_empty() && mine.iter().all(|j| j.who.as_deref() == Some("Engineer")), "whoever built it is the one who waits");
     });
 }
 

@@ -35,28 +35,25 @@ fn step(name: &str, by: &str) -> Value {
 
 fn all() -> Value {
     let what = json!([{"id": "what", "label": "What it should do", "kind": "long", "placeholder": "Export the table as CSV"}, {"id": "repo", "label": "Repository", "kind": "text", "placeholder": "~/code/app"}]);
-    let mut feature = flow("engineering/feature", "Build a feature", "hammer", "A spec first, then the change, tested and reviewed", json!([step("Write the spec", "Planner"), {"id": "file", "name": "File the work", "does": {"kind": "task", "text": "{{what}}"}}]), json!([]));
+    let mut feature = flow("engineering/feature", "Build a feature", "hammer", "One engineer plans and builds it, and someone else reviews it", json!([{"id": "file", "name": "File the work", "does": {"kind": "task", "text": "{{what}}"}}]), json!([]));
     feature["inputs"] = what;
     json!([
-        {"id": "engineering", "name": "Engineering", "kind": "Code", "icon": "hammer", "about": "Plans, builds, tests and reviews changes to your code, and opens the pull requests.", "goal": "Every change works when someone uses it, not only when its tests pass.",
+        {"id": "engineering", "name": "Engineering", "kind": "Code", "icon": "hammer", "about": "Builds and fixes things in your code from start to finish, has someone else review the work, and opens the pull request.", "goal": "Every change works when someone uses it, not only when its tests pass.",
             "members": [
-                {"name": "Planner", "role": "plan", "does": "Turns what you asked for into a spec that says what changes and for whom."},
-                {"name": "Builder", "role": "build", "does": "Writes the change in a workspace of its own, in the style of the code around it."},
-                {"name": "Tester", "role": "test", "does": "Runs the app and uses the change the way a person would."},
-                {"name": "Designer", "role": "look", "does": "Looks at every screen the change touches and sends back what looks wrong."},
-                {"name": "Reviewer", "role": "review", "does": "Reads the whole change without having seen it before."}
+                {"name": "Engineer", "role": "plan, build", "does": "Takes a change from start to finish. Reads the code, looks up what isn't in it, plans, builds, and tries it out."},
+                {"name": "Reviewer", "role": "test, look, review", "does": "Hasn't seen the work before. Reads the whole change for bugs and security holes, uses the app the way a person would, and looks at every screen it touches."}
             ],
             "projects": ["shop", "lantern"], "calls": ["general"], "lead": sid(90),
-            "workflows": [feature, flow("engineering/fix", "Fix a bug", "bug", "Reproduces it, finds the cause, then fixes that", json!([step("Find the cause", "Planner")]), json!([])), flow("engineering/checkup", "Check a repository", "activity", "Runs what it has, and files whatever is broken", json!([step("Check", "Tester")]), json!([]))],
+            "workflows": [feature, flow("engineering/fix", "Fix a bug", "bug", "Reproduces it, finds the cause, then fixes that", json!([step("Find the cause", "Engineer")]), json!([])), flow("engineering/checkup", "Check a repository", "activity", "Runs what it has, and files whatever is broken", json!([step("Check", "Reviewer")]), json!([]))],
             "memory": ["Migrations on the shop database need a lock timeout", "The shop's end-to-end tests want the payment stub running first, or each of them waits for a minute", "Sam reviews anything that touches refunds"]},
-        {"id": "general", "name": "General", "kind": "Everyday", "icon": "compass", "about": "Looks things up, writes things down, and checks both before you see them.", "goal": "An answer you can act on, with where it came from.",
-            "members": [{"name": "Researcher", "does": "Goes to the primary source and keeps the link beside every claim."}, {"name": "Writer", "does": "Writes in plain words, with the point first."}, {"name": "Checker", "does": "Opens the sources and tries to prove each claim wrong."}],
+        {"id": "general", "name": "General", "kind": "Everyday", "icon": "compass", "about": "Finds things out and writes them up, and has someone else check the work before you see it.", "goal": "An answer you can act on, with where it came from.",
+            "members": [{"name": "Generalist", "does": "Does the whole job. Goes to the primary source, keeps the link beside every claim, and writes it up with the point first."}, {"name": "Checker", "does": "Opens the sources and tries to prove each claim wrong."}],
             "lead": sid(91),
-            "workflows": [flow("general/look-into", "Look into something", "search", "An answer with its sources, checked by someone who didn't write it", json!([step("Research", "Researcher"), step("Check", "Checker"), step("Answer", "Writer")]), json!([])), flow("general/write", "Write something", "pencil", "A draft, read by someone who wasn't there, then the final version", json!([step("Draft", "Writer"), step("Read it cold", "Checker"), step("Finish it", "Writer")]), json!([]))]},
+            "workflows": [flow("general/look-into", "Look into something", "search", "An answer with its sources, checked by someone who didn't write it", json!([step("Research and write", "Generalist"), step("Check", "Checker"), step("Answer", "Generalist")]), json!([])), flow("general/write", "Write something", "pencil", "A draft, read by someone who wasn't there, then the final version", json!([step("Draft", "Generalist"), step("Read it cold", "Checker"), step("Finish it", "Generalist")]), json!([]))]},
         {"id": "gdpr", "name": "GDPR requests", "kind": "Compliance", "icon": "shield", "about": "Reads people's data requests, finds what you hold on them, and drafts the reply for you to send.", "goal": "Every request answered within a month, with nothing sent before you've read it.",
-            "members": [{"name": "Reader", "does": "Works out who is asking, which right they're using, and when an answer is due."}, {"name": "Finder", "does": "Looks for the person in every place it can reach. Never guesses a match."}, {"name": "Drafter", "does": "Writes the reply in plain words, answering exactly what was asked."}, {"name": "Checker", "does": "Compares the reply with the request, and looks for other people's data in it."}],
+            "members": [{"name": "Handler", "does": "Takes a request from start to finish: who is asking, what is held on them, and a reply in plain words. Never guesses a match."}, {"name": "Checker", "does": "Compares the reply with the request, and looks for other people's data in it."}],
             "access": {"private": true, "folders": ["/Users/you/legal/data-map"], "servers": {"mail": ["search", "read_thread"]}}, "runs_a_day": 5,
-            "workflows": [flow("gdpr/requests", "Answer requests", "shield", "From what's in the inbox folder to a reply that waits for you", json!([step("Read what came in", "Reader"), step("Find their data", "Finder"), step("Draft the replies", "Drafter"), step("Check them", "Checker")]), json!([]))],
+            "workflows": [flow("gdpr/requests", "Answer requests", "shield", "From what's in the inbox folder to a reply that waits for you", json!([step("Read, find and draft", "Handler"), step("Check them", "Checker")]), json!([]))],
             "memory": ["Customers from before 2024 are still in the old shop's export"]},
         {"id": "deadlines", "name": "Deadlines", "kind": "Everyday", "icon": "calendar", "about": "Keeps the list of what's due, starts the team that does the work early enough, and tells you what needs you today.", "goal": "Nothing is late, and you hear about it once.",
             "members": [{"name": "Keeper", "does": "Knows every date on the list, what has to happen before each one, and which team does it."}],
@@ -85,12 +82,12 @@ fn read(v: Value) -> Vec<Team> {
 
 fn plenty() -> Vec<Team> {
     let more = [
-        ("releases", "Releases", "Code", "rocket", "Collects what changed, writes the notes, and ships once you say so.", &["Collector", "Writer", "Shipper"][..]),
-        ("support", "Customer support", "Customers", "life-buoy", "Sorts what comes in, answers what it can from your docs, and hands you the rest with what it found.", &["Sorter", "Answerer", "Checker"]),
+        ("releases", "Releases", "Code", "rocket", "Collects what changed, writes the notes, and ships once you say so.", &["Releaser", "Checker"][..]),
+        ("support", "Customer support", "Customers", "life-buoy", "Sorts what comes in, answers what it can from your docs, and hands you the rest with what it found.", &["Answerer", "Checker"]),
         ("inbox", "Inbox", "Everyday", "inbox", "Reads your mail in the morning and says which three need you.", &["Reader"]),
-        ("dependencies", "Dependency updates", "Code", "package", "Updates one library at a time, reads its changelog, and proves the app still works.", &["Reader", "Builder", "Tester"]),
+        ("dependencies", "Dependency updates", "Code", "package", "Updates one library at a time, reads its changelog, and proves the app still works.", &["Engineer", "Reviewer"]),
         ("invoices", "Invoices", "Money", "receipt", "Matches what you're billed with what you ordered, and asks about what doesn't add up.", &["Matcher", "Checker"]),
-        ("incidents", "Incidents", "Code", "siren", "Looks at the logs when an alert fires and writes down what broke and why.", &["Watcher", "Investigator", "Writer"]),
+        ("incidents", "Incidents", "Code", "siren", "Looks at the logs when an alert fires and writes down what broke and why.", &["Investigator"]),
     ];
     read(Value::Array(more.into_iter().map(|(id, name, kind, icon, about, who)| json!({"id": id, "name": name, "kind": kind, "icon": icon, "about": about, "goal": about, "members": who.iter().map(|w| json!({"name": w})).collect::<Vec<_>>()})).collect()))
 }
@@ -152,10 +149,10 @@ fn mornings() -> [u64; 2] {
 }
 
 pub fn sessions(name: &str) -> Vec<SessionSummary> {
-    let look = |n, goal: &str, at: usize, ago| run(n, "general/look-into", "Look into something", goal, &[("Research", if at > 0 { "done" } else { "working" }), ("Check", if at > 1 { "done" } else if at == 1 { "working" } else { "waiting" }), ("Answer", if at > 2 { "done" } else { "waiting" })], ago);
+    let look = |n, goal: &str, at: usize, ago| run(n, "general/look-into", "Look into something", goal, &[("Research and write", if at > 0 { "done" } else { "working" }), ("Check", if at > 1 { "done" } else if at == 1 { "working" } else { "waiting" }), ("Answer", if at > 2 { "done" } else { "waiting" })], ago);
     let gdpr = |n, goal: &str, at: usize, ago| {
         let state = |i: usize| if i < at { "done" } else if i == at { "working" } else { "waiting" };
-        run(n, "gdpr/requests", "Answer requests", goal, &[("Read what came in", state(0)), ("Find their data", state(1)), ("Draft the replies", state(2)), ("Check them", state(3))], ago)
+        run(n, "gdpr/requests", "Answer requests", goal, &[("Read, find and draft", state(0)), ("Check them", state(1))], ago)
     };
     let [latest, before] = mornings();
     let mut out = vec![
@@ -163,14 +160,14 @@ pub fn sessions(name: &str) -> Vec<SessionSummary> {
         look(71, "What changed in the App Store review rules this month", 3, 5 * HOUR),
         look(72, "Hotels near the venue that take groups of twelve", 3, 26 * HOUR),
         run(73, "general/write", "Write something", "The announcement for customers on the old plan", &[("Draft", "done"), ("Read it cold", "done"), ("Finish it", "done")], 50 * HOUR),
-        gdpr(74, "Data requests, week 51", 4, 90 * HOUR),
+        gdpr(74, "Data requests, week 51", 2, 90 * HOUR),
         run(75, "deadlines/morning", "Go through the list", "Go through the list", &[("Go through the list", "done")], latest),
         run(76, "deadlines/morning", "Go through the list", "Go through the list", &[("Go through the list", "done")], before),
     ];
     if name == "room-private" {
-        out.push(run(77, "gdpr/requests", "Answer requests", "Data requests, week 50", &[("Read what came in", "done"), ("Find their data", "failed"), ("Draft the replies", "waiting"), ("Check them", "waiting")], 200 * HOUR));
+        out.push(run(77, "gdpr/requests", "Answer requests", "Data requests, week 50", &[("Read, find and draft", "failed"), ("Check them", "waiting")], 200 * HOUR));
     } else {
-        let mut asks = gdpr(78, "Data requests, week 52", 3, 2 * MIN);
+        let mut asks = gdpr(78, "Data requests, week 52", 1, 2 * MIN);
         asks.asking = Some(tessel_proto::RequestId::from("p1"));
         asks.run_state = RunState::NeedsPermission;
         asks.activity = Some("wants to: send reply in mail: Re: Delete my account please".into());
@@ -200,7 +197,7 @@ pub fn lead() -> SessionSnapshot {
     let items = vec![
         item(1, asked("Find us a queue library. We run about a million jobs a day and it can't lose any when a machine restarts.")),
         item(2, ItemBody::Tool { tool: "mcp__tessel__tessel_team".into(), input: json!({"op": "call", "workflow": "general/look-into"}), status: ToolStatus::Ok, output: None, started_ms: None, finished_ms: None }),
-        item(3, said("I started **Look into something** on it. The Researcher compares three that people run at that size; the Checker then opens every source. You get one recommendation with what it rests on.")),
+        item(3, said("I started **Look into something** on it. The Generalist compares three that people run at that size; the Checker then opens every source. You get one recommendation with what it rests on.")),
         item(4, asked("Prefer something that works with Postgres, we don't want to run Redis.")),
         item(5, said("Passed that on. It rules out one of the three, so the comparison is now between the two that keep their jobs in Postgres.")),
     ];
