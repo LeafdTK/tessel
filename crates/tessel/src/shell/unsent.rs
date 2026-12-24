@@ -1,4 +1,5 @@
 use super::remarks::{About, Remark};
+use super::viewer::Spot;
 use super::*;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ pub(crate) struct Unsent {
     drafts: BTreeMap<SessionId, String>,
     chats: BTreeMap<SessionId, Vec<Remark>>,
     tasks: BTreeMap<String, Vec<Remark>>,
+    pictures: BTreeMap<String, Vec<Spot>>,
 }
 
 fn read(path: &Path) -> Unsent {
@@ -32,6 +34,8 @@ impl Unsent {
         self.drafts.retain(|id, _| !ids.contains(id));
         self.chats.retain(|id, _| !ids.contains(id));
         self.tasks.retain(|id, _| !had.tasks.contains_key(id));
+        self.pictures.retain(|id, _| !had.pictures.contains_key(id));
+        self.pictures.extend(mine.pictures);
         self.drafts.extend(mine.drafts);
         self.chats.extend(mine.chats);
         self.tasks.extend(mine.tasks);
@@ -50,11 +54,12 @@ impl Shell {
         self.drafts.extend(was.drafts.clone());
         let kept = was.chats.iter().map(|(id, r)| (About::Chat(*id), r.clone())).chain(was.tasks.iter().map(|(id, r)| (About::Task(id.clone()), r.clone())));
         self.remarks.put_back(kept);
+        self.viewer.put_back(was.pictures.clone());
         self.unsent = was;
     }
 
     fn unsent_now(&self, cx: &App) -> Unsent {
-        let mut now = Unsent { drafts: self.drafts.iter().map(|(id, t)| (*id, t.clone())).collect(), ..Default::default() };
+        let mut now = Unsent { drafts: self.drafts.iter().map(|(id, t)| (*id, t.clone())).collect(), pictures: self.viewer.all(), ..Default::default() };
         if let Some(open) = self.model.open.as_ref().map(|o| o.id).or(self.awaiting) {
             let text = self.draft_to_set.clone().unwrap_or_else(|| self.composer.read(cx).value().to_string());
             now.drafts.insert(open, text);

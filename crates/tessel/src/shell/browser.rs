@@ -289,7 +289,7 @@ impl Shell {
 
     /// what covers the whole window now: a page steps aside for it.
     pub(crate) fn page_covered(&self) -> bool {
-        self.palette_ui.open || self.sheet.is_some() || self.settings_open || self.overview_shown()
+        self.palette_ui.open || self.sheet.is_some() || self.viewer.showing() || self.settings_open || self.overview_shown()
     }
 
     fn make_page(&mut self, session: SessionId, start: Option<String>) -> Result<(), String> {

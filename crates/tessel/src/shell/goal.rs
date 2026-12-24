@@ -9,6 +9,10 @@ use tessel_proto::task::{Lesson, Task, TaskAct, TaskEvent, TaskEventKind as Kind
 use tessel_proto::{Request, Response};
 
 const LINES: usize = 8;
+const SAID: usize = 3;
+const RAIL_TASKS: usize = 6;
+const ROW_H: f32 = 28.;
+const RESULTS_W: f32 = 224.;
 const LANES_LEAST: f32 = 680.;
 const SCREEN_H: f32 = 420.;
 const WATCHED: Duration = Duration::from_millis(2500);
@@ -195,19 +199,62 @@ pub(crate) fn walk_brief(tried: &[Tried]) -> Option<String> {
     }
     let mut out = if works == tried.len() { format!("All {works} things work.") } else { format!("{works} of {} things work.", tried.len()) };
     for t in tried.iter().filter(|t| !real(t)) {
-        out.push_str(&format!("\n\n**{}**: {}", t.title, if t.ok { "not tried for real".to_owned() } else { what_broke(&t.said) }));
+        out.push_str(&format!("\n\n**{}**: {}", t.title, if t.ok { "not tried for real".to_owned() } else { broke(t) }));
     }
     Some(out)
 }
 
 fn what_broke(said: &str) -> String {
-    const SIGNS: [&str; 12] = ["n't ", " not ", " never ", "nothing", " no ", "instead", " empty", "fail", "wrong", "missing", "crash", "error"];
+    const SIGNS: [&str; 13] = ["rather than", "n't ", " not ", " never ", "nothing", " no ", "instead", " empty", "fail", "wrong", "missing", "crash", "error"];
     let parts: Vec<&str> = said.split_inclusive(". ").collect();
-    let broke = parts.iter().find(|s| {
+    let broke = parts.iter().rev().find(|s| {
         let low = s.to_lowercase();
         SIGNS.iter().any(|w| low.contains(w)) && !low.starts_with("i did not") && !low.starts_with("i didn't")
     });
-    broke.or(parts.first()).map(|s| s.trim().to_owned()).unwrap_or_default()
+    let said = broke.or(parts.first()).map(|s| s.trim()).unwrap_or_default();
+    match said.split_once(", but ") {
+        Some((_, rest)) if rest.split_whitespace().count() > 3 => capital(rest),
+        _ => said.to_owned(),
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+pub(crate) fn broke(t: &Tried) -> String {
+    if t.plain.trim().is_empty() { what_broke(&t.said) } else { capital(t.plain.trim()) }
+}
+
+pub(crate) fn still_broken(tried: &[Tried]) -> Option<String> {
+    let bad: Vec<String> = tried.iter().filter(|t| !t.ok && !t.broken).map(|t| format!("**{}**: {}", t.title, broke(t))).collect();
+    (!bad.is_empty()).then(|| {
+        let more = bad.len().saturating_sub(SAID);
+        let shown = bad.into_iter().take(SAID).collect::<Vec<_>>().join("\n\n");
+        if more > 0 { format!("{shown}\n\nAnd {more} more") } else { shown }
+    })
+}
+
+pub(crate) fn purpose(spec: &str) -> String {
+    let told = |b: &str| {
+        let low = b.to_lowercase();
+        let first = low.lines().next().unwrap_or_default().to_owned();
+        first.contains(".tessel/") || first.contains("verbatim")
+    };
+    let mut blocks = spec.trim().split("\n\n").peekable();
+    while blocks.next_if(|b| told(b)).is_some() {}
+    blocks.collect::<Vec<_>>().join("\n\n").trim().to_owned()
+}
+
+fn first_words(spec: &str) -> String {
+    let prose = spec.split("\n\n").find_map(|b| {
+        let lines: Vec<&str> = b.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
+        let text = lines.join("\n");
+        let text = text.trim();
+        (!text.is_empty() && !text.starts_with(['-', '*', '|', '`', '>'])).then(|| text.to_owned())
+    });
+    clip(&prose.unwrap_or_else(|| spec.to_owned()), 4, 280)
 }
 
 fn proven<'a>(id: &str, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Tried> {
@@ -307,6 +354,35 @@ pub(super) fn last_lines(output: &[String], across: usize, room: usize) -> Vec<S
     }
     out.reverse();
     out
+}
+
+fn dense(p: &Palette, id: String, mark: Div, title: String, ink: Hsla) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    h_flex()
+        .id(SharedString::from(id))
+        .test_support()
+        .aria_label(SharedString::from(title.clone()))
+        .self_stretch()
+        .min_h(theme::z(ROW_H))
+        .mx(theme::z(-8.))
+        .px(theme::z(8.))
+        .py(theme::z(5.))
+        .gap(theme::z(8.))
+        .items_start()
+        .rounded(theme::z(theme::R_TILE))
+        .cursor_pointer()
+        .hover(|d| d.bg(p.hover))
+        .child(div().h(theme::z(18.)).flex().items_center().child(mark))
+        .child(div().flex_1().min_w_0().line_clamp(2).text_ellipsis().set(Type::Body).line_height(theme::z(18.)).text_color(ink).child(title))
+}
+
+fn columns(rows: Vec<AnyElement>, cols: usize) -> AnyElement {
+    if cols < 2 {
+        return v_flex().w_full().children(rows).into_any_element();
+    }
+    let half = rows.len().div_ceil(2);
+    let mut rows = rows.into_iter();
+    let first: Vec<AnyElement> = rows.by_ref().take(half).collect();
+    h_flex().w_full().items_start().gap(theme::z(24.)).child(v_flex().flex_1().min_w_0().children(first)).child(v_flex().flex_1().min_w_0().children(rows)).into_any_element()
 }
 
 impl Shell {
@@ -468,10 +544,11 @@ impl Shell {
         .inset_0();
         let p = self.palette.get();
         let over = settled(goal, &kids);
-        let split = kids.iter().any(|k| k.state != TaskState::Dropped);
-        let list = self.goal_list(goal, &kids, cx);
-        let asked = self.goal_asked(goal, cx);
         let beside = self.room_beside();
+        let split = kids.iter().any(|k| k.state != TaskState::Dropped);
+        let pictured = over && goal.shots.iter().any(|s| !self.shots_gone.contains(s));
+        let list = self.goal_list(goal, &kids, if pictured { 1 } else { 2 }, cx);
+        let asked = self.goal_asked(goal, cx);
         let asked_here = self.asked_here(goal, &kids).cloned();
         let talk = match &asked_here {
             Some(t) => self.with_question(self.goal_said(goal), t),
@@ -490,6 +567,7 @@ impl Shell {
         }
         let part = parts.iter().map(|(part, _)| *part).find(|x| *x == self.stage_part).unwrap_or_default();
         let mut all: Vec<Piece> = Vec::new();
+        let mut results: Option<Piece> = None;
         match part {
             Part::Activity => {
                 let field = (self.changing_task.is_none() && self.open_question().is_none()).then(|| self.talk_field(cx));
@@ -502,7 +580,29 @@ impl Shell {
                     all.extend(self.long_why(t, cx));
                 }
                 if over {
-                    all.extend([self.goal_pictures(goal, cx), list, self.goal_tasks("Tasks", &kids, cx), self.goal_lessons(), asked].into_iter().flatten());
+                    match (self.goal_pictures(goal, cx), list) {
+                        (Some(shown), Some(list)) if beside => all.push((
+                            SharedString::default(),
+                            None,
+                            h_flex()
+                                .w_full()
+                                .items_start()
+                                .gap(theme::z(24.))
+                                .child(div().flex_1().min_w_0().child(pieces(&p, vec![shown])))
+                                .child(div().w(theme::z(RESULTS_W)).flex_shrink_0().pt(theme::z(4.)).child(super::team::rail_part(&p, list.0, list.1, [list.2])))
+                                .into_any_element(),
+                        )),
+                        (Some(shown), list) => {
+                            all.push(shown);
+                            results = list;
+                        }
+                        (None, list) => all.extend(list),
+                    }
+                    all.extend(self.goal_lessons());
+                    all.extend(asked);
+                    if beside {
+                        all.extend(self.goal_steps(&kids, 2, usize::MAX, cx));
+                    }
                 } else {
                     let (first, asked) = if split { (None, asked) } else { (asked, None) };
                     all.extend(first);
@@ -516,15 +616,17 @@ impl Shell {
             }
         }
         let learned = self.goal.lessons.iter().rev().map(|l| sentence(&l.why)).collect();
-        let mut rail = vec![self.goal_facts(goal)];
+        let in_rail = |(title, side, body): Piece| super::team::rail_part(&p, title, side, [body]);
+        let mut rail: Vec<AnyElement> = results.map(in_rail).into_iter().collect();
+        rail.push(self.goal_facts(goal));
         let memory = if over { None } else { self.rail_memory(&goal.repo, learned, cx) };
         if beside {
             if part == Part::Overview {
                 all.extend(memory.map(|m| (SharedString::default(), None, m)));
             }
         } else {
-            if part == Part::Activity {
-                rail.extend(self.rail_steps(&kids, cx));
+            if part == Part::Activity || over {
+                rail.extend(self.goal_steps(&kids, 1, RAIL_TASKS, cx).map(in_rail));
             }
             rail.extend(memory);
         }
@@ -536,30 +638,32 @@ impl Shell {
         self.detail("goal-page".into(), Head { tabs, ..head }, Some(if part == Part::Overview && split && !over { LANES_LEAST } else { 0. }), Body::Scrolls(body), rail, talk)
     }
 
-    fn rail_steps(&self, kids: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn goal_steps(&self, kids: &[&Task], cols: usize, most: usize, cx: &mut Context<Self>) -> Option<Piece> {
         use super::frame::Mark;
         let p = self.palette.get();
         let mut kids: Vec<(Mark, &Task)> = kids.iter().filter(|k| k.state != TaskState::Dropped).map(|k| (self.mark_of(k), *k)).collect();
         kids.sort_by_key(|(m, t)| (match m { Mark::Needs => 0, Mark::Working => 1, _ if t.state.finished() => 3, _ => 2 }, t.created_ms));
+        let total = kids.len();
+        if total == 0 {
+            return None;
+        }
+        let key = "goal-steps".to_owned();
+        let open = self.stage_open.contains(&key);
+        let long = total > most.saturating_add(2);
+        if long && !open {
+            kids.truncate(most);
+        }
         let rows: Vec<AnyElement> = kids
             .into_iter()
             .map(|(m, t)| {
                 let id = t.id.clone();
-                h_flex()
-                    .id(SharedString::from(format!("step-{}", t.id)))
-                    .test_support()
-                    .aria_label(SharedString::from(t.title.clone()))
-                    .w_full()
-                    .gap(theme::z(8.))
-                    .items_start()
-                    .cursor_pointer()
+                dense(&p, format!("step-{}", t.id), super::frame::mark(m, self.task_live(t), &p), t.title.clone(), if t.state.finished() { p.secondary } else { p.label })
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
-                    .child(div().h(theme::z(18.)).flex().items_center().child(super::frame::mark(m, self.task_live(t), &p)))
-                    .child(div().flex_1().min_w_0().line_clamp(2).text_ellipsis().set(Type::Body).line_height(theme::z(18.)).text_color(if t.state.finished() { p.secondary } else { p.label }).child(t.title.clone()))
                     .into_any_element()
             })
             .collect();
-        (!rows.is_empty()).then(|| super::team::rail_part(&p, "Tasks", None, rows))
+        let side = long.then(|| self.goal_side(key, open, format!("Show all {total}"), "Show less", cx));
+        Some(("Tasks".into(), side, columns(rows, cols)))
     }
 
     pub(crate) fn goal_led<'a>(&self, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Task> {
@@ -632,9 +736,7 @@ impl Shell {
     }
 
     fn goal_pictures(&self, goal: &Task, cx: &mut Context<Self>) -> Option<Piece> {
-        let p = self.palette.get();
-        let (side, body) = self.stage_pictures(&goal.shots, None, &p, cx)?;
-        Some(("Screenshots".into(), Some(side), body))
+        self.stage_pictures(goal, &goal.shots, None, &self.palette.get(), cx)
     }
 
     pub(crate) fn goal_state(&self, goal: &Task, kids: &[&Task]) -> (super::frame::Mark, bool) {
@@ -865,52 +967,74 @@ impl Shell {
         Some((title.into(), Some(side), list.into_any_element()))
     }
 
-    fn goal_list(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Option<Piece> {
-        if goal.accept.is_empty() {
+    fn goal_list(&self, goal: &Task, kids: &[&Task], cols: usize, cx: &mut Context<Self>) -> Option<Piece> {
+        self.results(goal.accept.iter().map(|a| (a, proven(&a.id, goal, kids))).collect(), settled(goal, kids), cols, cx)
+    }
+
+    pub(crate) fn walk_results(&self, t: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !t.walk || t.tried.is_empty() {
+            return None;
+        }
+        let (title, side, body) = self.results(t.accept.iter().map(|a| (a, t.tried.iter().find(|x| x.id == a.id))).collect(), true, 1, cx)?;
+        Some(super::team::rail_part(&self.palette.get(), title, side, [body]))
+    }
+
+    fn results(&self, mut items: Vec<(&tessel_proto::task::Accept, Option<&Tried>)>, over: bool, cols: usize, cx: &mut Context<Self>) -> Option<Piece> {
+        use super::frame::Mark;
+        if items.is_empty() {
             return None;
         }
         let p = self.palette.get();
-        let mut list = page_card(&p);
-        let mut items: Vec<&tessel_proto::task::Accept> = goal.accept.iter().collect();
-        if settled(goal, kids) {
-            items.sort_by_key(|a| proven(&a.id, goal, kids).is_some_and(|t| t.ok && t.how != Some(How::StandIn)));
+        if over {
+            items.sort_by_key(|(_, t)| t.is_some_and(|t| t.ok && t.how != Some(How::StandIn)));
         }
-        for (i, a) in items.into_iter().enumerate() {
-            let t = proven(&a.id, goal, kids);
+        let mut rows = Vec::new();
+        for (a, t) in items {
             let (word, tone) = proven_word(t, &p);
+            let kind = match word {
+                "Works" => Mark::Done,
+                "Doesn't work" => Mark::Failed,
+                "Partly checked" => Mark::Rest,
+                _ => Mark::Queued,
+            };
             let key = format!("goal-item-{}", a.id);
             let open = self.stage_open.contains(&key);
-            let said = t.map(|t| (t.said.trim(), t.ok)).filter(|(s, _)| !s.is_empty()).map(|(s, ok)| if open || ok { sentence(&plain(s)) } else { sentence(&plain(&what_broke(s))) });
-            let expect = sentence(&plain(&a.expect));
-            let short = t.is_some_and(|t| !t.ok || t.how == Some(How::StandIn));
-            let under = |text: String| div().w_full().set(Type::Subheadline).text_color(p.secondary).child(text);
+            let fails = t.is_some_and(|t| !t.ok && !t.broken);
+            let said = t.filter(|t| !t.said.trim().is_empty() || !t.plain.trim().is_empty()).map(|t| if fails { broke(t) } else if t.plain.trim().is_empty() { capital(&plain(t.said.trim())) } else { capital(t.plain.trim()) });
+            let expect = capital(&plain(&a.expect));
+            let told = |name: &'static str, text: String| v_flex().w_full().child(div().set(Type::Subheadline).text_color(p.secondary).child(name)).child(div().w_full().set(Type::Body).line_height(theme::z(18.)).text_color(p.label).child(text));
             let k = key.clone();
-            list = list.child(
-                page_row(&p, i)
-                    .id(SharedString::from(key))
-                    .test_support()
-                    .items_start()
-                    .py(theme::z(14.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.stage_open.remove(&k) {
-                            this.stage_open.insert(k.clone());
-                        }
-                        cx.notify();
-                    }))
+            let odd = matches!(kind, Mark::Rest) || (over && matches!(kind, Mark::Queued));
+            rows.push(
+                v_flex()
+                    .w_full()
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(theme::z(4.))
-                            .child(div().w_full().set(Type::Body).text_color(p.label).child(a.title.clone()))
-                            .when(open && !expect.is_empty(), |d| d.child(under(format!("Expected: {expect}"))))
-                            .children(said.filter(|_| open || short).map(under)),
+                        dense(&p, key, super::frame::mark(kind, false, &p), a.title.clone(), p.label)
+                            .aria_label(SharedString::from(format!("{}: {word}", a.title)))
+                            .when(odd, |d| d.child(div().flex_shrink_0().h(theme::z(18.)).flex().items_center().set(Type::Subheadline).text_color(tone).child(word)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.stage_open.remove(&k) {
+                                    this.stage_open.insert(k.clone());
+                                }
+                                cx.notify();
+                            })),
                     )
-                    .child(div().flex_shrink_0().set(Type::Body).text_color(tone).child(word)),
+                    .when(open, |d| {
+                        d.child(
+                            v_flex()
+                                .w_full()
+                                .pl(theme::z(24.))
+                                .pt(theme::z(4.))
+                                .pb(theme::z(12.))
+                                .gap(theme::z(8.))
+                                .when(!expect.is_empty(), |d| d.child(told("Should", expect)))
+                                .children(said.map(|s| told(if fails { "Instead" } else { "Tried" }, s))),
+                        )
+                    })
+                    .into_any_element(),
             );
         }
-        Some(("Acceptance".into(), None, list.into_any_element()))
+        Some((if over { "Results" } else { "Acceptance" }.into(), None, columns(rows, cols)))
     }
 
     fn goal_lessons(&self) -> Option<Piece> {
@@ -927,14 +1051,15 @@ impl Shell {
     }
 
     fn goal_asked(&self, goal: &Task, cx: &mut Context<Self>) -> Option<Piece> {
-        let spec = goal.spec.trim();
+        let spec = purpose(&goal.spec);
+        let spec = spec.as_str();
         if spec.is_empty() || spec == goal.title.trim() {
             return None;
         }
         let p = self.palette.get();
         let key = format!("goal-asked-{}", goal.id);
         let open = self.stage_open.contains(&key);
-        let short = clip(spec, 4, 280);
+        let short = first_words(spec);
         let long = short.len() < spec.len();
         let text = if open { spec.to_owned() } else { short };
         let body = div().id("goal-asked").test_support().max_w(theme::z(700.)).set(Type::Prose).text_color(p.label).child(TextView::markdown(SharedString::from(format!("{key}-{open}")), text).selectable(true).style(theme::prose(&p)));
@@ -1064,6 +1189,23 @@ mod tests {
     }
 
     #[test]
+    fn a_request_reads_as_what_was_asked_for() {
+        let spec = purpose("First: write this spec, verbatim, to .tessel/goals/ports.md and commit it.\n\n# Ports\n\n## What and for whom\nA small app that shows every open port.\n\n## Stack\n- Rust");
+        assert!(spec.starts_with("# Ports") && spec.ends_with("- Rust"), "{spec}");
+        assert_eq!(first_words(&spec), "A small app that shows every open port.");
+        assert_eq!(first_words(&purpose("Show the pod's name")), "Show the pod's name");
+        assert_eq!(first_words("- one\n- two"), "- one\n- two");
+    }
+
+    #[test]
+    fn a_goal_says_what_still_breaks_in_plain_words() {
+        let tried = |title: &str, plain: &str| Tried { id: String::new(), title: title.into(), ok: false, said: "Pressed it. The row didn't go.".into(), plain: plain.into(), ms: 0, cost_usd: 0.0, holdout: false, broken: false, how: Some(How::Real) };
+        assert_eq!(still_broken(&[tried("Stop", ""), tried("Search", "typing finds nothing")]).as_deref(), Some("**Stop**: The row didn't go.\n\n**Search**: Typing finds nothing"));
+        assert_eq!(still_broken(&[]), None);
+        assert!(still_broken(&vec![tried("Stop", "stuck"); 5]).unwrap().ends_with("And 2 more"));
+    }
+
+    #[test]
     fn a_goal_links_to_its_repository() {
         assert_eq!(repo_page("https://github.com/acme/ports/pull/15").as_deref(), Some("https://github.com/acme/ports"));
         assert_eq!(repo_page("https://github.com/acme/ports"), None);
@@ -1075,6 +1217,7 @@ mod tests {
         assert_eq!(what_broke("Opened 8123 with a click. The panel matched `ps`. Clicking Copy left the clipboard empty (`xclip`). I did not try Ctrl+C."), "Clicking Copy left the clipboard empty (`xclip`).");
         assert_eq!(what_broke("It crashed on start."), "It crashed on start.");
         assert_eq!(what_broke("Looks odd."), "Looks odd.");
+        assert_eq!(what_broke("Run that way, the panel said 'The process isn't visible to this user.' There was no Stop button. The row is labelled correctly, but Stop is hidden rather than showing a permission-denied message."), "Stop is hidden rather than showing a permission-denied message.");
     }
 
     #[test]

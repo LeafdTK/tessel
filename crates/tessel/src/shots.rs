@@ -562,6 +562,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "goal-busy-terminal", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-busy-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-done", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "viewer", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "viewer-notes", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "new", launch: Launch::default, calls: &[] },
@@ -1038,7 +1040,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
                 _ => Default::default(),
             };
             if open {
-                s.stage_open.extend(["goal-timeline", "goal-item-search", "goal-item-wrap", "goal-asked-goal-busy"].map(str::to_owned));
+                s.stage_open.extend(["goal-item-root-owned-listener", "goal-item-search", "goal-item-wrap", "goal-asked-goal-busy"].map(str::to_owned));
             }
         });
         settle(cx, &window);
@@ -1076,6 +1078,27 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some(id));
     } else if matches!(screen.name, "board-task" | "board-task-changes" | "board-task-activity" | "board-swatches") {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("t1a2b".into()));
+    }
+    if screen.name.starts_with("viewer") {
+        settle(cx, &window);
+        let _ = window.update(cx, |s, _, cx| {
+            let id = std::env::var("TESSEL_SHOTS_PICK").unwrap_or_else(|_| "t1a2b".into());
+            let mut shown = s.tasks.iter().find(|t| t.id == id).map(|t| t.shots.clone()).unwrap_or_default();
+            if shown.is_empty() {
+                shown = ["cart", "checkout", "expired-code"].iter().flat_map(|n| [1100, 1440].map(|w| format!("{n}@{w}.png"))).collect();
+            }
+            s.open_viewer(id, shown, 1, cx);
+        });
+        settle(cx, &window);
+        fill(cx, &window, &mut cmds, &events);
+        if screen.name == "viewer-notes" {
+            let _ = window.update(cx, |s, window, cx| {
+                for (x, y, text) in [(0.93, 0.08, "Hide UDP looks disabled. Make it a toggle that shows whether it's on"), (0.86, 0.32, "Say which user can stop it, and keep a Stop button here that explains why it's off"), (0.3, 0.6, "Lots of empty room: use bigger rows")] {
+                    s.mark_spot(x, y, window, cx);
+                    s.viewer.input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx));
+                }
+            });
+        }
     }
     let part = match screen.name {
         "board-task-changes" => Some(crate::shell::task_page::Part::Changes),

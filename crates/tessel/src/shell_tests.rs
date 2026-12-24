@@ -3932,6 +3932,63 @@ fn only_pictures_on_screen_are_asked_for(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_picture_opens_big_and_what_is_marked_on_it_becomes_a_change(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use tessel_proto::task::{Task, TaskAct, TaskState};
+    let mut rig = watching(cx, "busy");
+    let shot = |n: &str, w: u32| format!("/home/vercel-sandbox/.tessel/shots/t1/{n}@{w}.png");
+    let task: Task = serde_json::from_value(json!({"id": "t1", "title": "A port list", "spec": "", "repo": "/work/api", "state": TaskState::Review, "created_ms": 1, "updated_ms": 1, "shots": [shot("list", 1100), shot("list", 1440), shot("detail", 1100), shot("detail", 1440)]})).unwrap();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![task.clone()] }) }]);
+    rig.shell.update(cx, |s, cx| s.open_task("t1".into(), cx));
+    rig.settle(cx);
+    assert!(rig.exists(cx, "stage-strip") && rig.exists(cx, "stage-size-1") && rig.exists(cx, "stage-shot"));
+    rig.click(cx, "stage-shot");
+    assert!(rig.exists(cx, "viewer") && !rig.exists(cx, "viewer-writing"));
+    rig.press(cx, "right");
+    assert!(rig.exists(cx, "viewer-size-3"), "the arrow goes to the next screen at the same size");
+    rig.click(cx, "viewer-picture");
+    assert!(rig.exists(cx, "viewer-writing"));
+    rig.typed(cx, "Bigger rows");
+    rig.press(cx, "enter");
+    assert!(rig.exists(cx, "viewer-note-1") && rig.exists(cx, "viewer-pin-1") && !rig.exists(cx, "viewer-writing"));
+    rig.click(cx, "viewer-picture");
+    rig.press(cx, "escape");
+    assert!(rig.exists(cx, "viewer") && !rig.exists(cx, "viewer-writing"), "escape leaves the note first");
+    rig.press(cx, "escape");
+    assert!(!rig.exists(cx, "viewer"));
+    rig.click(cx, "stage-comment");
+    assert!(rig.exists(cx, "viewer-note-1"), "a note waits until it's sent");
+    rig.asked();
+    let sent = |rig: &mut Rig| rig.asked().into_iter().find_map(|c| if let Cmd::Ask { req: Request::TaskAct { id, act: TaskAct::Change { text } }, .. } = c { Some((id, text)) } else { None });
+    rig.click(cx, "viewer-send");
+    let (id, text) = sent(&mut rig).unwrap();
+    assert!(id == "t1" && text.starts_with("Bigger rows (on “Detail”, 1440 wide, ") && text.contains("detail@1440.png"), "{text}");
+    assert!(!rig.exists(cx, "viewer"));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "task", result: Err("it can't be changed now".into()) }]);
+    rig.click(cx, "stage-comment");
+    assert!(rig.exists(cx, "viewer-note-1"), "a change that wasn't taken isn't lost");
+    rig.press(cx, "escape");
+    let merged = Task { state: TaskState::Landed, landed: Some("1a2b3c4".into()), ..task.clone() };
+    let goal = Task { id: "g1".into(), plan: true, ..task.clone() };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![goal, Task { parent: Some("g1".into()), ..merged.clone() }] }) }]);
+    rig.shell.update(cx, |s, cx| s.open_task("t1".into(), cx));
+    rig.settle(cx);
+    rig.click(cx, "stage-comment");
+    rig.asked();
+    rig.click(cx, "viewer-send");
+    assert_eq!(sent(&mut rig).unwrap().0, "g1", "a finished step's pictures change the goal it belongs to");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "task", result: Err("not now".into()) }]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![merged] }) }]);
+    rig.shell.update(cx, |s, cx| s.open_task("t1".into(), cx));
+    rig.settle(cx);
+    rig.click(cx, "stage-comment");
+    rig.asked();
+    rig.click(cx, "viewer-send");
+    let told = rig.asked().into_iter().find_map(|c| if let Cmd::Ask { req: Request::Foreman { text, .. }, .. } = c { Some(text) } else { None }).unwrap();
+    assert!(told.starts_with("“A port list” (t1) is finished, and I want this changed:\n\nBigger rows"), "merged work can't be changed, so the main agent takes it: {told}");
+}
+
+#[gpui_kit::test]
 fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut TestAppContext) {
     use tessel_proto::task::{Task, TaskAct, TaskState};
     let a = session(1, "Fix login", RunState::Idle, None);

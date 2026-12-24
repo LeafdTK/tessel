@@ -20,12 +20,12 @@ pub(crate) struct Work<'a> {
     pub quiet: Option<AnyElement>,
 }
 
-pub(crate) fn rail_part(p: &Palette, title: &'static str, side: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+pub(crate) fn rail_part(p: &Palette, title: impl Into<SharedString>, side: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     v_flex()
         .w_full()
         .min_w_0()
         .gap(theme::z(8.))
-        .child(h_flex().w_full().h(theme::z(20.)).items_center().child(div().flex_1().set(Type::Headline).text_color(p.label).child(title)).children(side))
+        .child(h_flex().w_full().h(theme::z(20.)).items_center().child(div().flex_1().set(Type::Headline).text_color(p.label).child(title.into())).children(side))
         .children(rows)
         .into_any_element()
 }

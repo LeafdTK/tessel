@@ -31,6 +31,7 @@ mod palette;
 mod panel;
 mod proof;
 pub(crate) mod remarks;
+mod viewer;
 mod unsent;
 mod following;
 mod standing;
@@ -351,6 +352,7 @@ pub struct Shell {
     git_suggestion: Option<String>,
     pub(crate) palette_ui: palette::PaletteState,
     pub(crate) remarks: remarks::Remarks,
+    pub(crate) viewer: viewer::Viewer,
     pub(crate) allowed: Vec<tessel_proto::Allowed>,
     /// the pointer is over the transcript's message rail.
     rail_open: bool,
@@ -590,6 +592,7 @@ impl Shell {
         let browser_url = cx.new(|cx| InputState::new(window, cx).placeholder("Search or type an address"));
         let palette_ui = palette::PaletteState::new(window, cx);
         let remarks = remarks::Remarks::new(window, cx);
+        let viewer = viewer::Viewer::new(window, cx);
         let palette_input = palette_ui.input.clone();
         let shortcut_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
         let changes_search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
@@ -702,6 +705,14 @@ impl Shell {
             cx.subscribe_in(&task_change, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.change_task(window, cx);
+                }
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&viewer.input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
+                    this.keep_spot(window, cx);
                 }
                 if let InputEvent::Change = ev {
                     cx.notify();
@@ -997,6 +1008,7 @@ impl Shell {
             git_suggestion: None,
             palette_ui,
             remarks,
+            viewer,
             allowed: Vec::new(),
             rail_open: false,
             sheet: None,
@@ -3184,6 +3196,7 @@ impl Shell {
                 _ => self.project_name.update(cx, |s, cx| s.focus(window, cx)),
             }
         }
+        self.viewer.take_focus(window, cx);
         if std::mem::take(&mut self.focus_settings) {
             window.focus(&self.settings_focus, cx);
         }
@@ -3256,6 +3269,7 @@ impl Shell {
             .children(root)
             .when(show_overview, |d| d.child(self.overview_layer(now, cx)))
             .when(self.palette_ui.open, |d| d.child(self.palette_layer(window, cx)))
+            .children(self.viewer_layer(window, cx))
             .when_some(self.sheet, |d, sheet| d.child(self.sheet_layer(sheet, cx)))
             .when(self.settings_open, |d| d.child(self.settings_layer(cx)))
             .when(self.flow_open(), |d| d.child(self.setup_flow_layer(cx)))

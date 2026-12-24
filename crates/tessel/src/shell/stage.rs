@@ -681,8 +681,10 @@ fn png_shape(bytes: &[u8]) -> Option<(u32, u32)> {
     bytes.starts_with(b"\x89PNG").then(|| Some((side(16)?, side(20)?))).flatten()
 }
 
+pub(super) const ON_ITS_LIST: &str = " things on its list work for real.";
+
 fn walk_ask(ask: &str) -> Option<(String, String)> {
-    let (count, rest) = ask.trim().split_once(" things on its list work for real.")?;
+    let (count, rest) = ask.trim().split_once(ON_ITS_LIST)?;
     let (said, more) = rest.split_once("\n\n").unwrap_or((rest, ""));
     let mut lead = format!("{count} things work.");
     let mut why: Vec<String> = Vec::new();

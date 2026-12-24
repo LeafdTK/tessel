@@ -55,6 +55,7 @@ impl Shell {
     }
 
     pub(crate) fn task_answer(&mut self, result: Result<Response, String>) {
+        self.spots_answered(result.is_ok());
         match result {
             Ok(Response::Task { task }) => self.task_updated(task),
             Ok(_) => {}
