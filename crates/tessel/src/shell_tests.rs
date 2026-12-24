@@ -4213,7 +4213,7 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     rig.shell.read_with(cx, |s, _| {
         let sum = s.repo_tally(&s.tasks[0].repo);
         assert_eq!((sum.working, sum.checking, sum.asking), (2, 1, 1), "as many as its columns hold");
-        assert_eq!(sum.busy_words(), "2 working · 1 checking");
+        assert_eq!((sum.working, sum.checking), (2, 1));
     });
     rig.click(cx, "work-new");
     assert!(!rig.exists(cx, "team-page"));
@@ -4826,11 +4826,14 @@ fn a_room_talks_to_its_lead_and_keeps_what_you_were_writing(cx: &mut TestAppCont
     rig.click(cx, "team-send");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamSay { id, text }] if id == "general" && text == "find us a queue"));
     assert_eq!(says(&rig, cx), "");
-    assert!(rig.exists(cx, "room-talk"), "you see the chat you just wrote in");
+    assert!(rig.exists(cx, "room-talk") && rig.exists(cx, "goal-board"), "what's said is beside the work");
     rig.feed(cx, vec![UiEvent::Answer { tag: "crew.say", result: Ok(Response::Foreman { session: Some(crate::shots::sid(91)) }) }]);
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
+    widen(&mut rig, cx, 1000.);
+    rig.click(cx, "room-chat");
+    assert!(rig.exists(cx, "room-talk") && !rig.exists(cx, "goal-board"), "one at a time when there's no room for both");
     rig.click(cx, "room-work");
-    assert!(!rig.exists(cx, "room-talk"));
+    assert!(!rig.exists(cx, "room-talk") && rig.exists(cx, "goal-board"));
 }
 
 #[gpui_kit::test]
@@ -4862,9 +4865,8 @@ fn a_needs_you_row_has_the_same_action_on_every_page(cx: &mut TestAppContext) {
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
     assert_eq!(acts(&mut rig, cx), now);
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "engineering"})).unwrap();
-    assert!(rig.exists(cx, "team-needs"));
-    assert_eq!(acts(&mut rig, cx), now, "a room offers what Now does");
-    rig.click(cx, SharedString::from(format!("team-need-{}", wants[0])));
+    assert!(wants.iter().all(|id| rig.exists(cx, SharedString::from(format!("goal-card-{id}")))), "a room has them all on its board");
+    rig.click(cx, SharedString::from(format!("goal-card-{}", wants[0])));
     assert!(rig.exists(cx, "task-change"), "and its row opens the task");
 }
 
@@ -4874,16 +4876,16 @@ fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
     let s = crate::shots::sid(78);
     rig.click(cx, "stage-teams");
     rig.click(cx, "team-gdpr");
-    assert!(rig.exists(cx, "team-needs"));
+    assert!(rig.exists(cx, SharedString::from(format!("work-chat-{s}"))));
     rig.asked();
-    assert!(!rig.exists(cx, SharedString::from(format!("team-allow-{s}"))), "a reply isn't sent before it could be read");
-    assert!(rig.exists(cx, SharedString::from(format!("team-read-{s}"))));
+    assert!(!rig.exists(cx, SharedString::from(format!("work-allow-{s}"))), "a reply isn't sent before it could be read");
+    assert!(rig.exists(cx, SharedString::from(format!("work-read-{s}"))));
     let mut runs = crate::shots::teams::sessions("teams").into_iter().find(|x| x.id == s).unwrap();
     runs.activity = Some("wants to: running rm -rf build".into());
     rig.feed(cx, vec![UiEvent::Session(runs)]);
-    rig.click(cx, SharedString::from(format!("team-allow-{s}")));
+    rig.click(cx, SharedString::from(format!("work-allow-{s}")));
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Answer { session, decision: PermissionDecision::Allow { .. }, .. } if *session == s)));
-    rig.click(cx, SharedString::from(format!("team-deny-{s}")));
+    rig.click(cx, SharedString::from(format!("work-deny-{s}")));
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Answer { session, decision: PermissionDecision::Deny { .. }, .. } if *session == s)));
 }
 

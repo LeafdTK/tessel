@@ -1282,7 +1282,7 @@ impl Shell {
                 self.factory_said = None;
                 self.goal_reset();
                 if self.factory_on() {
-                    self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 300 } });
+                    self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 600 } });
                     self.ask_foreman(String::new());
                     self.ask_teams();
                 }

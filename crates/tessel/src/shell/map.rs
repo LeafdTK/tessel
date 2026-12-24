@@ -63,14 +63,6 @@ impl Tally {
     pub(crate) fn busy(self) -> usize {
         self.working + self.checking
     }
-
-    pub(crate) fn busy_words(self) -> String {
-        match (self.working, self.checking) {
-            (n, 0) => format!("{n} working"),
-            (0, n) => format!("{n} checking"),
-            (w, c) => format!("{w} working · {c} checking"),
-        }
-    }
 }
 
 pub(crate) struct Team<'a> {
@@ -207,6 +199,10 @@ impl Shell {
         s.model.as_deref().map_or_else(|| "Agent".to_owned(), |m| self.model_name(m))
     }
 
+    pub(crate) fn chat_who(&self, s: &SessionSummary) -> (String, String) {
+        self.chat_member(s).unwrap_or_else(|| (s.id.to_string(), self.chat_agent_name(s)))
+    }
+
     fn chat_agent(&self, s: &SessionSummary) -> Agent {
         let mood = match self.chat_mark(s) {
             super::frame::Mark::Needs => Mood::Needs,
@@ -221,7 +217,8 @@ impl Shell {
             Mood::Working => s.activity.as_deref().map_or_else(|| s.goal.clone(), sentence),
             _ => "Done".to_owned(),
         };
-        Agent { key: s.id.to_string(), role: self.chat_agent_name(s), on: self.chat_title(s), doing, mood, opens: Opens::Chat(s.id), at_ms: super::frame::chat_since(s), made_ms: s.created_ms }
+        let (key, role) = self.chat_who(s);
+        Agent { key, role, on: self.chat_title(s), doing, mood, opens: Opens::Chat(s.id), at_ms: super::frame::chat_since(s), made_ms: s.created_ms }
     }
 
     pub(crate) fn planners<'a>(&self, team: &Team<'a>) -> impl Iterator<Item = &'a Task> {

@@ -10,11 +10,12 @@ use tessel_proto::task::{Task, TaskState};
 use tessel_proto::team::{Member, Team as Crew};
 use tessel_proto::{Request, Response, Trigger, Workflow};
 
+const ACROSS: usize = 3;
+const PERSON: f32 = 140.;
 pub(crate) const CREW: &str = "crew:";
 const CARD_W: f32 = 300.;
 const GAP: f32 = 16.;
 const FACES: usize = 6;
-const ROWS: usize = 12;
 const LISTED: usize = 6;
 const SEARCH_FROM: usize = 9;
 const REMEMBERED: usize = 6;
@@ -261,6 +262,15 @@ pub(crate) fn face_key(t: &Crew, m: &Member) -> String {
     format!("{}/{}", t.id, m.name)
 }
 
+fn in_rows(all: Vec<AnyElement>, across: usize, gap: f32) -> Vec<Div> {
+    let mut all = all.into_iter().peekable();
+    let mut rows = Vec::new();
+    while all.peek().is_some() {
+        rows.push(h_flex().w_full().items_start().gap(theme::z(gap)).children((0..across).map(|_| div().flex_1().min_w_0().children(all.next()))));
+    }
+    rows
+}
+
 impl Shell {
     pub(crate) fn crews(&self) -> &[Crew] {
         self.teams_page.here.as_deref().unwrap_or(&[])
@@ -289,6 +299,14 @@ impl Shell {
     pub(crate) fn crew_of_chat(&self, s: &SessionSummary) -> Option<&Crew> {
         let run = self.run_behind(s).and_then(|r| r.run.as_ref()).and_then(|r| r.team()).and_then(|id| self.crew(id));
         run.or_else(|| self.crew_at(super::map::chat_repo(s)))
+    }
+
+    pub(crate) fn chat_member(&self, s: &SessionSummary) -> Option<(String, String)> {
+        let run = self.run_behind(s)?.run.as_ref()?;
+        let t = self.crew(run.team()?)?;
+        let steps = &t.workflows.iter().find(|w| w.id == run.workflow)?.steps;
+        let name = steps.get(run.at).and_then(|x| x.by.as_deref()).or_else(|| steps.iter().rev().find_map(|x| x.by.as_deref()))?;
+        t.member(name).map(|m| (face_key(t, m), m.name.clone()))
     }
 
     fn crew_behind(&self, session: SessionId) -> Option<&Crew> {
@@ -392,7 +410,7 @@ impl Shell {
         out
     }
 
-    fn chat_job(&self, t: &Crew, s: &SessionSummary, seen: Mark) -> Job {
+    pub(crate) fn chat_job(&self, t: &Crew, s: &SessionSummary, seen: Mark) -> Job {
         let run = self.run_behind(s).and_then(|r| r.run.as_ref());
         let mark = if seen == Mark::Done && run.is_some_and(|r| r.failed.is_some()) { Mark::Failed } else { seen };
         let step = run.filter(|r| !r.done()).and_then(|r| r.steps.get(r.at));
@@ -794,7 +812,7 @@ impl Shell {
             .rounded(theme::z(theme::by_height(44.)))
             .border_1()
             .border_color(p.separator)
-            .bg(p.window)
+            .bg(p.raised)
             .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.teams_page.ask).id("team-ask").appearance(false)))
             .child(super::composer::submit(&p, "team-send", "Send", !self.teams_page.ask.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.crew_say(window, cx))).test_support())
             .into_any_element()
@@ -825,126 +843,11 @@ impl Shell {
         })
     }
 
-    fn needs_block(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.palette.get();
-        let needs: Vec<&Job> = s.jobs.iter().filter(|j| j.mark == Mark::Needs).collect();
-        if needs.is_empty() {
-            return None;
-        }
-        let ask = theme::needs(&p);
-        let key = format!("team-{}-needs", t.id);
-        let open = self.stage_open.contains(&key);
-        let over = needs.len().saturating_sub(LISTED);
-        let more = (over > 0).then(|| self.goal_more(key, open, format!("Show {over} more"), "Show fewer", cx));
-        let card =
-            v_flex()
-                .id("team-needs")
-                .test_support()
-                .w_full()
-                .rounded(theme::z(theme::R_CARD))
-                .border_1()
-                .border_color(ask.opacity(0.45))
-                .bg(ask.opacity(0.07))
-                .children(needs.into_iter().take(if open { usize::MAX } else { LISTED }).enumerate().map(|(i, j)| {
-                    let does = j.does.clone();
-                    let key = match &j.does {
-                        Doing::Run(s) => s.to_string(),
-                        Doing::Task(t) => t.clone(),
-                    };
-                    h_flex()
-                        .id(SharedString::from(format!("team-need-{key}")))
-                        .test_support()
-                        .aria_label(SharedString::from(j.title.clone()))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_job(&does, cx)))
-                        .w_full()
-                        .px(theme::z(14.))
-                        .py(theme::z(10.))
-                        .gap(theme::z(12.))
-                        .items_center()
-                        .when(i > 0, |d| d.border_t_1().border_color(ask.opacity(0.25)))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(theme::z(2.))
-                                .child(div().w_full().line_clamp(2).text_ellipsis().set(if j.code { Type::Code } else { Type::Body }).font_weight(FontWeight::MEDIUM).text_color(p.label).child(j.line.replace('`', "")))
-                                .child(div().w_full().truncate().set(Type::Subheadline).text_color(p.secondary).child(j.title.clone())),
-                        )
-                        .children(self.job_act(&j.does, cx))
-                }))
-                .into_any_element();
-        Some(v_flex().w_full().gap(theme::z(8.)).child(card).children(more).into_any_element())
-    }
-
-    fn job_act(&self, does: &Doing, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let x = match does {
-            Doing::Run(s) => Thing::Chat(self.model.sessions.iter().find(|x| x.id == *s)?),
-            Doing::Task(t) => Thing::Task(self.tasks.iter().find(|x| x.id == *t)?),
-        };
-        Some(self.need_act(&x, "team", false, cx))
-    }
-
     pub(crate) fn open_job(&mut self, does: &Doing, cx: &mut Context<Self>) {
         match does {
             Doing::Run(s) => self.open_agent(super::map::Opens::Chat(*s), cx),
             Doing::Task(t) => self.open_agent(super::map::Opens::Task(t.clone()), cx),
         }
-    }
-
-    fn job_row(&self, t: &Crew, j: &Job, first: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let does = j.does.clone();
-        let key = match &j.does {
-            Doing::Run(s) => s.to_string(),
-            Doing::Task(t) => t.clone(),
-        };
-        let who = j.who.as_deref().and_then(|w| t.member(w));
-        let line = match who {
-            Some(m) if !j.line.is_empty() => format!("{}: {}", m.name, j.line),
-            _ => j.line.clone(),
-        };
-        h_flex()
-            .id(SharedString::from(format!("team-job-{key}")))
-            .test_support()
-            .aria_label(SharedString::from(j.title.clone()))
-            .w_full()
-            .min_h(theme::z(super::frame::ROW_H))
-            .px(theme::z(14.))
-            .py(theme::z(8.))
-            .gap(theme::z(12.))
-            .items_center()
-            .when(!first, |d| d.border_t_1().border_color(p.separator))
-            .cursor_pointer()
-            .hover(|d| d.bg(p.hover))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_job(&does, cx)))
-            .child(mark(j.mark, j.live, &p))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(theme::z(2.))
-                    .child(div().w_full().truncate().set(Type::Body).text_color(p.label).child(j.title.clone()))
-                    .when(!line.is_empty(), |d| d.child(div().w_full().truncate().set(if j.code { Type::Code } else { Type::Subheadline }).text_color(if j.mark == Mark::Failed { p.failed } else { p.secondary }).child(line.replace('`', "")))),
-            )
-            .children(who.map(|m| face(&face_key(t, m), theme::z(20.), if j.mark == Mark::Needs { Mood::Needs } else { Mood::Working }, &p)))
-            .child(super::frame::time(&p, super::stage::age_of(j.at_ms, now_ms())))
-            .into_any_element()
-    }
-
-    fn job_list(&self, t: &Crew, title: &'static str, jobs: &[&Job], cx: &mut Context<Self>) -> Option<super::task_page::Piece> {
-        if jobs.is_empty() {
-            return None;
-        }
-        let p = self.palette.get();
-        let key = format!("team-{}-{title}", t.id);
-        let open = self.stage_open.contains(&key);
-        let long = jobs.len() > ROWS + 1;
-        let most = if long && !open { ROWS } else { usize::MAX };
-        let rows: Vec<AnyElement> = jobs.iter().take(most).enumerate().map(|(i, j)| self.job_row(t, j, i == 0, cx)).collect();
-        let n = div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(jobs.len().to_string()).into_any_element();
-        let more = long.then(|| self.goal_more(key, open, format!("Show {} more", jobs.len() - ROWS), "Show fewer", cx));
-        Some((title.into(), Some(n), v_flex().w_full().gap(theme::z(8.)).child(super::cards::frame(&p).w_full().overflow_hidden().children(rows)).children(more).into_any_element()))
     }
 
     fn broken(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {
@@ -998,78 +901,109 @@ impl Shell {
     pub(crate) fn room_el(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let s = self.crew_state(t);
-        let broken = !t.problems.is_empty();
-        let room = self.teams_page.room;
-        let (kind, word) = if broken {
-            (Mark::Needs, "Needs fixing".to_owned())
-        } else if s.tally.asking > 0 {
-            (Mark::Needs, if s.tally.asking == 1 { "1 needs you".to_owned() } else { format!("{} need you", s.tally.asking) })
-        } else if s.tally.busy() > 0 {
-            (Mark::Working, s.tally.busy_words())
-        } else {
-            (Mark::Rest, "Nothing running".to_owned())
-        };
-        let mut under: Vec<AnyElement> = Vec::new();
-        if let Some(w) = &self.teams_page.wrong {
-            under.push(self.notice_line(sentence(w)));
+        if !t.problems.is_empty() {
+            let under = self.teams_page.wrong.as_ref().map(|w| self.notice_line(sentence(w))).into_iter().chain([self.broken(t, cx)]).collect();
+            let head = Head { mark: mark(Mark::Needs, false, &p), word: "Needs fixing".into(), urgent: true, big: true, says: String::new(), under, tabs: None };
+            return self.detail(format!("room-{}", t.id), head, None, Body::Scrolls(self.room_board(&s, cx)), self.room_rail(t, true, &s, cx), None);
         }
-        if broken {
-            under.push(self.broken(t, cx));
-        } else if room == Room::Work {
-            under.extend(self.needs_block(t, &s, cx));
-            under.push(self.ask_box(cx));
-            under.extend(self.start_buttons(t, cx));
+        let room = div().id(SharedString::from(format!("room-{}", t.id))).test_support().size_full();
+        if self.room_beside() {
+            let page = self.room_work(t, &s, cx);
+            let talk = self.room_chat(t, &s, cx);
+            return room.child(self.with_talk(page, talk)).into_any_element();
         }
-        let tab = |id: &'static str, name: &'static str, side: Option<String>, to: Room, cx: &mut Context<Self>| {
-            detail_tab(&p, id, name, side, room == to).on_click(cx.listener(move |this, _, _, cx| {
+        let on = self.teams_page.room;
+        let tab = |id: &'static str, name: &'static str, to: Room, cx: &mut Context<Self>| {
+            detail_tab(&p, id, name, None, on == to).on_click(cx.listener(move |this, _, _, cx| {
                 this.teams_page.room = to;
                 cx.notify();
             }))
         };
-        let listed = s.jobs.iter().filter(|j| j.mark != Mark::Needs).count();
-        let tabs = (!broken).then(|| h_flex().gap(theme::z(20.)).child(tab("room-work", "Work", (listed > 0).then(|| listed.to_string()), Room::Work, cx)).child(tab("room-chat", "Chat", None, Room::Chat, cx)).into_any_element());
-        let head = Head { mark: mark(kind, kind == Mark::Working, &p), word: word.into(), urgent: kind == Mark::Needs, big: true, says: String::new(), under, tabs };
-        let body = if room == Room::Chat && !broken { Body::Fills(self.room_chat(t, cx)) } else { Body::Scrolls(self.room_work(t, &s, cx)) };
-        self.detail(format!("room-{}", t.id), head, None, body, self.room_rail(t, &s, cx), None)
+        let tabs = h_flex().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(6.)).gap(theme::z(20.)).border_b_1().border_color(p.separator).child(tab("room-work", "Work", Room::Work, cx)).child(tab("room-chat", "Conversation", Room::Chat, cx));
+        let body = if on == Room::Chat { self.room_chat(t, &s, cx) } else { self.room_work(t, &s, cx) };
+        room.child(v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().w_full().child(body))).into_any_element()
+    }
+
+    fn room_board(&self, s: &State, cx: &mut Context<Self>) -> AnyElement {
+        let kids: Vec<&Task> = s.jobs.iter().filter_map(|j| if let Doing::Task(id) = &j.does { self.tasks.iter().find(|x| x.id == *id) } else { None }).collect();
+        let chats: Vec<&SessionSummary> = s.jobs.iter().filter_map(|j| if let Doing::Run(id) = &j.does { self.model.summary(*id) } else { None }).collect();
+        if kids.is_empty() && chats.is_empty() { super::board::page_note(&self.palette.get(), "No work yet".into()) } else { self.lanes(&kids, &chats, None, false, cx) }
     }
 
     fn room_work(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let of = |f: &dyn Fn(Mark) -> bool| s.jobs.iter().filter(|j| f(j.mark)).collect::<Vec<_>>();
-        let (now, checking) = (of(&|m| m == Mark::Working), of(&|m| m == Mark::Checking));
-        let next = of(&|m| matches!(m, Mark::Paused | Mark::Queued | Mark::Draft | Mark::Snoozed));
-        let mut over = of(&|m| matches!(m, Mark::Done | Mark::Failed | Mark::Rest | Mark::Dropped));
-        over.sort_by_cached_key(|j| j.age());
-        let week = now_ms().saturating_sub(WEEK_MS);
-        let (lately, before): (Vec<&Job>, Vec<&Job>) = over.into_iter().partition(|j| j.at_ms >= week);
-        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Last 7 days", &lately, cx), self.job_list(t, "Earlier", &before, cx)].into_iter().flatten().collect();
-        if all.is_empty() {
-            return super::board::page_note(&p, if s.jobs.iter().any(|j| j.mark == Mark::Needs) { "Nothing else is going on" } else { "No work yet" }.into());
-        }
-        pieces(&p, all).into_any_element()
-    }
-
-    fn room_chat(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {
-        let items = t.lead.and_then(|s| self.items_of(s)).map(<[_]>::to_vec).unwrap_or_default();
-        let read = self.transcript_opts;
-        v_flex()
-            .id("room-talk")
-            .test_support()
+        let about = in_rows(self.room_rail(t, false, s, cx), ACROSS, 40.);
+        div()
+            .id("room-scroll")
             .size_full()
-            .min_w_0()
-            .child(div().id("room-log").flex_1().min_h_0().flex().flex_col().justify_end().overflow_y_scroll().child(self.talk_log(&items)))
-            .child(div().flex_shrink_0().w_full().max_w(px(read.width)).mx_auto().px(px(read.gutter)).pt(theme::z(12.)).child(self.ask_box(cx)))
+            .overflow_x_hidden()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .w_full()
+                    .px(theme::z(super::frame::GUTTER))
+                    .pt(theme::z(20.))
+                    .pb(theme::z(48.))
+                    .gap(theme::z(20.))
+                    .children(self.teams_page.wrong.as_ref().map(|w| self.notice_line(sentence(w))))
+                    .children((!t.members.is_empty()).then(|| self.people(t, s)))
+                    .children(self.start_buttons(t, cx))
+                    .child(self.room_board(s, cx))
+                    .child(v_flex().w_full().pt(theme::z(24.)).gap(theme::z(28.)).border_t_1().border_color(p.separator).children(about)),
+            )
             .into_any_element()
     }
 
-    fn room_rail(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn room_chat(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let said = self.crew_said(t, s);
+        let log = if said.is_empty() { div().w_full().set(Type::Body).text_color(p.secondary).child("Nothing said yet") } else { self.feed(&said, cx) };
+        let talk = self.talking(&format!("{CREW}{}", t.id), said.len(), log.into_any_element(), self.ask_box(cx));
+        div().id("room-talk").test_support().size_full().child(talk).into_any_element()
+    }
+
+    fn people(&self, t: &Crew, s: &State) -> AnyElement {
+        let p = self.palette.get();
+        let all: Vec<AnyElement> = t
+            .members
+            .iter()
+            .map(|m| {
+                let mood = self.mood_of(m, s);
+                let on = s.jobs.iter().find(|j| j.who.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(&m.name)) && job_order(j.mark) <= 1);
+                let tip = SharedString::from(m.does.clone());
+                h_flex()
+                    .id(SharedString::from(format!("person-{}", m.name)))
+                    .test_support()
+                    .w_full()
+                    .gap(theme::z(10.))
+                    .items_center()
+                    .when(!m.does.is_empty(), |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)))
+                    .child(face(&face_key(t, m), theme::z(34.), mood, &p))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(m.name.clone()))
+                            .child(div().w_full().truncate().set(Type::Subheadline).text_color(if mood == Mood::Needs { theme::needs(&p) } else { p.secondary }).child(on.map_or_else(|| "Free".to_owned(), |j| j.title.clone()))),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let gap = f32::from(theme::z(16.));
+        let talk = if self.room_beside() { super::feed::TALK_W } else { 0. };
+        let room = self.stage_w.get() - f32::from(theme::z(super::frame::GUTTER * 2. + talk)) + gap;
+        let fit = ((room / (f32::from(theme::z(PERSON)) + gap)) as usize).clamp(1, 5).min(t.members.len().max(4));
+        v_flex().id("room-people").test_support().w_full().gap(theme::z(12.)).children(in_rows(all, fit, 16.)).into_any_element()
+    }
+
+    fn room_rail(&self, t: &Crew, members: bool, s: &State, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette.get();
         let mut out: Vec<AnyElement> = Vec::new();
         let purpose = if t.goal.is_empty() { &t.about } else { &t.goal };
         if !purpose.is_empty() {
             out.push(rail_part(&p, "What it's for", None, [div().id("room-purpose").test_support().w_full().set(Type::Body).text_color(p.label).child(purpose.clone()).into_any_element()]));
         }
-        if !t.members.is_empty() {
+        if members && !t.members.is_empty() {
             let rows = t.members.iter().map(|m| {
                 let mood = self.mood_of(m, s);
                 let on = s.jobs.iter().find(|j| j.who.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(&m.name)) && job_order(j.mark) <= 1);

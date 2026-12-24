@@ -322,7 +322,7 @@ pub(crate) fn longest(since_ms: u64, made_ms: u64, id: impl std::fmt::Display) -
 }
 
 pub(crate) fn chat_since(s: &SessionSummary) -> u64 {
-    s.attention.as_ref().map(|a| a.since_ms).or(s.activity_since_ms).unwrap_or(s.updated_ms)
+    s.run.as_ref().and_then(|r| r.finished_ms).or(s.attention.as_ref().map(|a| a.since_ms)).or(s.activity_since_ms).unwrap_or(s.updated_ms)
 }
 
 fn part_asks(s: &SessionSummary) -> bool {

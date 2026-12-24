@@ -173,7 +173,8 @@ impl Shell {
     }
 
     fn chat_computer(&self, s: &SessionSummary, cx: &mut Context<Self>) -> AnyElement {
-        let agent = Agent { key: s.id.to_string(), role: self.chat_agent_name(s), on: self.chat_title(s), doing: s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence), mood: Mood::Working, opens: Opens::Chat(s.id), at_ms: s.updated_ms, made_ms: s.created_ms };
+        let (key, role) = self.chat_who(s);
+        let agent = Agent { key, role, on: self.chat_title(s), doing: s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence), mood: Mood::Working, opens: Opens::Chat(s.id), at_ms: s.updated_ms, made_ms: s.created_ms };
         let steps = self.steps(s.id, 6);
         let lines: Vec<String> = steps.iter().rev().skip(1).rev().map(|x| format!("{} {}", x.verb, x.what).trim().to_owned()).collect();
         let (said, code) = steps.last().map_or_else(|| (agent.doing.clone(), false), |x| (format!("{} {}", x.verb, x.what).trim().to_owned(), false));

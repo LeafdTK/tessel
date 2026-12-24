@@ -971,6 +971,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = events.send(UiEvent::Answer { tag: "teams", result: Ok(teams::answer(screen.name)) });
         settle(cx, &window);
         if let Some(room) = teams::room(screen.name) {
+            let family: Vec<String> = goal::family("busy").into_iter().map(|t| t.id).collect();
+            let events_of = family.into_iter().filter_map(|id| goal::answer(&Request::TaskEvents { since: None, task: Some(id), limit: 300 })).flat_map(|r| if let Response::TaskEvents { events } = r { events } else { vec![] }).collect();
+            let _ = events.send(UiEvent::Answer { tag: "task.events", result: Ok(Response::TaskEvents { events: events_of }) });
             let _ = events.send(UiEvent::Snapshot(Box::new(teams::lead())));
             let _ = window.update(cx, |s, _, cx| {
                 s.open_room(room, cx);

@@ -839,7 +839,7 @@ fn own_command(cmd: &str) -> Option<&'static str> {
 
 pub(crate) fn foreman_plain(text: &str) -> String {
     let text = ["\n\nTasks mentioned:", "\n\nThe project selected on screen", "\n\nThe task selected on screen"].iter().fold(text, |t, end| t.split(end).next().unwrap_or(t));
-    let text = if text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
+    let text = if text.starts_with("Your name is Escher. You run the software factory") || text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
     text.trim().to_owned()
 }
 
@@ -1198,6 +1198,9 @@ impl Shell {
         let start = items.len().saturating_sub(80);
         for it in &items[start..] {
             match &it.body {
+                ItemBody::User { text, .. } if super::feed::engine_told(text).is_some() => {
+                    log = log.child(h_flex().w_full().justify_center().set(Type::Subheadline).text_color(p.secondary).children(super::feed::engine_told(text)));
+                }
                 ItemBody::User { text, .. } => {
                     log = log.child(h_flex().w_full().justify_end().child(div().max_w(relative(0.8)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(p.fill).set(Type::Prose).text_color(p.label).child(self.by_name(&plain(text)))));
                 }

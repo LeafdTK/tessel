@@ -202,18 +202,22 @@ impl Shell {
         let title = self.chat_title(s);
         let p = self.palette.get();
         let id = s.id;
+        let job = self.crew_of_chat(s).map(|t| (t, self.chat_job(t, s, self.chat_mark(s))));
+        let failed = job.as_ref().filter(|(_, j)| j.mark == super::frame::Mark::Failed).map(|(_, j)| sentence(&j.line));
         let asks = super::request(s);
         let code = asks.as_ref().is_some_and(|(_, code)| *code);
         let (mood, line) = match lane {
             Lane::Needs => (Mood::Needs, asks.map(|(what, _)| what).or_else(|| s.attention.as_ref().and_then(|a| a.note.clone()))),
-            Lane::Working => (Mood::Working, s.activity.as_deref().map(sentence)),
+            Lane::Working => (Mood::Working, job.as_ref().map(|(_, j)| j.line.clone()).filter(|l| !l.is_empty()).or_else(|| s.activity.as_deref().map(sentence))),
+            _ if failed.is_some() => (Mood::Done, failed.clone()),
             Lane::Snoozed => (Mood::Waiting, None),
             _ if self.chat_mark(s) == super::frame::Mark::Fix => (Mood::Waiting, Some(self.with_fixes(s, String::new()))),
             _ => (Mood::Done, None),
         };
-        self.card_shell(format!("work-chat-{id}"), title, &id.to_string(), mood, self.chat_agent_name(s), (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())))
+        let (key, role) = self.chat_who(s);
+        self.card_shell(format!("work-chat-{id}"), title, &key, mood, role, (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())))
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
-            .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if code { Type::Code } else { Type::Subheadline }).text_color(if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
+            .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if code { Type::Code } else { Type::Subheadline }).text_color(if failed.is_some() { p.failed } else if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
             .when(s.asking.is_some() && !super::asks::told_whole(s), |d| {
                 d.child(v_flex().w_full().pt(theme::z(4.)).child(self.act_button(format!("work-read-{id}"), "Review", move |this, window, cx| this.open_chat(id, window, cx), cx)))
             })
