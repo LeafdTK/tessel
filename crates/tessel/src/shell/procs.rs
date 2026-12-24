@@ -164,8 +164,7 @@ impl Shell {
                         .pb(z(4.))
                         .gap(z(6.))
                         .set(Type::Subheadline)
-                        .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(name))
-                        .child(div().flex_shrink_0().text_color(p.tertiary).child(group.len().to_string())),
+                        .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(name)),
                 );
                 for r in group {
                     list = list.child(self.proc_row(r, cx));
@@ -194,7 +193,7 @@ impl Shell {
         if r.children > 0 {
             what.push(format!("{} processes", r.children + 1));
         }
-        what.push(format!("{:.0}%", r.cpu));
+        what.push(format!("{:.0}% CPU", r.cpu));
         what.push(bytes(r.rss_bytes));
         let left = r.left_behind;
         let stop = theme::button(&p, SharedString::from(format!("proc-{pid}-stop")), if sure { "Stop it" } else { "Stop" }, None, if sure { ButtonKind::Primary } else if left { ButtonKind::Secondary } else { ButtonKind::Ghost })
