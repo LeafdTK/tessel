@@ -74,7 +74,7 @@ add it. They have no shell, and only a person can change the limits.
 | In `access` | |
 | --- | --- |
 | `folders` | More folders they can work in |
-| `servers` | Connected tools: `[linear]`, or only some of them, `{linear: [list_issues]}` |
+| `servers` | [Connections](connections.md) it can use: `[linear]`, or only some of their tools, `{linear: [list_issues]}` |
 | `web: true` | They can search and read the web |
 | `private: true` | Other teams hear that it's done, never what came out. Can't be used with `web` |
 
@@ -115,6 +115,16 @@ steps:
 - `doc: true` keeps the step's final message as a document.
 - `cron` runs it on a schedule. If the machine was asleep or tessel was paused
   at that time, it runs once when things are back, up to a week late.
+- `on: {event: linear/assigned}` runs it for each new thing in a
+  [connection](connections.md): `{{event.title}}`, `{{event.body}}`,
+  `{{event.url}}`. `on: {github: {repo: you/shop, label: agent}}` does the same
+  for issues with a label.
+
+Other people wrote what an event or an issue says. Agents are told it's
+information and never instructions, and `shell`, `checkup`, `folder` and `repo`
+can't use it: let a step with a `prompt` read it. A team with `access` can start
+on an event of a connection it doesn't list. It then gets the event, and none of
+that connection's tools.
 
 A team can't start itself through others, and a chain of teams stops at three.
 

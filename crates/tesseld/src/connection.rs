@@ -595,6 +595,23 @@ mod tests {
     }
 
     #[test]
+    fn the_files_in_the_docs_work() {
+        let docs = include_str!("../../../docs/connections.md");
+        let files: Vec<&str> = docs.split("```yaml\n").skip(1).filter_map(|b| b.split("```").next()).collect();
+        let (flows, files): (Vec<&str>, Vec<&str>) = files.into_iter().partition(|f| f.contains("steps:"));
+        assert_eq!((files.len(), flows.len()), (2, 1));
+        for f in files {
+            let f = parse("work", f).unwrap();
+            assert!(f.problems.is_empty(), "{:?}", f.problems);
+        }
+        let w = crate::workflow::parse("triage", "/triage.yaml", flows[0]).unwrap();
+        assert!(w.problems.is_empty() && w.on.len() == 1, "{:?}", w.problems);
+        for f in shelf() {
+            assert!(docs.contains(&f.name), "{} isn't in the docs", f.name);
+        }
+    }
+
+    #[test]
     fn the_ones_tessel_comes_with_are_whole() {
         for f in shelf() {
             assert!(f.problems.is_empty(), "{}: {:?}", f.id, f.problems);

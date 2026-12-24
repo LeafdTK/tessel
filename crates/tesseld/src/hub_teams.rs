@@ -94,7 +94,12 @@ impl Hub {
             }
         }
         let shelf = crate::team::shelf_beside(&teams);
-        let drafts = if self.a_person(client) || self.asks_as_foreman(client) { crate::team::drafts(&self.cfg.paths.home) } else { Vec::new() };
+        let mut drafts = if self.a_person(client) || self.asks_as_foreman(client) { crate::team::drafts(&self.cfg.paths.home) } else { Vec::new() };
+        self.connections_read();
+        let others = self.other_servers();
+        for t in teams.iter_mut().chain(drafts.iter_mut().map(|d| &mut d.team)) {
+            t.problems.extend(self.team_lacks(t, &others));
+        }
         if let Some(c) = self.clients.get_mut(&client) {
             c.drafts_seen = drafts.iter().map(|d| (d.team.id.clone(), d.at_ms)).collect();
         }

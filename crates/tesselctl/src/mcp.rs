@@ -432,7 +432,14 @@ impl Server {
                         }
                         let yaml = args.get("yaml").and_then(Value::as_str).unwrap_or("").to_owned();
                         match self.ask(Request::TeamDraft { id: id.clone(), yaml, workflows, why: s("why") }).await {
-                            Ok(_) => format!("proposed {id}. it waits for the person: nothing of it runs before they say yes, and you hear what they chose"),
+                            Ok(reply) => {
+                                let lacks = match reply {
+                                    Response::Teams { drafts, .. } => drafts.into_iter().find(|d| d.team.id == id).map(|d| d.team.problems).unwrap_or_default(),
+                                    _ => Vec::new(),
+                                };
+                                let needs = if lacks.is_empty() { String::new() } else { format!(". tell them what it needs first, which only they can do: {}", lacks.join("; ")) };
+                                format!("proposed {id}. it waits for the person: nothing of it runs before they say yes, and you hear what they chose{needs}")
+                            }
                             Err(e) => anyhow::bail!("not proposed: {e:#}. op guide says how a team is written"),
                         }
                     }

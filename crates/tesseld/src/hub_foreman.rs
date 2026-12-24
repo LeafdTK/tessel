@@ -66,9 +66,10 @@ impl Hub {
         let teams = crate::team::all(&self.cfg.paths.home);
         let shelf = crate::team::shelf_beside(&teams);
         format!(
-            "\n\nYour name is {MAIN_AGENT}. {} {FOREMAN}{}\n\n{}{}{}{}{}",
+            "\n\nYour name is {MAIN_AGENT}. {} {FOREMAN}{}{}\n\n{}{}{}{}{}",
             if everywhere { EVERYWHERE } else { FOR_ONE },
             crate::team::brief(&teams, &shelf),
+            self.connections_brief(),
             crate::board::machines(std::path::Path::new("/")),
             self.projects_brief(),
             if everywhere { self.repos_brief() } else { String::new() },
@@ -132,6 +133,7 @@ impl Hub {
         if !self.is_foreman(session) {
             return String::new();
         }
+        self.connections_read();
         let brief = self.foreman_brief(self.is_everywhere(session));
         self.foremen_told.insert(session, told(&brief));
         brief
@@ -147,6 +149,7 @@ impl Hub {
         if running.is_empty() {
             return;
         }
+        self.connections_read();
         let mut briefs: HashMap<bool, u64> = HashMap::new();
         for s in running {
             let everywhere = self.is_everywhere(s);

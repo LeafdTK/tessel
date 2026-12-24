@@ -218,13 +218,15 @@ impl Hub {
 
     pub(super) fn triggers_response(&mut self) -> Response {
         self.load_trigger_workflows();
+        self.connections_read();
+        let waits = |t: &Trigger| if let Trigger::Event { event } = t { self.event_lacks(event).map(|why| format!("waiting: {why}")) } else { None };
         let triggers = self
             .triggers
             .workflows
             .iter()
             .flat_map(|(w, _)| {
                 let last = self.triggers.last.get(&w.path).cloned();
-                w.on.iter().map(move |t| tessel_proto::workflow::TriggerInfo { workflow: w.id.clone(), name: w.name.clone(), trigger: t.clone(), last_ms: last.as_ref().map(|l| l.0), last: last.as_ref().map(|l| l.1.clone()) })
+                w.on.iter().map(move |t| tessel_proto::workflow::TriggerInfo { workflow: w.id.clone(), name: w.name.clone(), trigger: t.clone(), last_ms: last.as_ref().map(|l| l.0), last: waits(t).or_else(|| last.as_ref().map(|l| l.1.clone())) })
             })
             .collect();
         Response::Triggers { triggers }

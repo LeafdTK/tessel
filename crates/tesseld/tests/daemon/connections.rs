@@ -1072,3 +1072,34 @@ async fn what_other_people_wrote_is_never_run_as_a_command_even_handed_on() {
     when("the folder stops", async || failed("front/open").await).await;
     assert!(!ran.exists());
 }
+
+#[tokio::test]
+async fn the_main_agent_hears_of_connections_and_a_team_can_be_proposed_before_its_own_is_there() {
+    let w = Working::start(|_| {}).await;
+    let c = w.person().await;
+    let home = w.cfg.paths.home.clone();
+    let f = Fake::start().await;
+    write_connection(&home, "work", &format!("name: Work\nserver: {}\nevents: {{ assigned: {{ name: One is yours, tool: list_issues }} }}\n", f.mcp()));
+    turn_on(&c, "work", Mode::Ask).await;
+    once(&c, "work", "being on", |x| x.status == Status::On).await;
+    let (foreman, worker) = foreman_and_worker(&w, &c).await;
+    let brief = told(&w, foreman, "args");
+    assert!(brief.contains("- Work (work) [events: work/assigned (One is yours)]\n") && brief.contains("Ready for the person to add: github [events: github/assigned"), "{brief}");
+    assert!(!told(&w, worker, "args").contains("Ready for the person to add"));
+
+    let team = "name: Desk\nabout: Sorts issues.\naccess: { servers: { linear: [], work: [], sentry: [] } }\n";
+    let flows = [("sort", "name: Sort\non: {event: [linear/assigned, work/assigned, work/gone]}\nsteps: [\"See {{event.title}}\"]\n")];
+    let said = w.asks_all(foreman, &[proposal("desk", team, &flows, "Issues come in all day. Add Linear first.")]).await;
+    let lacks = said[0]["yes"]["drafts"][0]["team"]["problems"].to_string();
+    for part in ["linear isn't added yet", "sentry isn't added yet", "Linear has no event called assigned", "Work has no event called gone. it has: assigned"] {
+        assert!(lacks.contains(part), "{part}: {lacks}");
+    }
+    c.request(Request::TeamDecide { id: "desk".into(), yes: true }).await.unwrap();
+    let lacks = teams_now(&c).await.0[0].problems.join("; ");
+    assert!(lacks.contains("linear isn't added yet"), "{lacks}");
+    let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
+    assert!(triggers[0].last.as_deref().unwrap().starts_with("waiting: Linear has no event") && triggers[1].last.is_none(), "{triggers:?}");
+    let s = run_team(&c, "desk/sort").await;
+    until(&c, s, "its agent, as what's missing stops nothing else", |s| s.warm).await;
+    w.stop().await;
+}

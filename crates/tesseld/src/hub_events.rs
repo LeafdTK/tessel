@@ -4,7 +4,7 @@ use crate::link::Link;
 use crate::mcp::Fail;
 use crate::triggers::Fired;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use tessel_proto::connection::{Does, Happening, Status};
+use tessel_proto::connection::{Does, Happening, SignIn, Status};
 use tessel_proto::{Trigger, Workflow};
 
 const AT_ONCE: usize = 10;
@@ -221,6 +221,63 @@ impl Hub {
             };
             self.fire(&w, cwd, &key, what);
         }
+    }
+
+    pub(super) fn connection_lacks(&self, id: &str) -> Option<String> {
+        let Some(one) = self.connections.all.get(id) else { return Some(format!("{id} isn't added yet: add it in Connections")) };
+        let name = &one.file.name;
+        match self.connection_status(id) {
+            Status::Off => Some(format!("{name} isn't turned on yet: do that in Connections")),
+            Status::SignIn if one.file.sign_in == Some(SignIn::Key) => Some(format!("{name} needs a key: give it one in Connections")),
+            Status::SignIn => Some(format!("{name} needs you to sign in, in Connections")),
+            _ => None,
+        }
+    }
+
+    pub(super) fn event_lacks(&self, event: &str) -> Option<String> {
+        let (id, what) = event.split_once('/')?;
+        let shelf = if self.connections.all.contains_key(id) { None } else { crate::connection::shelf().into_iter().find(|f| f.id == id) };
+        let Some(file) = self.connections.all.get(id).map(|o| &o.file).or(shelf.as_ref()) else { return self.connection_lacks(id) };
+        if file.event(what).is_some() {
+            return self.connection_lacks(id);
+        }
+        let has: Vec<&str> = file.events.iter().map(|e| e.id.as_str()).collect();
+        Some(format!("{} has no event called {what}. {}", file.name, if has.is_empty() { "its file has none yet: a person can add one".to_owned() } else { format!("it has: {}", has.join(", ")) }))
+    }
+
+    pub(super) fn other_servers(&self) -> (HashSet<String>, bool) {
+        let profile = crate::profile::load(&self.cfg.paths.home);
+        let own = self.own_fresh().or_else(|| self.own_stale());
+        let all = own.is_some();
+        (profile.mcp.iter().map(|m| m.slug()).chain(own.into_iter().flatten().map(|o| o.found.name)).collect(), all)
+    }
+
+    pub(super) fn team_lacks(&self, t: &tessel_proto::team::Team, (others, all): &(HashSet<String>, bool)) -> Vec<String> {
+        let sure = |s: &String| self.connections.all.contains_key(s) || (!others.contains(s) && (*all || crate::connection::shelf().iter().any(|f| f.id == *s)));
+        let servers = t.access.iter().flat_map(|a| a.servers.keys()).filter(|s| sure(s)).filter_map(|s| self.connection_lacks(s));
+        let events = t.workflows.iter().flat_map(event_names).filter_map(|e| self.event_lacks(e));
+        let mut out: Vec<String> = Vec::new();
+        for why in servers.chain(events) {
+            if !out.contains(&why) {
+                out.push(why);
+            }
+        }
+        out
+    }
+
+    pub(super) fn connections_brief(&self) -> String {
+        let events = |f: &crate::connection::File| if f.events.is_empty() { String::new() } else { format!(" [events: {}]", f.events.iter().map(|e| format!("{}/{} ({})", f.id, e.id, e.name)).collect::<Vec<_>>().join(", ")) };
+        let mut out = String::from("\n\nConnections are the outside services agents can use through tessel. Only the person adds one, signs in, or changes what it may do.");
+        for (id, one) in &self.connections.all {
+            let lacks = self.connection_lacks(id).map(|_| "; waits for the person, so it can't be used yet").unwrap_or_default();
+            out.push_str(&format!("\n- {} ({id}){}{}{lacks}", one.file.name, if one.file.about.is_empty() { String::new() } else { format!(": {}", one.file.about) }, events(&one.file)));
+        }
+        let shelf: Vec<String> = crate::connection::shelf().iter().filter(|f| !self.connections.all.contains_key(&f.id)).map(|f| format!("{}{}", f.id, events(f))).collect();
+        if !shelf.is_empty() {
+            out.push_str(&format!("\nReady for the person to add: {}. Any other MCP server can be added by its address or command.", shelf.join(", ")));
+        }
+        out.push_str("\nWork that should start when something happens there starts on that event: `on: {event: ID/EVENT}`. A team may be proposed before its connection is there: say in why what the person has to add. A team with access reaches a connection only when access.servers names it.");
+        out
     }
 
     pub(super) fn events_forget(&mut self, connection: &str) {
