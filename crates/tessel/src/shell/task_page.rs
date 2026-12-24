@@ -322,7 +322,7 @@ impl Shell {
         let (beside_rail, under_rail) = if beside { (Some(rail), None) } else { (None, Some(rail)) };
         let body = match body {
             Body::Fills(el) => div().flex_1().min_h_0().w_full().flex().flex_col().child(column(wide).flex_1().min_h_0().py(theme::z(20.)).child(el)),
-            Body::Bleeds(el) => div().flex_1().min_h_0().w_full().flex().flex_col().overflow_hidden().child(el),
+            Body::Bleeds(el) => div().flex_1().min_h_0().w_full().flex().flex_col().when(!self.ui.theme.compact.unwrap_or(false), |d| d.pb(px(theme::R_PANEL))).child(div().flex_1().min_h_0().w_full().flex().flex_col().overflow_hidden().child(el)),
             Body::Scrolls(el) => div().flex_1().min_h_0().w_full().child(
                 div().id("detail-scroll").size_full().overflow_x_hidden().overflow_y_scroll().child(
                     column(wide).pt(theme::z(24.)).pb(theme::z(48.)).gap(theme::z(24.)).child(el).children(under_rail.map(|r| div().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).child(side(r)))),
