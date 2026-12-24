@@ -517,6 +517,13 @@ pub fn guard(t: &Team, by: Option<&str>) -> Option<tessel_agent::backend::Guard>
     Some(tessel_agent::backend::Guard { note, allow, ask: Vec::new(), deny, strict: true, only })
 }
 
+const HOW_TEAMS_ARE_USED: &str = "\n\nTeams are agents who do one kind of work, each with a folder of their own. When the person wants something done, pick who does it:
+- A team here does that kind of work: hand it over with tessel_team op call (workflow: \"team/work\", with: what it takes), and say who has it. Op status says how it went.
+- It's software to build: a task or a goal, as above.
+- It's a one-off no team is for: do it yourself, or give it to the general team if it's here. Never propose a team for a one-off.
+- It will come back (every week, or each time something arrives) and no team fits: propose one with op propose (id, why, yaml, workflows: {name: yaml}). Read op guide first. For a ready-made one, id and why are enough. Give it only the access the work needs.
+The person decides about a proposal in the app, and you hear what they chose. Nothing of it exists or runs before that. You can't add or change a team yourself: say what you'd change, and they do it.";
+
 fn takes(w: &Workflow) -> String {
     let inputs: Vec<String> = w.inputs.iter().map(|i| format!("{}{}", i.id, if i.optional || i.default.is_some() { " (optional)" } else { "" })).collect();
     if inputs.is_empty() { String::new() } else { format!("; with: {}", inputs.join(", ")) }
@@ -555,6 +562,24 @@ pub fn note(t: &Team, by: Option<&str>, everyone: &[Team]) -> String {
         t.memory.iter().for_each(|l| out.push_str(&format!("\n- {l}")));
     }
     out.push_str("\nWhen you learn something about how this work is done that the team needs next time too, keep it with tessel_team op remember, in one line. Not what happened today, and nothing personal about anyone.");
+    out
+}
+
+pub fn brief(teams: &[Team], shelf: &[Team]) -> String {
+    let mut out = String::from(HOW_TEAMS_ARE_USED);
+    out.push_str(if teams.is_empty() { "\nNo team has been added yet." } else { "\nThe teams here:" });
+    for t in teams {
+        out.push_str(&format!("\n{} ({}): {}", t.name, t.id, if t.about.is_empty() { &t.goal } else { &t.about }));
+        if t.problems.is_empty() {
+            out.push_str(&listed(&t.workflows.iter().collect::<Vec<_>>()));
+        } else {
+            out.push_str(" It can't work until the person fixes its file.");
+        }
+    }
+    if !shelf.is_empty() {
+        out.push_str("\nReady-made teams, not added yet:");
+        shelf.iter().for_each(|t| out.push_str(&format!("\n- {}: {}", t.id, t.about)));
+    }
     out
 }
 
@@ -644,6 +669,16 @@ mod tests {
         std::fs::rename(&at, &moved).unwrap();
         std::os::unix::fs::symlink(&moved, &at).unwrap();
         assert!(drafts(home).is_empty() && propose(home, "three", asked("name: Three", &[])).is_err());
+    }
+
+    #[test]
+    fn the_main_agent_hears_of_teams_that_work_and_ones_it_can_propose() {
+        let shelf = shelf();
+        let none = brief(&[], &shelf);
+        assert!(none.contains("No team has been added yet.") && none.contains("- gdpr: Reads people's data requests"), "{none}");
+        let some = brief(&shelf[1..2], &shelf[2..]);
+        assert!(some.contains("General (general): Looks things up") && some.contains("- general/look-into: ") && some.contains("with: question"), "{some}");
+        assert!(!some.contains("- general: "), "{some}");
     }
 
     #[test]

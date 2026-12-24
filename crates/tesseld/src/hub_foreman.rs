@@ -60,9 +60,12 @@ fn told(brief: &str) -> u64 {
 
 impl Hub {
     fn foreman_brief(&self, everywhere: bool) -> String {
+        let teams = crate::team::all(&self.cfg.paths.home);
+        let shelf = crate::team::shelf_beside(&teams);
         format!(
-            "\n\n{} {FOREMAN}\n\n{}{}{}{}{}",
+            "\n\n{} {FOREMAN}{}\n\n{}{}{}{}{}",
             if everywhere { EVERYWHERE } else { FOR_ONE },
+            crate::team::brief(&teams, &shelf),
             crate::board::machines(std::path::Path::new("/")),
             self.projects_brief(),
             if everywhere { self.repos_brief() } else { String::new() },

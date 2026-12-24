@@ -5775,6 +5775,35 @@ async fn a_proposal_that_isnt_right_is_refused_with_why_and_one_that_changed_is_
 }
 
 #[tokio::test]
+async fn the_main_agent_is_told_which_teams_there_are_and_again_when_they_change() {
+    let d = Daemon::start_with(&["plain", "plain"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
+    let home = d.cfg.paths.home.clone();
+    write_team(&home, "secret", "name: Secret\nabout: Keeps quiet\naccess: {private: true}", &[("look", "name: Look\ninputs: {what: What}\nsteps: [\"Look at {{what}}\"]\n")]);
+    std::fs::write(home.join("teams/secret/memory.md"), "- The shop keeps addresses\n").unwrap();
+    write_team(&home, "odd", "name: Odd\nowner: me", &[("go", "name: Go\nsteps: [Go]\n")]);
+    let (c, _) = d.client().await;
+    let ask = |text: &str| Request::Foreman { repo: d.cwd(), text: text.into() };
+    let Response::Foreman { session: Some(s) } = c.request(ask("hi")).await.unwrap() else { panic!() };
+    until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    let tools = |i: usize| d.backend.spawned.lock().unwrap()[i].tools.clone().unwrap();
+    let note = tools(0).note;
+    assert!(note.contains("Secret (secret): Keeps quiet\n- secret/look: Look; with: what"), "{note}");
+    assert!(!note.contains("keeps addresses"), "what a private team learned stays in it");
+    assert!(note.contains("Odd (odd)") && !note.contains("odd/go"), "{note}");
+    assert!(note.contains("- general: ") && note.contains("op propose"), "{note}");
+    assert!(tools(0).env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "here"));
+
+    c.request(proposal("invoices", INVOICES, &[("chase", CHASE)], "x")).await.unwrap();
+    c.request(Request::TeamAdd { id: "general".into() }).await.unwrap();
+    until(&c, s, "it to stop", |s| !s.warm).await;
+    c.request(ask("and now?")).await.unwrap();
+    until(&c, s, "the second answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    let note = tools(1).note;
+    assert!(note.contains("- general/look-into: ") && !note.contains("- general: "), "{note}");
+    assert!(!note.contains("invoices"), "a proposal isn't one of the teams");
+}
+
+#[tokio::test]
 async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
     let (shop, blog, other) = (d.cfg.apps.join("shop"), d.cfg.apps.join("blog"), d.cfg.paths.home.join("else/blog"));
