@@ -498,7 +498,7 @@ pub struct Shell {
     ticker: Ticker,
     window_active: bool,
     pub(crate) error: Option<String>,
-    notice: notice::Notice,
+    pub(crate) notice: notice::Notice,
     notice_hovered: bool,
     /// the session whose delete button has been pressed once. deleting takes two presses.
     pub(crate) confirm_delete: Option<SessionId>,

@@ -1356,7 +1356,16 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = window.update(cx, |s, _, _| s.ui_error = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).err());
     }
     if screen.name.ends_with("-notice") {
-        let _ = window.update(cx, |s, _, _| s.failed_in((!screen.name.starts_with("board")).then(|| sid(1)), format!("{}Couldn't run the setup script: npm isn't installed on this Mac.", if screen.name.starts_with("board") { "Show stock left on the product page: " } else { "" })));
+        settle(cx, &window);
+        fill(cx, &window, &mut cmds, &events);
+        let _ = window.update(cx, |s, _, _| {
+            if screen.name.starts_with("board") {
+                s.notice.task = Some("tab12".into());
+                s.task_answer(Err("tab12 is landed: it's merged already: file a new task for more".into()));
+            } else {
+                s.failed_in(Some(sid(1)), "Couldn't run the setup script: npm isn't installed on this Mac.".into());
+            }
+        });
     }
     if screen.name.starts_with("settings-") && screen.name.ends_with("-end") {
         settle(cx, &window);

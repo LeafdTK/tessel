@@ -61,8 +61,9 @@ impl Shell {
     }
 
     pub(crate) fn about_task(&self, said: String) -> String {
-        let acted = self.notice.task.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).filter(|t| self.stage_pick.as_deref() != Some(t.id.as_str()));
-        acted.map_or_else(|| said.clone(), |t| format!("{}: {said}", t.title))
+        let Some(t) = self.notice.task.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)) else { return said };
+        let said = of_task(&said, &t.id);
+        if self.stage_pick.as_deref() == Some(t.id.as_str()) { said } else { format!("{}: {said}", t.title) }
     }
 
     pub(crate) fn notice_chat(&self) -> Option<String> {
@@ -179,6 +180,14 @@ fn close(p: &theme::Palette, id: &'static str) -> gpui_kit::base::test_support::
         .child(Icon::empty().path("icons/x.svg").size(px(13.)))
 }
 
+fn of_task(said: &str, id: &str) -> String {
+    let said = match said.strip_prefix(id).and_then(|rest| rest.strip_prefix(' ')) {
+        Some(rest) => rest.strip_prefix("is ").and_then(|r| r.split_once(": ")).map_or_else(|| format!("It {rest}"), |(_, why)| super::sentence(why)),
+        None => super::sentence(said),
+    };
+    if said.ends_with(['.', '!', '?']) { said } else { format!("{said}.") }
+}
+
 fn plainly(mistake: &str) -> String {
     let said = mistake.split_once(": ").filter(|(at, _)| !at.contains(' ') || at.starts_with("root")).map_or(mistake, |(_, rest)| rest);
     let first = said.split_once(". ").map_or(said, |(first, _)| first);
@@ -216,13 +225,20 @@ fn notice_card(p: &theme::Palette, id: &'static str, about: Option<String>, said
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Notice, plainly};
+    use super::{Duration, Notice, of_task, plainly};
 
     #[test]
     fn a_layout_mistake_reads_as_a_sentence() {
         let e = crate::ui::parse(r#"{"root": {"type": "row", "children": [{"type": "pannes"}]}}"#).unwrap_err();
         assert_eq!(plainly(&e), "There is no \"pannes\" component (did you mean \"panel\"?).");
         assert_eq!(plainly("theme.size: 3 is out of range. use \"compact\""), "3 is out of range.");
+    }
+
+    #[test]
+    fn a_refusal_is_said_of_the_task_not_its_id() {
+        assert_eq!(of_task("tab12 is landed: it's merged already: file a new task for more", "tab12"), "It's merged already: file a new task for more.");
+        assert_eq!(of_task("tab12 can't go from review to landing", "tab12"), "It can't go from review to landing.");
+        assert_eq!(of_task("say what to change", "tab12"), "Say what to change.");
     }
 
     #[test]
