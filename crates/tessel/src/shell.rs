@@ -418,6 +418,7 @@ pub struct Shell {
     pub(crate) dropping_task: bool,
     pub(crate) metrics: Option<tessel_proto::views::Metrics>,
     pub(crate) shots_gone: std::collections::HashSet<String>,
+    pub(crate) shots_wanted: std::cell::RefCell<std::collections::BTreeSet<String>>,
     pub(crate) shots: std::collections::HashMap<String, Option<std::sync::Arc<gpui_kit::Image>>>,
     /// a folder on a dev box, being browsed: where, its folders, whether it's a repository.
     pub(crate) host_folders: Option<Result<(String, Vec<String>, bool), String>>,
@@ -798,7 +799,6 @@ impl Shell {
                     for ev in batch {
                         this.apply(ev, cx);
                     }
-                    this.want_shots();
                     // commands from scripts run as soon as they arrive, with the window to hand.
                     if !this.ui_calls.is_empty() {
                         this.run_ui_calls(window, cx);
@@ -1045,6 +1045,7 @@ impl Shell {
             board_teach,
             shots: Default::default(),
             shots_gone: Default::default(),
+            shots_wanted: Default::default(),
             host_folders: None,
             github_repo,
             template: projects::Template::default(),
@@ -1251,6 +1252,7 @@ impl Shell {
             UiEvent::Connected => {
                 self.model.connection = Connection::Connected;
                 self.down_since = None;
+                self.retry_shots();
                 self.cmd(Cmd::Ask { tag: "usage", req: tessel_proto::Request::Usage });
                 self.factory_said = None;
                 self.goal_reset();
@@ -2987,6 +2989,7 @@ impl Render for Shell {
         let el = subsecond::call(|| self.render_shell(window, cx).into_any_element());
         #[cfg(not(feature = "hot"))]
         let el = self.render_shell(window, cx).into_any_element();
+        self.ask_shots();
         self.render_us += start.elapsed().as_micros() as u64;
         el
     }

@@ -25,6 +25,17 @@ pub(crate) fn teach_prompt(typed: &str) -> String {
 pub(crate) const EDGE: f32 = 12.;
 pub(crate) const INDENT: f32 = EDGE + 24.;
 
+fn keep_shot(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut from = DefaultHasher::new();
+    path.hash(&mut from);
+    let dir = std::env::temp_dir().join("tessel-pictures").join(format!("{:x}", from.finish()));
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(path.file_name().unwrap_or(std::ffi::OsStr::new("picture.png")));
+    std::fs::write(&file, bytes)?;
+    Ok(file)
+}
+
 fn lead(mark: Div) -> Div {
     h_flex().w(px(16.)).flex_shrink_0().justify_center().child(mark)
 }
@@ -331,18 +342,38 @@ impl Shell {
         }
     }
 
-    pub(crate) fn want_shots(&mut self) {
-        let mut paths: Vec<String> = self.model.open_summary().and_then(|s| s.proof.clone()).map(|p| p.shots).unwrap_or_default();
-        for t in &self.tasks {
-            paths.extend(t.shots.iter().cloned());
-            paths.extend(t.options.iter().flat_map(|o| o.shots.iter().cloned()));
-        }
-        for path in paths {
-            if !std::path::Path::new(&path).is_file() && !self.shots.contains_key(&path) {
+    pub(crate) fn ask_shots(&mut self) {
+        for path in self.shots_wanted.take() {
+            if !self.shots.contains_key(&path) {
                 self.shots.insert(path.clone(), None);
                 self.cmd(Cmd::Ask { tag: "shot", req: Request::Shot { path } });
             }
         }
+    }
+
+    pub(crate) fn retry_shots(&mut self) {
+        self.shots.retain(|path, image| image.is_some() || self.shots_gone.contains(path));
+    }
+
+    pub(crate) fn forget_shots(&mut self) {
+        self.shots.clear();
+        self.shots_gone.clear();
+        self.shots_wanted.take();
+    }
+
+    fn open_shot(&self, path: &str, cx: &mut App) {
+        let Some(image) = self.shots.get(path).cloned().flatten() else { return };
+        if !super::outside() {
+            return;
+        }
+        let path = std::path::PathBuf::from(path);
+        cx.spawn(async move |cx| {
+            let made = cx.background_executor().spawn(async move { keep_shot(&path, &image.bytes) }).await;
+            if let Ok(file) = made {
+                cx.update(|cx| cx.open_with_system(&file));
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn proof_section(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -431,12 +462,7 @@ impl Shell {
             let mut row = h_flex().pl(px(INDENT)).pr(px(EDGE)).pt_2().pb(px(5.)).gap_2().flex_wrap();
             for (ix, path) in proof.shots.iter().enumerate() {
                 let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let local = std::path::Path::new(path).is_file();
-                let picture: Option<ImageSource> = if local {
-                    Some(std::path::PathBuf::from(path).into())
-                } else {
-                    self.shots.get(path).cloned().flatten().map(ImageSource::from)
-                };
+                let picture = self.shot_src(path);
                 let open = path.clone();
                 row = row.child(
                     v_flex()
@@ -445,7 +471,7 @@ impl Shell {
                         .aria_label(SharedString::from(name.clone()))
                         .w(px(150.))
                         .gap(px(4.))
-                        .when(local, |d| d.cursor_pointer().on_click(move |_, _, cx| if super::outside() { cx.open_with_system(std::path::Path::new(&open)) }))
+                        .when(picture.is_some(), |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.open_shot(&open, cx))))
                         .child(
                             div()
                                 .h(px(94.))

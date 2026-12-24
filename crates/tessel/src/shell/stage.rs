@@ -362,20 +362,17 @@ impl Shell {
     }
 
     pub(crate) fn shot_src(&self, path: &str) -> Option<ImageSource> {
-        if std::path::Path::new(path).is_file() {
-            Some(std::path::PathBuf::from(path).into())
-        } else {
-            self.shots.get(path).cloned().flatten().map(ImageSource::from)
+        match self.shots.get(path) {
+            Some(image) => image.clone().map(ImageSource::from),
+            None => {
+                self.shots_wanted.borrow_mut().insert(path.to_owned());
+                None
+            }
         }
     }
 
     pub(crate) fn shot_shape(&self, path: &str) -> Option<(u32, u32)> {
-        if let Some(i) = self.shots.get(path).and_then(Option::as_ref) {
-            return png_shape(&i.bytes);
-        }
-        let mut head = [0u8; 24];
-        std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut head).ok()?;
-        png_shape(&head)
+        self.shots.get(path)?.as_ref().and_then(|i| png_shape(&i.bytes))
     }
 
     pub(crate) fn land_word(&self, t: &Task) -> Option<&'static str> {

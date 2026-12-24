@@ -23,6 +23,11 @@ fn changes() -> Value {
 }
 
 fn answer(req: &Request) -> Option<Response> {
+    if let Request::Shot { path } = req {
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?);
+        return Some(Response::Shot { path: path.clone(), png });
+    }
     if let Some(r) = super::goal::answer(req) {
         return Some(r);
     }

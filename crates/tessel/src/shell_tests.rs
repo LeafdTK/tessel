@@ -3696,6 +3696,26 @@ fn surfaces_bind_to_live_work(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn only_pictures_on_screen_are_asked_for(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use tessel_proto::task::{Task, TaskState};
+    let mut rig = watching(cx, "busy");
+    rig.asked();
+    let named = |i: usize| format!("/home/vercel-sandbox/.tessel/shots/t{i}/home-1440.png");
+    let tasks: Vec<Task> = (0..300)
+        .map(|i| serde_json::from_value(json!({"id": format!("t{i}"), "title": format!("Task {i}"), "spec": "", "repo": "/work/api", "state": TaskState::Review, "created_ms": 1, "updated_ms": 1, "shots": [named(i)]})).unwrap())
+        .collect();
+    let wanted = |rig: &mut Rig| rig.asked().into_iter().filter_map(|c| if let Cmd::Ask { req: Request::Shot { path }, .. } = c { Some(path) } else { None }).collect::<Vec<_>>();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks }) }]);
+    assert!(wanted(&mut rig).len() <= 1, "a long list of tasks doesn't load every picture they ever took");
+    rig.shell.update(cx, |s, cx| s.open_task("t7".into(), cx));
+    rig.settle(cx);
+    assert_eq!(wanted(&mut rig), [named(7)], "the open task's picture is asked for, once");
+    rig.feed(cx, vec![UiEvent::Connected]);
+    assert_eq!(wanted(&mut rig), [named(7)], "and again after the connection comes back without it");
+}
+
+#[gpui_kit::test]
 fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut TestAppContext) {
     use tessel_proto::task::{Task, TaskAct, TaskState};
     let a = session(1, "Fix login", RunState::Idle, None);

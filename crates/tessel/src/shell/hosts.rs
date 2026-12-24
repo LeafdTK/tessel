@@ -368,6 +368,7 @@ impl Shell {
         self.model.set_sessions(Vec::new());
         self.model.connection = crate::model::Connection::Connecting;
         self.awaiting = None;
+        self.forget_shots();
         self.views.clear();
         self.followed.clear();
         self.warm.clear();
