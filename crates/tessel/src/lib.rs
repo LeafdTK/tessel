@@ -193,6 +193,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
         // we draw the title bar, so we move the window; otherwise macos also
         // handles the drag and delays every click in the toolbar.
         app_owns_titlebar_drag: true,
+        low_power_frame_interval: None,
         ..Default::default()
     }
 }

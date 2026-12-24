@@ -218,6 +218,11 @@ impl Rig {
 }
 
 #[gpui_kit::test]
+fn low_power_mode_doesnt_halve_the_frame_rate(cx: &mut TestAppContext) {
+    cx.update(|cx| assert_eq!(crate::window_options(cx).low_power_frame_interval, None));
+}
+
+#[gpui_kit::test]
 fn clicking_a_session_opens_it(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx);
     rig.feed(cx, vec![UiEvent::Sessions(vec![session(1, "Fix login", RunState::Idle, None), session(2, "Split auth", RunState::Idle, None)])]);

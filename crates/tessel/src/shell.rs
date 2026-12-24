@@ -1241,7 +1241,7 @@ impl Shell {
     }
 
     fn stalled(&self, took: Duration, doing: impl FnOnce() -> String) {
-        if took < Duration::from_millis(200) || cfg!(test) || INDOORS.load(std::sync::atomic::Ordering::Relaxed) {
+        if took < Duration::from_millis(50) || cfg!(test) || INDOORS.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         let line = format!("{} {} ms {}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), took.as_millis(), doing());
