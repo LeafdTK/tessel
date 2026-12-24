@@ -81,6 +81,10 @@ impl Hub {
         self.allowed.iter().filter(|a| a.repo == repo).map(|a| a.rule.clone()).collect()
     }
 
+    fn told_in(&self, repo: &str) -> Vec<AllowRule> {
+        self.allowed_in(repo).into_iter().filter(|r| !self.is_connection_rule(r)).collect()
+    }
+
     pub(super) fn is_allowed(&self, repo: &str, rule: &AllowRule) -> bool {
         self.allowed.iter().any(|a| a.repo == repo && a.rule == *rule)
     }
@@ -101,7 +105,7 @@ impl Hub {
         if self.allowed.is_empty() || self.kept_in(session) {
             return;
         }
-        let rules = self.repo_of(session).map(|r| self.allowed_in(&r)).unwrap_or_default();
+        let rules = self.repo_of(session).map(|r| self.told_in(&r)).unwrap_or_default();
         if !rules.is_empty()
             && let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref())
         {
@@ -110,7 +114,7 @@ impl Hub {
     }
 
     fn tell_all_allowed(&self, repo: &str) {
-        let rules = self.allowed_in(repo);
+        let rules = self.told_in(repo);
         let mut roots: HashMap<String, String> = HashMap::new();
         for (id, live) in &self.sessions {
             let Some(agent) = live.agent.as_ref().filter(|_| !self.kept_in(*id)) else { continue };

@@ -43,7 +43,8 @@ pub(super) struct State {
     rounds: u64,
     http: Option<Arc<crate::web::Http>>,
     pub(super) yes: Vec<connected::Yes>,
-    pub(super) given: HashMap<SessionId, String>,
+    pub(super) given: HashMap<SessionId, connected::Given>,
+    pub(super) clashed: HashSet<(SessionId, String)>,
     pub(super) waiting: Vec<(ClientId, u64, String)>,
     pub(super) uses: std::collections::VecDeque<tessel_proto::connection::Use>,
     pub(super) untold: bool,
@@ -116,7 +117,7 @@ impl Hub {
             self.connections.all.insert(f.id.clone(), One { file: f, link, round: self.connections.rounds });
         }
         for id in strange {
-            self.forget_allowed(&format!("mcp__{id}__"));
+            self.forget_allowed(&format!("{}__", connected::all_of(&id)));
         }
         if changed {
             self.connections_current();
@@ -275,7 +276,7 @@ impl Hub {
         let link = self.connections.all.remove(which).and_then(|o| o.link);
         self.connections.kept.remove(which);
         self.connections.checking.remove(which);
-        self.forget_allowed(&format!("mcp__{which}__"));
+        self.forget_allowed(&format!("{}__", connected::all_of(which)));
         self.connection_waited(which);
         self.connections_changed();
         let (secrets, name, left) = (self.cfg.secrets.clone(), crate::link::named(which), self.connections(client, None));

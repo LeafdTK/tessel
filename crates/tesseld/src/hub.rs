@@ -870,7 +870,7 @@ impl Hub {
         for (s, _, a) in released {
             let Some(live) = self.sessions.get(&s) else { continue };
             let state = serde_json::to_value(live.state.carry()).ok();
-            manifest.agents.push(crate::handoff::Agent { session: s, pid: a.pid, unread: b64(&a.unread), cost_process: live.state.cost_process(), normalizer: a.carried, state });
+            manifest.agents.push(crate::handoff::Agent { session: s, pid: a.pid, unread: b64(&a.unread), cost_process: live.state.cost_process(), normalizer: a.carried, state, connections: self.connections_carry(s) });
             fds.extend([a.stdin, a.stdout, a.stderr]);
         }
         for live in self.sessions.values() {
@@ -934,6 +934,7 @@ impl Hub {
                     if self.sessions.get(&a.session).is_some_and(|l| l.state.visual) {
                         self.prefixed.insert(a.session);
                     }
+                    self.connections_carried(a.session, a.connections);
                     let _ = self.apply(a.session, Input::Adopted { cost_process: a.cost_process, carried });
                     self.watch_runs(a.session);
                 }
@@ -3060,9 +3061,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         workspace_env.extend(egress_env);
         let tasked = self.tasks.values().any(|t| t.session == Some(session));
         let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + tmp.map_or("", |_| rest::TMP_NOTE) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
-        self.connections_read();
-        self.connections_give(session);
-        let joined = self.connections_for(session);
+        let joined = self.connections_give(session);
         let foreman = self.is_foreman(session).then(|| if self.is_everywhere(session) { "everywhere" } else { "here" });
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
@@ -3115,10 +3114,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     .chain(foreman.map(|f| ("TESSEL_FOREMAN".to_owned(), f.to_owned())))
                     .collect(),
                     note: format!("{}{brief}", profile.note()),
-                    servers: profile.mcp.iter().filter(|m| !m.slug().is_empty() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&m.slug()))).map(|m| (m.slug(), m.config())).chain(joined.iter().map(|id| (id.clone(), serde_json::json!({"type": "stdio", "command": bin, "args": ["mcp", id], "env": {"TESSEL_SESSION": session.to_string(), "TESSEL_HOME": self.cfg.paths.home}})))).collect(),
-                    found: own.into_iter().filter(|o| o.found.usable() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&o.found.name))).map(|o| (o.found.name, o.config)).collect(),
+                    servers: profile.mcp.iter().filter(|m| !m.slug().is_empty() && !joined.contains(&m.slug()) && limits.as_ref().is_none_or(|l| l.servers.contains_key(&m.slug()))).map(|m| (m.slug(), m.config())).chain(joined.iter().map(|id| (connected::server(id), serde_json::json!({"type": "stdio", "command": bin, "args": ["mcp", id], "env": {"TESSEL_SESSION": session.to_string(), "TESSEL_HOME": self.cfg.paths.home}})))).collect(),
+                    found: own.into_iter().filter(|o| o.found.usable() && !joined.contains(&o.found.name) && limits.as_ref().is_none_or(|l| l.servers.contains_key(&o.found.name))).map(|o| (o.found.name, o.config)).collect(),
                     guard: guard.clone(),
-                    ask: joined.iter().map(|id| format!("mcp__{id}")).collect(),
+                    ask: joined.iter().map(|id| connected::all_of(id)).collect(),
                 }
             }),
         };

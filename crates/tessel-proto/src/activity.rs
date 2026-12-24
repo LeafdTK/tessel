@@ -101,7 +101,7 @@ pub fn outside_tool(tool: &str) -> Option<(String, String)> {
     if server == "tessel" {
         return None;
     }
-    let server = server.trim_start_matches("claude_ai_").trim_start_matches("plugin_");
+    let server = server.trim_start_matches("claude_ai_").trim_start_matches("plugin_").trim_start_matches("tessel-");
     let name = name.strip_prefix(&format!("{}_", server.to_lowercase())).unwrap_or(name);
     Some((name.replace(['_', '-'], " "), server.replace('_', " ")))
 }
@@ -206,6 +206,7 @@ mod tests {
         assert_eq!(summarize_tool("mcp__mail__send_reply", &json!({"subject": "Re: Delete my account", "body": "Hi"})), "send reply in mail: Re: Delete my account");
         assert_eq!(summarize_tool("mcp__claude_ai_Slack__slack_send_message", &json!({"text": "hi"})), "send message in Slack");
         assert_eq!(summarize_tool("mcp__github__create-issue", &json!({"title": "Broken", "command": "x"})), "create issue in github: Broken");
+        assert_eq!(outside_tool("mcp__tessel-linear__list_issues"), Some(("list issues".into(), "linear".into())), "a connection is called what it's called, not tessel");
         assert_eq!(summarize_tool("mcp__tessel__tessel_prove", &json!({})), "using mcp__tessel__tessel_prove");
     }
 

@@ -176,7 +176,7 @@ pub struct AllowRule {
 impl AllowRule {
     pub fn said(&self) -> String {
         if let Some((server, tool)) = self.tool.strip_prefix("mcp__").and_then(|t| t.split_once("__")) {
-            return format!("{}: {}", server.replace('_', " "), tool.replace(['_', '-'], " "));
+            return format!("{}: {}", server.trim_start_matches("tessel-").replace('_', " "), tool.replace(['_', '-'], " "));
         }
         match self.tool.as_str() {
             "WebSearch" => "Search the web".into(),

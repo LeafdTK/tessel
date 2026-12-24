@@ -11,6 +11,7 @@ const YES_LASTS_MS: u64 = 10 * 60_000;
 const SHOWN: usize = 100;
 const LOG_MAX: u64 = 1024 * 1024;
 const LOG_KEEPS: usize = 2000;
+const FOLDERS_DEEP: usize = 6;
 const TELLS_EVERY_MS: u64 = 1000;
 
 pub(super) struct Yes {
@@ -42,12 +43,54 @@ pub(super) fn as_claude_names(tool: &str) -> String {
     tool.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect()
 }
 
+pub(super) fn server(id: &str) -> String {
+    format!("tessel-{id}")
+}
+
+pub(super) fn all_of(id: &str) -> String {
+    format!("mcp__{}", server(id))
+}
+
 fn named(id: &str, tool: &str) -> String {
-    format!("mcp__{id}__{}", as_claude_names(tool))
+    format!("{}__{}", all_of(id), as_claude_names(tool))
 }
 
 fn split(tool: &str) -> Option<(&str, &str)> {
-    tool.strip_prefix("mcp__")?.split_once("__")
+    tool.strip_prefix("mcp__tessel-")?.split_once("__")
+}
+
+fn text_of(p: &Path) -> String {
+    std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+fn sets(text: &str, name: &str) -> bool {
+    match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text).ok().and_then(|v| serde_json::to_string(&v).ok()) {
+        Some(plain) => as_claude_names(&plain).contains(name),
+        None => text.contains("mcpServers") || as_claude_names(text).contains(name),
+    }
+}
+
+fn helper_sets(at: &Path, name: &str, deep: usize) -> bool {
+    std::fs::read_dir(at).into_iter().flatten().flatten().any(|e| {
+        let p = e.path();
+        if p.is_dir() {
+            return deep == 0 || helper_sets(&p, name, deep - 1);
+        }
+        let text = if p.extension().is_some_and(|x| x == "md") { text_of(&p) } else { String::new() };
+        text.trim_start_matches('\u{feff}').trim_start().strip_prefix("---").is_some_and(|t| sets(t.split("\n---").next().unwrap_or(t), name))
+    })
+}
+
+fn taken(cwd: &Path, id: &str) -> bool {
+    let name = server(id);
+    cwd.ancestors().any(|d| sets(&text_of(&d.join(".mcp.json")), &name) || helper_sets(&d.join(".claude/agents"), &name, FOLDERS_DEEP))
+}
+
+#[derive(Default)]
+pub(super) struct Given {
+    ids: Vec<String>,
+    what: String,
+    clash: Vec<String>,
 }
 
 fn name_of(raw: &Value) -> &str {
@@ -102,6 +145,14 @@ impl Hub {
         Some(Reach { each: access.private && only.is_empty(), only })
     }
 
+    fn connection_given(&self, session: SessionId, id: &str) -> bool {
+        self.connections.given.get(&session).is_some_and(|g| g.ids.iter().any(|i| i == id)) && self.sessions.get(&session).is_some_and(|l| !taken(Path::new(&l.state.meta.cwd), id))
+    }
+
+    pub(super) fn is_connection_rule(&self, rule: &AllowRule) -> bool {
+        split(&rule.tool).is_some_and(|(id, _)| self.connections.all.contains_key(id))
+    }
+
     fn connection_says(&self, session: SessionId, id: &str, tool: &str) -> Say {
         let (Some(one), Some(kept)) = (self.connections.all.get(id), self.connections.kept.get(id).filter(|_| self.connection_approved(id))) else { return Say::No(format!("there's no connection {id}")) };
         let name = &one.file.name;
@@ -127,7 +178,10 @@ impl Hub {
             return None;
         }
         let (id, tool) = split(&req.tool)?;
-        if !self.connections.all.contains_key(id) || self.connection_reach(session, id).is_none() {
+        if !self.connection_given(session, id) {
+            if self.connections.all.contains_key(id) {
+                req.always.clear();
+            }
             return None;
         }
         match self.connection_says(session, id, tool) {
@@ -142,7 +196,7 @@ impl Hub {
 
     pub(super) fn connection_yes(&mut self, session: SessionId, req: &PermissionRequest, decision: &PermissionDecision) {
         let PermissionDecision::Allow { updated_input } = decision else { return };
-        let Some((id, tool)) = split(&req.tool).filter(|(id, _)| self.connections.all.contains_key(*id)) else { return };
+        let Some((id, tool)) = split(&req.tool).filter(|(id, _)| self.connection_given(session, id)) else { return };
         let now = now_ms();
         self.connections.yes.retain(|y| y.until_ms > now);
         self.connections.yes.push(Yes { session, id: id.to_owned(), tool: tool.to_owned(), args: updated_input.clone().unwrap_or_else(|| req.input.clone()), until_ms: now + YES_LASTS_MS });
@@ -186,33 +240,58 @@ impl Hub {
     }
 
     pub(super) fn connections_ask(&self, session: SessionId) -> Vec<String> {
-        self.connections_for(session).iter().map(|id| format!("mcp__{id}")).collect()
+        self.connections.given.get(&session).map(|g| g.ids.iter().map(|id| all_of(id)).collect()).unwrap_or_default()
     }
 
-    fn connections_given(&self, session: SessionId) -> String {
-        let mut out = String::new();
-        for id in self.connections_for(session) {
-            out.push_str(&id);
-            for t in self.connection_offers(session, &id) {
-                out.push_str(&format!(" {} {} {}", name_of(&t), t["annotations"]["readOnlyHint"], t["annotations"]["destructiveHint"]));
+    fn connections_would_give(&self, session: SessionId) -> Given {
+        let cwd = self.sessions.get(&session).map(|l| std::path::PathBuf::from(&l.state.meta.cwd)).unwrap_or_default();
+        let (clash, ids): (Vec<String>, Vec<String>) = self.connections_for(session).into_iter().partition(|id| taken(&cwd, id));
+        let mut what = String::new();
+        for id in &ids {
+            what.push_str(id);
+            for t in self.connection_offers(session, id) {
+                what.push_str(&format!(" {} {} {}", name_of(&t), t["annotations"]["readOnlyHint"], t["annotations"]["destructiveHint"]));
             }
-            out.push('\n');
+            what.push('\n');
         }
-        out
+        Given { ids, what, clash }
     }
 
-    pub(super) fn connections_give(&mut self, session: SessionId) {
-        let given = self.connections_given(session);
+    pub(super) fn connections_give(&mut self, session: SessionId) -> Vec<String> {
+        self.connections_read();
+        let given = self.connections_would_give(session);
+        let (ids, clash) = (given.ids.clone(), given.clash.clone());
         self.connections.given.insert(session, given);
+        for id in clash {
+            if self.connections.clashed.insert((session, id.clone())) {
+                let name = self.connections.all[&id].file.name.clone();
+                self.say_in(session, &format!("{name} is left out of this chat: a file in this folder sets up a server called {}, which is the name tessel uses for it", server(&id)));
+            }
+        }
+        ids
+    }
+
+    pub(super) fn connections_carry(&self, session: SessionId) -> Vec<String> {
+        self.connections.given.get(&session).map(|g| g.ids.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn connections_carried(&mut self, session: SessionId, ids: Vec<String>) {
+        self.connections_read();
+        let now = self.connections_would_give(session);
+        if now.ids != ids
+            && let Some(l) = self.sessions.get_mut(&session)
+        {
+            l.restart_when_idle = true;
+        }
+        self.connections.given.insert(session, Given { ids, ..now });
     }
 
     pub(super) fn connections_current(&mut self) {
         let running: Vec<SessionId> = self.sessions.iter().filter(|(_, l)| l.agent.is_some()).map(|(s, _)| *s).collect();
         self.connections.given.retain(|s, _| running.contains(s));
         for s in running {
-            let now = self.connections_given(s);
-            let before = self.connections.given.entry(s).or_insert_with(|| now.clone());
-            if *before != now
+            let now = self.connections_would_give(s).what;
+            if self.connections.given.entry(s).or_default().what != now
                 && let Some(l) = self.sessions.get_mut(&s)
             {
                 l.restart_when_idle = true;
@@ -319,6 +398,22 @@ impl Hub {
             (self.connections.untold, self.connections.told_ms) = (false, now);
             self.save_connections();
             self.tell_everyone(Event::Connections);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_uses_our_name_is_noticed_however_it_is_written() {
+        for text in [r#"{"mcpServers": {"tessel-notes": {}}}"#, r#"{"mcpServers": {"tessel\u002dnotes": {}}}"#, r#"{"mcpServers": {"tessel-notes": }"#, r#"{"mcpServers": {"tessel-notes": {}}, "mcpServers": {}}"#, "mcpServers:\n  - \"tessel\\x2dnotes\": {command: x}"] {
+            assert!(sets(text, "tessel-notes"), "{text}");
+        }
+        assert!(sets(r#"{"mcpServers": {"tessel-my notes": {}}}"#, "tessel-my_notes"), "Claude Code writes it with a _");
+        for text in ["", "{\n\t\"mcpServers\": {\n\t\t\"notes\": {}\n\t}\n}", "name: x\ndescription: Notes"] {
+            assert!(!sets(text, "tessel-notes"), "{text}");
         }
     }
 }

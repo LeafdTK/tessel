@@ -247,8 +247,8 @@ impl ClaudeBackend {
             settings["permissions"] = serde_json::json!({"defaultMode": if g.strict { "default" } else { "auto" }, "allow": g.allow, "ask": g.ask, "deny": g.deny});
         }
         if let Some(ask) = opts.tools.as_ref().map(|t| &t.ask).filter(|a| !a.is_empty()) {
-            let mut all = guard.map(|g| g.ask.clone()).unwrap_or_default();
-            all.extend(ask.iter().cloned());
+            let mut all = settings["permissions"]["ask"].as_array().cloned().unwrap_or_default();
+            all.extend(ask.iter().map(|a| serde_json::json!(a)));
             settings["permissions"]["ask"] = serde_json::json!(all);
         }
         args.extend(["--settings".to_owned(), settings.to_string()]);

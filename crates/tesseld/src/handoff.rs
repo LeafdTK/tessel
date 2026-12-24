@@ -60,6 +60,8 @@ pub struct Agent {
     pub normalizer: Option<serde_json::Value>,
     #[serde(default)]
     pub state: Option<serde_json::Value>,
+    #[serde(default)]
+    pub connections: Vec<String>,
 }
 
 /// how many descriptors go in one message.
