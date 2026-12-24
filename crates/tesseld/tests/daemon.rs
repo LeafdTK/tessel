@@ -3249,6 +3249,34 @@ async fn a_task_s_agent_starts_only_once_its_setup_finished_and_a_failed_setup_h
 }
 
 #[tokio::test]
+async fn a_chat_says_when_its_setup_script_failed() {
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[scripts]\nsetup = \"exit 3\"\n");
+    let (c, _) = d.client().await;
+    let made = |name: &str| Request::SessionCreate {
+        cmd_id: Uuid::new_v4(), cwd: repo.to_string_lossy().into_owned(), worktree: Some(WorktreeSpec { base: None, name: Some(name.into()), ..Default::default() }),
+        goal: Some("isolated".into()), prompt: None, model: None, parent: None, attachments: vec![],
+    };
+    let Response::Session { summary: s } = c.request(made("broken")).await.unwrap() else { panic!() };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while noticed(&snapshot(&c, s.id).await.items, "The setup script failed (exit 3)") != 1 {
+        assert!(tokio::time::Instant::now() < deadline, "the chat never said its setup failed");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    std::fs::write(repo.join(".tessel/settings.toml"), "[scripts]\nsetup = \"touch set-up\"\n").unwrap();
+    git(&repo, &["commit", "-q", "-am", "chore: working setup"]);
+    let Response::Session { summary: s } = c.request(made("working")).await.unwrap() else { panic!() };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !Path::new(&s.cwd).join("set-up").exists() {
+        assert!(tokio::time::Instant::now() < deadline, "its setup never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(noticed(&snapshot(&c, s.id).await.items, "setup script"), 0, "a setup that worked says nothing");
+}
+
+#[tokio::test]
 async fn screenshots_the_agent_saved_are_shown_to_the_final_reviewer() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;

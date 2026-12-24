@@ -297,6 +297,7 @@ pub struct Hub {
     settings: tessel_proto::DaemonSettings,
     terms: std::collections::BTreeMap<TermId, crate::term::Handle>,
     after_setup: HashMap<TermId, (String, SessionId, Uuid, String, Vec<tessel_proto::Attachment>)>,
+    setups: HashMap<TermId, SessionId>,
     next_term: TermId,
     /// each visual session's terminal, where its agent's Bash commands show.
     mirrors: HashMap<SessionId, TermId>,
@@ -487,6 +488,7 @@ impl Hub {
             settings: tessel_proto::DaemonSettings::default(),
             terms: Default::default(),
             after_setup: HashMap::new(),
+            setups: HashMap::new(),
             mirrors: HashMap::new(),
             prefixed: HashSet::new(),
             mirrored: HashMap::new(),
@@ -1132,10 +1134,11 @@ impl Hub {
                     let cwd = state.meta.cwd.clone();
                     self.sessions.insert(session, Live { state, agent: None, generation: 0, last_summary: None, interrupt_deadline: None, restart_when_idle: false, fork_from: None });
                     self.publish_summary(session, now);
-                    if let Some(cmd) = setup
-                        && let Err(e) = self.open_term(Some(session), cwd, vec![cmd], 120, 32, false)
-                    {
-                        eprintln!("tesseld: couldn't start the setup script: {}", e.message);
+                    if let Some(cmd) = setup {
+                        match self.open_term(Some(session), cwd, vec![cmd], 120, 32, false) {
+                            Ok(info) => drop(self.setups.insert(info.id, session)),
+                            Err(e) => self.say_in(session, &format!("The setup script couldn't start: {}", e.message)),
+                        }
                     }
                     Response::Session { summary: self.stamp(self.sessions[&session].state.summary(now)) }
                 });
@@ -1167,12 +1170,16 @@ impl Hub {
                         Ok(info) => {
                             if let (Some(task), Some((cmd_id, prompt, attachments))) = (task.clone(), held) {
                                 self.after_setup.insert(info.id, (task, session, cmd_id, prompt, attachments));
+                            } else {
+                                self.setups.insert(info.id, session);
                             }
                         }
                         Err(e) => {
                             eprintln!("tesseld: couldn't start the setup script: {}", e.message);
                             if let (Some(task), Some(_)) = (task.as_deref(), held) {
                                 self.hold(task, tessel_proto::task::FailureClass::EnvBlocked, format!("its setup script couldn't start: {}", e.message));
+                            } else {
+                                self.say_in(session, &format!("The setup script couldn't start: {}", e.message));
                             }
                         }
                     }
@@ -1224,6 +1231,12 @@ impl Hub {
                 self.run_term_exited(term, code);
                 if let Some((task, session, cmd_id, prompt, attachments)) = self.after_setup.remove(&term) {
                     self.setup_finished(&task, session, code, cmd_id, prompt, attachments);
+                }
+                if let Some(session) = self.setups.remove(&term)
+                    && code != 0
+                    && self.terms.get(&term).is_some_and(|t| !t.closing)
+                {
+                    self.say_in(session, &format!("The setup script failed (exit {code}). Its terminal has what it said."));
                 }
                 if let Some(t) = self.terms.get_mut(&term) {
                     t.info.exited = Some(code);
