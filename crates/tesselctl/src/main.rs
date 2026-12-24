@@ -125,6 +125,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl team run TEAM/WORK [name=value…]   start a piece of its work
   tesselctl team say TEAM TEXT…             talk to its lead
   tesselctl team save TEAM FILE.yaml        change it, or make a new one
+  tesselctl team accept|decline TEAM        a team your main agent proposed (show it first): set it up, or not
   tesselctl fire WORKFLOW [--title T] [--event JSON]   run a workflow as its trigger would (from a webhook,
                                             a script, anything that can run a command)
   tesselctl triggers [--json]               workflows that run by themselves, and when they last did
@@ -1174,6 +1175,7 @@ async fn run() -> anyhow::Result<()> {
                     Request::TeamSave { id: named()?, yaml: std::fs::read_to_string(from).map_err(|e| anyhow::anyhow!("{from}: {e}"))? }
                 }
                 "remember" | "forget" => Request::TeamRemember { id: named()?, text: said(), forget: op == "forget" },
+                "accept" | "decline" => Request::TeamDecide { id: named()?, yes: op == "accept" },
                 "say" => Request::TeamSay { id: named()?, text: said() },
                 "run" => {
                     let picked = rest
@@ -1183,21 +1185,29 @@ async fn run() -> anyhow::Result<()> {
                         .collect::<Result<_, _>>()?;
                     Request::WorkflowRun { workflow: named()?, picked, cwd: None }
                 }
-                other => bail!("team has no {other}: ls, show, add, run, say, save, remember, forget or rm"),
+                other => bail!("team has no {other}: ls, show, add, accept, decline, run, say, save, remember, forget or rm"),
             };
             match client.request(req).await? {
                 Response::Session { summary } => println!("{}  {}", summary.id, summary.goal),
                 Response::Foreman { session } => println!("{}", session.map_or_else(|| "no chat with it yet".to_owned(), |s| s.to_string())),
-                Response::Teams { teams, .. } if op == "show" => {
+                Response::Teams { teams, drafts, .. } if op == "show" => {
                     let want = named()?;
+                    let found = teams.iter().any(|t| t.id == want || t.name.eq_ignore_ascii_case(&want));
+                    if let Some(d) = drafts.iter().find(|d| !found && (d.team.id == want || d.team.name.eq_ignore_ascii_case(&want))) {
+                        if json { println!("{}", serde_json::to_string_pretty(d)?) } else { print!("{}", draft_text(d)) }
+                        return Ok(());
+                    }
                     let t = teams.iter().find(|t| t.id == want || t.name.eq_ignore_ascii_case(&want)).ok_or_else(|| anyhow::anyhow!("there's no team called {want}"))?;
                     if json { println!("{}", serde_json::to_string_pretty(t)?) } else { print!("{}", team_text(t)) }
                 }
                 Response::Teams { teams, .. } if json => println!("{}", serde_json::to_string_pretty(&teams)?),
-                Response::Teams { teams, shelf, added } => {
+                Response::Teams { teams, shelf, added, drafts } => {
                     for t in teams.iter().filter(|t| added.as_ref().is_none_or(|a| *a == t.id)) {
                         println!("{:<14} {} people  {}", t.id, t.members.len(), t.about);
                         t.problems.iter().for_each(|p| println!("  {p}"));
+                    }
+                    for d in drafts.iter().filter(|_| op == "ls") {
+                        println!("proposed: {:<14} {}  (tesselctl team show {})", d.team.id, d.why, d.team.id);
                     }
                     if op == "ls" && !shelf.is_empty() {
                         println!("ready to add: {}", shelf.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join(", "));
@@ -1833,6 +1843,7 @@ async fn follow_events(events: &mut Events, json: bool) {
                     println!("{}", pending_line(p));
                 }
             }
+            Event::Teams => println!("teams changed"),
             Event::Lagged => println!("!! fell behind; events were dropped. run again for a fresh view."),
             Event::Ui { window, kind, .. } => println!("window {window}: {kind}"),
             Event::Settings { settings } => println!("settings: {}", serde_json::to_string(&settings).unwrap_or_default()),
@@ -2474,6 +2485,15 @@ fn team_text(t: &tessel_proto::team::Team) -> String {
     t.memory.iter().for_each(|m| out.push_str(&format!("remembers: {m}\n")));
     out.push_str(&format!("works in {}\n", t.folder));
     t.problems.iter().for_each(|p| out.push_str(&format!("to fix: {p}\n")));
+    out
+}
+
+fn draft_text(d: &tessel_proto::team::TeamDraft) -> String {
+    let mut out = format!("proposed, and not set up yet. why: {}\n\n{}\nTEAM.yaml\n{}\n", d.why, team_text(&d.team), d.yaml.trim_end());
+    for (name, yaml) in &d.workflows {
+        out.push_str(&format!("\nworkflows/{name}.yaml\n{}\n", yaml.trim_end()));
+    }
+    out.push_str(&format!("\ntesselctl team accept {0}, or decline {0}\n", d.team.id));
     out
 }
 

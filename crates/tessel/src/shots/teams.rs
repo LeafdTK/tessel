@@ -110,7 +110,7 @@ pub fn answer(name: &str) -> Response {
         teams.extend(read(Value::Array(vec![long()])));
     }
     shelf.iter_mut().for_each(|t| t.lead = None);
-    Response::Teams { teams, shelf, added: None }
+    Response::Teams { teams, shelf, added: None, drafts: vec![] }
 }
 
 fn run(n: u128, workflow: &str, name: &str, goal: &str, steps: &[(&str, &str)], ago: u64) -> SessionSummary {

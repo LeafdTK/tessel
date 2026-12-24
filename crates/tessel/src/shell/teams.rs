@@ -30,6 +30,7 @@ pub(crate) enum Room {
 pub(crate) struct Teams {
     pub(crate) here: Option<Vec<Crew>>,
     pub(crate) shelf: Vec<Crew>,
+    pub(crate) drafts: Vec<tessel_proto::team::TeamDraft>,
     pub(crate) search: Entity<InputState>,
     pub(crate) ask: Entity<InputState>,
     pub(crate) ask_for: Option<String>,
@@ -48,6 +49,7 @@ impl Teams {
         Teams {
             here: None,
             shelf: Vec::new(),
+            drafts: Vec::new(),
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Find a team")),
             ask: cx.new(|cx| InputState::new(window, cx)),
             ask_for: None,
@@ -332,11 +334,12 @@ impl Shell {
     pub(crate) fn teams_answer(&mut self, tag: &str, result: Result<Response, String>, cx: &mut Context<Self>) {
         let page = &mut self.teams_page;
         match (tag, result) {
-            (_, Ok(Response::Teams { teams, shelf, added })) => {
+            (_, Ok(Response::Teams { teams, shelf, added, drafts })) => {
                 page.adding = None;
                 page.wrong = None;
                 page.here = Some(teams);
                 page.shelf = shelf;
+                page.drafts = drafts;
                 if let Some(id) = added {
                     self.open_room(&id, cx);
                 }

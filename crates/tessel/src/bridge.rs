@@ -123,6 +123,7 @@ impl Cmd {
 #[derive(Debug)]
 pub enum UiEvent {
     Connected,
+    Teams,
     /// connected to this machine: a host's id (none: this mac), and how it's reached.
     On { host: Option<String>, via: String },
     Down(String),
@@ -560,6 +561,7 @@ async fn session(
                 let Some(ev) = ev else { return Ended::Lost };
                 let out = match ev {
                     Event::SessionUpdated { summary } => UiEvent::Session(summary),
+                    Event::Teams => UiEvent::Teams,
                     Event::SessionRemoved { session } => UiEvent::Removed(session),
                     Event::ItemUpserted { session, item } => UiEvent::Item { session, item },
                     Event::ItemDelta { session, item_id, offset, text } => UiEvent::Delta { session, item_id, offset, text },

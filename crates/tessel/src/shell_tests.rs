@@ -4781,7 +4781,7 @@ fn a_ready_made_team_is_added_and_its_room_opens(cx: &mut TestAppContext) {
     rig.click(cx, "team-add-gdpr");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamAdd { id }] if id == "gdpr"), "a second click while it's being added does nothing");
     let Response::Teams { teams, shelf, .. } = crate::shots::teams::answer("teams") else { panic!() };
-    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf, added: Some("gdpr".into()) }) }]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf, added: Some("gdpr".into()), drafts: vec![] }) }]);
     assert_eq!(picked(&rig, cx), "crew:gdpr");
     assert!(rig.exists(cx, "room-gdpr") && rig.exists(cx, "stage-team-gdpr"));
 }
@@ -4911,7 +4911,7 @@ fn a_room_changes_what_its_team_has(cx: &mut TestAppContext) {
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamRemove { id }] if id == "general"));
     let Response::Teams { mut teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
     teams.retain(|t| t.id != "general");
-    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf: vec![], added: None }) }]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf: vec![], added: None, drafts: vec![] }) }]);
     assert_eq!(picked(&rig, cx), "teams", "the room of a team that's gone closes");
 }
 
@@ -5042,7 +5042,7 @@ fn a_team_of_your_own_is_made_and_its_room_opens(cx: &mut TestAppContext) {
     assert_eq!(team_asks(&mut rig).len(), 1);
     let Response::Teams { mut teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
     teams.push(tessel_proto::team::Team { id: "gdpr-2".into(), name: "GDPR".into(), ..Default::default() });
-    rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Ok(Response::Teams { teams, shelf: vec![], added: None }) }]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Ok(Response::Teams { teams, shelf: vec![], added: None, drafts: vec![] }) }]);
     assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr-2") && rig.exists(cx, "team-send"));
 }
 
@@ -5201,7 +5201,7 @@ fn a_room_says_what_it_is_for_beside_its_work(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "deadlines"})).unwrap();
     assert!(rig.exists(cx, "room-purpose"));
-    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams: vec![tessel_proto::team::Team { id: "bare".into(), name: "Bare".into(), ..Default::default() }], shelf: vec![], added: None }) }]);
+    rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams: vec![tessel_proto::team::Team { id: "bare".into(), name: "Bare".into(), ..Default::default() }], shelf: vec![], added: None, drafts: vec![] }) }]);
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "bare"})).unwrap();
     assert!(rig.exists(cx, "room-bare") && !rig.exists(cx, "room-purpose"), "a team that never said has no empty heading");
 }

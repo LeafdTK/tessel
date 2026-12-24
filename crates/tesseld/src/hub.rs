@@ -204,6 +204,7 @@ struct Client {
     who: crate::peer::Who,
     chat: Option<crate::peer::Chat>,
     person: bool,
+    drafts_seen: HashMap<String, Millis>,
     /// set when it listens to what windows publish: the kinds it wants (empty: all).
     ui_kinds: Option<Vec<String>>,
     /// a window that shows pages itself: agents' browser acts go to it.
@@ -953,7 +954,7 @@ impl Hub {
         match msg {
             HubMsg::Connected { client, tx, peer } => {
                 let (who, chat) = (self.who_is(peer), self.chat_of(peer));
-                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, who, chat, person: false, ui_kinds: None, hosts_pages: false });
+                self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, who, chat, person: false, drafts_seen: HashMap::new(), ui_kinds: None, hosts_pages: false });
             }
             HubMsg::Disconnected { client } => {
                 let mine: Vec<SessionId> = self.asks.iter().filter(|(_, (c, _))| *c == client).map(|((s, _), _)| *s).collect();
@@ -2036,6 +2037,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TeamSave { id, yaml } => self.team_change(client, |home| crate::team::save(home, &id, &yaml).map(|_| None)),
             Request::TeamRemove { id } => self.team_change(client, |home| crate::team::remove(home, &id).map(|()| None)),
             Request::TeamRemember { id, text, forget } => self.team_remember(client, &id, &text, forget),
+            Request::TeamDraft { id, yaml, workflows, why } => self.team_draft(client, &id, yaml, workflows, why),
+            Request::TeamDecide { id, yes } => self.team_decide(client, &id, yes),
             Request::TeamSay { id, text } => self.team_say(client, &id, text),
             Request::TeamCall { workflow, with } => self.team_call(client, &workflow, with),
             Request::DesignRemove { slug } => crate::design::remove(&self.cfg.paths.home, &slug).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),

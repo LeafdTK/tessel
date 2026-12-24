@@ -154,6 +154,9 @@ fn every_request_round_trips() {
         Request::SessionArchive { cmd_id, session: sid(), on: true },
         Request::Subscribe { summary: true, detail: Some(sid()), tail: 50 },
         Request::ItemsBefore { session: sid(), before: 10, limit: 20 },
+        Request::TeamDraft { id: "invoices".into(), yaml: "name: Invoices".into(), workflows: [("chase".to_owned(), "steps: [Look]".to_owned())].into(), why: "every week".into() },
+        Request::TeamDraft { id: "gdpr".into(), yaml: String::new(), workflows: Default::default(), why: "requests come in".into() },
+        Request::TeamDecide { id: "invoices".into(), yes: true },
         Request::Shutdown,
     ];
     for req in all {
@@ -178,6 +181,7 @@ fn every_event_round_trips() {
         Event::ItemDelta { session: sid(), item_id: ItemId::from("m/0"), offset: 12, text: "hi".into() },
         Event::PendingChanged { session: sid(), pending: vec![] },
         Event::Lagged,
+        Event::Teams,
     ];
     for ev in all {
         round_trip(&Envelope::Ev { ev });

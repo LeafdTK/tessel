@@ -1464,6 +1464,7 @@ impl Shell {
             }
             UiEvent::Call { call, cmd, args } => self.ui_calls.push((call, cmd, args)),
             UiEvent::Watched(w) => self.ui_watched = w,
+            UiEvent::Teams => self.ask_teams(),
             UiEvent::DaemonSettings(d) => {
                 self.model.projects = d.projects.clone().unwrap_or_default();
                 self.notify_settings_came(d.notify.as_ref());

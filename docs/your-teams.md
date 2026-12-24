@@ -106,5 +106,19 @@ tesselctl team remember invoices "we invoice in euros"
 
 Only you can add, change or remove a team. An agent that tries is told so.
 
+## Teams Escher proposes
+
+Tell Escher, your main agent, what you want done. It hands the work to a team
+that does that kind of thing, and when something will come back and no team fits,
+it proposes one. You see who would be in it, what it could reach and when it
+would run, and nothing of it exists until you say yes. Proposals wait on the
+Teams page, ten at most, and in the terminal:
+
+```
+tesselctl team show invoices
+tesselctl team accept invoices
+tesselctl team decline invoices
+```
+
 What a team buys you over one agent, and what it costs, is measured in
 [benchmark.md](benchmark.md).

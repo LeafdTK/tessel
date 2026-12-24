@@ -1,11 +1,17 @@
 use serde_yaml_ng::Value as Yaml;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tessel_proto::team::{Access, Member, Team, split};
-use tessel_proto::{StepDoes, Workflow};
+use tessel_proto::team::{Access, Member, Team, TeamDraft, split};
+use tessel_proto::{SessionId, StepDoes, Workflow};
 
 const FILE: &str = "TEAM.yaml";
 const MEMORY: &str = "memory.md";
 const REMOVED: &str = ".removed";
+const DRAFTS: &str = ".drafts";
+const DRAFTS_MAX: usize = 10;
+const DRAFT_MAX: u64 = 256 * 1024;
+const WORKFLOWS_MAX: usize = 20;
+const WHY_MAX: usize = 600;
 const FILE_MAX: u64 = 64 * 1024;
 const MEMORY_MAX: usize = 60;
 const LINE_MAX: usize = 300;
@@ -54,8 +60,16 @@ fn good_id(id: &str) -> bool {
 }
 
 fn plain_file(p: &Path) -> Option<String> {
+    plain_up_to(p, FILE_MAX)
+}
+
+fn plain_up_to(p: &Path, max: u64) -> Option<String> {
     let meta = std::fs::symlink_metadata(p).ok()?;
-    if !meta.is_file() || meta.len() > FILE_MAX { None } else { std::fs::read_to_string(p).ok() }
+    if !meta.is_file() || meta.len() > max { None } else { std::fs::read_to_string(p).ok() }
+}
+
+fn one_line(said: &str, max: usize) -> String {
+    said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
 fn text(v: &Yaml) -> String {
@@ -248,6 +262,10 @@ pub fn shelf() -> Vec<Team> {
     READY.iter().map(ready).collect()
 }
 
+pub fn shelf_beside(teams: &[Team]) -> Vec<Team> {
+    shelf().into_iter().filter(|s| !teams.iter().any(|t| t.id == s.id)).collect()
+}
+
 pub fn workflow_named(home: &Path, id: &str) -> Option<Workflow> {
     let (team, _) = split(id)?;
     load(home, team)?.workflows.into_iter().find(|w| w.id == id)
@@ -306,7 +324,7 @@ pub fn remember(home: &Path, id: &str, said: &str, forget: bool) -> Result<(), S
     if !good_id(id) || !at.join(FILE).is_file() {
         return Err(format!("there's no team called {id}"));
     }
-    let line: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LINE_MAX).collect();
+    let line = one_line(said, LINE_MAX);
     if line.is_empty() {
         return Err("there's nothing to remember".into());
     }
@@ -320,6 +338,136 @@ pub fn remember(home: &Path, id: &str, said: &str, forget: bool) -> Result<(), S
         lines.push(line);
     }
     put(&at.join(MEMORY), &lines.iter().map(|l| format!("- {l}\n")).collect::<String>())
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Draft {
+    pub yaml: String,
+    #[serde(default)]
+    pub workflows: BTreeMap<String, String>,
+    #[serde(default)]
+    pub why: String,
+    #[serde(default)]
+    pub at_ms: u64,
+    #[serde(default)]
+    pub by: Option<SessionId>,
+}
+
+fn drawn(home: &Path, id: &str, d: &Draft) -> Result<Team, String> {
+    let mut t = parse(id, &d.yaml)?;
+    t.workflows = d.workflows.iter().map(|(stem, yaml)| workflow(id, stem, "", yaml)).collect();
+    t.folder = works_in(home, id).to_string_lossy().into_owned();
+    settle(&mut t);
+    Ok(t)
+}
+
+fn whole(home: &Path, id: &str, d: &Draft) -> Result<Team, String> {
+    if !good_id(id) {
+        return Err("a team's id is lowercase letters, digits and dashes, 40 at most".into());
+    }
+    if let Some(bad) = d.workflows.keys().find(|w| !good_id(w)) {
+        return Err(format!("\"{bad}\" can't name a workflow: use lowercase letters, digits and dashes, 40 at most, without .yaml"));
+    }
+    if d.workflows.len() > WORKFLOWS_MAX {
+        return Err(format!("a proposal has {WORKFLOWS_MAX} workflows at most"));
+    }
+    if d.workflows.values().chain([&d.yaml]).any(|y| y.len() as u64 > FILE_MAX) {
+        return Err(format!("each file is {} KB at most", FILE_MAX / 1024));
+    }
+    if std::fs::symlink_metadata(dir(home).join(id)).is_ok() {
+        return Err(format!("{id} is here already: ask the person to change it, or pick another id"));
+    }
+    let t = drawn(home, id, d).map_err(|e| format!("TEAM.yaml can't be read: {e}"))?;
+    if t.problems.is_empty() { Ok(t) } else { Err(t.problems.join("; ")) }
+}
+
+fn drafts_dir(home: &Path) -> Option<PathBuf> {
+    let at = dir(home).join(DRAFTS);
+    std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()).then_some(at)
+}
+
+pub fn draft(home: &Path, id: &str) -> Option<Draft> {
+    let at = drafts_dir(home).filter(|_| good_id(id))?.join(format!("{id}.json"));
+    serde_json::from_str(&plain_up_to(&at, DRAFT_MAX)?).ok()
+}
+
+pub fn drafts(home: &Path) -> Vec<TeamDraft> {
+    let files = drafts_dir(home).and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
+    let mut out: Vec<TeamDraft> = files
+        .filter_map(|f| {
+            let name = f.file_name().to_string_lossy().into_owned();
+            let id = name.strip_suffix(".json")?;
+            let d = draft(home, id)?;
+            Some(TeamDraft { team: drawn(home, id, &d).ok()?, yaml: d.yaml, workflows: d.workflows, why: d.why, at_ms: d.at_ms })
+        })
+        .collect();
+    out.sort_by(|a, b| (a.at_ms, &a.team.id).cmp(&(b.at_ms, &b.team.id)));
+    out
+}
+
+pub fn propose(home: &Path, id: &str, mut d: Draft) -> Result<(), String> {
+    if d.yaml.trim().is_empty() {
+        if !d.workflows.is_empty() {
+            return Err("a ready-made team brings its own workflows: leave them out, or give the team's yaml too".into());
+        }
+        let r = READY.iter().find(|r| r.id == id).ok_or_else(|| format!("there's no ready-made team called {id}: give its yaml"))?;
+        d.yaml = r.team.to_owned();
+        d.workflows = r.workflows.iter().map(|(stem, yaml)| ((*stem).to_owned(), (*yaml).to_owned())).collect();
+    }
+    d.why = one_line(&d.why, WHY_MAX);
+    if d.why.is_empty() {
+        return Err("say why: the person reads it before they decide".into());
+    }
+    whole(home, id, &d)?;
+    let waiting = drafts(home);
+    match waiting.iter().find(|w| w.team.id == id) {
+        Some(was) => d.at_ms = d.at_ms.max(was.at_ms + 1),
+        None if waiting.len() >= DRAFTS_MAX => return Err(format!("{DRAFTS_MAX} proposals wait for the person already: they decide on those first")),
+        None => {}
+    }
+    let json = serde_json::to_string_pretty(&d).map_err(|e| e.to_string())?;
+    if json.len() as u64 > DRAFT_MAX {
+        return Err(format!("a proposal is {} KB at most, all files together", DRAFT_MAX / 1024));
+    }
+    let at = dir(home).join(DRAFTS);
+    std::fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+    let at = drafts_dir(home).ok_or_else(|| format!("{} isn't a folder", at.display()))?;
+    let part = at.join(format!("{}.part", uuid::Uuid::new_v4().simple()));
+    put(&part, &json)?;
+    let to = at.join(format!("{id}.json"));
+    std::fs::rename(&part, &to).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("{}: {e}", to.display())
+    })
+}
+
+pub fn accept(home: &Path, id: &str, d: &Draft) -> Result<Team, String> {
+    let t = whole(home, id, d)?;
+    let at = drafts_dir(home).ok_or("there are no proposals")?;
+    let part = at.join(format!("{}.new", uuid::Uuid::new_v4().simple()));
+    let made = (|| {
+        let flows = part.join("workflows");
+        std::fs::create_dir_all(&flows).map_err(|e| format!("{}: {e}", flows.display()))?;
+        for (stem, yaml) in &d.workflows {
+            put(&flows.join(format!("{stem}.yaml")), yaml)?;
+        }
+        put(&part.join(FILE), &d.yaml)?;
+        let to = dir(home).join(id);
+        std::fs::rename(&part, &to).map_err(|e| format!("{}: {e}", to.display()))
+    })();
+    if let Err(e) = made {
+        let _ = std::fs::remove_dir_all(&part);
+        return Err(e);
+    }
+    if let Err(e) = decline(home, id) {
+        eprintln!("tesseld: the proposal for {id} stays behind: {e}");
+    }
+    Ok(t)
+}
+
+pub fn decline(home: &Path, id: &str) -> Result<(), String> {
+    let at = drafts_dir(home).filter(|_| good_id(id)).ok_or_else(|| format!("nobody proposed a team called {id}"))?.join(format!("{id}.json"));
+    std::fs::remove_file(&at).map_err(|e| format!("{}: {e}", at.display()))
 }
 
 pub fn folders(t: &Team) -> Vec<String> {
@@ -374,7 +522,7 @@ fn takes(w: &Workflow) -> String {
     if inputs.is_empty() { String::new() } else { format!("; with: {}", inputs.join(", ")) }
 }
 
-fn listed(flows: &[&Workflow]) -> String {
+pub fn listed(flows: &[&Workflow]) -> String {
     flows.iter().map(|w| format!("\n- {}: {}{}", w.id, w.description.as_deref().unwrap_or(&w.name), takes(w))).collect()
 }
 
@@ -459,6 +607,43 @@ mod tests {
         remove(home, "gdpr").unwrap();
         assert!(all(home).is_empty());
         assert_eq!(std::fs::read_dir(dir(home).join(REMOVED)).unwrap().count(), 1, "what was there is kept aside");
+    }
+
+    fn asked(yaml: &str, flows: &[(&str, &str)]) -> Draft {
+        Draft { yaml: yaml.into(), workflows: flows.iter().map(|(n, y)| ((*n).to_owned(), (*y).to_owned())).collect(), why: "it comes back".into(), at_ms: 5, by: None }
+    }
+
+    #[test]
+    fn a_proposal_is_never_a_team_until_its_accepted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let chase = "name: Chase\non: {cron: \"0 9 * * 1\"}\nsteps: [Go]\n";
+        propose(home, "invoices", asked("name: Invoices", &[("chase", chase)])).unwrap();
+        assert!(all(home).is_empty() && triggered(home).is_empty() && load(home, "invoices").is_none() && load(home, DRAFTS).is_none());
+        assert!(workflow_named(home, "invoices/chase").is_none() && workflow_named(home, ".drafts/invoices").is_none());
+        propose(home, "invoices", asked("name: Bills", &[("chase", chase)])).unwrap();
+        let waiting = drafts(home);
+        assert_eq!((waiting.len(), waiting[0].team.name.as_str(), waiting[0].at_ms), (1, "Bills", 6), "a new version of it is told apart from the old one");
+
+        let t = accept(home, "invoices", &draft(home, "invoices").unwrap()).unwrap();
+        assert_eq!((t.name.as_str(), triggered(home).len(), drafts(home).len()), ("Bills", 1, 0));
+        assert_eq!(std::fs::read_dir(dir(home).join(DRAFTS)).unwrap().count(), 0, "nothing is left over");
+        assert!(propose(home, "invoices", asked("name: X", &[])).unwrap_err().contains("here already"));
+    }
+
+    #[test]
+    fn a_proposal_isnt_read_through_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        propose(home, "one", asked("name: One", &[])).unwrap();
+        let at = dir(home).join(DRAFTS);
+        std::os::unix::fs::symlink(at.join("one.json"), at.join("two.json")).unwrap();
+        assert_eq!(drafts(home).len(), 1);
+        assert!(draft(home, "../.drafts/one").is_none());
+        let moved = home.join("elsewhere");
+        std::fs::rename(&at, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &at).unwrap();
+        assert!(drafts(home).is_empty() && propose(home, "three", asked("name: Three", &[])).is_err());
     }
 
     #[test]

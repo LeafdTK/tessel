@@ -26,6 +26,8 @@ const FOR_PEOPLE: &[(&str, &str)] = &[
     ("layout.reset", "it throws away the layout they made"),
 ];
 
+const TEAM_GUIDE: &str = include_str!("../../../docs/your-teams.md");
+
 fn tools() -> Value {
     let kinds: Vec<String> = KINDS.iter().map(|(k, about)| if about.is_empty() { (*k).to_owned() } else { format!("{k} ({about})") }).collect();
     let surface = format!(
@@ -132,6 +134,19 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "workflow": {"type": "string"},
                 "with": {"type": "object", "additionalProperties": {"type": "string"}},
                 "text": {"type": "string"}
+            }, "required": ["op"]}
+        },
+        {
+            "name": "tessel_team",
+            "description": "The person's teams. call (workflow: \"team/what\", with: what it takes, by name) hands work over; status says how what was handed over went; guide says how a team and its workflows are written; propose (id, why, yaml: the TEAM.yaml, workflows: each one's YAML by its name) puts a new team to the person, who decides. For a ready-made team, propose with only its id and why. Proposing an id again replaces what waits.",
+            "inputSchema": {"type": "object", "properties": {
+                "op": {"type": "string", "enum": ["call", "status", "guide", "propose"]},
+                "workflow": {"type": "string"},
+                "with": {"type": "object", "additionalProperties": {"type": "string"}},
+                "id": {"type": "string", "description": "lowercase letters, digits and dashes"},
+                "why": {"type": "string", "description": "a line or two the person reads before they decide"},
+                "yaml": {"type": "string"},
+                "workflows": {"type": "object", "additionalProperties": {"type": "string"}}
             }, "required": ["op"]}
         },
         {
@@ -395,7 +410,21 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    other => anyhow::bail!("tessel_team has no op {other}: call, status, remember"),
+                    "guide" => format!("{TEAM_GUIDE}\n## Everything a workflow can have\n\n{}", tessel_proto::workflow::FORMAT),
+                    "propose" => {
+                        let id = s("id");
+                        let mut workflows = std::collections::BTreeMap::new();
+                        for (name, yaml) in args.get("workflows").and_then(Value::as_object).into_iter().flatten() {
+                            let yaml = yaml.as_str().ok_or_else(|| anyhow::anyhow!("workflows.{name} is its YAML, as text"))?;
+                            workflows.insert(name.trim_end_matches(".yaml").to_owned(), yaml.to_owned());
+                        }
+                        let yaml = args.get("yaml").and_then(Value::as_str).unwrap_or("").to_owned();
+                        match self.ask(Request::TeamDraft { id: id.clone(), yaml, workflows, why: s("why") }).await {
+                            Ok(_) => format!("proposed {id}. it waits for the person: nothing of it runs before they say yes, and you hear what they chose"),
+                            Err(e) => anyhow::bail!("not proposed: {e:#}. op guide says how a team is written"),
+                        }
+                    }
+                    other => anyhow::bail!("tessel_team has no op {other}: call, status, remember, guide, propose"),
                 }
             }
             "tessel_workflow_save" => {
@@ -655,8 +684,13 @@ pub async fn serve() -> anyhow::Result<()> {
                 let ruled = std::env::current_dir().is_ok_and(|d| tessel_proto::proof::has_house_rules(&d));
                 let all = tools();
                 let slack = !cfg!(target_os = "macos") || std::fs::read_to_string(tessel_proto::local::home().join("keys.toml")).is_ok_and(|k| k.lines().any(|l| l.trim().trim_start_matches("name").trim_start_matches([' ', '=']).trim_matches('"') == "slack"));
-                let teamed = std::env::var_os("TESSEL_TEAM").is_some();
-                let listed: Vec<&Value> = all.as_array().into_iter().flatten().filter(|t| (ruled || t["name"] != "tessel_prove") && (slack || t["name"] != "tessel_slack") && (teamed || t["name"] != "tessel_team")).collect();
+                let (teamed, foreman) = (std::env::var_os("TESSEL_TEAM").is_some(), std::env::var_os("TESSEL_FOREMAN").is_some());
+                let listed: Vec<&Value> = all
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| (ruled || t["name"] != "tessel_prove") && (slack || t["name"] != "tessel_slack") && team_tool_for(t, teamed, foreman))
+                    .collect();
                 Ok(json!({"tools": listed}))
             }
             "tools/call" => {
@@ -704,6 +738,14 @@ async fn within<T>(limit: Duration, what: &str, fut: impl std::future::Future<Ou
 }
 
 pub const GOALS_CLOSE_BY_WALKING: &str = "a goal closes only once someone has used the finished app: op walk asks for that. what's wrong with a step is told to that step";
+
+fn team_tool_for(tool: &Value, teamed: bool, foreman: bool) -> bool {
+    if tool["name"] != "tessel_team" {
+        return true;
+    }
+    let proposes = tool["inputSchema"]["properties"]["why"].is_object();
+    if proposes { foreman && !teamed } else { teamed }
+}
 
 fn accept_ids(args: &Value) -> Vec<tessel_proto::task::Accept> {
     args.get("accept").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|id| tessel_proto::task::Accept { id: id.trim().to_owned(), ..Default::default() }).collect()
@@ -817,6 +859,19 @@ mod tests {
         assert_eq!(everywhere(&tasks, ""), "t1 [shop] RUNNING t1\nt3 [blog] READY t3");
         assert_eq!(everywhere(&tasks, "Shop").lines().count(), 2);
         assert_eq!(everywhere(&tasks, "nope"), "no tasks in nope");
+    }
+
+    #[test]
+    fn a_team_and_the_main_agent_each_get_their_own_team_tool() {
+        let all = tools();
+        let ops = |teamed, foreman| {
+            let mine: Vec<&Value> = all.as_array().unwrap().iter().filter(|t| t["name"] == "tessel_team" && team_tool_for(t, teamed, foreman)).collect();
+            assert!(mine.len() < 2, "one tool of that name at most");
+            mine.first().map(|t| t["inputSchema"]["properties"]["op"]["enum"].clone())
+        };
+        assert_eq!(ops(false, false), None, "an ordinary agent has none");
+        assert_eq!(ops(true, false), Some(json!(["call", "status", "remember"])));
+        assert_eq!(ops(false, true), Some(json!(["call", "status", "guide", "propose"])));
     }
 
     #[test]

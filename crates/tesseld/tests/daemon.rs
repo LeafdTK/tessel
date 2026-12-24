@@ -5632,6 +5632,148 @@ async fn the_foreman_changes_the_settings_its_told_about_and_no_others() {
     w.stop().await;
 }
 
+const INVOICES: &str = "name: Invoices\ngoal: Nothing is late\nmembers: [{name: Finder, does: Finds late ones.}]\naccess: {folders: [/srv/invoices]}\n";
+const CHASE: &str = "name: Chase late invoices\non: {cron: \"0 9 * * 1\"}\nsteps:\n  - {by: Finder, prompt: List the late ones}\n";
+
+fn proposal(id: &str, yaml: &str, flows: &[(&str, &str)], why: &str) -> Request {
+    Request::TeamDraft { id: id.into(), yaml: yaml.into(), workflows: flows.iter().map(|(n, y)| ((*n).to_owned(), (*y).to_owned())).collect(), why: why.into() }
+}
+
+async fn teams_now(c: &Client) -> (Vec<team::Team>, Vec<team::TeamDraft>) {
+    let Response::Teams { teams, drafts, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
+    (teams, drafts)
+}
+
+async fn foreman_and_worker(w: &Working, c: &Client) -> (SessionId, SessionId) {
+    let Response::Foreman { session: Some(foreman) } = c.request(Request::Foreman { repo: String::new(), text: "hi".into() }).await.unwrap() else { panic!() };
+    let worker = create(c, &w.cfg.paths.home.to_string_lossy(), Some("work")).await.id;
+    for id in [foreman, worker] {
+        until(c, id, "its agent", |s| s.warm).await;
+    }
+    (foreman, worker)
+}
+
+#[tokio::test]
+async fn the_main_agent_proposes_a_team_and_only_a_person_sets_it_up() {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    let (c, mut ev, _) = Client::connect(&w.cfg.paths.socket(), "test").await.unwrap();
+    let (foreman, worker) = foreman_and_worker(&w, &c).await;
+    let invoices = proposal("invoices", INVOICES, &[("chase", CHASE)], "You ask for this\nevery Monday");
+
+    let said = w.asks(worker, &invoices).await;
+    assert!(said.contains("only the person's main agent"), "an ordinary agent: {said}");
+    let said = w.asks_with(worker, "tesselctl-mcp", &format!("TESSEL_SESSION={foreman}"), &invoices).await;
+    assert!(said.contains("only the person's main agent"), "an agent that says it's the main one: {said}");
+    assert!(teams_now(&c).await.1.is_empty());
+
+    assert_eq!(w.asks(foreman, &invoices).await, "yes");
+    events_until(&mut ev, "word of a proposal", |e| matches!(e, Event::Teams)).await;
+    let (teams, drafts) = teams_now(&c).await;
+    assert!(teams.is_empty(), "a proposal isn't a team");
+    let [d] = drafts.as_slice() else { panic!("{drafts:?}") };
+    assert_eq!((d.team.id.as_str(), d.why.as_str(), d.yaml.as_str(), d.workflows["chase"].as_str()), ("invoices", "You ask for this every Monday", INVOICES, CHASE));
+    assert_eq!((d.team.members[0].name.as_str(), d.team.access.as_ref().unwrap().folders.clone()), ("Finder", vec!["/srv/invoices".to_owned()]));
+    assert!(matches!(&d.team.workflows[0].on[..], [Trigger::Cron { at }] if at == "0 9 * * 1"), "{:?}", d.team.workflows);
+    assert!(d.at_ms > 0);
+    let seen = w.asks_all(worker, &[Request::Teams]).await;
+    assert!(seen[0]["yes"].is_object() && !seen[0].to_string().contains("invoices"), "other agents don't see it: {seen:?}");
+
+    let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
+    assert!(triggers.is_empty(), "{triggers:?}");
+    for start in [
+        Request::WorkflowRun { workflow: "invoices/chase".into(), picked: Default::default(), cwd: None },
+        Request::WorkflowRun { workflow: ".drafts/chase".into(), picked: Default::default(), cwd: None },
+        Request::TriggerFire { workflow: "invoices/chase".into(), event: serde_json::Value::Null, cwd: None },
+        Request::TeamSay { id: "invoices".into(), text: "go".into() },
+    ] {
+        let went = c.request(start.clone()).await;
+        assert!(went.is_err(), "{start:?}: {went:?}");
+    }
+
+    for (who, id) in [("the main agent", foreman), ("another agent", worker)] {
+        for req in [Request::TeamDecide { id: "invoices".into(), yes: true }, Request::TeamDecide { id: "invoices".into(), yes: false }, Request::TeamSave { id: "invoices".into(), yaml: INVOICES.into() }] {
+            let said = w.asks(id, &req).await;
+            assert!(said.contains("only a person can"), "{who}, {req:?}: {said}");
+        }
+    }
+    assert!(!home.join("teams/invoices").exists());
+
+    let Response::Teams { teams, drafts, added, .. } = c.request(Request::TeamDecide { id: "invoices".into(), yes: true }).await.unwrap() else { panic!() };
+    assert_eq!((teams.len(), drafts.len(), added.as_deref()), (1, 0, Some("invoices")));
+    assert!(teams[0].problems.is_empty() && teams[0].workflows[0].id == "invoices/chase", "{:?}", teams[0]);
+    let read = |p: &str| std::fs::read_to_string(home.join("teams/invoices").join(p)).unwrap();
+    assert_eq!((read("TEAM.yaml").as_str(), read("workflows/chase.yaml").as_str()), (INVOICES, CHASE), "exactly what was proposed");
+    assert_eq!(std::fs::read_dir(home.join("teams/invoices/workflows")).unwrap().count(), 1);
+    events_until(&mut ev, "word of the team", |e| matches!(e, Event::Teams)).await;
+    until(&c, foreman, "the main agent to be told", |s| s.queued.iter().any(|q| q.contains("The person set up the team Invoices.") && q.contains("invoices/chase"))).await;
+    let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
+    assert_eq!(triggers.len(), 1, "now it runs by itself");
+
+    let said = w.asks(foreman, &invoices).await;
+    assert!(said.contains("invoices is here already"), "{said}");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_team_the_person_doesnt_want_is_gone_and_the_main_agent_hears() {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    let c = w.person().await;
+    let (foreman, _) = foreman_and_worker(&w, &c).await;
+    assert_eq!(w.asks(foreman, &proposal("gdpr", "", &[], "Requests come in every week")).await, "yes", "a ready-made one needs no files");
+    let (_, drafts) = teams_now(&c).await;
+    assert_eq!((drafts[0].team.name.as_str(), drafts[0].team.private(), drafts[0].team.workflows[0].id.as_str()), ("GDPR requests", true, "gdpr/requests"));
+
+    let Response::Teams { teams, drafts, shelf, added } = c.request(Request::TeamDecide { id: "gdpr".into(), yes: false }).await.unwrap() else { panic!() };
+    assert_eq!((teams.len(), drafts.len(), shelf.len(), added), (0, 0, 4, None));
+    assert!(!home.join("teams/gdpr").exists());
+    until(&c, foreman, "the main agent to be told", |s| s.queued.iter().any(|q| q == "The person doesn't want the team GDPR requests.")).await;
+    assert!(c.request(Request::TeamDecide { id: "gdpr".into(), yes: true }).await.unwrap_err().to_string().contains("nobody proposed"));
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_proposal_that_isnt_right_is_refused_with_why_and_one_that_changed_is_looked_at_again() {
+    let d = Daemon::start(&["plain+"]).await;
+    let home = d.cfg.paths.home.clone();
+    let (c, _) = d.client().await;
+    let refused = async |req: Request| c.request(req).await.unwrap_err().to_string();
+    for (req, why) in [
+        (proposal("invoices", "name: [unclosed", &[], "x"), "TEAM.yaml can't be read"),
+        (proposal("invoices", "name: X\nowner: me", &[], "x"), "\"owner\" isn't something a team has"),
+        (proposal("invoices", INVOICES, &[("chase", "name: Chase\nsteps: [{by: Nobody, prompt: Go}]")], "x"), "Nobody, who isn't in the team"),
+        (proposal("invoices", INVOICES, &[("chase", "name: Chase\nsteps: [{shell: ls}]")], "x"), "runs a command"),
+        (proposal("invoices", INVOICES, &[("chase", "name: Chase\non: {cron: never}\nsteps: [Go]")], "x"), "on.cron"),
+        (proposal("invoices", INVOICES, &[("../chase", CHASE)], "x"), "can't name a workflow"),
+        (proposal("../invoices", INVOICES, &[], "x"), "a team's id is"),
+        (proposal("invoices", INVOICES, &[], " "), "say why"),
+        (proposal("invoices", "", &[], "x"), "no ready-made team called invoices"),
+        (proposal("invoices", &format!("name: X\nabout: {}", "a".repeat(70_000)), &[], "x"), "64 KB at most"),
+    ] {
+        let said = refused(req).await;
+        assert!(said.contains(why), "{why}: {said}");
+    }
+    assert!(teams_now(&c).await.1.is_empty() && !home.join("teams").exists(), "nothing was kept");
+
+    c.request(proposal("invoices", INVOICES, &[], "x")).await.unwrap();
+    let (other, _) = d.client().await;
+    other.request(proposal("invoices", "name: Something else", &[], "x")).await.unwrap();
+    assert!(refused(Request::TeamDecide { id: "invoices".into(), yes: true }).await.contains("changed since you looked"));
+    assert_eq!(teams_now(&c).await.1[0].team.name, "Something else");
+    write_team(&home, "invoices", "name: Mine", &[]);
+    assert!(refused(Request::TeamDecide { id: "invoices".into(), yes: true }).await.contains("here already"), "one that came meanwhile stays");
+    assert_eq!(std::fs::read_to_string(home.join("teams/invoices/TEAM.yaml")).unwrap(), "name: Mine");
+    c.request(Request::TeamDecide { id: "invoices".into(), yes: false }).await.unwrap();
+
+    for n in 0..10 {
+        c.request(proposal(&format!("t{n}"), "name: T", &[], "x")).await.unwrap();
+    }
+    assert!(refused(proposal("t10", "name: T", &[], "x")).await.contains("10 proposals wait"));
+    c.request(proposal("t3", "name: Three", &[], "x")).await.unwrap();
+    assert_eq!(teams_now(&c).await.1.len(), 10, "changing one that waits is fine");
+}
+
 #[tokio::test]
 async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
@@ -5692,7 +5834,7 @@ async fn a_team_s_members_each_do_their_part_in_the_team_s_folder() {
     let (c, _) = d.client().await;
     let Response::Teams { teams, shelf, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
     assert!(teams.is_empty() && shelf.len() == 4);
-    let Response::Teams { teams, shelf, added } = c.request(Request::TeamAdd { id: "general".into() }).await.unwrap() else { panic!() };
+    let Response::Teams { teams, shelf, added, .. } = c.request(Request::TeamAdd { id: "general".into() }).await.unwrap() else { panic!() };
     assert_eq!((teams.len(), shelf.len(), added.as_deref()), (1, 3, Some("general")));
     let folder = PathBuf::from(&teams[0].folder);
     assert!(folder.starts_with(&home), "a daemon with a home of its own keeps its teams' work there: {}", folder.display());

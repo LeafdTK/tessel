@@ -423,6 +423,19 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         forget: bool,
     },
+    TeamDraft {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        yaml: String,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        workflows: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        why: String,
+    },
+    TeamDecide {
+        id: String,
+        yes: bool,
+    },
     TaskEvents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<i64>,
@@ -1301,6 +1314,8 @@ pub enum Response {
         shelf: Vec<crate::team::Team>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         added: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drafts: Vec<crate::team::TeamDraft>,
     },
     Keys {
         keys: Vec<crate::keys::KeyInfo>,
@@ -1608,6 +1623,7 @@ pub enum Event {
     TaskEvent {
         entry: crate::task::TaskEvent,
     },
+    Teams,
     /// the engine changed: found, installing, installed (to everyone).
     BrowserEngine {
         engine: crate::BrowserEngine,

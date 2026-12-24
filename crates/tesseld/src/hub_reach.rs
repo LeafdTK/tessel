@@ -205,6 +205,8 @@ impl Hub {
             | Request::TeamSay { .. }
             | Request::TeamCall { .. }
             | Request::TeamRemember { .. }
+            | Request::TeamDraft { .. }
+            | Request::TeamDecide { .. }
             | Request::Lessons { .. }
             | Request::Learned { .. }
             | Request::LearnedRemove { .. }

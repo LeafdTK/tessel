@@ -81,7 +81,7 @@ impl Hub {
         if may { Ok(()) } else { Err(no("this team works with limits, and that isn't open to it. say in your reply what's needed instead")) }
     }
 
-    pub(super) fn teams(&self, client: ClientId, added: Option<String>) -> Response {
+    pub(super) fn teams(&mut self, client: ClientId, added: Option<String>) -> Response {
         let mut teams = crate::team::all(&self.cfg.paths.home);
         let leads = load_leads(&self.cfg.paths.home);
         let own = self.asking_agent(client).and_then(|s| self.named_team(s)).map(|(id, _)| id);
@@ -92,13 +92,15 @@ impl Hub {
                 t.lead = None;
             }
         }
-        let shelf = crate::team::shelf().into_iter().filter(|s| !teams.iter().any(|t| t.id == s.id)).collect();
-        Response::Teams { teams, shelf, added }
+        let shelf = crate::team::shelf_beside(&teams);
+        let drafts = if self.a_person(client) || self.asks_as_foreman(client) { crate::team::drafts(&self.cfg.paths.home) } else { Vec::new() };
+        if let Some(c) = self.clients.get_mut(&client) {
+            c.drafts_seen = drafts.iter().map(|d| (d.team.id.clone(), d.at_ms)).collect();
+        }
+        Response::Teams { teams, shelf, added, drafts }
     }
 
-    pub(super) fn team_change(&mut self, client: ClientId, change: impl FnOnce(&Path) -> Result<Option<String>, String>) -> Result<Response, RpcError> {
-        self.only_a_person(client)?;
-        let added = change(&self.cfg.paths.home).map_err(|e| RpcError::new(ErrorCode::Invalid, e))?;
+    fn teams_changed(&mut self) {
         for id in self.sessions.keys().copied().collect::<Vec<_>>() {
             if self.named_team(id).is_some()
                 && let Some(l) = self.sessions.get_mut(&id).filter(|l| l.agent.is_some())
@@ -107,6 +109,58 @@ impl Hub {
             }
         }
         self.triggers.loaded_ms = 0;
+        self.foremen_current();
+        self.tell_everyone(Event::Teams);
+    }
+
+    fn tell_chat(&mut self, session: SessionId, text: String) -> Result<(), RpcError> {
+        if self.held_at_limit(session) || self.sessions.get(&session).is_some_and(|l| l.state.turn_open()) {
+            self.enqueue(session, text, Vec::new());
+            return Ok(());
+        }
+        self.send_user(session, Uuid::new_v4(), text, Vec::new())
+    }
+
+    pub(super) fn team_draft(&mut self, client: ClientId, id: &str, yaml: String, workflows: BTreeMap<String, String>, why: String) -> Result<Response, RpcError> {
+        if !self.a_person(client) && !self.asks_as_foreman(client) {
+            return Err(no("only the person's main agent can propose a team: say in your reply what a team would help with"));
+        }
+        let draft = crate::team::Draft { yaml, workflows, why, at_ms: now_ms(), by: self.asking_agent(client) };
+        crate::team::propose(&self.cfg.paths.home, id, draft).map_err(|e| RpcError::new(ErrorCode::Invalid, e))?;
+        self.tell_everyone(Event::Teams);
+        Ok(self.teams(client, None))
+    }
+
+    pub(super) fn team_decide(&mut self, client: ClientId, id: &str, yes: bool) -> Result<Response, RpcError> {
+        self.only_a_person(client)?;
+        let home = self.cfg.paths.home.clone();
+        let draft = crate::team::draft(&home, id).ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("nobody proposed a team called {id}, or it was decided already")))?;
+        let said = if yes {
+            if self.clients.get(&client).and_then(|c| c.drafts_seen.get(id)).is_some_and(|at| *at != draft.at_ms) {
+                return Err(no(format!("the proposal for {id} changed since you looked: look at it again first")));
+            }
+            let t = crate::team::accept(&home, id, &draft).map_err(|e| RpcError::new(ErrorCode::Invalid, e))?;
+            self.teams_changed();
+            let work = crate::team::listed(&t.workflows.iter().collect::<Vec<_>>());
+            format!("The person set up the team {}.{}", t.name, if work.is_empty() { String::new() } else { format!(" Its work, for tessel_team op call:{work}") })
+        } else {
+            crate::team::decline(&home, id).map_err(|e| RpcError::new(ErrorCode::Internal, e))?;
+            self.tell_everyone(Event::Teams);
+            let name = crate::team::parse(id, &draft.yaml).map_or_else(|_| id.to_owned(), |t| t.name);
+            format!("The person doesn't want the team {name}.")
+        };
+        if let Some(s) = draft.by.filter(|s| self.sessions.contains_key(s) && self.is_foreman(*s))
+            && let Err(e) = self.tell_chat(s, said)
+        {
+            eprintln!("tesseld: telling the main agent about a team: {}", e.message);
+        }
+        Ok(self.teams(client, yes.then(|| id.to_owned())))
+    }
+
+    pub(super) fn team_change(&mut self, client: ClientId, change: impl FnOnce(&Path) -> Result<Option<String>, String>) -> Result<Response, RpcError> {
+        self.only_a_person(client)?;
+        let added = change(&self.cfg.paths.home).map_err(|e| RpcError::new(ErrorCode::Invalid, e))?;
+        self.teams_changed();
         Ok(self.teams(client, added))
     }
 
@@ -139,11 +193,7 @@ impl Hub {
             return Ok(Response::Foreman { session: live });
         }
         if let Some(s) = live {
-            if self.held_at_limit(s) || self.sessions.get(&s).is_some_and(|l| l.state.turn_open()) {
-                self.enqueue(s, text, Vec::new());
-            } else {
-                self.send_user(s, Uuid::new_v4(), text, Vec::new())?;
-            }
+            self.tell_chat(s, text)?;
             return Ok(Response::Foreman { session: live });
         }
         std::fs::create_dir_all(&t.folder).map_err(|e| RpcError::new(ErrorCode::Internal, format!("{}: {e}", t.folder)))?;
@@ -325,9 +375,7 @@ impl Hub {
             && let Some(lead) = caller.filter(|c| load_leads(&self.cfg.paths.home).values().any(|l| l == c) && self.sessions.contains_key(c))
         {
             let text = format!("{name} is {went}\n\nTell the person what matters about it in a line or two.");
-            if self.held_at_limit(lead) || self.sessions.get(&lead).is_some_and(|l| l.state.turn_open()) {
-                self.enqueue(lead, text, Vec::new());
-            } else if let Err(e) = self.send_user(lead, Uuid::new_v4(), text, Vec::new()) {
+            if let Err(e) = self.tell_chat(lead, text) {
                 eprintln!("tesseld: telling a lead how it went: {}", e.message);
             }
         }

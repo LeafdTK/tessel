@@ -63,7 +63,7 @@ impl Hub {
 
     pub(super) fn agent_may(&self, client: ClientId, req: &Request) -> Result<(), RpcError> {
         let may = match req {
-            Request::PermissionRespond { .. } | Request::SessionSetMode { .. } => false,
+            Request::PermissionRespond { .. } | Request::SessionSetMode { .. } | Request::TeamDecide { .. } => false,
             Request::UiExec { cmd, .. } => !FOR_A_PERSON.contains(&cmd.trim()),
             Request::SetSettings { patch } => self.asks_as_foreman(client) && patch.as_object().is_none_or(|p| p.keys().all(|k| FOREMAN_SETS.contains(&k.as_str()))),
             _ => true,

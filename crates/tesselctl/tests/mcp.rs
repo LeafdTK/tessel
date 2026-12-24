@@ -61,6 +61,22 @@ fn an_agent_can_start_it_list_its_tools_and_hear_why_a_call_failed() {
 }
 
 #[test]
+fn the_main_agent_gets_the_teams_tool_and_reads_how_a_team_is_written() {
+    let out = talk(
+        &[("TESSEL_FOREMAN", "everywhere")],
+        &[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "tessel_team", "arguments": {"op": "guide"}}}),
+        ],
+    );
+    let tools = out[0]["result"]["tools"].as_array().unwrap();
+    let team: Vec<&Value> = tools.iter().filter(|t| t["name"] == "tessel_team").collect();
+    assert!(team.len() == 1 && team[0]["description"].as_str().unwrap().contains("propose"), "{team:?}");
+    let guide = out[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(guide.contains("## TEAM.yaml") && guide.contains("steps: a list"), "{guide}");
+}
+
+#[test]
 fn a_repository_with_house_rules_gets_the_proving_tool_and_every_listing_stays_lean() {
     let dir = std::env::temp_dir().join(format!("tesselctl-mcp-rules-{}", std::process::id()));
     std::fs::create_dir_all(dir.join(".tessel/rules")).unwrap();
