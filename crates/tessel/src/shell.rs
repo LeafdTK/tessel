@@ -41,7 +41,7 @@ mod board;
 mod dock;
 mod draft;
 mod escher;
-mod feed;
+pub(crate) mod feed;
 mod glide;
 pub(crate) mod face;
 pub(crate) mod frame;

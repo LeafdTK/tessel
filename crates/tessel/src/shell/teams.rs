@@ -868,7 +868,7 @@ impl Shell {
                 cx.notify();
             }))
         };
-        let tabs = h_flex().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(6.)).gap(theme::z(20.)).border_b_1().border_color(p.separator).child(tab("room-work", "Work", Room::Work, cx)).child(tab("room-chat", "Conversation", Room::Chat, cx));
+        let tabs = h_flex().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(6.)).gap(theme::z(20.)).border_b_1().border_color(p.separator).child(tab("room-work", "Work", Room::Work, cx)).child(tab("room-chat", super::escher::NAME, Room::Chat, cx));
         let body = if on == Room::Chat { self.room_chat(t, &s, cx) } else { self.room_work(t, &s, cx) };
         room.child(v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().w_full().child(body))).into_any_element()
     }

@@ -4902,6 +4902,8 @@ fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
     rig.click(cx, "team-gdpr");
     assert!(rig.exists(cx, SharedString::from(format!("work-chat-{s}"))));
     rig.asked();
+    let room = rig.shell.read_with(cx, |x, _| { let t = x.crew("gdpr").unwrap(); x.crew_said(t, &x.crew_state(t)) });
+    assert!(room.iter().any(|l| matches!(&l.who, crate::shell::feed::Who::Member(_, name) if name == "Checker") && l.to == Some(crate::shell::feed::Who::You) && l.text.starts_with("Send reply")), "{room:?}");
     assert!(!rig.exists(cx, SharedString::from(format!("work-allow-{s}"))), "a reply isn't sent before it could be read");
     assert!(rig.exists(cx, SharedString::from(format!("work-read-{s}"))));
     let mut runs = crate::shots::teams::sessions("teams").into_iter().find(|x| x.id == s).unwrap();

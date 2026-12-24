@@ -221,7 +221,8 @@ impl Shell {
         let mut out = vec![line(run.started_ms, Who::Escher, None, format!("Started “{title}”"), false)];
         let ended = |step: &tessel_proto::RunStep| step.finished_ms.or(run.finished_ms).unwrap_or(run.started_ms);
         for (i, step) in run.steps.iter().enumerate() {
-            match step.state {
+            let state = if s.asking.is_some() && i == run.at { StepState::Asking } else { step.state };
+            match state {
                 StepState::Done if i + 1 == run.steps.len() => out.push(line(ended(step), Who::Escher, None, format!("Finished “{title}”"), false)),
                 StepState::Failed => out.push(line(ended(step), Who::Escher, None, format!("“{title}” stopped. {}", sentence(run.failed.as_deref().unwrap_or("it ended early"))), true)),
                 StepState::Asking => {
@@ -414,7 +415,7 @@ impl Shell {
             .test_support()
             .size_full()
             .min_h_0()
-            .child(div().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(16.)).pb(theme::z(10.)).set(Type::Headline).text_color(p.label).child(escher::NAME))
+            .map(|d| if self.room_beside() { d.child(div().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(16.)).pb(theme::z(10.)).set(Type::Headline).text_color(p.label).child(escher::NAME)) } else { d.pt(theme::z(16.)) })
             .child(div().id("conversation-log").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().track_scroll(&at).child(div().w_full().px(theme::z(super::frame::GUTTER)).pb(theme::z(12.)).child(log)))
             .child(div().flex_shrink_0().w_full().px(theme::z(12.)).pt(theme::z(8.)).pb(theme::z(14.)).child(field))
             .into_any_element()
