@@ -112,7 +112,7 @@ pub(super) fn whole_el(ix: usize, req: &PermissionRequest, at: &gpui::ScrollHand
             let label = (!x.label.is_empty()).then(|| div().flex_shrink_0().set(Type::Callout).text_color(p.secondary).child(x.label));
             let text = div().min_w_0().set(if x.code { Type::Code } else { Type::Body }).text_color(p.label).child(x.text);
             if x.block {
-                v_flex().w_full().flex_shrink_0().gap(px(2.)).children(label).child(text.w_full()).into_any_element()
+                v_flex().w_full().flex_shrink_0().gap(px(6.)).when(label.is_some(), |d| d.pt(px(4.))).children(label).child(text.w_full()).into_any_element()
             } else {
                 h_flex().w_full().flex_shrink_0().items_start().gap(px(8.)).children(label.map(|l| l.w(px(96.)).truncate())).child(text.flex_1()).into_any_element()
             }
