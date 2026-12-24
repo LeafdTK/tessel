@@ -51,9 +51,15 @@ const LISTS_IN: Duration = Duration::from_secs(45);
 const CALLS_IN: Duration = Duration::from_secs(300);
 const RESTS_AFTER: Duration = Duration::from_secs(300);
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Challenge {
+    pub metadata: Option<String>,
+    pub scope: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fail {
-    SignIn { metadata: Option<String> },
+    SignIn(Challenge),
     Said(String),
 }
 
@@ -66,7 +72,7 @@ impl From<String> for Fail {
 impl Fail {
     pub fn why(self) -> String {
         match self {
-            Fail::SignIn { .. } => "it wants you to sign in".into(),
+            Fail::SignIn(_) => "it wants you to sign in".into(),
             Fail::Said(why) => why,
         }
     }
@@ -122,7 +128,10 @@ impl Remote {
         let host = &self.at.host;
         match got.status {
             200..=299 => Ok(got),
-            401 => Err(Fail::SignIn { metadata: got.header("www-authenticate").and_then(metadata_in) }),
+            401 => {
+                let said = got.header("www-authenticate").unwrap_or_default();
+                Err(Fail::SignIn(Challenge { metadata: said_in(said, "resource_metadata"), scope: said_in(said, "scope") }))
+            },
             300..=399 => Err(Fail::Said(format!("{host} sent tessel to another address, and it doesn't take a sign-in there: put the new address in the file"))),
             status => {
                 let id = msg.get("id").and_then(Value::as_u64).unwrap_or_default();
@@ -193,6 +202,10 @@ impl Remote {
         Err(Fail::Said(GONE.into()))
     }
 
+    pub async fn tools_unsigned(&self) -> Result<(), Fail> {
+        self.request(&[], "tools/list", &json!({}), LISTS_IN).await.map(|_| ())
+    }
+
     pub async fn forget(&self) {
         *self.open.lock().await = None;
     }
@@ -200,14 +213,15 @@ impl Remote {
 
 const GONE: &str = "the server forgot who was asking";
 
-fn metadata_in(challenge: &str) -> Option<String> {
-    let at = challenge.to_ascii_lowercase().find("resource_metadata=")? + "resource_metadata=".len();
+fn said_in(challenge: &str, name: &str) -> Option<String> {
+    let low = challenge.to_ascii_lowercase();
+    let at = low.match_indices(&format!("{name}=")).map(|(i, m)| (i, i + m.len())).find(|(i, _)| *i == 0 || low[..*i].ends_with([' ', ',']))?.1;
     let rest = &challenge[at..];
-    let url = match rest.strip_prefix('"') {
+    let value = match rest.strip_prefix('"') {
         Some(quoted) => quoted.split('"').next(),
         None => rest.split([',', ' ']).next(),
     }?;
-    Some(url.to_owned()).filter(|u| !u.is_empty())
+    Some(value.to_owned()).filter(|u| !u.is_empty())
 }
 
 #[derive(Default)]
@@ -503,6 +517,24 @@ pub fn choices(result: &Value, label: Option<&str>, value: Option<&str>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_refusal_says_about_signing_in_is_read() {
+        let said = r#"Bearer error="invalid_token", resource_metadata="https://a.example/.well-known/x", Scope="read write""#;
+        assert_eq!(said_in(said, "resource_metadata").as_deref(), Some("https://a.example/.well-known/x"));
+        assert_eq!(said_in(said, "scope").as_deref(), Some("read write"));
+        assert_eq!(said_in("Bearer insufficient_scope=1, resource_metadata=https://b.example/y", "scope"), None);
+        assert_eq!(said_in("Bearer resource_metadata=https://b.example/y, x=1", "resource_metadata").as_deref(), Some("https://b.example/y"));
+        assert_eq!(said_in("Bearer", "scope"), None);
+    }
+
+    #[test]
+    fn an_answer_that_comes_in_pieces_is_put_together() {
+        let mut e = Events::default();
+        assert!(e.take(b": hi\r\n\r\nevent: message\r\nda").is_empty());
+        assert!(e.take(b"ta: {\"a\":\r\ndata: 1}\r\n").is_empty());
+        assert_eq!(e.take(b"\r\ndata: 2\n\n"), ["{\"a\":\n1}", "2"]);
+    }
 
     #[test]
     fn a_tools_rows_become_choices_whatever_shape_they_come_in() {

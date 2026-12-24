@@ -362,15 +362,15 @@ impl Hub {
             let failed = match &got {
                 Ok(r) if r.get("isError").and_then(Value::as_bool) == Some(true) => Some("the tool said it didn't work"),
                 Ok(_) => None,
-                Err(Fail::SignIn { .. }) => Some("it wanted a sign-in"),
+                Err(Fail::SignIn(_)) => Some("it wanted a sign-in"),
                 Err(Fail::Said(_)) => Some("the call didn't go through"),
             };
-            let sign_in = matches!(got, Err(Fail::SignIn { .. }));
+            let sign_in = matches!(got, Err(Fail::SignIn(_)));
             let what = Use { at_ms: now_ms(), connection: id, tool, does, session, by, failed: failed.map(str::to_owned) };
             let _ = tx.send(HubMsg::ConnectionUsed(Box::new(Used { what, sign_in })));
             match got {
                 Ok(result) => Ok(Response::ConnectionAnswer { result }),
-                Err(Fail::SignIn { .. }) => Err(format!("{name} needs the person to sign in again, in tessel's connections")),
+                Err(Fail::SignIn(_)) => Err(format!("{name} needs the person to sign in again, in tessel's connections")),
                 Err(Fail::Said(why)) => Err(why),
             }
         })
@@ -384,8 +384,8 @@ impl Hub {
         if let Some(k) = self.connections.kept.get_mut(&what.connection) {
             k.used_ms = Some(what.at_ms);
         }
-        if sign_in && !self.connections.checking.contains(&what.connection) {
-            self.connection_check(&what.connection, async { Ok(()) });
+        if sign_in {
+            self.connection_shut_out(&what.connection);
         }
         self.connections.uses.push_front(what);
         self.connections.uses.truncate(SHOWN);

@@ -32,6 +32,7 @@ pub mod hub;
 pub mod ics;
 pub mod issues;
 pub mod mcp;
+pub mod oauth;
 pub mod orphans;
 pub mod peer;
 pub mod procs;

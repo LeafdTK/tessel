@@ -698,3 +698,211 @@ async fn a_server_that_is_not_ours_is_never_answered_for_whatever_it_is_called()
     assert!(!rules.contains("save_issue"), "no agent is told it may: tessel answers for its own, and for nobody else's: {rules}");
     w.stop().await;
 }
+
+#[derive(Default)]
+struct Door {
+    good: String,
+    round: usize,
+    proof: String,
+    lasts: Option<u64>,
+    secret: bool,
+    closed: bool,
+    no_register: bool,
+    resource: Option<String>,
+    renewed: usize,
+    refused: usize,
+}
+
+fn in_form(body: &str, key: &str) -> String {
+    let value = body.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v).unwrap_or_default();
+    value.replace("%3A", ":").replace("%2F", "/").replace("%20", " ")
+}
+
+fn with_door(f: &Arc<Fake>, door: Door) -> Arc<Mutex<Door>> {
+    let door = Arc::new(Mutex::new(door));
+    let (at, d) = (f.at.clone(), door.clone());
+    f.says(move |g| {
+        let mut d = d.lock().unwrap();
+        let ok = |v: Value| Some((200, vec![("content-type".into(), "application/json".into())], v.to_string()));
+        match g.path.as_str() {
+            "/mcp" if g.header("authorization") != format!("Bearer {}", d.good) || d.good.is_empty() => {
+                d.refused += 1;
+                Some((401, vec![("www-authenticate".into(), format!("Bearer resource_metadata=\"{at}/.well-known/oauth-protected-resource/mcp\", scope=\"issues\""))], String::new()))
+            }
+            "/.well-known/oauth-protected-resource/mcp" => ok(json!({"resource": d.resource.clone().unwrap_or(format!("{at}/mcp")), "authorization_servers": [at]})),
+            "/.well-known/oauth-authorization-server" => {
+                let mut v = json!({"issuer": at, "authorization_endpoint": format!("{at}/authorize"), "token_endpoint": format!("{at}/token"), "code_challenge_methods_supported": ["S256"], "scopes_supported": ["issues", "offline_access"], "token_endpoint_auth_methods_supported": [if d.secret { "client_secret_basic" } else { "none" }]});
+                if !d.no_register {
+                    v["registration_endpoint"] = json!(format!("{at}/register"));
+                }
+                ok(v)
+            }
+            "/register" => {
+                let mut v = json!({"client_id": "app-1", "token_endpoint_auth_method": g.rpc()["token_endpoint_auth_method"]});
+                if d.secret {
+                    v["client_secret"] = json!("sekrit-app");
+                }
+                ok(v)
+            }
+            "/token" => {
+                let who = if d.secret { g.header("authorization") == "Basic YXBwLTE6c2Vrcml0LWFwcA==" && !g.body.contains("sekrit-app") } else { in_form(&g.body, "client_id") == "app-1" };
+                let right = match in_form(&g.body, "grant_type").as_str() {
+                    "authorization_code" => in_form(&g.body, "code") == "sekrit-code" && tesseld::oauth::challenge(&in_form(&g.body, "code_verifier")) == d.proof,
+                    "refresh_token" => {
+                        d.renewed += 1;
+                        in_form(&g.body, "refresh_token") == format!("sekrit-refresh-{}", d.round) && !d.closed
+                    }
+                    _ => false,
+                };
+                if !who || !right || in_form(&g.body, "resource") != format!("{at}/mcp") {
+                    return Some((400, vec![], json!({"error": "invalid_grant", "error_description": format!("no to {}", g.body)}).to_string()));
+                }
+                d.round += 1;
+                d.good = format!("sekrit-access-{}", d.round);
+                let mut v = json!({"access_token": d.good, "token_type": "Bearer", "refresh_token": format!("sekrit-refresh-{}", d.round)});
+                if let Some(s) = d.lasts {
+                    v["expires_in"] = json!(s);
+                }
+                ok(v)
+            }
+            _ => None,
+        }
+    });
+    door
+}
+
+const BACK: &str = "http://127.0.0.1:4567/back";
+
+async fn sent_to(c: &Client, id: &str) -> Result<String, String> {
+    match c.request(Request::ConnectionSignIn { id: id.into(), back: BACK.into() }).await {
+        Ok(Response::ConnectionUrl { url }) => Ok(url),
+        Ok(other) => panic!("{other:?}"),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+async fn came_back(c: &Client, id: &str, code: &str, state: &str) -> Result<Response, String> {
+    c.request(Request::ConnectionSignedIn { id: id.into(), code: code.into(), state: state.into() }).await.map_err(|e| e.to_string())
+}
+
+async fn signs_in(c: &Client, id: &str, door: &Mutex<Door>) -> Connection {
+    let url = sent_to(c, id).await.unwrap();
+    let asked = url.split_once('?').unwrap().1;
+    door.lock().unwrap().proof = in_form(asked, "code_challenge");
+    came_back(c, id, "sekrit-code", &in_form(asked, "state")).await.unwrap();
+    once(c, id, "being on", |x| x.status == Status::On).await
+}
+
+#[tokio::test]
+async fn a_person_signs_in_with_the_browser_and_only_the_connection_sees_it() {
+    let secrets = Arc::new(tesseld::keys::InMemory::default());
+    let given = secrets.clone();
+    let mut d = Daemon::start_with(&["plain"], |cfg| cfg.secrets = given).await;
+    let (c, _) = d.client().await;
+    let f = Fake::start().await;
+    let door = with_door(&f, Door::default());
+    make(&c, "Work", &f.mcp()).await;
+    let shut = once(&c, "work", "wanting a sign-in", |x| x.status == Status::SignIn).await;
+    assert_eq!((shut.sign_in, shut.problems.len()), (SignIn::Browser, 0));
+    for no in ["https://example.com/back", "http://example.com/back", "tessel://back"] {
+        let said = c.request(Request::ConnectionSignIn { id: "work".into(), back: no.into() }).await.unwrap_err().to_string();
+        assert!(said.contains("an address on this computer"), "{no}: {said}");
+    }
+    assert!(came_back(&c, "work", "sekrit-code", "made-up").await.unwrap_err().contains("start it again"), "nobody asked");
+
+    let url = sent_to(&c, "work").await.unwrap();
+    let (to, asked) = url.split_once('?').unwrap();
+    let part = |k: &str| in_form(asked, k);
+    assert_eq!((to, part("response_type"), part("client_id"), part("redirect_uri")), (format!("{}/authorize", f.at).as_str(), "code".into(), "app-1".into(), BACK.into()));
+    assert_eq!((part("code_challenge_method"), part("resource"), part("scope")), ("S256".into(), f.mcp(), "issues offline_access".into()));
+    door.lock().unwrap().proof = part("code_challenge");
+    let state = part("state");
+    assert!(state.len() > 40);
+    assert!(came_back(&c, "work", "sekrit-code", "made-up").await.unwrap_err().contains("isn't the sign-in tessel asked for"));
+    let said = format!("{:?}", came_back(&c, "work", "sekrit-code", &state).await.unwrap());
+    let on = once(&c, "work", "being on", |x| x.status == Status::On).await;
+    assert!(on.tools.len() == 3 && on.problems.is_empty());
+    assert!(came_back(&c, "work", "sekrit-code", &state).await.unwrap_err().contains("already used"));
+
+    let url = sent_to(&c, "work").await.unwrap();
+    let said_no = came_back(&c, "work", "sekrit-wrong", &in_form(&url, "state")).await.unwrap_err();
+    assert!(said_no.contains("didn't give tessel a sign-in") && !said_no.contains("sekrit"), "{said_no}");
+    assert!(!said.contains("sekrit") && !format!("{:?}", all_of(&c).await).contains("sekrit") && !everything_written(&d.cfg.paths.home).contains("sekrit"));
+
+    d.stop().await;
+    d.boot(&["plain"]).await;
+    let (c, _) = d.client().await;
+    c.request(Request::ConnectionCall { id: "work".into(), tool: "list_issues".into(), args: json!({}) }).await.unwrap();
+    assert_eq!(f.calls("tools/call").last().unwrap().header("authorization"), "Bearer sekrit-access-1");
+
+    let url = sent_to(&c, "work").await.unwrap();
+    use tesseld::keys::Secrets as _;
+    assert!(secrets.secret("connection:work").is_some());
+    c.request(Request::ConnectionRemove { id: "work".into() }).await.unwrap();
+    assert!(came_back(&c, "work", "sekrit-code", &in_form(&url, "state")).await.is_err());
+    assert!(secrets.secret("connection:work").is_none(), "the sign-in goes with it");
+}
+
+#[tokio::test]
+async fn a_sign_in_is_renewed_and_says_so_when_it_can_not_be() {
+    let d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let f = Fake::start().await;
+    let door = with_door(&f, Door { secret: true, ..Door::default() });
+    make(&c, "Work", &f.mcp()).await;
+    once(&c, "work", "wanting a sign-in", |x| x.status == Status::SignIn).await;
+    signs_in(&c, "work", &door).await;
+    let list = || c.request(Request::ConnectionCall { id: "work".into(), tool: "list_issues".into(), args: json!({}) });
+
+    door.lock().unwrap().good = "turned-over".into();
+    let (one, two, three) = tokio::join!(list(), list(), list());
+    assert!(one.is_ok() && two.is_ok() && three.is_ok(), "{one:?} {two:?} {three:?}");
+    assert_eq!(door.lock().unwrap().renewed, 1, "one at a time, and once for all of them");
+
+    {
+        let mut d = door.lock().unwrap();
+        (d.good, d.lasts) = ("turned-over".into(), Some(30));
+    }
+    list().await.unwrap();
+    let before = door.lock().unwrap().refused;
+    list().await.unwrap();
+    let (renewed, refused) = {
+        let d = door.lock().unwrap();
+        (d.renewed, d.refused)
+    };
+    assert_eq!((renewed, refused), (3, before), "renewed before it runs out, not after");
+
+    {
+        let mut d = door.lock().unwrap();
+        (d.good, d.closed) = ("turned-over".into(), true);
+    }
+    let said = list().await.unwrap_err().to_string();
+    assert!(said.contains("sign in again") && !said.contains("sekrit"), "{said}");
+    let shut = once(&c, "work", "wanting a sign-in again", |x| x.status == Status::SignIn).await;
+    assert!(shut.problems.iter().any(|p| p.contains("sign in again")), "{:?}", shut.problems);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let still = all_of(&c).await;
+    assert!(still.0[0].problems == shut.problems && still.2[0].failed.is_some(), "{:?}", still.0);
+    assert!(!format!("{still:?}").contains("sekrit") && !everything_written(&d.cfg.paths.home).contains("sekrit"));
+
+    door.lock().unwrap().closed = false;
+    assert!(signs_in(&c, "work", &door).await.problems.is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_in_that_is_not_right_is_not_started() {
+    let d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    for (id, door, why) in [
+        ("elsewhere", Door { resource: Some("https://example.com/mcp".into()), ..Door::default() }, "for something else"),
+        ("unknown", Door { no_register: true, ..Door::default() }, "only lets in apps it knows"),
+    ] {
+        let f = Fake::start().await;
+        with_door(&f, door);
+        make(&c, id, &f.mcp()).await;
+        let said = sent_to(&c, id).await.unwrap_err();
+        assert!(said.contains(why), "{id}: {said}");
+    }
+    let id = make(&c, "Runs here", "no-such-program-here").await;
+    assert!(sent_to(&c, &id).await.unwrap_err().contains("nothing to sign in to"));
+}

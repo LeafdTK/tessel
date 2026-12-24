@@ -1,33 +1,53 @@
 use crate::connection::{File, Server};
 use crate::keys::Secrets;
-use crate::mcp::{Client, Fail, Local, Remote, Signed};
-use crate::web::{Http, Place};
+use crate::mcp::{Challenge, Client, Fail, Local, Remote, Signed};
+use crate::oauth::{self, Lost};
+use crate::web::Http;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 use tessel_proto::connection::SignIn;
 
 const ANSWER_MAX: usize = 8 * 1024 * 1024;
-const LOOKS_IN: Duration = Duration::from_secs(30);
+const SOON_MS: u64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Secret {
     Key { key: String, only: Vec<String> },
+    Tokens {
+        access: String,
+        #[serde(default)]
+        refresh: Option<String>,
+        #[serde(default)]
+        until_ms: Option<u64>,
+        token: String,
+        app: String,
+        #[serde(default)]
+        app_secret: Option<String>,
+        #[serde(default)]
+        basic: bool,
+        resource: String,
+        only: Vec<String>,
+    },
 }
 
 impl Secret {
     fn only(&self) -> &[String] {
         match self {
-            Secret::Key { only, .. } => only,
+            Secret::Key { only, .. } | Secret::Tokens { only, .. } => only,
         }
+    }
+
+    fn runs_out(&self, now: u64) -> bool {
+        matches!(self, Secret::Tokens { until_ms: Some(at), .. } if now + SOON_MS >= *at)
     }
 
     fn hidden(&self) -> Vec<&str> {
         match self {
             Secret::Key { key, .. } => vec![key],
+            Secret::Tokens { access, refresh, app_secret, .. } => [Some(access), refresh.as_ref(), app_secret.as_ref()].into_iter().flatten().map(String::as_str).collect(),
         }
     }
 }
@@ -49,6 +69,7 @@ pub struct Link {
     http: Arc<Http>,
     secrets: Arc<dyn Secrets>,
     held: tokio::sync::Mutex<Held>,
+    asked: tokio::sync::Mutex<Option<oauth::Asked>>,
 }
 
 pub struct Checked {
@@ -66,19 +87,26 @@ impl Link {
                 Client::Local { server: crate::mcp::Server { command, args: words, env: HashMap::new() }, local: Arc::new(Local::default()) }
             }
         };
-        Some(Self { file, client, http, secrets, held: tokio::sync::Mutex::default() })
+        Some(Self { file, client, http, secrets, held: tokio::sync::Mutex::default(), asked: tokio::sync::Mutex::default() })
     }
 
     async fn read<'a>(&self, held: &'a mut Held) -> Option<&'a mut Secret> {
         if let Held::Unread = held {
             let (secrets, name) = (self.secrets.clone(), named(&self.file.id));
             let kept = tokio::task::spawn_blocking(move || secrets.secret(&name)).await.ok().flatten();
-            let trusted = self.file.trusted_with_key();
-            *held = Held::Read(kept.and_then(|s| serde_json::from_str::<Secret>(&s).ok()).filter(|s| trusted.iter().all(|t| s.only().contains(t))));
+            let kept = kept.and_then(|s| serde_json::from_str::<Secret>(&s).ok());
+            *held = Held::Read(kept.filter(|s| self.trusted_with(s).iter().all(|t| s.only().contains(t))));
         }
         match held {
             Held::Read(s) => s.as_mut(),
             Held::Unread => None,
+        }
+    }
+
+    fn trusted_with(&self, secret: &Secret) -> Vec<String> {
+        match secret {
+            Secret::Key { .. } => self.file.trusted_with_key(),
+            Secret::Tokens { .. } => self.file.server.iter().map(Server::whose).collect(),
         }
     }
 
@@ -109,19 +137,102 @@ impl Link {
         self.client.stop().await;
     }
 
-    async fn signed(&self) -> (Signed, Option<Secret>) {
+    async fn renew(&self, held: &mut Held, old: &Secret) -> Result<Secret, Fail> {
+        match oauth::again(&self.http, old, now_ms()).await {
+            Ok(new) => {
+                if let Err(e) = self.put(&new).await {
+                    eprintln!("tesseld: keeping the sign-in of {}: {}", self.file.id, hide(&e, Some(&new)));
+                }
+                *held = Held::Read(Some(new.clone()));
+                Ok(new)
+            }
+            Err(Lost::Over(why)) => {
+                eprintln!("tesseld: {} has to be signed in to again: {}", self.file.id, hide(&why, Some(old)));
+                let (secrets, name) = (self.secrets.clone(), named(&self.file.id));
+                let _ = tokio::task::spawn_blocking(move || secrets.forget(&name)).await;
+                *held = Held::Read(None);
+                Err(Fail::SignIn(Challenge::default()))
+            }
+            Err(Lost::Trouble(why)) => Err(Fail::Said(hide(&why, Some(old)))),
+        }
+    }
+
+    async fn secret(&self, refused: Option<&Secret>) -> Result<Option<Secret>, Fail> {
         let mut held = self.held.lock().await;
-        let secret = self.read(&mut held).await.map(|s| s.clone());
+        let Some(have) = self.read(&mut held).await.map(|s| s.clone()) else { return Ok(None) };
+        if refused == Some(&have) {
+            return if matches!(have, Secret::Tokens { .. }) { self.renew(&mut held, &have).await.map(Some) } else { Ok(Some(have)) };
+        }
+        if !have.runs_out(now_ms()) {
+            return Ok(Some(have));
+        }
+        match self.renew(&mut held, &have).await {
+            Err(Fail::Said(_)) if matches!(&have, Secret::Tokens { until_ms: Some(at), .. } if now_ms() < *at) => Ok(Some(have)),
+            other => other.map(Some),
+        }
+    }
+
+    fn signs(&self, secret: Option<&Secret>) -> Signed {
         let mut signed = Signed::default();
-        match &secret {
+        match secret {
             None => {}
+            Some(Secret::Tokens { access, .. }) => signed.headers.push(("Authorization".into(), format!("Bearer {access}"))),
             Some(Secret::Key { key, .. }) => match (&self.file.server, &self.file.key.env) {
                 (Some(Server::Command(_)), Some(env)) => signed.env.push((env.clone(), key.clone())),
                 (Some(Server::Command(_)), None) => {}
                 _ => signed.headers.push((self.file.key.header.clone(), filled(&self.file.key.format, key))),
             },
         }
-        (signed, secret)
+        signed
+    }
+
+    async fn ask<T, F: Future<Output = Result<T, Fail>>>(&self, work: impl Fn(Signed) -> F) -> (Result<T, Fail>, Option<Secret>) {
+        let secret = match self.secret(None).await {
+            Ok(s) => s,
+            Err(e) => return (Err(e), None),
+        };
+        if self.needs_sign_in(secret.as_ref()) {
+            return (Err(Fail::SignIn(Challenge::default())), None);
+        }
+        let got = work(self.signs(secret.as_ref())).await.map_err(|e| hidden(e, secret.as_ref()));
+        if !matches!((&got, &secret), (Err(Fail::SignIn(_)), Some(Secret::Tokens { .. }))) {
+            return (got, secret);
+        }
+        match self.secret(secret.as_ref()).await {
+            Ok(Some(newer)) => (work(self.signs(Some(&newer))).await.map_err(|e| hidden(e, Some(&newer))), Some(newer)),
+            Ok(None) => (got, None),
+            Err(e) => (Err(e), secret),
+        }
+    }
+
+    pub async fn start_sign_in(&self, back: &str) -> Result<String, String> {
+        oauth::way_back(back)?;
+        let Some(Server::Web(at)) = &self.file.server else { return Err(format!("{} runs on this computer, so there's nothing to sign in to", self.file.name)) };
+        let Challenge { metadata, scope } = match Remote::new(at.clone(), self.http.clone()).tools_unsigned().await {
+            Err(Fail::SignIn(c)) => c,
+            _ => Challenge::default(),
+        };
+        let (url, asked) = oauth::ask(&self.http, at, metadata.as_deref(), scope.as_deref(), back, now_ms()).await?;
+        *self.asked.lock().await = Some(asked);
+        Ok(url)
+    }
+
+    pub async fn end_sign_in(&self, code: &str, state: &str) -> Result<(), String> {
+        let over = || "that sign-in ran out, or was already used: start it again".to_owned();
+        let Some(Server::Web(at)) = &self.file.server else { return Err(over()) };
+        let asked = {
+            let mut waiting = self.asked.lock().await;
+            if waiting.as_ref().is_some_and(|a| a.over(now_ms())) {
+                *waiting = None;
+            }
+            match waiting.as_ref() {
+                None => return Err(over()),
+                Some(a) if !a.is_for(state) => return Err("that isn't the sign-in tessel asked for: start it again".into()),
+                Some(_) => waiting.take().ok_or_else(over)?,
+            }
+        };
+        let secret = asked.end(&self.http, code, at.origin(), now_ms()).await.map_err(|e| if code.len() < 4 { e } else { e.replace(code, "…") })?;
+        self.keep(secret).await
     }
 
     fn needs_sign_in(&self, secret: Option<&Secret>) -> bool {
@@ -129,11 +240,8 @@ impl Link {
     }
 
     pub async fn call(&self, tool: &str, args: &Value) -> Result<Value, Fail> {
-        let (signed, secret) = self.signed().await;
-        if self.needs_sign_in(secret.as_ref()) {
-            return Err(Fail::SignIn { metadata: None });
-        }
-        let got = self.client.call(&signed, tool, args).await.map_err(|e| hidden(e, secret.as_ref()))?;
+        let (got, secret) = self.ask(async |signed: Signed| self.client.call(&signed, tool, args).await).await;
+        let got = got?;
         let text = got.to_string();
         if text.len() > ANSWER_MAX {
             return Err(Fail::Said("the answer was too big to pass on: ask for less at a time".into()));
@@ -143,47 +251,28 @@ impl Link {
     }
 
     pub async fn check(&self) -> Checked {
-        let (signed, secret) = self.signed().await;
-        let mut out = Checked { tools: Err(Fail::SignIn { metadata: None }), signed: secret.is_some(), sign_in: self.file.sign_in };
-        if self.needs_sign_in(secret.as_ref()) {
-            return out;
-        }
-        out.tools = self.client.tools(&signed).await.map_err(|e| hidden(e, secret.as_ref()));
+        let had = self.read(&mut *self.held.lock().await).await.is_some();
+        let (tools, secret) = self.ask(async |signed: Signed| self.client.tools(&signed).await).await;
+        let mut out = Checked { tools, signed: had, sign_in: self.file.sign_in };
         if out.sign_in.is_none() {
             out.sign_in = match &out.tools {
+                _ if matches!(secret, Some(Secret::Tokens { .. })) => Some(SignIn::Browser),
                 Ok(_) if secret.is_none() => Some(SignIn::None),
                 Ok(_) => Some(SignIn::Key),
-                Err(Fail::SignIn { metadata: Some(_) }) => Some(SignIn::Browser),
-                Err(Fail::SignIn { metadata: None }) => Some(if self.has_sign_in_page().await { SignIn::Browser } else { SignIn::Key }),
+                Err(Fail::SignIn(c)) if c.metadata.is_some() => Some(SignIn::Browser),
+                Err(Fail::SignIn(_)) => match &self.file.server {
+                    Some(Server::Web(at)) if oauth::has_page(&self.http, at).await => Some(SignIn::Browser),
+                    _ => Some(SignIn::Key),
+                },
                 Err(Fail::Said(_)) => None,
             };
         }
         out
     }
+}
 
-    async fn has_sign_in_page(&self) -> bool {
-        let Some(Server::Web(at)) = &self.file.server else { return false };
-        for path in [format!("/.well-known/oauth-protected-resource{}", at.bare()), "/.well-known/oauth-protected-resource".into(), "/.well-known/oauth-authorization-server".into()] {
-            if self.json(&at.at(&path), &[]).await.is_ok_and(|v| v.is_object()) {
-                return true;
-            }
-        }
-        false
-    }
-
-    async fn json(&self, at: &Place, headers: &[(String, String)]) -> Result<Value, String> {
-        tokio::time::timeout(LOOKS_IN, async {
-            let mut all = vec![("accept".to_owned(), "application/json".to_owned())];
-            all.extend_from_slice(headers);
-            let got = self.http.send("GET", at, &all, None, LOOKS_IN).await?;
-            if got.status != 200 {
-                return Err(format!("{} answered with an error ({})", at.host, got.status));
-            }
-            serde_json::from_slice(&got.whole().await?).map_err(|_| format!("{} answered with something that isn't JSON", at.host))
-        })
-        .await
-        .map_err(|_| format!("{} took too long to answer", at.host))?
-    }
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn filled(format: &str, key: &str) -> String {

@@ -73,6 +73,10 @@ pub(super) fn missing(id: &str) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("there's no connection {id}"))
 }
 
+fn turned_down(way: Option<SignIn>) -> String {
+    if way == Some(SignIn::Browser) { "it doesn't take the sign-in any more: sign in again" } else { "it didn't take the key: put in another" }.to_owned()
+}
+
 impl Hub {
     pub(super) fn save_connections(&self) {
         let at = path(&self.cfg.paths.home);
@@ -154,7 +158,13 @@ impl Hub {
     }
 
     pub(super) fn connection_check(&mut self, id: &str, first: impl Future<Output = Result<(), String>> + Send + 'static) {
-        let Some((link, round)) = self.connections.all.get(id).and_then(|o| Some((o.link.clone()?, o.round))) else { return };
+        let Some((link, round)) = self.connections.all.get_mut(id).and_then(|o| {
+            self.connections.rounds += 1;
+            o.round = self.connections.rounds;
+            Some((o.link.clone()?, o.round))
+        }) else {
+            return;
+        };
         self.connections.checking.insert(id.to_owned());
         let (tx, id) = (self.tx.clone(), id.to_owned());
         tokio::spawn(async move {
@@ -204,8 +214,9 @@ impl Hub {
                 kept.tools = tools;
                 Status::On
             }
-            Err(Fail::SignIn { .. }) => {
-                kept.problem = checked.signed.then(|| if kept.sign_in == Some(SignIn::Browser) { "it doesn't take the sign-in any more: sign in again" } else { "it didn't take the key: put in another" }.to_owned());
+            Err(Fail::SignIn(_)) => {
+                let again = before.1.clone().filter(|_| matches!(before.0, Some(Status::SignIn)));
+                kept.problem = checked.signed.then(|| turned_down(kept.sign_in)).or(again);
                 Status::SignIn
             }
             Err(Fail::Said(why)) => Status::Failed { why },
@@ -216,6 +227,17 @@ impl Hub {
         if !same {
             self.connections_current();
             self.tell_everyone(Event::Connections);
+        }
+    }
+
+    pub(super) fn connection_shut_out(&mut self, id: &str) {
+        let Some(k) = self.connections.kept.get_mut(id) else { return };
+        if k.status == Some(Status::On) {
+            (k.status, k.problem) = (Some(Status::SignIn), Some(turned_down(k.sign_in)));
+            self.connections_current();
+        }
+        if !self.connections.checking.contains(id) {
+            self.connection_check(id, async { Ok(()) });
         }
     }
 
@@ -306,6 +328,51 @@ impl Hub {
         self.connection_check(id, async move { link.keep(secret).await });
         self.connections_changed();
         Ok(self.connections(client, None))
+    }
+
+    pub(super) fn connection_sign_in(&mut self, client: ClientId, req: u64, id: &str, back: String) -> Option<Result<Response, RpcError>> {
+        let link = match self.only_a_person(client).and_then(|()| self.connection_approve(id)) {
+            Ok(l) => l,
+            Err(e) => return Some(Err(e)),
+        };
+        self.connections_changed();
+        self.later(client, req, async move { link.start_sign_in(&back).await.map(|url| Response::ConnectionUrl { url }) })
+    }
+
+    pub(super) fn connection_signed_in(&mut self, client: ClientId, req: u64, id: String, code: String, state: String) -> Option<Result<Response, RpcError>> {
+        if let Err(e) = self.only_a_person(client) {
+            return Some(Err(e));
+        }
+        let Some(link) = self.connections.all.get(&id).and_then(|o| o.link.clone()) else { return Some(Err(missing(&id))) };
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = link.end_sign_in(&code, &state).await;
+            let _ = tx.send(HubMsg::ConnectionSigned { client, req, id, link, result });
+        });
+        None
+    }
+
+    pub(super) fn connection_signed(&mut self, client: ClientId, req: u64, id: &str, link: Arc<Link>, result: Result<(), String>) {
+        let still = self.connections.all.get(id).and_then(|o| o.link.as_ref()).is_some_and(|l| Arc::ptr_eq(l, &link));
+        let result = if still {
+            result
+        } else {
+            if result.is_ok() {
+                tokio::spawn(async move { link.forget().await });
+            }
+            Err("it was changed or taken away while you signed in: look it over, then sign in again".into())
+        };
+        if let Err(why) = result {
+            self.respond(client, req, Err(RpcError::new(ErrorCode::Conflict, why)));
+            return;
+        }
+        if let Some(k) = self.connections.kept.get_mut(id) {
+            (k.status, k.problem) = (Some(Status::Checking), None);
+        }
+        self.connection_check(id, async { Ok(()) });
+        self.connections_changed();
+        let all = self.connections(client, None);
+        self.respond(client, req, Ok(all));
     }
 
     pub(super) fn connection_mode(&mut self, client: ClientId, id: &str, mode: Mode) -> Result<Response, RpcError> {

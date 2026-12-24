@@ -132,6 +132,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl connection new NAME SERVER      any other: the address of an MCP server, or the command that starts one
   tesselctl connection show|rm ID           its tools and events, or take it away with its key
   tesselctl connection key ID               pipe its key in: it's kept in the keychain, and agents never see it
+  tesselctl connection sign-in ID           sign in to it in your browser
   tesselctl connection uses                 what used them last
   tesselctl connection mode ID read|ask|go  only look, ask you before changing something (as it starts), or
                                             don't ask. deleting always asks

@@ -9313,6 +9313,7 @@ dependencies = [
  "libc",
  "rcgen",
  "regex",
+ "ring",
  "rusqlite",
  "rustls",
  "rustls-native-certs",
