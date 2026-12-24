@@ -570,7 +570,7 @@ impl Shell {
         for (i, issue) in issues.into_iter().enumerate() {
             let filed = self.tasks.iter().find(|t| t.issue.as_deref() == Some(issue.url.as_str()) && t.state != TaskState::Dropped);
             let (url, repo, open) = (issue.url.clone(), repo.clone(), issue.url.clone());
-            let lead = filed.map_or_else(|| frame::mark(frame::Mark::Queued, false, &p), |t| self.mark_for(t));
+            let lead = filed.map_or_else(|| frame::mark(frame::Mark::Rest, false, &p), |t| self.mark_for(t));
             let doing = filed.map(|t| (t.id.clone(), self.mark_of(t).name()));
             list = list.child(
                 frame::row(&p, format!("board-issue-row-{i}"))
