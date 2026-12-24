@@ -2043,6 +2043,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TeamDecide { id, yes } => self.team_decide(client, &id, yes),
             Request::TeamSay { id, text } => self.team_say(client, &id, text),
             Request::TeamCall { workflow, with } => self.team_call(client, &workflow, with),
+            Request::Connections => Ok(self.connections()),
+            Request::ConnectionAdd { .. } | Request::ConnectionNew { .. } | Request::ConnectionRemove { .. } | Request::ConnectionKey { .. } | Request::ConnectionSignIn { .. } | Request::ConnectionSignedIn { .. } | Request::ConnectionMode { .. } => self.connection_change(client),
+            Request::ConnectionTools { id } | Request::ConnectionCall { id, .. } => Err(RpcError::new(ErrorCode::NotFound, format!("there's no connection {id}"))),
             Request::DesignRemove { slug } => crate::design::remove(&self.cfg.paths.home, &slug).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignDefault { slug } => crate::design::set_default(&self.cfg.paths.home, slug.as_deref()).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignUse { repo, slug } => {
@@ -4225,6 +4228,9 @@ mod seal_state;
 
 #[path = "hub_teams.rs"]
 mod teams;
+
+#[path = "hub_connections.rs"]
+mod connections;
 #[path = "hub_support.rs"]
 mod support_state;
 

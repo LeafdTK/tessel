@@ -436,6 +436,43 @@ pub enum Request {
         id: String,
         yes: bool,
     },
+    Connections,
+    ConnectionAdd {
+        id: String,
+    },
+    ConnectionNew {
+        name: String,
+        server: String,
+    },
+    ConnectionRemove {
+        id: String,
+    },
+    ConnectionKey {
+        id: String,
+        key: String,
+    },
+    ConnectionSignIn {
+        id: String,
+        back: String,
+    },
+    ConnectionSignedIn {
+        id: String,
+        code: String,
+        state: String,
+    },
+    ConnectionMode {
+        id: String,
+        mode: crate::connection::Mode,
+    },
+    ConnectionTools {
+        id: String,
+    },
+    ConnectionCall {
+        id: String,
+        tool: String,
+        #[serde(default)]
+        args: serde_json::Value,
+    },
     TaskEvents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<i64>,
@@ -1316,6 +1353,24 @@ pub enum Response {
         added: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         drafts: Vec<crate::team::TeamDraft>,
+    },
+    Connections {
+        connections: Vec<crate::connection::Connection>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shelf: Vec<crate::connection::Connection>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        uses: Vec<crate::connection::Use>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        added: Option<String>,
+    },
+    ConnectionUrl {
+        url: String,
+    },
+    ConnectionTools {
+        tools: serde_json::Value,
+    },
+    ConnectionAnswer {
+        result: serde_json::Value,
     },
     Keys {
         keys: Vec<crate::keys::KeyInfo>,

@@ -207,6 +207,16 @@ impl Hub {
             | Request::TeamRemember { .. }
             | Request::TeamDraft { .. }
             | Request::TeamDecide { .. }
+            | Request::Connections
+            | Request::ConnectionAdd { .. }
+            | Request::ConnectionNew { .. }
+            | Request::ConnectionRemove { .. }
+            | Request::ConnectionKey { .. }
+            | Request::ConnectionSignIn { .. }
+            | Request::ConnectionSignedIn { .. }
+            | Request::ConnectionMode { .. }
+            | Request::ConnectionTools { .. }
+            | Request::ConnectionCall { .. }
             | Request::Lessons { .. }
             | Request::Learned { .. }
             | Request::LearnedRemove { .. }
