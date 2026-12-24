@@ -574,7 +574,7 @@ impl Shell {
                     .gap(theme::z(8.))
                     .items_center()
                     .child(self.crew_faces(t, Some(s), 22.).flex_1().min_w_0())
-                    .when(needs + busy > 0 && s.done > 0 && !tight, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("{} done this week", s.done)))),
+                    .when(needs + busy > 0 && s.done > 0 && !tight, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("{} done in 7 days", s.done)))),
             )
             .when(lined, |d| d.child(
                 h_flex()
@@ -596,8 +596,8 @@ impl Shell {
                     .set(Type::Subheadline)
                     .font_features(theme::tabular())
                     .child(match (needs + busy, s.done) {
-                        (0, 0) => div().text_color(p.secondary).child("Nothing done this week").into_any_element(),
-                        (0, n) => div().text_color(p.secondary).child(format!("{n} done this week")).into_any_element(),
+                        (0, 0) => div().text_color(p.secondary).child("Nothing done in 7 days").into_any_element(),
+                        (0, n) => div().text_color(p.secondary).child(format!("{n} done in 7 days")).into_any_element(),
                         _ => super::map::counts(s.tally, &p).into_any_element(),
                     }),
             )
@@ -1039,7 +1039,7 @@ impl Shell {
         over.sort_by_cached_key(|j| j.age());
         let week = now_ms().saturating_sub(WEEK_MS);
         let (lately, before): (Vec<&Job>, Vec<&Job>) = over.into_iter().partition(|j| j.at_ms >= week);
-        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "This week", &lately, cx), self.job_list(t, "Earlier", &before, cx)].into_iter().flatten().collect();
+        let all: Vec<super::task_page::Piece> = [self.job_list(t, "Working", &now, cx), self.job_list(t, "Checking", &checking, cx), self.job_list(t, "Up next", &next, cx), self.job_list(t, "Last 7 days", &lately, cx), self.job_list(t, "Earlier", &before, cx)].into_iter().flatten().collect();
         if all.is_empty() {
             return super::board::page_note(&p, if s.jobs.iter().any(|j| j.mark == Mark::Needs) { "Nothing else is going on" } else { "No work yet" }.into());
         }
