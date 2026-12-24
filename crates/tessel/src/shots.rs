@@ -2,7 +2,7 @@ use crate::bridge::{Bridge, UiEvent};
 use crate::shell::{Launch, Shell};
 use crate::layout;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AppContext as _, VisualTestAppContext, WindowHandle, px, size};
+use gpui_kit::{AppContext as _, VisualTestAppContext, WindowHandle, point, px, size};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1512,6 +1512,82 @@ fn pct(mut v: Vec<f64>, p: f64) -> f64 {
     }
     v.sort_by(|a, b| a.total_cmp(b));
     v[((v.len() - 1) as f64 * p).round() as usize]
+}
+
+pub fn bench_scroll() -> Result<String, String> {
+    let platform = gpui_kit::platform::current_platform(false);
+    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(gpui_kit::assets::AllAssets));
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::add_fonts(cx);
+        crate::bind_keys(cx);
+    });
+    let (cmd_tx, _cmds) = mpsc::unbounded_channel();
+    let (events, event_rx) = mpsc::unbounded_channel();
+    let scratch = std::env::temp_dir().join(format!("tessel-bench-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&scratch);
+    let launch = Launch { dark: Some(false), ui: Some(scratch.join("ui.json")), open: Some(sid(1).to_string()), ..Default::default() };
+    let window = cx
+        .open_offscreen_window(size(px(1440.), px(900.)), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))
+        .map_err(|e| format!("opening a window: {e:#}"))?;
+    let all: Vec<SessionSummary> = (1..=30u128).map(|n| chat(n, &format!("Task number {n}"), if n <= 3 { RunState::Working } else { RunState::Idle }, 0.1 * n as f64, None)).collect();
+    let open = all[0].clone();
+    for ev in [UiEvent::Connected, UiEvent::On { host: None, via: "this Mac".into() }, UiEvent::DaemonSettings(DaemonSettings::default()), UiEvent::Sessions(all), long_snapshot(open, 400)] {
+        let _ = events.send(ev);
+    }
+    settle(&mut cx, &window);
+    let mut out = serde_json::Map::new();
+    let mut run = |cx: &mut VisualTestAppContext, name: &str, x: f32| {
+        for up in [true, false] {
+            let (mut handled, mut drawn, mut whole) = (Vec::new(), Vec::new(), Vec::new());
+            let parts = || crate::shell::part::RENDERS.load(std::sync::atomic::Ordering::Relaxed);
+            let shells = |cx: &mut VisualTestAppContext| window.update(cx, |s, _, _| (s.renders, s.render_us)).unwrap_or_default();
+            let (parts_before, shell_before) = (parts(), shells(cx));
+            for _ in 0..90 {
+                cx.advance_clock(Duration::from_millis(8));
+                let start = std::time::Instant::now();
+                let _ = cx.update_window(window.into(), |_, window, cx| {
+                    let delta = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(if up { 23. } else { -23. })));
+                    window.dispatch_event(gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent { position: point(px(x), px(520.)), delta, modifiers: Default::default(), touch_phase: gpui_kit::TouchPhase::Moved, source: gpui_kit::ScrollSource::Pointer }), cx);
+                });
+                cx.run_until_parked();
+                handled.push(start.elapsed().as_secs_f64() * 1000.);
+                let draw = std::time::Instant::now();
+                let _ = cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx));
+                drawn.push(draw.elapsed().as_secs_f64() * 1000.);
+                whole.push(start.elapsed().as_secs_f64() * 1000.);
+            }
+            let shell_after = shells(cx);
+            let n = shell_after.0.saturating_sub(shell_before.0);
+            out.insert(format!("{name} {}", if up { "up" } else { "down" }), serde_json::json!({
+                "event_ms": pct(handled, 0.5),
+                "draw_ms": pct(drawn, 0.5),
+                "p50": pct(whole.clone(), 0.5),
+                "p95": pct(whole.clone(), 0.95),
+                "max": pct(whole, 1.0),
+                "shell_renders": n,
+                "shell_ms": (shell_after.1 - shell_before.1) as f64 / 1000. / n.max(1) as f64,
+                "part_renders": parts() - parts_before,
+            }));
+        }
+    };
+    run(&mut cx, "chat", 800.);
+    for (cmd, args) in [("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] {
+        let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+        let _ = window.update(&mut cx, |s, window, cx| s.exec(cmd, &args, window, cx));
+        settle(&mut cx, &window);
+    }
+    let _ = events.send(UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: real_tasks().unwrap_or_else(|| tasks(false)) }) });
+    settle(&mut cx, &window);
+    let pages = std::env::var("TESSEL_BENCH_PAGES").unwrap_or_else(|_| "now,all,map,issues,teams".into());
+    for page in pages.split(',') {
+        let _ = window.update(&mut cx, |s, _, cx| s.open_task(page.to_owned(), cx));
+        settle(&mut cx, &window);
+        run(&mut cx, page, 800.);
+    }
+    let _ = window.update(&mut cx, |_, window, _| window.remove_window());
+    let _ = std::fs::remove_dir_all(&scratch);
+    serde_json::to_string_pretty(&out).map_err(|e| e.to_string())
 }
 
 pub fn bench_render() -> Result<String, String> {

@@ -56,6 +56,16 @@ fn main() {
                     std::process::exit(1);
                 }
             },
+            "--bench-scroll" => match tessel::shots::bench_scroll() {
+                Ok(line) => {
+                    println!("{line}");
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("tessel: {e}");
+                    std::process::exit(1);
+                }
+            },
             "--clicks" => {
                 let prefix = args.next().unwrap_or_default();
                 let done = if tessel::shots::clicks::is_boxed() { tessel::shots::clicks::run(&prefix).map(|dead| i32::from(dead > 0)) } else { tessel::shots::clicks::boxed(&prefix) };

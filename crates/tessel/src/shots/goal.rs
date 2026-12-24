@@ -175,6 +175,10 @@ fn told(scene: &str) -> Vec<Task> {
 }
 
 pub fn events(task: &str) -> Vec<TaskEvent> {
+    if let Some(path) = std::env::var_os("TESSEL_SHOTS_EVENTS") {
+        let all: Vec<TaskEvent> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| panic!("{} isn't a list of events", path.display()));
+        return all.into_iter().filter(|e| e.task_id == task).collect();
+    }
     let all: &[(u64, &str, Kind, &str)] = match task.get(..2).filter(|p| *p != "go").unwrap_or(task) {
         "goal-busy" => &[(300, "", Kind::Created, "filed"), (299, "", Kind::Dispatched, "dispatched to its planner"), (290, "", Kind::Split, "split into 10 tasks: up to 4 at once, longest chain 3")],
         "gb" => &[
