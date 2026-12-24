@@ -591,7 +591,7 @@ pub(crate) fn check_name(command: &str, rule: Option<&str>) -> String {
     }
     let c = command.to_ascii_lowercase();
     let named = [
-        (NEW_TESTS, "New tests fail first"),
+        (NEW_TESTS, "New tests need the change"),
         ("generate", "Generated files"),
         ("format", "Format"),
         ("fmt", "Format"),
@@ -1352,7 +1352,7 @@ mod tests {
         assert_eq!(check_name("pnpm install --frozen-lockfile --prefer-offline --silent", None), "Install");
         assert_eq!(check_name("before=$(git status --porcelain); pnpm --filter docs generate >/dev/null", None), "Generated files");
         assert_eq!(check_name("cd apps/cli && go test ./cmd/", None), "CLI parity");
-        assert_eq!(check_name("the new tests fail without the change (a.test.ts)", None), "New tests fail first");
+        assert_eq!(check_name("the new tests fail without the change (a.test.ts)", None), "New tests need the change");
         assert_eq!(super::new_tests("the new tests fail without the change (a.test.ts, b.test.ts)"), Some("a.test.ts, b.test.ts"));
         assert_eq!(super::new_tests("cargo test"), None);
         assert_eq!(check_name("pnpm format:check", None), "Format");
