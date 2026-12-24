@@ -1542,7 +1542,7 @@ pub fn bench_render() -> Result<String, String> {
                 })
             })
             .collect();
-        let _ = events.send(UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: many }) });
+        let _ = events.send(UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: real_tasks().unwrap_or(many) }) });
         settle(&mut cx, &window);
     }
     let renders = |cx: &mut VisualTestAppContext| window.update(cx, |s, _, _| s.renders).unwrap_or(0);
@@ -1584,10 +1584,20 @@ pub fn bench_render() -> Result<String, String> {
         cx.advance_clock(Duration::from_millis(16));
         streaming.push(frame(&mut cx));
     }
+    let ids: Vec<String> = window.update(&mut cx, |s, _, _| s.tasks.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
+    let mut pages: Vec<(f64, String)> = Vec::new();
+    for page in ["now", "all", "map", "issues", "teams"].map(String::from).into_iter().chain(ids) {
+        let _ = window.update(&mut cx, |s, _, cx| s.open_task(page.clone(), cx));
+        pages.push((frame(&mut cx), page));
+    }
+    pages.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let slowest = pages.iter().take(5).map(|(ms, page)| format!("{page} {ms:.0}")).collect::<Vec<_>>().join(", ");
     let _ = window.update(&mut cx, |_, window, _| window.remove_window());
     let _ = std::fs::remove_dir_all(&scratch);
     Ok(format!(
-        "{{\"idle_renders_per_s\": {:.1}, \"idle_part_renders_per_s\": {:.1}, \"part_renders_per_forced_frame\": {:.2}, \"idle_transcript_renders_per_s\": {:.1}, \"idle_frame_ms_p50\": {:.2}, \"idle_shell_render_ms\": {:.2}, \"frame_ms_p50\": {:.2}, \"frame_ms_p95\": {:.2}, \"streaming_frame_ms_p50\": {:.2}, \"streaming_frame_ms_p95\": {:.2}}}",
+        "{{\"pages\": {}, \"page_ms_p50\": {:.1}, \"slowest_page_ms\": \"{slowest}\", \"idle_renders_per_s\": {:.1}, \"idle_part_renders_per_s\": {:.1}, \"part_renders_per_forced_frame\": {:.2}, \"idle_transcript_renders_per_s\": {:.1}, \"idle_frame_ms_p50\": {:.2}, \"idle_shell_render_ms\": {:.2}, \"frame_ms_p50\": {:.2}, \"frame_ms_p95\": {:.2}, \"streaming_frame_ms_p50\": {:.2}, \"streaming_frame_ms_p95\": {:.2}}}",
+        pages.len(),
+        pct(pages.iter().map(|p| p.0).collect(), 0.5),
         idle as f64 / (120.0 * 0.016),
         idle_stage as f64 / (120.0 * 0.016),
         forced_stage as f64 / 40.0,
