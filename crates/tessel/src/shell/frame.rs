@@ -232,6 +232,12 @@ pub(crate) fn line(p: &Palette, id: impl Into<SharedString>) -> gpui_kit::base::
         .border_color(p.separator.opacity(0.7))
 }
 
+pub(crate) const ACTS: f32 = 160.;
+
+pub(crate) fn acts(el: impl IntoElement) -> Div {
+    h_flex().min_w(theme::z(ACTS)).flex_shrink_0().justify_end().child(el)
+}
+
 pub(crate) fn time(p: &Palette, text: String) -> Div {
     div().w(theme::z(36.)).flex_shrink_0().text_right().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(text)
 }

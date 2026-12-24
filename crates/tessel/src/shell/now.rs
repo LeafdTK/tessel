@@ -237,7 +237,7 @@ impl Shell {
         let answer = self.need_act(&frame::Thing::Task(t), "now", false, cx);
         self.need_row(format!("stage-task-{}", t.id), needing(&t.id, &p), &t.title, &lead, false, roomy)
             .children(self.project_note(&t.repo))
-            .child(answer)
+            .child(frame::acts(answer))
             .child(self.later_el(Later::Task(t.id.clone()), &t.id, cx))
             .child(frame::time(&p, super::stage::age_of(self.goal_since(t), now)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
@@ -288,7 +288,7 @@ impl Shell {
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), false, a.map_or(s.created_ms, |a| a.since_ms))
         };
         let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), &self.chat_title(s), &lead, code, roomy).children(self.project_note(super::map::chat_repo(s)));
-        row.child(self.need_act(&frame::Thing::Chat(s), "now", false, cx))
+        row.child(frame::acts(self.need_act(&frame::Thing::Chat(s), "now", false, cx)))
             .child(self.later_el(Later::Session(id), &id.to_string(), cx))
             .child(frame::time(&p, super::stage::age_of(since, now)))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
@@ -331,7 +331,7 @@ impl Shell {
             .children(self.project_note(repo))
             .child(
                 h_flex()
-                    .w(theme::z(260.))
+                    .w(theme::z(frame::ACTS + 12. + theme::CONTROL_H))
                     .flex_shrink_0()
                     .gap(theme::z(8.))
                     .items_center()
@@ -421,7 +421,7 @@ impl Shell {
                             ),
                     )
                     .children(self.project_note(&t.repo))
-                    .child(
+                    .child(frame::acts(
                         h_flex()
                             .flex_shrink_0()
                             .gap(theme::z(8.))
@@ -439,7 +439,7 @@ impl Shell {
                                 },
                                 cx,
                             )),
-                    )
+                    ))
                     .child(div().w(theme::z(theme::CONTROL_H)).flex_shrink_0())
                     .child(frame::time(&p, super::stage::age_of(last.at_ms, now))),
             );
