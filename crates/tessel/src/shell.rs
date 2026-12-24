@@ -38,7 +38,9 @@ mod usage;
 pub(crate) mod starts;
 pub(crate) mod to_fix;
 mod board;
+mod dock;
 mod escher;
+mod glide;
 pub(crate) mod face;
 pub(crate) mod frame;
 mod goal;
@@ -500,6 +502,7 @@ pub struct Shell {
     prompt_ghost: Vec<PermissionRequest>,
 
     ticker: Ticker,
+    pub(crate) glides: glide::Glides,
     window_active: bool,
     pub(crate) error: Option<String>,
     pub(crate) notice: notice::Notice,
@@ -1095,6 +1098,7 @@ impl Shell {
             prompt_open: Spring::unit(0.0),
             prompt_ghost: Vec::new(),
             ticker: Ticker::default(),
+            glides: Default::default(),
             window_active: true,
             error: None,
             notice: notice::Notice::default(),

@@ -167,7 +167,7 @@ impl Shell {
         } else {
             div().id("stage-page").flex_1().min_h_0().w_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(page).into_any_element()
         };
-        v_flex().id("stage").test_support().relative().size_full().min_w_0().child(width_of(self.stage_w.clone())).child(bar).children(notice).children(above).child(body).into_any_element()
+        v_flex().id("stage").test_support().relative().size_full().min_w_0().child(width_of(self.stage_w.clone())).child(bar).children(notice).children(above).child(body).children(self.dock(cx)).into_any_element()
     }
 
     fn stage_whole(&self, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {

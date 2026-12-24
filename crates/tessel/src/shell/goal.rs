@@ -8,22 +8,17 @@ use tessel_proto::proof::{How, Tried};
 use tessel_proto::task::{Lesson, Task, TaskAct, TaskEvent, TaskEventKind as Kind, TaskLook, TaskState};
 use tessel_proto::{Request, Response};
 
-const GAP: f32 = 12.;
-const TILE: f32 = 228.;
 const LINES: usize = 8;
 const LANES_LEAST: f32 = 680.;
-const ACROSS: usize = 3;
 const SCREEN_H: f32 = 420.;
-const ROUND: f32 = 6.;
 const WATCHED: Duration = Duration::from_millis(2500);
 const UNANSWERED: Duration = Duration::from_secs(10);
 const FRAME_AGAIN: u32 = 10;
-const TEXT_TILE: f32 = 132.;
 
 #[derive(Default)]
-struct Machine {
-    look: TaskLook,
-    frame: Option<Arc<RenderImage>>,
+pub(super) struct Machine {
+    pub(super) look: TaskLook,
+    pub(super) frame: Option<Arc<RenderImage>>,
     asked: Option<Instant>,
     framed: bool,
     bare: u32,
@@ -35,7 +30,7 @@ pub(crate) struct GoalView {
     asked: HashSet<String>,
     log: BTreeMap<i64, TaskEvent>,
     lessons: Vec<Lesson>,
-    machines: HashMap<String, Machine>,
+    pub(super) machines: HashMap<String, Machine>,
     drawn: Cell<Option<Instant>>,
     old: Vec<Arc<RenderImage>>,
     width: Rc<Cell<f32>>,
@@ -300,7 +295,7 @@ fn picture(b64: &str) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
 }
 
-fn command(look: &TaskLook) -> Option<(String, bool)> {
+pub(super) fn command(look: &TaskLook) -> Option<(String, bool)> {
     let tool = look.tool.as_deref()?;
     if let Some(c) = look.input.get("command").and_then(|c| c.as_str()).filter(|_| tool == "Bash") {
         return Some((without_cd(c).lines().next().unwrap_or_default().trim().to_owned(), true));
@@ -309,11 +304,11 @@ fn command(look: &TaskLook) -> Option<(String, bool)> {
     Some((format!("{verb} {what}").trim().to_owned(), code))
 }
 
-fn rows(text: &str, across: usize) -> usize {
+pub(super) fn rows(text: &str, across: usize) -> usize {
     text.chars().count().div_ceil(across.max(1)).max(1)
 }
 
-fn last_lines(output: &[String], across: usize, room: usize) -> Vec<String> {
+pub(super) fn last_lines(output: &[String], across: usize, room: usize) -> Vec<String> {
     let mut left = room;
     let mut out: Vec<String> = Vec::new();
     for l in output.iter().rev() {
@@ -343,21 +338,13 @@ impl Shell {
         }
     }
 
-    fn goal_machines<'a>(&'a self, goal: &'a Task) -> Vec<&'a Task> {
-        let mut all: Vec<&Task> = std::iter::once(goal).chain(self.plan_steps(goal)).filter(|t| super::team::on_a_machine(t)).collect();
-        all.sort_by_key(|t| (t.created_ms, t.id.clone()));
-        all
-    }
-
     fn machines_shown(&self) -> Vec<&Task> {
         if !self.goal.watched() {
             return Vec::new();
         }
         match self.stage_focus() {
-            super::stage::Focus::Task(t) if self.is_goal(t) => self.goal_machines(t),
-            super::stage::Focus::Task(t) if super::team::on_a_machine(t) => vec![t],
-            super::stage::Focus::Team(repo) => self.team_machines(&self.team_named(repo)),
-            _ => Vec::new(),
+            super::stage::Focus::Task(t) if !self.is_goal(t) && super::team::on_a_machine(t) => vec![t],
+            _ => self.docked(),
         }
     }
 
@@ -529,17 +516,12 @@ impl Shell {
                         plan.sort_by_key(|t| (t.created_ms, t.id.clone()));
                         all.push(("Tasks".into(), None, self.lanes(&plan, &[], led.map(|t| t.id.as_str()), true, cx)));
                     }
-                    let machines: Vec<&Task> = self.goal_machines(goal).into_iter().filter(|t| split || self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some())).collect();
-                    all.extend([self.computers(&machines, cx), self.goal_pictures(goal, cx), asked].into_iter().flatten());
+                    all.extend([self.goal_pictures(goal, cx), asked].into_iter().flatten());
                 }
             }
         }
-        let agents: Vec<super::map::Agent> = if over { Vec::new() } else { std::iter::once(goal).filter(|g| self.wants_you(g) || (g.state == TaskState::Running && self.task_live(g))).chain(kids.iter().copied()).map(|t| self.agent_of(t)).collect() };
         let learned = self.goal.lessons.iter().rev().map(|l| sentence(&l.why)).collect();
         let mut rail = vec![self.goal_facts(goal)];
-        if agents.iter().filter(|a| a.mood == super::face::Mood::Working).count() > 1 {
-            rail.extend(self.rail_agents(&agents, cx));
-        }
         if !over {
             rail.extend(self.rail_memory(&goal.repo, learned, cx));
         }
@@ -715,18 +697,6 @@ impl Shell {
         div().mr(theme::z(-8.)).child(self.goal_more(key, open, more, less, cx)).into_any_element()
     }
 
-    pub(crate) fn computers(&self, all: &[&Task], cx: &mut Context<Self>) -> Option<Piece> {
-        let all: Vec<&Task> = all.iter().copied().filter(|t| self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some() || command(&m.look).is_some())).collect();
-        if all.is_empty() {
-            return None;
-        }
-        let p = self.palette.get();
-        let row = all.iter().map(|t| self.computer(t, cx));
-        let on = div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("{} on", all.len())).into_any_element();
-        let tiles = h_flex().id("computers").w_full().overflow_x_scroll().items_start().gap(theme::z(GAP)).children(row).children((all.len()..ACROSS).map(|_| div().w(theme::z(TILE)).flex_grow(1.0).flex_shrink_0()));
-        Some(("Computers".into(), Some(on), tiles.into_any_element()))
-    }
-
     pub(crate) fn machine_view(&self, t: &Task) -> Option<AnyElement> {
         let p = self.palette.get();
         let m = self.goal.machines.get(&t.id)?;
@@ -744,76 +714,6 @@ impl Shell {
                 .when(!output.is_empty(), |d| d.child(v_flex().w_full().py(theme::z(12.)).border_t_1().border_color(p.separator).set(Type::Code).text_color(p.secondary).children(output.into_iter().map(|l| div().w_full().truncate().child(l)))))
                 .into_any_element(),
         )
-    }
-
-    fn computer(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let planner = self.is_goal(t);
-        let (w, tall) = (f32::from(theme::z(TILE)), f32::from(theme::z(TEXT_TILE)));
-        let m = self.goal.machines.get(&t.id);
-        let screen = div().w_full().h(px(tall)).flex_shrink_0().overflow_hidden().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(p.raised);
-        let screen = match m.and_then(|m| m.frame.clone()) {
-            Some(frame) => div()
-                .relative()
-                .w_full()
-                .h(px(tall))
-                .flex_shrink_0()
-                .child(div().size_full().overflow_hidden().child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Cover)))
-                .child(div().absolute().inset(theme::z(-ROUND)).border(theme::z(ROUND)).border_color(p.window).rounded(theme::z(theme::R_CARD + ROUND)))
-                .child(div().absolute().inset_0().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator)),
-            None => {
-                let look = m.map(|m| &m.look).filter(|_| matches!(t.state, TaskState::Running | TaskState::Review));
-                let mut text = v_flex().size_full().p(theme::z(12.)).gap(theme::z(8.)).overflow_hidden();
-                match look.and_then(command) {
-                    Some((said, code)) => {
-                        text = text.child(div().w_full().flex_shrink_0().set(if code { Type::Code } else { Type::Body }).text_color(p.label).line_clamp(3).text_ellipsis().child(said.clone()));
-                        let inner = w - f32::from(theme::z(26.));
-                        let across = |glyph: f32| (inner / f32::from(theme::z(glyph))).floor() as usize;
-                        let head = rows(&said, across(7.6)).min(3) as f32 * f32::from(theme::z(19.));
-                        let room = ((tall - f32::from(theme::z(33.)) - head) / f32::from(theme::z(15.))).floor().clamp(0., 6.) as usize;
-                        let output = last_lines(look.map(|l| l.output.as_slice()).unwrap_or_default(), across(6.8), room);
-                        if !output.is_empty() {
-                            text = text.child(v_flex().w_full().flex_1().min_h_0().overflow_hidden().justify_end().set(Type::Code).text_size(theme::z(11.)).line_height(theme::z(15.)).text_color(p.secondary).children(output.into_iter().map(|l| div().w_full().child(l))));
-                        }
-                    }
-                    None => text = text.child(div().w_full().set(Type::Body).text_color(p.label).child(self.goal_doing(t))),
-                }
-                screen.child(text)
-            }
-        };
-        let agent = self.agent_of(t);
-        let (id, chat) = (t.id.clone(), t.session.filter(|_| planner));
-        v_flex()
-            .id(SharedString::from(format!("goal-machine-{}", t.id)))
-            .test_support()
-            .aria_label(SharedString::from(format!("{}, {}", agent.role, agent.doing)))
-            .w(px(w))
-            .flex_grow(1.0)
-            .flex_shrink_0()
-            .gap(theme::z(8.))
-            .when(!planner || t.session.is_some(), |d| {
-                d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
-                    match chat {
-                        Some(s) => {
-                            this.factory_view = false;
-                            this.switch_open(s, false, cx);
-                        }
-                        None => this.stage_pick_now(Some(id.clone())),
-                    }
-                    cx.notify();
-                }))
-            })
-            .child(screen)
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(8.))
-                    .items_center()
-                    .child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p))
-                    .child(div().flex_shrink_0().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(agent.role))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(if planner { agent.doing } else { t.title.clone() })),
-            )
-            .into_any_element()
     }
 
     pub(crate) fn goal_doing(&self, t: &Task) -> String {

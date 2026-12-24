@@ -3562,6 +3562,57 @@ fn escher_is_one_agent_for_every_project(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn computers_stay_at_the_bottom_of_home_projects_and_goals(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    assert!(rig.exists(cx, "dock") && rig.exists(cx, "computer-gb05") && rig.exists(cx, "computer-gb08"), "what waits is there too, asleep");
+    for view in ["now", "lantern"] {
+        run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": view})).unwrap();
+        assert!(rig.exists(cx, "computer-gb05") && rig.exists(cx, "computer-gb07"), "{view}");
+        assert!(!rig.exists(cx, "computer-gb08"), "what needs you is said once there: {view}");
+    }
+    looks(&mut rig);
+    rig.click(cx, "computers-head");
+    assert!(rig.exists(cx, "dock") && !rig.exists(cx, "computer-gb05"), "it folds to one line");
+    std::thread::sleep(Duration::from_millis(2600));
+    rig.settle(cx);
+    assert_eq!(looks(&mut rig), vec![], "and nothing is watched while it's folded");
+    rig.click(cx, "computers-head");
+    rig.click(cx, "computer-gb05");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("gb05"), "a computer opens its task");
+    assert!(!rig.exists(cx, "dock"), "whose page has the screen itself");
+}
+
+#[gpui_kit::test]
+fn a_card_glides_to_its_next_column(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    let off = |rig: &Rig, cx: &TestAppContext, id: &str| rig.shell.read_with(cx, |s, _| s.glides.off_by(id));
+    assert_eq!(off(&rig, cx, "gb05"), 0., "nothing moves when the page opens");
+    let mut t = rig.shell.read_with(cx, |s, _| s.tasks.iter().find(|t| t.id == "gb05").unwrap().clone());
+    t.state = tessel_proto::task::TaskState::Proving;
+    rig.events.send(UiEvent::Task(t.clone())).unwrap();
+    cx.run_until_parked();
+    rig.frame(cx);
+    assert!(off(&rig, cx, "gb05") < -50., "it starts where it was, a column to the left: {}", off(&rig, cx, "gb05"));
+    rig.settle(cx);
+    assert_eq!(off(&rig, cx, "gb05"), 0., "and comes to rest in the next");
+    rig.shell.update(cx, |s, cx| {
+        s.stage_pick_now(Some("now".into()));
+        cx.notify();
+    });
+    rig.settle(cx);
+    t.state = tessel_proto::task::TaskState::Landed;
+    rig.feed(cx, vec![UiEvent::Task(t)]);
+    rig.shell.update(cx, |s, cx| {
+        s.stage_pick_now(Some("goal-busy".into()));
+        cx.notify();
+    });
+    rig.frame(cx);
+    assert!(off(&rig, cx, "gb05") < -50., "and shows what moved while you were away");
+}
+
+#[gpui_kit::test]
 fn designs_are_looked_at_added_chosen_and_removed(cx: &mut TestAppContext) {
     use tessel_proto::Request;
     use tessel_proto::design::{Design, DesignUse, Pattern, Token};
@@ -4099,7 +4150,7 @@ fn a_goal_s_machines_are_looked_at_only_while_its_page_is_shown(cx: &mut TestApp
 fn a_goal_s_card_opens_its_task_and_its_task_leads_back(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     answer_goal(&mut rig, cx);
-    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-machine-gb05") && !rig.exists(cx, "goal-item-search"));
+    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "computer-gb05") && !rig.exists(cx, "goal-item-search"));
     assert!(rig.exists(cx, "goal-asked"), "what was asked for stays in the overview");
     rig.click(cx, "task-part-brief");
     assert!(!rig.exists(cx, "goal-asked") && rig.exists(cx, "goal-item-search") && !rig.exists(cx, "goal-board"), "one part at a time");
@@ -4240,7 +4291,7 @@ fn a_new_goal_leaves_out_what_it_has_none_of(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "new");
     answer_goal(&mut rig, cx);
     assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "goal-asked"));
-    assert!(!rig.exists(cx, "goal-machine-goal-new") && !rig.exists(cx, "agent-goal-new"), "one planner is said once, in the status line");
+    assert!(rig.exists(cx, "computer-goal-new"), "its planner's computer is there from the start");
     assert!(!rig.exists(cx, "goal-board") && !rig.exists(cx, "goal-item-sign-in"));
 }
 
@@ -4816,6 +4867,7 @@ fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
 fn a_room_changes_what_its_team_has(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     rig.click(cx, "stage-team-engineering");
+    rig.click(cx, "computers-head");
     team_asks(&mut rig);
     rig.click(cx, "team-forget-0");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamRemember { id, text, forget: true }] if id == "engineering" && text.starts_with("Migrations")));
