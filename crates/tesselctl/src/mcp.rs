@@ -434,7 +434,7 @@ impl Server {
                         match self.ask(Request::TeamDraft { id: id.clone(), yaml, workflows, why: s("why") }).await {
                             Ok(reply) => {
                                 let lacks = match reply {
-                                    Response::Teams { drafts, .. } => drafts.into_iter().find(|d| d.team.id == id).map(|d| d.team.problems).unwrap_or_default(),
+                                    Response::Teams { drafts, .. } => drafts.into_iter().find(|d| d.team.id == id).map(|d| d.team.lacks).unwrap_or_default(),
                                     _ => Vec::new(),
                                 };
                                 let needs = if lacks.is_empty() { String::new() } else { format!(". tell them what it needs first, which only they can do: {}", lacks.join("; ")) };

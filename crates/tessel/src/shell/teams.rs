@@ -975,6 +975,10 @@ impl Shell {
         if !purpose.is_empty() {
             out.push(rail_part(&p, "What it's for", None, [div().id("room-purpose").test_support().w_full().set(Type::Body).text_color(p.label).child(purpose.clone()).into_any_element()]));
         }
+        let missing = self.connect_rows(t, "room", cx);
+        if !missing.is_empty() {
+            out.push(rail_part(&p, "To connect", None, missing));
+        }
         if members && !t.members.is_empty() {
             let rows = t.members.iter().map(|m| {
                 let mood = self.mood_of(m, s);
@@ -1003,7 +1007,7 @@ impl Shell {
             .workflows
             .iter()
             .filter(|w| !w.on.is_empty())
-            .map(|w| v_flex().w_full().child(div().truncate().set(Type::Body).text_color(p.label).child(joined(&w.on.iter().map(|on| self.starts(on)).collect::<Vec<_>>()))).child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(w.name.clone())).into_any_element())
+            .map(|w| v_flex().w_full().child(div().w_full().line_clamp(2).text_ellipsis().set(Type::Body).text_color(p.label).child(joined(&w.on.iter().enumerate().map(|(i, on)| if i == 0 { self.starts(on) } else { lowered(&self.starts(on)) }).collect::<Vec<_>>()))).child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(w.name.clone())).into_any_element())
             .collect();
         if !when.is_empty() {
             out.push(rail_part(&p, "Schedule", None, when));

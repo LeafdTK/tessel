@@ -1218,7 +1218,7 @@ async fn run() -> anyhow::Result<()> {
                 Response::Teams { teams, shelf, added, drafts } => {
                     for t in teams.iter().filter(|t| added.as_ref().is_none_or(|a| *a == t.id)) {
                         println!("{:<14} {} people  {}", t.id, t.members.len(), t.about);
-                        t.problems.iter().for_each(|p| println!("  {p}"));
+                        t.problems.iter().chain(&t.lacks).for_each(|p| println!("  {p}"));
                     }
                     for d in drafts.iter().filter(|_| op == "ls") {
                         println!("proposed: {:<14} {}  (tesselctl team show {})", d.team.id, d.why, d.team.id);
@@ -2501,6 +2501,7 @@ fn team_text(t: &tessel_proto::team::Team) -> String {
     t.memory.iter().for_each(|m| out.push_str(&format!("remembers: {m}\n")));
     out.push_str(&format!("works in {}\n", t.folder));
     t.problems.iter().for_each(|p| out.push_str(&format!("to fix: {p}\n")));
+    t.lacks.iter().for_each(|l| out.push_str(&format!("waits for: {l}\n")));
     out
 }
 

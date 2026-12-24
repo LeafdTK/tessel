@@ -15,6 +15,7 @@ pub fn room(name: &str) -> Option<&'static str> {
     Some(match name {
         "room-working" => "engineering",
         "room-needs" | "room-private" => "gdpr",
+        "room-unconnected" => "invoices",
         "room-idle" => "deadlines",
         "room-chat" => "general",
         "room-broken" => "partners",
@@ -114,6 +115,13 @@ pub fn answer(name: &str) -> Response {
     };
     if matches!(name, "room-broken" | "teams-broken") {
         teams.extend(read(Value::Array(vec![broken()])));
+    }
+    if name == "room-unconnected" {
+        let mut t = proposed().team;
+        t.folder = "/Users/you/tessel/teams/invoices".into();
+        t.workflows[0].on.push(tessel_proto::Trigger::Event { event: "supabase/failed".into() });
+        t.lacks = vec!["Stripe needs a key: give it one in Connections".into(), "Supabase has no event called failed. its file has none yet: a person can add one".into()];
+        teams.push(t);
     }
     if name.ends_with("-long") {
         teams.extend(read(Value::Array(vec![long()])));
@@ -218,7 +226,7 @@ mod tests {
 
     #[test]
     fn every_team_scene_has_its_teams() {
-        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-chat", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long", "map-teams", "map-teams-over", "map-teams-long"] {
+        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-chat", "room-unconnected", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long", "map-teams", "map-teams-over", "map-teams-long"] {
             assert!(super::scene(name));
             let tessel_proto::Response::Teams { teams, .. } = super::answer(name) else { panic!("teams") };
             assert!(super::room(name).is_none_or(|r| teams.iter().any(|t| t.id == r)), "{name}");

@@ -3704,7 +3704,13 @@ fn a_connection_is_added_signed_in_to_limited_and_removed(cx: &mut TestAppContex
     rig.feed(cx, vec![teams(vec![desk.clone()]), answer(vec![], vec![linear.clone(), stripe.clone()], vec![], None)]);
     assert_eq!(rig.shell.read_with(cx, |s, _| s.connections_waiting().iter().map(|c| c.id.clone()).collect::<Vec<_>>()), ["linear"], "a team uses it and it was never connected");
     assert!(rig.shell.read_with(cx, |s, _| s.reach_of(&desk).iter().any(|(_, said)| said == "List issues in Linear")));
+    let lacking = tessel_proto::team::Team { lacks: vec!["linear isn't added yet: add it in Connections".into(), "Linear has no event called gone".into()], ..desk.clone() };
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.still_lacks(&lacking)), ["Linear has no event called gone"], "its row says the first one");
+    let on_event = tessel_proto::team::Team { access: None, workflows: vec![tessel_proto::Workflow { on: vec![on("linear/assigned")], ..Default::default() }], ..desk.clone() };
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.unconnected(&on_event).len()), 1, "starting on it counts as using it");
     rig.asked();
+    rig.feed(cx, vec![UiEvent::Connections]);
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::Teams, .. })), "what teams lack is read again");
     rig.shell.update(cx, |s, cx| s.connection_get("linear", cx));
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionAdd { id }, .. } if id == "linear")));
     let off = Connection { status: Status::Off, server: "npx linear".into(), problems: vec!["its file changed: look it over, and turn it on again".into()], ..linear.clone() };

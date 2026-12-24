@@ -1115,13 +1115,13 @@ async fn the_main_agent_hears_of_connections_and_a_team_can_be_proposed_before_i
     let team = "name: Desk\nabout: Sorts issues.\naccess: { servers: { linear: [], work: [], sentry: [] } }\n";
     let flows = [("sort", "name: Sort\non: {event: [linear/assigned, work/assigned, work/gone]}\nsteps: [\"See {{event.title}}\"]\n")];
     let said = w.asks_all(foreman, &[proposal("desk", team, &flows, "Issues come in all day. Add Linear first.")]).await;
-    let lacks = said[0]["yes"]["drafts"][0]["team"]["problems"].to_string();
+    let lacks = said[0]["yes"]["drafts"][0]["team"]["lacks"].to_string();
     for part in ["linear isn't added yet", "sentry isn't added yet", "Linear has no event called assigned", "Work has no event called gone. it has: assigned"] {
         assert!(lacks.contains(part), "{part}: {lacks}");
     }
     c.request(Request::TeamDecide { id: "desk".into(), yes: true }).await.unwrap();
-    let lacks = teams_now(&c).await.0[0].problems.join("; ");
-    assert!(lacks.contains("linear isn't added yet"), "{lacks}");
+    let desk = teams_now(&c).await.0.remove(0);
+    assert!(desk.problems.is_empty() && desk.lacks.iter().any(|l| l.contains("linear isn't added yet")), "{desk:?}");
     let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
     assert!(triggers[0].last.as_deref().unwrap().starts_with("waiting: Linear has no event") && triggers[1].last.is_none(), "{triggers:?}");
     let s = run_team(&c, "desk/sort").await;

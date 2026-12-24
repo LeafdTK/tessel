@@ -37,21 +37,7 @@ impl Shell {
         let t = &d.team;
         let busy = self.teams_page.adding.as_deref() == Some(t.id.as_str());
         let why = if d.why.is_empty() { &t.about } else { &d.why };
-        let missing: Vec<AnyElement> = self
-            .unconnected(t)
-            .into_iter()
-            .map(|c| {
-                let id = c.id.clone();
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(10.))
-                    .items_center()
-                    .child(super::avatar::letter(&c.name, 24., theme::R_TILE, &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(format!("{} isn't connected yet", c.name)))
-                    .child(self.act_button(format!("draft-connect-{}", c.id), "Connect", move |this, _, cx| this.connection_get(&id, cx), cx))
-                    .into_any_element()
-            })
-            .collect();
+        let missing = self.connect_rows(t, "draft", cx);
         let told = |name: &'static str, lines: Vec<String>| h_flex().w_full().items_start().gap(theme::z(12.)).set(Type::Body).line_height(theme::z(20.)).child(div().w(theme::z(76.)).flex_shrink_0().text_color(p.secondary).child(name)).child(v_flex().flex_1().min_w_0().text_color(p.label).children(lines.into_iter().map(|l| div().w_full().child(l))));
         let can: Vec<String> = self.reach_of(t).into_iter().filter(|(ok, _)| *ok).map(|(_, s)| s).collect();
         let button = |yes: bool, label: &'static str, kind: theme::ButtonKind| {

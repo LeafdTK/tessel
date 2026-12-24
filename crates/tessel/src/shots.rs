@@ -614,6 +614,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "room-private", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-idle", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-chat", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-unconnected", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-broken", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-menu", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
@@ -973,7 +974,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     } {
         let _ = window.update(cx, |s, _, _| s.settings_adding = Some(form));
     }
-    if screen.name.ends_with("-proposed") {
+    if screen.name.ends_with("-proposed") || screen.name == "room-unconnected" {
         let _ = events.send(UiEvent::Answer { tag: "connections", result: Ok(connections::answer(screen.name)) });
     }
     if screen.name == "now-connection" || screen.name.starts_with("connections-") {

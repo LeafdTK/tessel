@@ -70,6 +70,20 @@ fn depended_on(c: &Connection) -> bool {
     !c.teams.is_empty() || c.events.iter().any(|e| !e.starts.is_empty())
 }
 
+fn wanting(c: &Connection) -> (String, &'static str) {
+    match (&c.status, c.sign_in) {
+        (Status::Failed { .. }, _) => (format!("{} can't be reached", c.name), "Look"),
+        (Status::Off, _) => (format!("{} is off", c.name), "Look"),
+        (_, SignIn::Key) => (format!("{} needs a key", c.name), "Add key"),
+        _ => (format!("Sign in to {}{}", c.name, if c.used_ms.is_some() { " again" } else { "" }), "Sign in"),
+    }
+}
+
+fn uses(t: &tessel_proto::team::Team, id: &str) -> bool {
+    let starts = |on: &tessel_proto::Trigger| matches!(on, tessel_proto::Trigger::Event { event } if event.split_once('/').is_some_and(|(c, _)| c == id));
+    t.access.as_ref().is_some_and(|a| a.servers.contains_key(id)) || t.workflows.iter().flat_map(|w| &w.on).any(starts)
+}
+
 fn does(c: &Connection, what: Does) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in c.tools.iter().filter(|t| t.does == what || (what == Does::Write && t.does == Does::Unknown)) {
@@ -256,11 +270,39 @@ impl Shell {
     }
 
     pub(crate) fn unconnected(&self, t: &tessel_proto::team::Team) -> Vec<&Connection> {
-        let (Some(known), Some(access)) = (&self.connection_page.known, &t.access) else { return Vec::new() };
+        let Some(known) = &self.connection_page.known else { return Vec::new() };
         let elsewhere = |id: &str| self.seen_server(id).is_some() || self.profile.as_ref().is_some_and(|p| p.mcp.iter().any(|m| m.slug() == id)) || self.profile_found.iter().flatten().any(|m| m.name == id);
         let off = known.on.iter().filter(|c| !matches!(c.status, Status::On | Status::Checking | Status::Unknown));
         let shelf = known.shelf.iter().filter(|c| !elsewhere(&c.id));
-        off.chain(shelf).filter(|c| access.servers.contains_key(&c.id)).collect()
+        off.chain(shelf).filter(|c| uses(t, &c.id)).collect()
+    }
+
+    pub(crate) fn still_lacks(&self, t: &tessel_proto::team::Team) -> Vec<String> {
+        let shown = self.unconnected(t);
+        let said = |l: &str| !l.contains(" has no event ") && shown.iter().any(|c| [&c.id, &c.name].into_iter().any(|n| l.strip_prefix(n.as_str()).is_some_and(|rest| rest.starts_with(' '))));
+        t.lacks.iter().filter(|l| !said(l)).map(|l| sentence(l.split(". ").next().unwrap_or(l))).collect()
+    }
+
+    pub(crate) fn connect_rows(&self, t: &tessel_proto::team::Team, at: &'static str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = self.palette.get();
+        let mut out: Vec<AnyElement> = self
+            .unconnected(t)
+            .into_iter()
+            .map(|c| {
+                let id = c.id.clone();
+                let (title, act) = if self.connection_page.find(&c.id).is_none() { (if at == "room" { c.name.clone() } else { format!("{} isn't connected yet", c.name) }, "Connect") } else { wanting(c) };
+                h_flex()
+                    .w_full()
+                    .gap(theme::z(10.))
+                    .items_center()
+                    .child(super::avatar::letter(&c.name, 24., theme::R_TILE, &p))
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(title))
+                    .child(self.act_button(format!("{at}-connect-{}", c.id), act, move |this, _, cx| this.connection_get(&id, cx), cx))
+                    .into_any_element()
+            })
+            .collect();
+        out.extend(self.still_lacks(t).into_iter().map(|l| div().w_full().set(Type::Body).text_color(p.label).child(l).into_any_element()));
+        out
     }
 
     pub(crate) fn connections_waiting(&self) -> Vec<&Connection> {
@@ -297,17 +339,11 @@ impl Shell {
         let p = self.palette.get();
         let mut waits: Vec<String> = c.teams.iter().map(|t| self.crew(t).map_or_else(|| t.clone(), |t| t.name.clone())).collect();
         if waits.is_empty() {
-            waits = self.crews().iter().filter(|t| t.access.as_ref().is_some_and(|a| a.servers.contains_key(&c.id))).map(|t| t.name.clone()).collect();
+            waits = self.crews().iter().filter(|t| uses(t, &c.id)).map(|t| t.name.clone()).collect();
         }
         let new = self.connection_page.find(&c.id).is_none();
         let what = if waits.is_empty() { "Work that starts on it is waiting".to_owned() } else { format!("{} can't use it until then", super::teams::joined(&waits)) };
-        let (title, act) = match (&c.status, c.sign_in) {
-            (Status::Failed { .. }, _) => (format!("{} can't be reached", c.name), "Look"),
-            (Status::Off, _) if new => (format!("Connect {}", c.name), "Connect"),
-            (Status::Off, _) => (format!("{} is off", c.name), "Look"),
-            (_, SignIn::Key) => (format!("{} needs a key", c.name), "Add key"),
-            _ => (format!("Sign in to {}{}", c.name, if c.used_ms.is_some() { " again" } else { "" }), "Sign in"),
-        };
+        let (title, act) = if new && c.status == Status::Off { (format!("Connect {}", c.name), "Connect") } else { wanting(c) };
         let id = c.id.clone();
         let see = move |this: &mut Shell, cx: &mut Context<Shell>| if new { this.connection_get(&id, cx) } else { this.connection_look(&id, cx) };
         let row = see.clone();
