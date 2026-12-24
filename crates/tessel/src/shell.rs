@@ -1140,6 +1140,7 @@ impl Shell {
             _tasks: vec![pump, clock, beat],
         };
         this.adopt_ui(ui);
+        this.factory_view = this.factory_on() && this.open_on_launch.is_none() && !this.overview_on_launch && !this.bench_on_launch;
         this.load_unsent();
         let quitting = cx.on_app_quit(|this, cx| {
             this.save_unsent(cx);

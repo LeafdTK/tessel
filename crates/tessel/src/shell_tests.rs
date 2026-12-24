@@ -3523,6 +3523,24 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn the_app_opens_on_home_when_the_factory_is_on(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("tessel-home-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, on: bool| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!(r#"{{"preset": "default", "factory": {on}}}"#)).unwrap();
+        path
+    };
+    let mut on = Rig::launched(cx, Launch { ui: Some(file("on.json", true)), ..Launch::default() });
+    assert!(on.exists(cx, "now"), "home, with what needs you");
+    let mut off = Rig::launched(cx, Launch { ui: Some(file("off.json", false)), ..Launch::default() });
+    assert!(!off.exists(cx, "now"), "chats, when there's no factory");
+    let one = Rig::launched(cx, Launch { ui: Some(file("one.json", true)), open: Some("1".into()), ..Launch::default() });
+    assert!(!one.shell.read_with(cx, |s, _| s.factory_view), "a chat asked for by name opens itself");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
 fn designs_are_looked_at_added_chosen_and_removed(cx: &mut TestAppContext) {
     use tessel_proto::Request;
     use tessel_proto::design::{Design, DesignUse, Pattern, Token};
