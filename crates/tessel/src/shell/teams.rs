@@ -186,7 +186,7 @@ pub(crate) fn reach(t: &Crew) -> Vec<(bool, String)> {
     let Some(a) = &t.access else { return vec![(true, ANY_REACH.into())] };
     let mut out = vec![(true, "Its own folder".to_owned())];
     out.extend(a.folders.iter().map(|f| (true, homely(f, t))));
-    out.extend(a.servers.iter().map(|(s, tools)| (true, if tools.is_empty() { s.clone() } else { format!("{s}: {}", joined(&tools.iter().map(|t| t.replace('_', " ")).collect::<Vec<_>>())) })));
+    out.extend(a.servers.iter().map(|(s, tools)| (true, super::able::able(s, tools))));
     out.push((a.web, if a.web { "The web" } else { "No web" }.into()));
     out.push((false, "No commands".into()));
     out
@@ -1333,7 +1333,7 @@ mod tests {
         assert_eq!(reach(&Crew::default()).len(), 1);
         let a = Access { servers: [("mail".to_owned(), vec!["search".to_owned(), "read_thread".to_owned()]), ("docs".to_owned(), vec![])].into(), folders: vec!["/legal".into(), "/home/sam/map".into(), "/home/samantha/map".into()], private: true, web: false };
         let said: Vec<String> = reach(&Crew { id: "gdpr".into(), folder: "/home/sam/tessel/teams/gdpr".into(), access: Some(a), ..Default::default() }).into_iter().map(|(yes, t)| format!("{}{t}", if yes { "+" } else { "-" })).collect();
-        assert_eq!(said, ["+Its own folder", "+/legal", "+~/map", "+/home/samantha/map", "+docs", "+mail: search and read thread", "-No web", "-No commands"]);
+        assert_eq!(said, ["+Its own folder", "+/legal", "+~/map", "+/home/samantha/map", "+Everything in docs", "+Search and read threads in mail", "-No web", "-No commands"]);
     }
 
     #[test]

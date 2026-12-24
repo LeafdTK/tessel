@@ -1,4 +1,4 @@
-use super::teams::{CREW, as_yaml, face_key, joined, reach};
+use super::teams::{CREW, as_yaml, face_key, reach};
 use super::*;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Textarea, TextareaState};
@@ -335,7 +335,7 @@ impl Shell {
             .child(super::cards::field(
                 &p,
                 "Can use",
-                v_flex().w_full().gap(theme::z(12.)).child(h_flex().child(tray)).when(!kept.is_empty(), |d| d.child(div().w_full().set(Type::Body).text_color(p.secondary).child(format!("Also {}", joined(&kept))))).children(private),
+                v_flex().w_full().gap(theme::z(12.)).child(h_flex().child(tray)).when(!kept.is_empty(), |d| d.child(div().w_full().set(Type::Body).text_color(p.secondary).child(format!("Also {}", kept.join(" · "))))).children(private),
             ));
         let saves = match (&f.of, f.saving) {
             (_, true) => "Saving…",
