@@ -541,6 +541,7 @@ impl Shell {
         };
         let asks = j.mark == super::frame::Mark::Needs;
         let who = j.who.as_deref().and_then(|w| t.member(w));
+        let line = run_line(j, who.map(|m| m.name.as_str()));
         v_flex()
             .id(SharedString::from(format!("map-run-{key}")))
             .test_support()
@@ -563,7 +564,7 @@ impl Shell {
                     .items_center()
                     .set(Type::Subheadline)
                     .child(super::frame::mark(j.mark, j.live, &p))
-                    .child(div().flex_1().min_w_0().truncate().when(j.code, |d| d.set(Type::Code)).text_color(if asks { p.label } else { p.secondary }).child(j.line.replace('`', "")))
+                    .child(div().flex_1().min_w_0().truncate().when(j.code, |d| d.set(Type::Code)).text_color(if asks { p.label } else { p.secondary }).child(line))
                     .children(who.map(|m| face(&super::teams::face_key(t, m), theme::z(16.), if asks { Mood::Needs } else { Mood::Working }, &p))),
             )
             .into_any_element()
@@ -775,6 +776,13 @@ impl Shell {
     }
 }
 
+fn run_line(j: &super::teams::Job, who: Option<&str>) -> String {
+    if j.mark == super::frame::Mark::Working {
+        return who.map_or_else(|| "Working".into(), |w| format!("{w} working"));
+    }
+    j.line.replace('`', "")
+}
+
 fn in_rows(cols: &[usize], most: usize) -> Vec<Vec<usize>> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
     let mut held = 0;
@@ -921,7 +929,7 @@ pub(crate) fn counts(sum: Tally, p: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Agent, Mood, Opens, Wire, in_rows, label_leg, listed, shown};
+    use super::{Agent, Mood, Opens, Wire, in_rows, label_leg, listed, run_line, shown};
 
     #[test]
     fn who_can_call_whom_shows_only_under_the_pointer() {
@@ -936,6 +944,15 @@ mod tests {
         assert_eq!(label_leg(&[(10., 210., 5.), (90., 10., 5.), (0., 20., 9.)], 60.), Some((90., 10., 5.)));
         assert_eq!(label_leg(&[(0., 20., 9.), (0., 30., 9.)], 60.), Some((0., 30., 9.)));
         assert_eq!(label_leg(&[], 60.), None);
+    }
+
+    #[test]
+    fn a_run_says_who_is_on_it() {
+        use super::super::{frame::Mark, teams::{Doing, Job}};
+        let job = |mark, line: &str| Job { does: Doing::Task("t".into()), title: String::new(), mark, live: false, who: None, line: line.into(), at_ms: 0, made_ms: 0, code: false };
+        assert_eq!(run_line(&job(Mark::Working, "Check"), Some("Checker")), "Checker working");
+        assert_eq!(run_line(&job(Mark::Working, "Check"), None), "Working");
+        assert_eq!(run_line(&job(Mark::Needs, "Send `reply.md`"), Some("Writer")), "Send reply.md");
     }
 
     #[test]
