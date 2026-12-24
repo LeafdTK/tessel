@@ -698,7 +698,7 @@ impl Shell {
                 choice("parallel", &parallel, &words(&[("auto", "Auto"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("6", "6"), ("8", "8")]), false, std::rc::Rc::new(|v: &str| json!({"parallel": v.parse::<u32>().ok()})), cx),
             ))
             .child(self.setting_row(
-                "Share of the weekly limit",
+                "Cap on the weekly limit",
                 "",
                 choice("week-cap", chosen, &caps, false, std::rc::Rc::new(|v: &str| if v == "own" { json!({}) } else { json!({"week_cap": v.parse::<u32>().ok()}) }), cx),
             ));
