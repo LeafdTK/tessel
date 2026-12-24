@@ -89,6 +89,7 @@ struct Block {
     crew: Option<usize>,
     hung: Vec<Hang>,
     cols: usize,
+    tucked: Vec<usize>,
 }
 
 struct Tree<'a> {
@@ -308,7 +309,7 @@ impl Shell {
             let (mine, rest): (Vec<usize>, Vec<usize>) = free.into_iter().partition(|i| repos.contains(&teams[*i].repo));
             free = rest;
             let runs = (!own[k].is_empty()).then_some(Hang::Runs);
-            blocks.push(Block { crew: Some(k), hung: runs.into_iter().chain(mine.into_iter().map(Hang::Project)).collect(), cols: 1 });
+            blocks.push(Block { crew: Some(k), hung: runs.into_iter().chain(mine.into_iter().map(Hang::Project)).collect(), cols: 1, tucked: Vec::new() });
         }
         let (gap, least) = (f32::from(theme::z(GAP)), f32::from(theme::z(CARD_LEAST)));
         let holds = |w: f32, card: f32| (((w + gap) / (card + gap)).floor() as usize).max(1);
@@ -318,18 +319,35 @@ impl Shell {
             for i in free {
                 let Some((tall, stack)) = stacks.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
                 stack.push(Hang::Project(i));
-                *tall += 200. + 96. * teams[i].goals.len().min(GOALS) as f32;
+                *tall += project_tall(&teams[i]);
             }
-            blocks.extend(stacks.into_iter().map(|(_, hung)| Block { crew: None, hung, cols: 1 }));
+            blocks.extend(stacks.into_iter().map(|(_, hung)| Block { crew: None, hung, cols: 1, tucked: Vec::new() }));
             across.max(1)
         } else {
-            blocks.extend(free.into_iter().map(|i| Block { crew: None, hung: vec![Hang::Project(i)], cols: 1 }));
+            blocks.extend(free.into_iter().map(|i| Block { crew: None, hung: vec![Hang::Project(i)], cols: 1, tucked: Vec::new() }));
             holds(room / LEGIBLE, least)
         };
         for b in blocks.iter_mut().filter(|b| b.crew.is_some()) {
             b.cols = b.hung.len().clamp(1, most);
         }
-        let rows = in_rows(&blocks.iter().map(|b| b.cols).collect::<Vec<_>>(), most);
+        let mut rows = in_rows(&blocks.iter().map(|b| b.cols).collect::<Vec<_>>(), most);
+        if let Some(last) = crews.len().checked_sub(1).and_then(|k| rows.iter().position(|r| r.contains(&k))) {
+            let hang = |k: Option<usize>, h: &Hang| match h {
+                Hang::Runs => 78. * k.map_or(0, |k| own[k].len().min(RUNS)) as f32,
+                Hang::Project(i) => project_tall(&teams[*i]),
+            };
+            let tall = |b: &Block| b.crew.map_or(0., |_| 130.) + b.hung.iter().map(|h| hang(b.crew, h)).sum::<f32>();
+            let mut cols: Vec<(usize, f32)> = rows[last].iter().filter(|i| blocks[**i].cols == 1).map(|i| (*i, tall(&blocks[*i]))).collect();
+            if !cols.is_empty() {
+                for i in rows.drain(last + 1..).flatten().collect::<Vec<_>>() {
+                    let high = tall(&blocks[i]);
+                    let at = shortest(&cols);
+                    cols[at].1 += high;
+                    let more: Vec<usize> = blocks[i].hung.iter().filter_map(|h| if let Hang::Project(n) = h { Some(*n) } else { None }).collect();
+                    blocks[cols[at].0].tucked.extend(more);
+                }
+            }
+        }
         let across = rows.iter().map(|r| r.iter().map(|i| blocks[*i].cols).sum::<usize>()).max().unwrap_or(1);
         let by = if crews.is_empty() { 1. } else { (room / (least * across as f32 + gap * (across - 1) as f32)).clamp(LEGIBLE, 1.) };
         let agents: Vec<Vec<Agent>> = teams.iter().map(|t| self.team_agents(t)).collect();
@@ -365,20 +383,21 @@ impl Shell {
         let you = each.max(f32::from(theme::z(380.))).min(m.room);
         let width = |row: &[usize]| row.iter().map(|i| span(m.blocks[*i].cols, each)).sum::<f32>() + gap * (row.len().max(1) - 1) as f32;
         let wide = m.rows.iter().map(|r| width(r)).fold(you, f32::max);
-        let mids: Vec<Vec<f32>> = m
+        let lefts: Vec<Vec<f32>> = m
             .rows
             .iter()
             .map(|row| {
                 let mut x = (wide - width(row)) / 2.;
                 row.iter()
                     .map(|i| {
-                        let w = span(m.blocks[*i].cols, each);
-                        x += w + gap;
-                        (x - gap - w / 2.).floor()
+                        let at = x;
+                        x += span(m.blocks[*i].cols, each) + gap;
+                        at
                     })
                     .collect()
             })
             .collect();
+        let mids: Vec<Vec<f32>> = m.rows.iter().zip(&lefts).map(|(row, at)| row.iter().zip(at).map(|(i, x)| (x + span(m.blocks[*i].cols, each) / 2.).floor()).collect()).collect();
         let near = f32::from(theme::z(NEAR));
         let middle = (wide / 2.).floor();
         let stem = mids.first().into_iter().flatten().copied().find(|x| (x - middle).abs() <= near).unwrap_or(middle);
@@ -414,6 +433,8 @@ impl Shell {
             if r == 0 {
                 (from, to) = (from.min(stem), to.max(stem));
             }
+            let asides: Vec<f32> = row.iter().zip(&lefts[r]).filter(|(i, _)| !m.blocks[**i].tucked.is_empty()).map(|(_, x)| x - gap / 2.).collect();
+            from = asides.iter().copied().fold(from, f32::min);
             if last > 0 {
                 from = trunk;
             }
@@ -423,7 +444,7 @@ impl Shell {
                 .h(px(top + under))
                 .when(r == 0, |d| d.child(line().left(px(stem)).top_0().w(px(1.)).h(px(top))))
                 .child(line().left(px(from)).top(px(top)).h(px(1.)).w(px(to - from + 1.)))
-                .children(here.iter().map(|x| line().left(px(*x)).top(px(top)).w(px(1.)).h(px(under))));
+                .children(here.iter().chain(&asides).map(|x| line().left(px(*x)).top(px(top)).w(px(1.)).h(px(under))));
             let side = line().left(px(trunk)).w(px(1.));
             let side = (last > 0).then(|| match r {
                 0 => side.top(px(top)).bottom_0(),
@@ -432,7 +453,7 @@ impl Shell {
             });
             let mut cards = h_flex().w_full().justify_center().items_start().gap(px(gap));
             for i in row {
-                cards = cards.child(self.map_block(m, &m.blocks[*i], each, cx));
+                cards = cards.child(self.map_column(m, &m.blocks[*i], each, cx));
             }
             tree = tree.child(v_flex().relative().w_full().flex_shrink_0().children(side).child(bus).child(cards));
         }
@@ -446,6 +467,28 @@ impl Shell {
         } else if under.as_deref() == Some(team) {
             *under = None;
         }
+    }
+
+    fn map_column(&self, m: &Tree<'_>, b: &Block, each: f32, cx: &mut Context<Self>) -> AnyElement {
+        let block = self.map_block(m, b, each, cx);
+        let Some(end) = b.tucked.len().checked_sub(1) else { return block };
+        let p = self.palette.get();
+        let (aside, room, turn) = (f32::from(theme::z(GAP)) / 2., f32::from(theme::z(GAP * 1.5)), f32::from(theme::z(28.)));
+        let line = || div().absolute().left(px(-aside)).bg(p.tertiary.opacity(0.45));
+        let mut col = v_flex().flex_shrink_0().child(div().relative().child(block).child(line().top_0().bottom_0().w(px(1.))));
+        for (n, i) in b.tucked.iter().enumerate() {
+            let down = line().top_0().w(px(1.));
+            let under = m.teams[*i].goals.iter().take(GOALS).fold(v_flex().w(px(each)).child(self.team_card(&m.teams[*i], &m.agents[*i], each, cx)), |col, g| col.child(self.link(&p)).child(self.goal_node(g, cx)));
+            col = col.child(
+                div()
+                    .relative()
+                    .pt(px(room))
+                    .child(under)
+                    .child(if n < end { down.bottom_0() } else { down.h(px(room + turn)) })
+                    .child(line().top(px(room + turn)).w(px(aside)).h(px(1.))),
+            );
+        }
+        col.into_any_element()
     }
 
     fn map_block(&self, m: &Tree<'_>, b: &Block, each: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -776,6 +819,14 @@ impl Shell {
     }
 }
 
+fn project_tall(t: &Team<'_>) -> f32 {
+    200. + 96. * t.goals.len().min(GOALS) as f32
+}
+
+fn shortest(cols: &[(usize, f32)]) -> usize {
+    (0..cols.len()).rev().min_by(|a, b| cols[*a].1.total_cmp(&cols[*b].1)).unwrap_or(0)
+}
+
 fn run_line(j: &super::teams::Job, who: Option<&str>) -> String {
     if j.mark == super::frame::Mark::Working {
         return who.map_or_else(|| "Working".into(), |w| format!("{w} working"));
@@ -929,7 +980,7 @@ pub(crate) fn counts(sum: Tally, p: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Agent, Mood, Opens, Wire, in_rows, label_leg, listed, run_line, shown};
+    use super::{Agent, Mood, Opens, Wire, in_rows, label_leg, listed, run_line, shortest, shown};
 
     #[test]
     fn who_can_call_whom_shows_only_under_the_pointer() {
@@ -961,6 +1012,12 @@ mod tests {
         assert_eq!(in_rows(&[2, 1, 1, 1, 1], 4), [vec![0, 1, 2], vec![3, 4]]);
         assert_eq!(in_rows(&[4, 1], 4), [vec![0], vec![1]]);
         assert!(in_rows(&[], 3).is_empty());
+    }
+
+    #[test]
+    fn a_project_of_no_team_goes_under_the_shortest_column() {
+        assert_eq!(shortest(&[(0, 420.), (2, 130.), (3, 210.)]), 1);
+        assert_eq!(shortest(&[(0, 420.), (2, 130.), (3, 130.)]), 2);
     }
 
     #[test]
