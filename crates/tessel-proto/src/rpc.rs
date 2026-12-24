@@ -1007,7 +1007,7 @@ pub const ROLES: [(&str, &str, &str); 8] = [
     ("test", "Trying scenarios", "sonnet"),
     ("review", "Final review", "opus"),
     ("triage", "Reading Slack", "sonnet"),
-    ("support", "Answering in Slack", "claude-opus-5-5"),
+    ("support", "Answering in Slack", "opus"),
 ];
 
 impl DaemonSettings {
