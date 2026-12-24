@@ -132,6 +132,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl connection new NAME SERVER      any other: the address of an MCP server, or the command that starts one
   tesselctl connection show|rm ID           its tools and events, or take it away with its key
   tesselctl connection key ID               pipe its key in: it's kept in the keychain, and agents never see it
+  tesselctl connection uses                 what used them last
   tesselctl connection mode ID read|ask|go  only look, ask you before changing something (as it starts), or
                                             don't ask. deleting always asks
   tesselctl fire WORKFLOW [--title T] [--event JSON]   run a workflow as its trigger would (from a webhook,
@@ -320,7 +321,10 @@ async fn run() -> anyhow::Result<()> {
 
     // tessel as tools for an agent: connects only when a tool is used.
     if cmd == "mcp" {
-        return mcp::serve().await;
+        return match args.rest.first() {
+            Some(id) => connection::serve(id.clone()).await,
+            None => mcp::serve().await,
+        };
     }
 
     if cmd == "shot" {

@@ -77,9 +77,13 @@ fn starts_a_word(prefix: &str, command: &str) -> bool {
     })
 }
 
-pub fn settings(rules: &[AllowRule]) -> Value {
+pub fn settings(rules: &[AllowRule], ask: &[String]) -> Value {
     let allow: Vec<String> = rules.iter().map(|r| if r.rule.is_empty() { r.tool.clone() } else { format!("{}({})", r.tool, r.rule.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)")) }).collect();
-    json!({"permissions": {"allow": allow}})
+    let mut permissions = json!({"allow": allow});
+    if !ask.is_empty() {
+        permissions["ask"] = json!(ask);
+    }
+    json!({"permissions": permissions})
 }
 
 #[cfg(test)]
@@ -151,13 +155,14 @@ mod tests {
         assert_eq!(said("WebFetch", json!({"url": "https://docs.rs/tokio"}), &[add("WebFetch", None)]), none, "every site");
         assert_eq!(said("WebFetch", json!({"url": "https://docs.rs@evil.com/"}), &[add("WebFetch", Some("domain:docs.rs"))]), none, "a site that isn't the one in the address");
         assert_eq!(said("Write", json!({"file_path": "a"}), &[add("Write", None)]), none);
-        assert_eq!(settings(&[AllowRule { tool: "mcp__linear__list_issues".into(), rule: String::new() }, AllowRule { tool: "WebFetch".into(), rule: "domain:docs.rs".into() }]), json!({"permissions": {"allow": ["mcp__linear__list_issues", "WebFetch(domain:docs.rs)"]}}));
+        assert_eq!(settings(&[AllowRule { tool: "mcp__linear__list_issues".into(), rule: String::new() }, AllowRule { tool: "WebFetch".into(), rule: "domain:docs.rs".into() }], &[]), json!({"permissions": {"allow": ["mcp__linear__list_issues", "WebFetch(domain:docs.rs)"]}}));
     }
 
     #[test]
     fn a_rule_is_written_the_way_claude_reads_it() {
         let rule = |r: &str| AllowRule { tool: "Bash".into(), rule: r.into() };
-        assert_eq!(settings(&[rule("cargo test *"), rule(r"echo \(a)")]), json!({"permissions": {"allow": ["Bash(cargo test *)", r"Bash(echo \\\(a\))"]}}));
-        assert_eq!(settings(&[]), json!({"permissions": {"allow": []}}));
+        assert_eq!(settings(&[rule("cargo test *"), rule(r"echo \(a)")], &[]), json!({"permissions": {"allow": ["Bash(cargo test *)", r"Bash(echo \\\(a\))"]}}));
+        assert_eq!(settings(&[], &[]), json!({"permissions": {"allow": []}}));
+        assert_eq!(settings(&[], &["mcp__linear".into()]), json!({"permissions": {"allow": [], "ask": ["mcp__linear"]}}), "a rule about something else doesn't take the asking away");
     }
 }

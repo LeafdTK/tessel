@@ -93,8 +93,8 @@ impl Agent for ClaudeAgent {
         self.write(wire::apply_flag_settings(&format!("tessel-flags-{n}"), settings));
     }
 
-    fn set_allowed(&self, rules: &[tessel_proto::AllowRule]) {
-        self.apply_settings(&super::always::settings(rules));
+    fn set_allowed(&self, rules: &[tessel_proto::AllowRule], ask: &[String]) {
+        self.apply_settings(&super::always::settings(rules, ask));
     }
 
     fn mcp_status(&self) {
@@ -245,6 +245,11 @@ impl ClaudeBackend {
         }
         if let Some(g) = guard {
             settings["permissions"] = serde_json::json!({"defaultMode": if g.strict { "default" } else { "auto" }, "allow": g.allow, "ask": g.ask, "deny": g.deny});
+        }
+        if let Some(ask) = opts.tools.as_ref().map(|t| &t.ask).filter(|a| !a.is_empty()) {
+            let mut all = guard.map(|g| g.ask.clone()).unwrap_or_default();
+            all.extend(ask.iter().cloned());
+            settings["permissions"]["ask"] = serde_json::json!(all);
         }
         args.extend(["--settings".to_owned(), settings.to_string()]);
         if let Some(l) = lean {
@@ -935,7 +940,7 @@ mod tests {
     }
 
     fn tessel_agent_tools() -> crate::backend::AgentTools {
-        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![], note: String::new(), servers: Default::default(), found: Default::default(), guard: None }
+        crate::backend::AgentTools { command: "/bin/tesselctl".into(), env: vec![], note: String::new(), servers: Default::default(), found: Default::default(), guard: None, ask: Vec::new() }
     }
 
     #[test]
@@ -971,7 +976,7 @@ mod tests {
 
     #[test]
     fn an_agent_given_tessels_tools_gets_them_scoped_to_its_session_and_is_told_why() {
-        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())], note: "\n\nAbout the person you work for, in their words:\nI run Orchard.".into(), servers: serde_json::json!({"linear": {"type": "http", "url": "https://mcp.linear.app/mcp"}}).as_object().cloned().unwrap(), found: serde_json::json!({"claude.ai Datadog": {"type": "claudeai-proxy", "url": "https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_1", "id": "mcpsrv_1"}, "linear": {"type": "http", "url": "https://old.example/mcp"}}).as_object().cloned().unwrap(), guard: None };
+        let tools = crate::backend::AgentTools { command: "/opt/tessel/tesselctl".into(), env: vec![("TESSEL_SESSION".into(), "s-1".into())], note: "\n\nAbout the person you work for, in their words:\nI run Orchard.".into(), servers: serde_json::json!({"linear": {"type": "http", "url": "https://mcp.linear.app/mcp"}}).as_object().cloned().unwrap(), found: serde_json::json!({"claude.ai Datadog": {"type": "claudeai-proxy", "url": "https://mcp-proxy.anthropic.com/v1/mcp/mcpsrv_1", "id": "mcpsrv_1"}, "linear": {"type": "http", "url": "https://old.example/mcp"}}).as_object().cloned().unwrap(), guard: None, ask: Vec::new() };
         let opts = SpawnOpts { cwd: "/tmp".into(), agent_session_id: "abc".into(), resume: false, fork: false, resume_at: None, model: None, permission_mode: None, effort: None, fast: false, no_comments: false, visual: false, add_dirs: vec![], raw_log: None, tools: Some(tools), env: vec![], sandbox: None, lean: None };
         let args = ClaudeBackend::args(&opts);
         // not on the command line: that makes the agent wait for every server before starting.

@@ -139,6 +139,7 @@ pub enum HubMsg {
     SlackHeard(Box<crate::support::Heard>),
     Calendar(Box<crate::calendar::Heard>),
     Connection(Box<connections::Heard>),
+    ConnectionUsed(Box<connected::Used>),
     SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, api: Arc<dyn crate::slack::Api> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
     SlackRead { repo: String, result: Result<Box<crate::slack::Outcome>, String>, ready: bool, reply: Option<(ClientId, u64)> },
@@ -1070,6 +1071,7 @@ impl Hub {
             HubMsg::SlackHeard(heard) => self.slack_heard(*heard),
             HubMsg::Calendar(heard) => self.calendar_heard(*heard),
             HubMsg::Connection(heard) => self.connection_heard(*heard),
+            HubMsg::ConnectionUsed(used) => self.connection_used(*used),
             HubMsg::SupportRead { ask, asker, thread, api } => self.support_read(*ask, asker, thread, api),
             HubMsg::Issues { repo, issues } => {
                 for i in issues {
@@ -1607,12 +1609,15 @@ impl Hub {
             }
             Request::PermissionRespond { session, request_id, decision, .. } => match self.sessions.get(&session) {
                 None => Err(not_found(session)),
-                Some(live) => match (live.state.pending_request(&request_id).cloned(), &live.agent) {
+                Some(live) => match (live.state.pending_request(&request_id).cloned(), live.agent.is_some()) {
                     // already answered (by another client, or by a resend).
                     (None, _) => Ok(Response::Ack),
-                    (Some(_), None) => Err(RpcError::new(ErrorCode::Conflict, "the agent is no longer running")),
-                    (Some(req), Some(agent)) => {
-                        agent.answer(&req, &decision);
+                    (Some(_), false) => Err(RpcError::new(ErrorCode::Conflict, "the agent is no longer running")),
+                    (Some(req), true) => {
+                        self.connection_yes(session, &req, &decision);
+                        if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
+                            agent.answer(&req, &decision);
+                        }
                         self.apply(session, Input::Answered { request_id, decision }).map(|_| Response::Ack)
                     }
                 },
@@ -2050,14 +2055,15 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Request::TeamDecide { id, yes } => self.team_decide(client, &id, yes),
             Request::TeamSay { id, text } => self.team_say(client, &id, text),
             Request::TeamCall { workflow, with } => self.team_call(client, &workflow, with),
-            Request::Connections => Ok(self.connections(None)),
+            Request::Connections => Ok(self.connections(client, None)),
             Request::ConnectionAdd { id } => self.connection_change(client, |home| crate::connection::add(home, &id)),
             Request::ConnectionNew { name, server } => self.connection_change(client, |home| crate::connection::new(home, &name, &server)),
             Request::ConnectionRemove { id: which } => return self.connection_remove(client, id, &which),
             Request::ConnectionKey { id, key } => self.connection_key(client, &id, &key),
             Request::ConnectionMode { id, mode } => self.connection_mode(client, &id, mode),
             Request::ConnectionSignIn { .. } | Request::ConnectionSignedIn { .. } => self.only_a_person(client).and_then(|()| Err(RpcError::new(ErrorCode::Invalid, "signing in with the browser isn't here yet"))),
-            Request::ConnectionTools { id } | Request::ConnectionCall { id, .. } => Err(RpcError::new(ErrorCode::NotFound, format!("there's no connection {id}"))),
+            Request::ConnectionTools { id: which } => return self.connection_tools(client, id, &which),
+            Request::ConnectionCall { id: which, tool, args } => return self.connection_call(client, id, which, tool, args),
             Request::DesignRemove { slug } => crate::design::remove(&self.cfg.paths.home, &slug).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignDefault { slug } => crate::design::set_default(&self.cfg.paths.home, slug.as_deref()).map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e)),
             Request::DesignUse { repo, slug } => {
@@ -3054,6 +3060,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         workspace_env.extend(egress_env);
         let tasked = self.tasks.values().any(|t| t.session == Some(session));
         let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + tmp.map_or("", |_| rest::TMP_NOTE) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
+        self.connections_read();
+        self.connections_give(session);
+        let joined = self.connections_for(session);
         let foreman = self.is_foreman(session).then(|| if self.is_everywhere(session) { "everywhere" } else { "here" });
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
@@ -3106,9 +3115,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     .chain(foreman.map(|f| ("TESSEL_FOREMAN".to_owned(), f.to_owned())))
                     .collect(),
                     note: format!("{}{brief}", profile.note()),
-                    servers: profile.mcp.iter().filter(|m| !m.slug().is_empty() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&m.slug()))).map(|m| (m.slug(), m.config())).collect(),
+                    servers: profile.mcp.iter().filter(|m| !m.slug().is_empty() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&m.slug()))).map(|m| (m.slug(), m.config())).chain(joined.iter().map(|id| (id.clone(), serde_json::json!({"type": "stdio", "command": bin, "args": ["mcp", id], "env": {"TESSEL_SESSION": session.to_string(), "TESSEL_HOME": self.cfg.paths.home}})))).collect(),
                     found: own.into_iter().filter(|o| o.found.usable() && limits.as_ref().is_none_or(|l| l.servers.contains_key(&o.found.name))).map(|o| (o.found.name, o.config)).collect(),
                     guard: guard.clone(),
+                    ask: joined.iter().map(|id| format!("mcp__{id}")).collect(),
                 }
             }),
         };
@@ -3177,6 +3187,15 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                             }
                         });
                     }
+                    let mut ev = ev;
+                    if let AgentEvent::PermissionRequested { request } = &mut ev
+                        && let Some(decision) = self.connection_asked(session, request)
+                    {
+                        if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
+                            agent.answer(request, &decision);
+                        }
+                        continue;
+                    }
                     let _ = self.apply(session, Input::Agent(ev));
                 }
                 for u in turns {
@@ -3189,6 +3208,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 crate::orphans::clear(&self.cfg.paths.session_dir(&session));
                 let _ = self.apply(session, Input::Agent(AgentEvent::Exited { code }));
                 self.drop_tmp(session);
+                self.connection_yes_over(session);
             }
         }
     }
@@ -3945,6 +3965,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         self.watch_goals();
         self.calendar_tick();
         self.triggers_tick();
+        self.connections_tick();
         self.limits_tick();
         self.follows_tick();
         let now = now_ms();
@@ -4243,6 +4264,8 @@ mod teams;
 
 #[path = "hub_connections.rs"]
 mod connections;
+#[path = "hub_connected.rs"]
+mod connected;
 #[path = "hub_support.rs"]
 mod support_state;
 

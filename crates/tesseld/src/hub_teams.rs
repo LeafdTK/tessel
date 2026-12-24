@@ -75,6 +75,7 @@ impl Hub {
         let Some(me) = self.asking_agent(client).filter(|s| self.named_team(*s).is_some() && self.kept_in(*s)) else { return Ok(()) };
         let may = match req {
             Request::Hello { .. } | Request::Presence | Request::Teams | Request::TeamCall { .. } | Request::TeamRemember { .. } => true,
+            Request::ConnectionTools { id } | Request::ConnectionCall { id, .. } => self.connection_reach(me, id).is_some(),
             Request::Ask { session, .. } | Request::SurfaceOp { session, .. } | Request::SessionNotify { session, .. } => *session == me,
             _ => false,
         };

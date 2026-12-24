@@ -81,6 +81,22 @@ impl Hub {
         self.allowed.iter().filter(|a| a.repo == repo).map(|a| a.rule.clone()).collect()
     }
 
+    pub(super) fn is_allowed(&self, repo: &str, rule: &AllowRule) -> bool {
+        self.allowed.iter().any(|a| a.repo == repo && a.rule == *rule)
+    }
+
+    pub(super) fn forget_allowed(&mut self, tools: &str) {
+        let (gone, left): (Vec<Allowed>, Vec<Allowed>) = self.allowed.iter().cloned().partition(|a| a.rule.tool.starts_with(tools));
+        if gone.is_empty() {
+            return;
+        }
+        if let Err(e) = save(&self.cfg.paths.home, &left) {
+            eprintln!("tesseld: {}", e.message);
+        }
+        self.allowed = left;
+        gone.iter().map(|a| a.repo.as_str()).collect::<HashSet<_>>().into_iter().for_each(|r| self.tell_all_allowed(r));
+    }
+
     pub(super) fn tell_allowed(&self, session: SessionId) {
         if self.allowed.is_empty() || self.kept_in(session) {
             return;
@@ -89,7 +105,7 @@ impl Hub {
         if !rules.is_empty()
             && let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref())
         {
-            agent.set_allowed(&rules);
+            agent.set_allowed(&rules, &self.connections_ask(session));
         }
     }
 
@@ -100,7 +116,7 @@ impl Hub {
             let Some(agent) = live.agent.as_ref().filter(|_| !self.kept_in(*id)) else { continue };
             let folder = live.state.meta.worktree.as_ref().map_or(&live.state.meta.cwd, |w| &w.repo);
             if roots.entry(folder.clone()).or_insert_with(|| root(folder)) == repo {
-                agent.set_allowed(&rules);
+                agent.set_allowed(&rules, &self.connections_ask(*id));
             }
         }
     }

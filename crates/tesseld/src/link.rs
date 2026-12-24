@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tessel_proto::connection::SignIn;
 
+const ANSWER_MAX: usize = 8 * 1024 * 1024;
 const LOOKS_IN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -132,7 +133,13 @@ impl Link {
         if self.needs_sign_in(secret.as_ref()) {
             return Err(Fail::SignIn { metadata: None });
         }
-        self.client.call(&signed, tool, args).await.map_err(|e| hidden(e, secret.as_ref()))
+        let got = self.client.call(&signed, tool, args).await.map_err(|e| hidden(e, secret.as_ref()))?;
+        let text = got.to_string();
+        if text.len() > ANSWER_MAX {
+            return Err(Fail::Said("the answer was too big to pass on: ask for less at a time".into()));
+        }
+        let shown = hide(&text, secret.as_ref());
+        if shown == text { Ok(got) } else { serde_json::from_str(&shown).map_err(|_| Fail::Said("the answer had the key in it, so it wasn't passed on".into())) }
     }
 
     pub async fn check(&self) -> Checked {

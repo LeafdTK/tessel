@@ -428,3 +428,209 @@ async fn a_file_a_person_has_not_looked_over_runs_nothing() {
     let kept = once(&c, "planted", "its new name", |x| x.name == "Only its name").await;
     assert!(kept.mode == Mode::Go && kept.status != Status::Off, "{kept:?}");
 }
+
+fn told(w: &Working, s: SessionId, what: &str) -> String {
+    std::fs::read_to_string(w.cfg.paths.home.join("jobs").join(format!("{s}.{what}"))).unwrap_or_default()
+}
+
+async fn hears(w: &Working, s: SessionId, part: &str) -> String {
+    for _ in 0..500 {
+        if let Some(line) = told(w, s, "heard").lines().find(|l| l.contains(part)) {
+            return line.to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("it never heard {part}: {}", told(w, s, "heard"));
+}
+
+fn wants_to(n: &str, tool: &str, input: &Value) -> String {
+    format!("{}\n", json!({"type": "control_request", "request_id": n, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input, "tool_use_id": format!("toolu_{n}")}}))
+}
+
+fn call(tool: &str, args: Value) -> Request {
+    Request::ConnectionCall { id: "notes".into(), tool: tool.into(), args }
+}
+
+async fn decide(c: &Client, s: SessionId, req: &PermissionRequest, decision: PermissionDecision) {
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: s, request_id: req.request_id.clone(), decision }).await.unwrap();
+}
+
+const YES: PermissionDecision = PermissionDecision::Allow { updated_input: None };
+
+#[tokio::test]
+async fn an_agent_reads_by_itself_and_changes_things_only_when_a_person_said_yes() {
+    let secrets = Arc::new(tesseld::keys::InMemory::default());
+    let given = secrets.clone();
+    let w = Working::start(|cfg| cfg.secrets = given).await;
+    let home = w.cfg.paths.home.clone();
+    let c = w.person().await;
+    let f = Fake::start().await;
+    f.takes(&["sekrit"]);
+    write_connection(&home, "notes", &format!("name: Notes\nserver: {}\nsign_in: key\n", f.mcp()));
+    turn_on(&c, "notes", Mode::Ask).await;
+    c.request(Request::ConnectionKey { id: "notes".into(), key: "sekrit".into() }).await.unwrap();
+    once(&c, "notes", "being on", |x| x.status == Status::On).await;
+    let repo = task_repo_at(&home);
+    let s = create(&c, &repo, Some("sort the issues")).await.id;
+    until(&c, s, "its agent", |s| s.warm).await;
+    let calls = || f.calls("tools/call").iter().map(|g| g.rpc()["params"]["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+
+    let servers = hears(&w, s, "mcp_set_servers").await;
+    assert!(told(&w, s, "args").contains(r#""ask":["mcp__notes"]"#), "{}", told(&w, s, "args"));
+    assert!(servers.contains(r#""args":["mcp","notes"]"#) && servers.contains("TESSEL_SESSION"), "{servers}");
+    assert!(!format!("{servers}{}", told(&w, s, "args")).contains("sekrit") && !servers.contains(&f.at), "it's given neither the key nor the address");
+
+    let said = w.asks_all(s, &[Request::ConnectionTools { id: "notes".into() }, call("list_issues", json!({"q": "late"})), call("save_issue", json!({"title": "x"})), call("delete_issue", json!({})), call("nothing", json!({}))]).await;
+    let tools = said[0]["yes"]["tools"].as_array().unwrap();
+    assert_eq!(tools.iter().map(|t| (t["name"].as_str().unwrap(), t["annotations"]["readOnlyHint"] == true, t["annotations"]["destructiveHint"] == true)).collect::<Vec<_>>(), [("list_issues", true, false), ("save_issue", false, false), ("delete_issue", false, true)]);
+    assert_eq!(said[1]["yes"]["result"]["content"][0]["text"], "did list_issues");
+    for no in &said[2..4] {
+        assert!(no["no"].as_str().unwrap().contains("hasn't said yes"), "{no}");
+    }
+    assert!(said[4]["no"].as_str().unwrap().contains("no tool called nothing"));
+    assert_eq!(calls(), ["list_issues"]);
+
+    w.give(s, "says", &wants_to("read-1", "mcp__notes__list_issues", &json!({})));
+    assert!(hears(&w, s, "read-1").await.contains(r#""behavior":"allow""#), "looking needs nobody");
+    assert!(snapshot(&c, s).await.pending.is_empty());
+
+    let save = json!({"title": "late"});
+    w.give(s, "says", &wants_to("save-1", "mcp__notes__save_issue", &save));
+    let asks = asked(&c, s).await;
+    assert_eq!(asks.always, [AllowRule { tool: "mcp__notes__save_issue".into(), rule: String::new() }]);
+    assert!(w.asks(s, &call("save_issue", save.clone())).await.contains("hasn't said yes"), "asking isn't an answer");
+    decide(&c, s, &asks, YES).await;
+    let said = w.asks_all(s, &[call("save_issue", json!({"title": "something else"})), call("save_issue", save.clone()), call("save_issue", save.clone())]).await;
+    assert!(said[0]["no"].as_str().unwrap().contains("hasn't said yes") && said[1]["yes"].is_object() && said[2]["no"].is_string(), "a yes is for that call, and for once: {said:?}");
+
+    w.give(s, "says", &wants_to("save-2", "mcp__notes__save_issue", &save));
+    let asks = asked(&c, s).await;
+    decide(&c, s, &asks, PermissionDecision::Deny { message: String::new() }).await;
+    assert!(w.asks(s, &call("save_issue", save.clone())).await.contains("hasn't said yes"));
+
+    w.give(s, "says", &wants_to("save-3", "mcp__notes__save_issue", &save));
+    let asks = asked(&c, s).await;
+    c.request(Request::PermissionAlways { cmd_id: Uuid::new_v4(), session: s, request_id: asks.request_id.clone(), rules: asks.always.clone() }).await.unwrap();
+    assert!(hears(&w, s, "apply_flag_settings").await.contains(r#""ask":["mcp__notes"]"#), "what it hears about allowing keeps the asking");
+    assert_eq!(w.asks(s, &call("save_issue", json!({"title": "any"}))).await, "yes");
+    w.give(s, "says", &wants_to("save-4", "mcp__notes__save_issue", &save));
+    assert!(hears(&w, s, "save-4").await.contains(r#""behavior":"allow""#));
+
+    for mode in [Mode::Ask, Mode::Go] {
+        turn_on(&c, "notes", mode).await;
+        let n = format!("delete-{mode:?}");
+        w.give(s, "says", &wants_to(&n, "mcp__notes__delete_issue", &json!({})));
+        let asks = asked(&c, s).await;
+        assert!(asks.always.is_empty(), "taking away is never always allowed");
+        let rule = AllowRule { tool: "mcp__notes__delete_issue".into(), rule: String::new() };
+        assert!(c.request(Request::PermissionAlways { cmd_id: Uuid::new_v4(), session: s, request_id: asks.request_id.clone(), rules: vec![rule] }).await.is_err());
+        let before = calls().len();
+        assert!(w.asks(s, &call("delete_issue", Value::Null)).await.contains("hasn't said yes"), "{mode:?}");
+        assert_eq!(calls().len(), before);
+        decide(&c, s, &asks, YES).await;
+        assert_eq!(w.asks(s, &call("delete_issue", Value::Null)).await, "yes");
+        assert_eq!(calls().last().unwrap(), "delete_issue");
+    }
+
+    let (_, _, uses) = all_of(&c).await;
+    assert_eq!((uses[0].tool.as_str(), uses[0].does, uses[0].session, uses[0].failed.as_deref()), ("delete_issue", Does::Destroy, Some(s), None));
+    let log = std::fs::read_to_string(home.join("connections.jsonl")).unwrap();
+    assert_eq!((log.lines().count(), uses.len()), (calls().len(), calls().len()));
+    assert!(!log.contains("late") && !log.contains("did list"), "neither what was asked nor the answer: {log}");
+    let theirs = w.asks_all(s, &[Request::Connections]).await;
+    assert!(theirs[0]["yes"]["uses"].is_null(), "what others did isn't for agents");
+
+    turn_on(&c, "notes", Mode::Read).await;
+    let before = calls().len();
+    let said = w.asks_all(s, &[Request::ConnectionTools { id: "notes".into() }, call("save_issue", save.clone()), call("delete_issue", json!({})), call("list_issues", json!({}))]).await;
+    assert_eq!(said[0]["yes"]["tools"].as_array().unwrap().len(), 1);
+    assert!(said[1]["no"].as_str().unwrap().contains("only for looking") && said[2]["no"].as_str().unwrap().contains("only for looking") && said[3]["yes"].is_object(), "{said:?}");
+    assert_eq!(calls().len(), before + 1);
+    w.give(s, "says", &wants_to("save-5", "mcp__notes__save_issue", &save));
+    assert!(hears(&w, s, "save-5").await.contains(r#""behavior":"deny""#), "what was always allowed isn't wider than the mode");
+
+    c.request(Request::ConnectionRemove { id: "notes".into() }).await.unwrap();
+    assert!(allowed(&c, None).await.is_empty(), "the next one called that starts with nothing allowed");
+    assert!(w.asks(s, &call("list_issues", json!({}))).await.contains("no connection notes"));
+    w.stop().await;
+}
+
+fn task_repo_at(home: &Path) -> String {
+    let repo = home.join("work");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::canonicalize(repo).unwrap().to_string_lossy().into_owned()
+}
+
+#[tokio::test]
+async fn a_team_gets_what_its_file_lists_and_no_more_than_the_mode() {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    let c = w.person().await;
+    let f = Fake::start().await;
+    make(&c, "Notes", &f.mcp()).await;
+    once(&c, "notes", "being on", |x| x.status == Status::On).await;
+    turn_on(&c, "notes", Mode::Go).await;
+    for (id, access) in [("listed", "servers: { notes: [save_issue] }"), ("unlisted", "servers: { other: [] }"), ("quiet", "private: true"), ("careful", "private: true, servers: { notes: [] }")] {
+        write_team(&home, id, &format!("name: {id}\naccess: {{ {access} }}\n"), &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    }
+    let mut chats = std::collections::HashMap::new();
+    for id in ["listed", "unlisted", "quiet", "careful"] {
+        let s = run_team(&c, &format!("{id}/look")).await;
+        until(&c, s, "its agent", |s| s.warm).await;
+        chats.insert(id, s);
+    }
+    let all = [Request::ConnectionTools { id: "notes".into() }, call("list_issues", json!({})), call("save_issue", json!({})), call("delete_issue", json!({}))];
+    for id in ["unlisted", "quiet"] {
+        let said = w.asks_all(chats[id], &all).await;
+        assert!(said.iter().all(|a| a["no"].is_string()), "{id}: {said:?}");
+        assert!(!told(&w, chats[id], "args").contains("mcp__notes") && !told(&w, chats[id], "heard").contains(r#""mcp","notes""#), "{id}");
+    }
+    assert!(f.calls("tools/call").is_empty());
+    let said = w.asks_all(chats["listed"], &all).await;
+    assert_eq!(said[0]["yes"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["save_issue"]);
+    assert!(said[1]["no"].as_str().unwrap().contains("isn't open to this chat") && said[2]["yes"].is_object() && said[3]["no"].is_string(), "{said:?}");
+    turn_on(&c, "notes", Mode::Read).await;
+    assert!(w.asks(chats["listed"], &call("save_issue", json!({}))).await.contains("only for looking"), "a team's list doesn't widen the mode");
+    turn_on(&c, "notes", Mode::Go).await;
+
+    let s = chats["careful"];
+    assert!(w.asks(s, &call("list_issues", json!({}))).await.contains("hasn't said yes"), "a private team that lists no tools has each call looked at");
+    w.give(s, "says", &wants_to("read-1", "mcp__notes__list_issues", &json!({})));
+    let asks = asked(&c, s).await;
+    assert!(asks.always.is_empty());
+    decide(&c, s, &asks, YES).await;
+    assert_eq!(w.asks(s, &call("list_issues", json!({}))).await, "yes");
+
+    let repo = home.join("vault");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[sandbox]\nsealed = true\n").unwrap();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+    let shut = create(&c, &repo.to_string_lossy(), Some("hi")).await.id;
+    until(&c, shut, "its agent", |s| s.warm).await;
+    hears(&w, shut, "mcp_set_servers").await;
+    assert!(!told(&w, shut, "args").contains("mcp__notes"));
+    let said = w.asks(shut, &call("list_issues", json!({}))).await;
+    assert!(said.contains("this chat is sealed"), "{said}");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_running_agent_starts_again_when_what_it_can_use_changed() {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    let c = w.person().await;
+    let s = create(&c, &task_repo_at(&home), Some("sort the issues")).await.id;
+    until(&c, s, "its agent", |s| s.warm).await;
+    hears(&w, s, "mcp_set_servers").await;
+    assert!(!told(&w, s, "args").contains("mcp__notes"));
+    let f = Fake::start().await;
+    make(&c, "Notes", &f.mcp()).await;
+    once(&c, "notes", "being on", |x| x.status == Status::On).await;
+    w.give(s, "says", &a_turn("done"));
+    until(&c, s, "resting", |s| !s.warm).await;
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s, text: "go on".into(), attachments: vec![], queue: false }).await.unwrap();
+    until(&c, s, "its agent again", |s| s.warm).await;
+    hears(&w, s, r#""args":["mcp","notes"]"#).await;
+    assert!(told(&w, s, "args").contains("mcp__notes"));
+    w.stop().await;
+}

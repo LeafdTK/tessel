@@ -10,9 +10,9 @@ const FAILED_AGAIN_MS: u64 = 20_000;
 const KEY_MAX: usize = 8 * 1024;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-struct Kept {
+pub(super) struct Kept {
     #[serde(default)]
-    mode: Mode,
+    pub(super) mode: Mode,
     #[serde(default)]
     status: Option<Status>,
     #[serde(default)]
@@ -20,28 +20,34 @@ struct Kept {
     #[serde(default)]
     problem: Option<String>,
     #[serde(default)]
-    tools: Vec<serde_json::Value>,
+    pub(super) tools: Vec<serde_json::Value>,
     #[serde(default)]
     checked_ms: u64,
     #[serde(default)]
-    used_ms: Option<u64>,
+    pub(super) used_ms: Option<u64>,
     #[serde(default)]
     approved: String,
 }
 
-struct One {
-    file: File,
-    link: Option<Arc<Link>>,
+pub(super) struct One {
+    pub(super) file: File,
+    pub(super) link: Option<Arc<Link>>,
     round: u64,
 }
 
 #[derive(Default)]
 pub(super) struct State {
-    all: BTreeMap<String, One>,
-    kept: BTreeMap<String, Kept>,
-    checking: HashSet<String>,
+    pub(super) all: BTreeMap<String, One>,
+    pub(super) kept: BTreeMap<String, Kept>,
+    pub(super) checking: HashSet<String>,
     rounds: u64,
     http: Option<Arc<crate::web::Http>>,
+    pub(super) yes: Vec<connected::Yes>,
+    pub(super) given: HashMap<SessionId, String>,
+    pub(super) waiting: Vec<(ClientId, u64, String)>,
+    pub(super) uses: std::collections::VecDeque<tessel_proto::connection::Use>,
+    pub(super) untold: bool,
+    pub(super) told_ms: u64,
 }
 
 pub struct Heard {
@@ -55,19 +61,19 @@ fn path(home: &Path) -> std::path::PathBuf {
 }
 
 pub(super) fn load(home: &Path) -> State {
-    State { kept: std::fs::read(path(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), ..State::default() }
+    State { kept: std::fs::read(path(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), uses: connected::read_log(home), ..State::default() }
 }
 
 fn bad(why: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Invalid, why)
 }
 
-fn missing(id: &str) -> RpcError {
+pub(super) fn missing(id: &str) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("there's no connection {id}"))
 }
 
 impl Hub {
-    fn save_connections(&self) {
+    pub(super) fn save_connections(&self) {
         let at = path(&self.cfg.paths.home);
         let part = at.with_extension("part");
         let saved = serde_json::to_vec(&self.connections.kept).map_err(std::io::Error::other).and_then(|b| std::fs::write(&part, b)).and_then(|()| std::fs::rename(&part, &at));
@@ -78,7 +84,7 @@ impl Hub {
 
     pub(super) fn connections_read(&mut self) {
         let files = crate::connection::all(&self.cfg.paths.home);
-        let mut changed = false;
+        let (mut changed, mut strange) = (false, Vec::new());
         let gone: Vec<String> = self.connections.all.keys().filter(|id| !files.iter().any(|f| f.id == **id)).cloned().collect();
         gone.iter().for_each(|id| {
             changed |= self.connections.all.remove(id).is_some();
@@ -99,6 +105,7 @@ impl Hub {
             };
             let kept = self.connections.kept.entry(f.id.clone()).or_default();
             if kept.approved != f.rights() {
+                strange.push(f.id.clone());
                 *kept = Kept { approved: std::mem::take(&mut kept.approved), used_ms: kept.used_ms, ..Kept::default() };
             }
             kept.checked_ms = 0;
@@ -108,12 +115,16 @@ impl Hub {
             let link = Link::new(f.clone(), http, self.cfg.secrets.clone()).map(Arc::new);
             self.connections.all.insert(f.id.clone(), One { file: f, link, round: self.connections.rounds });
         }
+        for id in strange {
+            self.forget_allowed(&format!("mcp__{id}__"));
+        }
         if changed {
+            self.connections_current();
             self.tell_everyone(Event::Connections);
         }
     }
 
-    fn connection_approved(&self, id: &str) -> bool {
+    pub(super) fn connection_approved(&self, id: &str) -> bool {
         self.connections.all.get(id).zip(self.connections.kept.get(id)).is_some_and(|(o, k)| k.approved == o.file.rights())
     }
 
@@ -130,7 +141,7 @@ impl Hub {
         Ok(link)
     }
 
-    fn connection_status(&self, id: &str) -> Status {
+    pub(super) fn connection_status(&self, id: &str) -> Status {
         let Some(one) = self.connections.all.get(id) else { return Status::Off };
         if one.link.is_none() {
             return Status::Failed { why: one.file.problems.first().cloned().unwrap_or_else(|| "it has no server".into()) };
@@ -141,7 +152,7 @@ impl Hub {
         self.connections.kept.get(id).and_then(|k| k.status.clone()).unwrap_or(Status::Checking)
     }
 
-    fn connection_check(&mut self, id: &str, first: impl Future<Output = Result<(), String>> + Send + 'static) {
+    pub(super) fn connection_check(&mut self, id: &str, first: impl Future<Output = Result<(), String>> + Send + 'static) {
         let Some((link, round)) = self.connections.all.get(id).and_then(|o| Some((o.link.clone()?, o.round))) else { return };
         self.connections.checking.insert(id.to_owned());
         let (tx, id) = (self.tx.clone(), id.to_owned());
@@ -154,7 +165,7 @@ impl Hub {
         });
     }
 
-    fn connections_look(&mut self) {
+    pub(super) fn connections_look(&mut self) {
         let now = now_ms();
         let due: Vec<String> = self
             .connections
@@ -200,7 +211,9 @@ impl Hub {
         });
         let same = before == (kept.status.clone(), kept.problem.clone(), kept.sign_in) && !moved;
         self.save_connections();
+        self.connection_waited(&id);
         if !same {
+            self.connections_current();
             self.tell_everyone(Event::Connections);
         }
     }
@@ -226,17 +239,19 @@ impl Hub {
         }
     }
 
-    pub(super) fn connections(&mut self, added: Option<String>) -> Response {
+    pub(super) fn connections(&mut self, client: ClientId, added: Option<String>) -> Response {
         self.connections_read();
         self.connections_look();
         let teams = crate::team::all(&self.cfg.paths.home);
         let connections: Vec<Connection> = self.connections.all.values().map(|o| self.connection_shown(o, &teams)).collect();
+        let uses = if self.is_person(client) { self.connections.uses.iter().cloned().collect() } else { Vec::new() };
         let shelf = crate::connection::shelf().iter().filter(|f| !self.connections.all.contains_key(&f.id)).map(on_the_shelf).collect();
-        Response::Connections { connections, shelf, uses: Vec::new(), added }
+        Response::Connections { connections, shelf, uses, added }
     }
 
     fn connections_changed(&mut self) {
         self.save_connections();
+        self.connections_current();
         self.tell_everyone(Event::Connections);
     }
 
@@ -247,7 +262,7 @@ impl Hub {
         self.connections_read();
         self.connection_approve(&added)?;
         self.connections_changed();
-        Ok(self.connections(Some(added)))
+        Ok(self.connections(client, Some(added)))
     }
 
     pub(super) fn connection_remove(&mut self, client: ClientId, id: u64, which: &str) -> Option<Result<Response, RpcError>> {
@@ -260,8 +275,10 @@ impl Hub {
         let link = self.connections.all.remove(which).and_then(|o| o.link);
         self.connections.kept.remove(which);
         self.connections.checking.remove(which);
+        self.forget_allowed(&format!("mcp__{which}__"));
+        self.connection_waited(which);
         self.connections_changed();
-        let (secrets, name, left) = (self.cfg.secrets.clone(), crate::link::named(which), self.connections(None));
+        let (secrets, name, left) = (self.cfg.secrets.clone(), crate::link::named(which), self.connections(client, None));
         self.later(client, id, async move {
             match link {
                 Some(l) => l.forget().await,
@@ -287,7 +304,7 @@ impl Hub {
         }
         self.connection_check(id, async move { link.keep(secret).await });
         self.connections_changed();
-        Ok(self.connections(None))
+        Ok(self.connections(client, None))
     }
 
     pub(super) fn connection_mode(&mut self, client: ClientId, id: &str, mode: Mode) -> Result<Response, RpcError> {
@@ -300,7 +317,7 @@ impl Hub {
             k.mode = mode;
         }
         self.connections_changed();
-        Ok(self.connections(None))
+        Ok(self.connections(client, None))
     }
 }
 

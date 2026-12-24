@@ -5388,7 +5388,7 @@ impl Working {
         std::fs::create_dir_all(&jobs).unwrap();
         let program = tmp.path().join("agent");
         let script = format!(
-            "#!/bin/sh\nmine='{0}'/$TESSEL_SESSION\nwhile [ -d '{0}' ]; do\n  [ -f \"$mine.says\" ] && cat \"$mine.says\" && rm \"$mine.says\"\n  [ -f \"$mine.sh\" ] && mv \"$mine.sh\" \"$mine.now\" && sh \"$mine.now\" >/dev/null 2>&1\n  sleep 0.05\ndone\n",
+            "#!/bin/sh\nmine='{0}'/$TESSEL_SESSION\nprintf '%s\\n' \"$@\" > \"$mine.args\"\nexec 3<&0\ncat <&3 >> \"$mine.heard\" &\nwhile [ -d '{0}' ]; do\n  [ -f \"$mine.says\" ] && mv \"$mine.says\" \"$mine.said\" && cat \"$mine.said\"\n  [ -f \"$mine.sh\" ] && mv \"$mine.sh\" \"$mine.now\" && sh \"$mine.now\" >/dev/null 2>&1\n  sleep 0.05\ndone\n",
             jobs.display()
         );
         std::fs::write(&program, script).unwrap();

@@ -53,6 +53,7 @@ pub struct AgentTools {
     pub servers: serde_json::Map<String, serde_json::Value>,
     pub found: serde_json::Map<String, serde_json::Value>,
     pub guard: Option<Guard>,
+    pub ask: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -88,7 +89,7 @@ pub trait Agent: Send {
     /// change settings of the running agent (effort, fast mode), as claude's
     /// `apply_flag_settings` takes them: `{"effortLevel": "high", "fastMode": true}`.
     fn apply_settings(&self, settings: &serde_json::Value);
-    fn set_allowed(&self, rules: &[tessel_proto::AllowRule]);
+    fn set_allowed(&self, rules: &[tessel_proto::AllowRule], ask: &[String]);
     /// ask for the state of the agent's tool servers. answered with `AgentEvent::McpServers`.
     fn mcp_status(&self);
     fn answer(&self, request: &PermissionRequest, decision: &PermissionDecision);

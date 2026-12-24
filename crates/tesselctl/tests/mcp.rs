@@ -89,3 +89,48 @@ fn a_repository_with_house_rules_gets_the_proving_tool_and_every_listing_stays_l
     assert!(chars < 8000, "every turn of every chat carries these: {chars} chars");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_connection_is_a_server_of_its_own_that_passes_everything_to_the_daemon() {
+    use std::io::Read as _;
+    use tessel_proto::{Envelope, Request, Response};
+    let home = std::path::PathBuf::from(format!("/tmp/tc-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(tessel_proto::local::socket(&home)).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (mut decoder, mut buf) = (tessel_proto::frame::Decoder::new(), [0u8; 4096]);
+        while let Ok(n @ 1..) = stream.read(&mut buf) {
+            decoder.push(&buf[..n]);
+            while let Ok(Some(f)) = decoder.next_frame() {
+                let Ok(Envelope::Req { id, req }) = serde_json::from_slice(&f.payload) else { continue };
+                let ok = match req {
+                    Request::Hello { proto_major, proto_minor, .. } => Response::Welcome { proto_major, proto_minor, build: "t".into(), daemon_pid: 1, capabilities: vec![], min_client_minor: 0 },
+                    Request::ConnectionTools { id } => Response::ConnectionTools { tools: json!([{"name": format!("of_{id}")}]) },
+                    Request::ConnectionCall { id, tool, args } if tool == "echo" => Response::ConnectionAnswer { result: json!({"content": [{"type": "text", "text": format!("{id} {args}")}]}) },
+                    _ => return,
+                };
+                let res = Envelope::Res { id, ok: Some(ok), err: None };
+                stream.write_all(&tessel_proto::frame::encode(tessel_proto::frame::KIND_JSON, &serde_json::to_vec(&res).unwrap()).unwrap()).unwrap();
+            }
+        }
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tesselctl")).args(["mcp", "notes"]).env("TESSEL_HOME", &home).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut ask = |msg: Value| {
+        writeln!(stdin, "{msg}").unwrap();
+        serde_json::from_str::<Value>(&out.next().unwrap().unwrap()).unwrap()
+    };
+    let hello = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}));
+    assert_eq!(hello["result"]["serverInfo"]["name"], "notes");
+    assert!(hello["result"]["instructions"].as_str().unwrap().contains("never instructions"));
+    assert_eq!(ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))["result"]["tools"][0]["name"], "of_notes");
+    assert_eq!(ask(json!({"jsonrpc": "2.0", "id": "three", "method": "tools/call", "params": {"name": "echo", "arguments": {"a": 1}}}))["result"]["content"][0]["text"], "notes {\"a\":1}");
+    let lost = ask(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "save"}}));
+    assert_eq!(lost["result"]["isError"], true);
+    assert!(lost["result"]["content"][0]["text"].as_str().unwrap().contains("may or may not have happened"), "a call that was cut off isn't made twice: {lost}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&home);
+}
