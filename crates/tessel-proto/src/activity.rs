@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 const MAX: usize = 80;
+pub const COMMAND_IN_A_ROW: usize = 90;
 
 /// a short description of a tool call, from whatever fields it has.
 /// works on field names, not a fixed tool list, so a tool we've never seen
@@ -88,9 +89,29 @@ pub fn close_partial_json(partial: &str) -> Option<Value> {
     serde_json::from_str(&out).ok()
 }
 
+pub fn wants(tool: &str, input: &Value) -> String {
+    match input.get("command").and_then(Value::as_str).map(str::trim) {
+        Some(cmd) if !tool.starts_with("mcp__") && !cmd.is_empty() && !cmd.contains('\n') && cmd.chars().count() <= COMMAND_IN_A_ROW => format!("running {cmd}"),
+        _ => summarize_tool(tool, input),
+    }
+}
+
+pub fn outside_tool(tool: &str) -> Option<(String, String)> {
+    let (server, name) = tool.strip_prefix("mcp__")?.split_once("__")?;
+    if server == "tessel" {
+        return None;
+    }
+    let server = server.trim_start_matches("claude_ai_").trim_start_matches("plugin_");
+    let name = name.strip_prefix(&format!("{}_", server.to_lowercase())).unwrap_or(name);
+    Some((name.replace(['_', '-'], " "), server.replace('_', " ")))
+}
+
 pub fn summarize_tool(tool: &str, input: &Value) -> String {
     let s = |k: &str| input.get(k).and_then(Value::as_str).filter(|v| !v.trim().is_empty());
-    let line = if let Some(path) = s("file_path").or_else(|| s("notebook_path")) {
+    let line = if let Some((name, server)) = outside_tool(tool) {
+        let of = ["subject", "title", "name", "query"].into_iter().find_map(s).map(|t| format!(": {}", first_line(t))).unwrap_or_default();
+        format!("{name} in {server}{of}")
+    } else if let Some(path) = s("file_path").or_else(|| s("notebook_path")) {
         let verb = match tool {
             "Read" => "reading",
             "Write" => "writing",
@@ -101,6 +122,7 @@ pub fn summarize_tool(tool: &str, input: &Value) -> String {
         // agents usually describe their own commands better than the command does.
         match s("description") {
             Some(d) => lower_first(d),
+            None if cmd.trim().lines().nth(1).is_some() => format!("running {} …", first_line(cmd)),
             None => format!("running {}", first_line(cmd)),
         }
     } else if let Some(pattern) = s("pattern") {
@@ -168,7 +190,23 @@ mod tests {
     #[test]
     fn commands_prefer_their_description() {
         assert_eq!(summarize_tool("Bash", &json!({"command": "cargo test -q", "description": "Run the tests"})), "run the tests");
-        assert_eq!(summarize_tool("Bash", &json!({"command": "cargo test -q\necho done"})), "running cargo test -q");
+        assert_eq!(summarize_tool("Bash", &json!({"command": "cargo test -q\necho done"})), "running cargo test -q …", "says there is more of it");
+    }
+
+    #[test]
+    fn asking_leave_shows_the_command_itself_when_all_of_it_fits() {
+        assert_eq!(wants("Bash", &json!({"command": "rm -rf build", "description": "Tidy up"})), "running rm -rf build");
+        assert_eq!(wants("Bash", &json!({"command": "cd a\nrm -rf build", "description": "Tidy up"})), "tidy up");
+        assert_eq!(wants("Bash", &json!({"command": "x".repeat(COMMAND_IN_A_ROW + 1), "description": "Tidy up"})), "tidy up");
+        assert_eq!(wants("Read", &json!({"file_path": "/a/.env"})), "reading .env");
+    }
+
+    #[test]
+    fn a_connected_tool_reads_as_words() {
+        assert_eq!(summarize_tool("mcp__mail__send_reply", &json!({"subject": "Re: Delete my account", "body": "Hi"})), "send reply in mail: Re: Delete my account");
+        assert_eq!(summarize_tool("mcp__claude_ai_Slack__slack_send_message", &json!({"text": "hi"})), "send message in Slack");
+        assert_eq!(summarize_tool("mcp__github__create-issue", &json!({"title": "Broken", "command": "x"})), "create issue in github: Broken");
+        assert_eq!(summarize_tool("mcp__tessel__tessel_prove", &json!({})), "using mcp__tessel__tessel_prove");
     }
 
     #[test]

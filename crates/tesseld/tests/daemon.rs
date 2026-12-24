@@ -341,7 +341,7 @@ async fn a_session_runs_blocks_on_a_prompt_and_finishes_once_answered() {
     // it blocks on the prompt, says so, and says what it wants.
     let blocked = until(&c, s.id, "needs permission", |s| s.run_state == RunState::NeedsPermission).await;
     assert_eq!(wants(&blocked), Some(AttentionReason::NeedsPermission));
-    assert_eq!(blocked.activity.as_deref(), Some("wants to: write tessel-fixture text into out.txt"));
+    assert_eq!(blocked.activity.as_deref(), Some("wants to: running echo tessel-fixture > out.txt"));
     assert!(blocked.warm);
 
     // the summary stream told us too, without asking.

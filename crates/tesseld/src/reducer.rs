@@ -15,7 +15,7 @@
 //!    wanting you until you look (or until the reason goes away). that is what
 //!    makes "it finished 20 minutes ago and nothing told me" impossible.
 
-use crate::activity::{summarize_tool, truncate};
+use crate::activity::{summarize_tool, truncate, wants};
 use tessel_proto::{McpServer, TaskSummary, 
     AgentEvent, AgentPhase, Attention, AttentionReason, BlockKind, Item, ItemBody, ItemId, Millis,
     NoticeLevel, PermissionDecision, PermissionRequest, RequestId, RunState, Seq, SessionId,
@@ -450,7 +450,7 @@ impl SessionState {
     pub fn activity(&self) -> Option<(String, Millis)> {
         if let Some(p) = self.pending.first() {
             let since = self.attention.as_ref().map_or(self.updated_ms, |a| a.since_ms);
-            let what = summarize_tool(&p.tool, &p.input);
+            let what = wants(&p.tool, &p.input);
             let line = if p.plan.is_some() {
                 "has a plan for you to review".to_owned()
             } else if p.is_question {
@@ -458,7 +458,7 @@ impl SessionState {
             } else {
                 format!("wants to: {what}")
             };
-            return Some((truncate(&line), since));
+            return Some((line, since));
         }
         // the newest unfinished thing is the best description of "now".
         let newest_open = self
