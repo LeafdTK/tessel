@@ -143,9 +143,9 @@ mod tests {
         let p = Proof {
             verify: vec![Verified { command: "cargo test".into(), ok: false, output: "test x ... FAILED".into(), ms: 1, rule: None }, Verified { command: "cargo fmt --check".into(), ok: true, output: String::new(), ms: 1, rule: None }],
             tried: vec![
-                Tried { id: "sign-in".into(), title: "Signing in".into(), ok: false, said: "the button did nothing".into(), ms: 1, cost_usd: 0.0, holdout: false, broken: false, how: None },
-                Tried { id: "secret".into(), title: "Paying".into(), ok: false, said: "500 on checkout".into(), ms: 1, cost_usd: 0.0, holdout: true, broken: false, how: None },
-                Tried { id: "flaky".into(), title: "Search".into(), ok: false, said: "no network".into(), ms: 1, cost_usd: 0.0, holdout: false, broken: true, how: None },
+                Tried { id: "sign-in".into(), title: "Signing in".into(), ok: false, said: "the button did nothing".into(), plain: String::new(), ms: 1, cost_usd: 0.0, holdout: false, broken: false, how: None },
+                Tried { id: "secret".into(), title: "Paying".into(), ok: false, said: "500 on checkout".into(), plain: String::new(), ms: 1, cost_usd: 0.0, holdout: true, broken: false, how: None },
+                Tried { id: "flaky".into(), title: "Search".into(), ok: false, said: "no network".into(), plain: String::new(), ms: 1, cost_usd: 0.0, holdout: false, broken: true, how: None },
             ],
             findings: vec![Finding { lens: "look".into(), rule: None, file: Some("board.png".into()), line: None, severity: Severity::Warn, title: "Buttons touch the card edge".into(), why: "no padding".into(), confirmed: None }],
             ..Default::default()

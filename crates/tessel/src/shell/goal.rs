@@ -1054,7 +1054,7 @@ mod tests {
 
     #[test]
     fn a_testers_result_is_short_and_names_what_fails() {
-        let tried = |title: &str, ok, said: &str| Tried { id: String::new(), title: title.into(), ok, said: said.into(), ms: 0, cost_usd: 0.0, holdout: false, broken: false, how: Some(How::Real) };
+        let tried = |title: &str, ok, said: &str| Tried { id: String::new(), title: title.into(), ok, said: said.into(), plain: String::new(), ms: 0, cost_usd: 0.0, holdout: false, broken: false, how: Some(How::Real) };
         assert_eq!(walk_brief(&[]), None);
         assert_eq!(walk_brief(&[tried("Search", true, "Typed 80."), tried("Stop", true, "Pressed it.")]).as_deref(), Some("All 2 things work."));
         let stand_in = Tried { how: Some(How::StandIn), ..tried("Sign", true, "Opened on the same Mac.") };

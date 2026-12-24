@@ -60,6 +60,7 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -
 - An item works when a person gets what it's for. If the app does it another way than the words above, or says it in other words, that's a pass: say what it does instead.\n\
 - \"how\": \"stand_in\": it only looked that way: sample or hard-coded data, a fake log or shell, a pretend success, a test double. This is never a pass.\n\
 - \"result\": \"not_run\": it can't be tried here at all. Say exactly what's missing. Something you could start or install yourself isn't missing.\n\
+- \"plain\": what the person who asked for the app reads: what works, or what goes wrong and what they'd have expected. At most 20 words. No commands, process numbers, file names or words about this machine: those go in \"said\".\n\
 - \"rough\": what a person would trip over even though it works: they can't find how to do it, two things look the same, a name is cut so it can't be told from another, a wall of text, a control that does nothing. Say which screen. Leave out matters of taste.\n\
 - This machine isn't the app. When something only goes wrong because of how this sandbox is set up (cargo builds into $CARGO_TARGET_DIR when it's set, so `target/release/x` is in there), it's neither a failure nor rough: use what's here and carry on.\n",
         how_to_run(screen),
@@ -72,7 +73,7 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -
     p.push_str(&format!(
         "\n## Answer\nEnd with one ```json block and nothing after it, with every item in it: \
 {{\"items\": [{}], \"rough\": [{{\"title\": \"under 80 characters\", \"why\": \"where, and what happens\", \"screen\": \"NAME\"}}]}}\n",
-        items.iter().map(|a| format!("{{\"id\": \"{}\", \"result\": \"pass\" | \"fail\" | \"not_run\", \"how\": \"real\" | \"stand_in\", \"said\": \"what you did, what you saw, and how you confirmed it\"}}", a.id)).collect::<Vec<_>>().join(", ")
+        items.iter().map(|a| format!("{{\"id\": \"{}\", \"result\": \"pass\" | \"fail\" | \"not_run\", \"how\": \"real\" | \"stand_in\", \"plain\": \"one short sentence\", \"said\": \"what you did, what you saw, and how you confirmed it\"}}", a.id)).collect::<Vec<_>>().join(", ")
     ));
     p
 }
@@ -90,6 +91,7 @@ pub fn result(a: &Accept, result: &str, how: &str, said: &str) -> Tried {
         title: a.title.clone(),
         ok: result == "pass" && how == How::Real,
         said: said.trim().chars().take(2000).collect(),
+        plain: String::new(),
         ms: 0,
         cost_usd: 0.0,
         holdout: a.hidden,
@@ -109,7 +111,7 @@ pub fn parse(items: &[Accept], text: &str) -> (Vec<Tried>, Vec<Finding>) {
     let tried = items
         .iter()
         .map(|a| match told.iter().find(|t| s(t, "id") == a.id) {
-            Some(t) => result(a, &s(t, "result"), &s(t, "how"), &s(t, "said")),
+            Some(t) => Tried { plain: s(t, "plain").chars().take(200).collect(), ..result(a, &s(t, "result"), &s(t, "how"), &s(t, "said")) },
             None => untold(a, "the tester didn't say what happened"),
         })
         .collect();
@@ -238,11 +240,12 @@ mod tests {
         let items = ["logs", "shell", "search", "stop", "odd"].map(item);
         let (tried, rough) = parse(
             &items,
-            "Done.\n```json\n{\"items\": [{\"id\": \"logs\", \"result\": \"pass\", \"how\": \"stand_in\", \"said\": \"the same five lines for every pod\"}, {\"id\": \"shell\", \"result\": \"not_run\", \"said\": \"no cluster\"}, {\"id\": \"search\", \"result\": \"pass\", \"how\": \"real\", \"said\": \"found it\"}, {\"id\": \"odd\", \"result\": \"pass\", \"said\": \"fine\"}], \"rough\": [{\"title\": \"Two pods look the same\", \"why\": \"names cut in the middle\", \"screen\": \"pods\"}, {\"why\": \"no title\"}]}\n```",
+            "Done.\n```json\n{\"items\": [{\"id\": \"logs\", \"result\": \"pass\", \"how\": \"stand_in\", \"plain\": \"Every pod shows the same log\", \"said\": \"the same five lines for every pod\"}, {\"id\": \"shell\", \"result\": \"not_run\", \"said\": \"no cluster\"}, {\"id\": \"search\", \"result\": \"pass\", \"how\": \"real\", \"said\": \"found it\"}, {\"id\": \"odd\", \"result\": \"pass\", \"said\": \"fine\"}], \"rough\": [{\"title\": \"Two pods look the same\", \"why\": \"names cut in the middle\", \"screen\": \"pods\"}, {\"why\": \"no title\"}]}\n```",
         );
         let said: Vec<(bool, bool, Option<How>)> = tried.iter().map(|t| (t.ok, t.broken, t.how)).collect();
         assert_eq!(said[0], (false, false, Some(How::StandIn)), "a fake log is a failure even when the tester calls it a pass");
         assert_eq!(said[1], (false, true, Some(How::NotRun)));
+        assert_eq!((tried[0].plain.as_str(), tried[1].plain.as_str()), ("Every pod shows the same log", ""));
         assert_eq!(said[2], (true, false, Some(How::Real)));
         assert_eq!(said[3], (false, true, Some(How::NotRun)), "an item nobody mentions wasn't tried");
         assert_eq!(said[4], (false, true, Some(How::NotRun)), "a pass that doesn't say how isn't one");

@@ -88,8 +88,8 @@ fn proof(shot: Option<&Path>) -> Proof {
             Verified { command: "cargo clippy -q -- -D warnings".into(), ok: true, output: String::new(), ms: 22_000, rule: None },
         ],
         tried: vec![
-            Tried { id: "checkout".into(), title: "Checking out with a coupon".into(), ok: true, said: String::new(), ms: 61_000, cost_usd: 0.03, holdout: false, broken: false, how: None },
-            Tried { id: "refund".into(), title: "Refunding half an order".into(), ok: true, said: String::new(), ms: 48_000, cost_usd: 0.02, holdout: true, broken: false, how: None },
+            Tried { id: "checkout".into(), title: "Checking out with a coupon".into(), ok: true, said: String::new(), plain: String::new(), ms: 61_000, cost_usd: 0.03, holdout: false, broken: false, how: None },
+            Tried { id: "refund".into(), title: "Refunding half an order".into(), ok: true, said: String::new(), plain: String::new(), ms: 48_000, cost_usd: 0.02, holdout: true, broken: false, how: None },
         ],
         findings: vec![
             finding("look", "cart.png", None, Severity::Warn, Some("roomy-controls"), "The Apply button touches the coupon field", "Bottom right of the cart: no gap between the field and the button."),

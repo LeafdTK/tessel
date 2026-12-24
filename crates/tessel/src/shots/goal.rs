@@ -62,7 +62,7 @@ const DONE: [Step; 8] = [
 
 fn tried(id: &str, ok: bool, how: How, said: &str) -> Tried {
     let title = LIST.iter().find(|l| l.0 == id).map_or(id, |l| l.1);
-    Tried { id: id.into(), title: title.into(), ok, said: said.into(), ms: 40_000, cost_usd: 0.0, holdout: false, broken: false, how: Some(how) }
+    Tried { id: id.into(), title: title.into(), ok, said: said.into(), plain: String::new(), ms: 40_000, cost_usd: 0.0, holdout: false, broken: false, how: Some(how) }
 }
 
 fn goal(scene: &str, title: &str, state: TaskState) -> Task {

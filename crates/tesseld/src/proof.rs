@@ -811,7 +811,7 @@ pub fn parse_tried(sc: &Scenario, text: &str, cost_usd: f64, ms: u64) -> Tried {
     let v = json_tail(text);
     let passed = v.as_ref().and_then(|v| v.get("passed")).and_then(serde_json::Value::as_bool);
     let said = v.as_ref().and_then(|v| v.get("said")).and_then(serde_json::Value::as_str).map(str::to_owned).unwrap_or_else(|| text.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect());
-    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: passed == Some(true), said: said.chars().take(2000).collect(), ms, cost_usd, holdout: sc.holdout, broken: passed.is_none(), how: None }
+    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: passed == Some(true), said: said.chars().take(2000).collect(), plain: String::new(), ms, cost_usd, holdout: sc.holdout, broken: passed.is_none(), how: None }
 }
 
 struct Before {
@@ -866,12 +866,12 @@ pub async fn try_scenario(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, pl
     let ms = start.elapsed().as_millis() as u64;
     match got {
         Ok(r) => (parse_tried(sc, &r.text, r.cost_usd, ms), r.usage),
-        Err(e) => (Tried { id: sc.id.clone(), title: sc.title.clone(), ok: false, said: format!("the tester couldn't finish: {e:#}"), ms, cost_usd: 0.0, holdout: sc.holdout, broken: true, how: None }, tessel_proto::TurnUsage::default()),
+        Err(e) => (Tried { id: sc.id.clone(), title: sc.title.clone(), ok: false, said: format!("the tester couldn't finish: {e:#}"), plain: String::new(), ms, cost_usd: 0.0, holdout: sc.holdout, broken: true, how: None }, tessel_proto::TurnUsage::default()),
     }
 }
 
 pub fn scripted(sc: &Scenario, v: Verified) -> Tried {
-    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: v.ok, said: if v.ok { String::new() } else { format!("{}\n{}", v.command, v.output) }, ms: v.ms, cost_usd: 0.0, holdout: sc.holdout, broken: false, how: None }
+    Tried { id: sc.id.clone(), title: sc.title.clone(), ok: v.ok, said: if v.ok { String::new() } else { format!("{}\n{}", v.command, v.output) }, plain: String::new(), ms: v.ms, cost_usd: 0.0, holdout: sc.holdout, broken: false, how: None }
 }
 
 pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places: Places, ask: Ask, room: Room, now: impl Fn() -> u64 + Send + Sync + 'static, tell: impl Fn(&Proof) + Send + Sync + 'static) -> Proof {

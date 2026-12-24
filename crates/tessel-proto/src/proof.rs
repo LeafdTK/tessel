@@ -94,6 +94,8 @@ pub struct Tried {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub said: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub plain: String,
     pub ms: u64,
     #[serde(default)]
     pub cost_usd: f64,
