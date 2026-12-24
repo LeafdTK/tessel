@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tessel_proto::team::{Team, split};
 use tessel_proto::{ItemBody, Pick, Workflow};
 
@@ -276,7 +276,7 @@ impl Hub {
         chain
     }
 
-    fn call(&mut self, from: SessionId, workflow: &str, with: BTreeMap<String, String>) -> Result<SessionId, RpcError> {
+    fn call(&mut self, from: SessionId, workflow: &str, with: BTreeMap<String, String>, theirs: BTreeSet<String>) -> Result<SessionId, RpcError> {
         let (id, _) = split(workflow).ok_or_else(|| RpcError::new(ErrorCode::Invalid, "name the team and what it should do, like general/look-into"))?;
         let chain = self.chain_of(from);
         if let Some((own, _)) = self.named_team(from) {
@@ -295,7 +295,7 @@ impl Hub {
         let w = crate::team::workflow_named(&self.cfg.paths.home, workflow).ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there's no {workflow}")))?;
         self.team_has_room(id)?;
         let picked = given(&w, with)?;
-        match self.run_called(w.id.clone(), picked, None, Some(from), chain)? {
+        match self.run_called(w.id.clone(), picked, None, Some(from), chain, theirs)? {
             Response::Session { summary } => Ok(summary.id),
             _ => Err(RpcError::new(ErrorCode::Internal, "it didn't start")),
         }
@@ -334,7 +334,8 @@ impl Hub {
             let said = mine.into_iter().take(10).map(|m| m.1).collect::<Vec<_>>();
             return Ok(Response::Said { text: if said.is_empty() { "nothing was handed to another team yet".into() } else { said.join("\n\n") } });
         }
-        let run = self.call(from, workflow, with)?;
+        let theirs = with.keys().cloned().collect();
+        let run = self.call(from, workflow, with, theirs)?;
         let name = self.runs.get(&run).map(|r| r.workflow.name.clone()).unwrap_or_default();
         Ok(Response::Said { text: format!("started: {name}. it works on its own now") })
     }
@@ -343,15 +344,16 @@ impl Hub {
         if split(&workflow).is_some()
             && let Some(from) = self.asking_agent(client)
         {
-            let with = picked.into_iter().map(|(k, p)| (k, crate::workflow::plain(&p.value))).collect();
-            let run = self.call(from, &workflow, with)?;
+            let with: BTreeMap<String, String> = picked.into_iter().map(|(k, p)| (k, crate::workflow::plain(&p.value))).collect();
+            let theirs = with.keys().cloned().collect();
+            let run = self.call(from, &workflow, with, theirs)?;
             return Ok(Response::Session { summary: self.stamp(self.sessions[&run].state.summary(now_ms())) });
         }
         self.run_workflow(workflow, picked, cwd)
     }
 
-    pub(super) fn step_calls(&mut self, run: SessionId, to: &str, with: BTreeMap<String, String>) -> Result<SessionId, RpcError> {
-        self.call(run, to, with)
+    pub(super) fn step_calls(&mut self, run: SessionId, to: &str, with: BTreeMap<String, String>, theirs: BTreeSet<String>) -> Result<SessionId, RpcError> {
+        self.call(run, to, with, theirs)
     }
 
     pub(super) fn member_chat(&mut self, run: SessionId, at: usize, by: &str, model: Option<String>) -> Result<SessionId, RpcError> {

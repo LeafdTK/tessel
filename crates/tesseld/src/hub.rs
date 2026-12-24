@@ -236,6 +236,8 @@ struct RunLive {
     waits: Option<SessionId>,
     #[serde(default)]
     outside: Option<String>,
+    #[serde(default)]
+    theirs: std::collections::BTreeSet<String>,
 }
 
 fn headline(text: &str) -> String {
@@ -3551,10 +3553,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     }
 
     fn run_workflow(&mut self, workflow: String, picked: std::collections::BTreeMap<String, tessel_proto::Pick>, cwd: Option<String>) -> Result<Response, RpcError> {
-        self.run_called(workflow, picked, cwd, None, Vec::new())
+        self.run_called(workflow, picked, cwd, None, Vec::new(), crate::workflow::only_the_event())
     }
 
-    fn run_called(&mut self, workflow: String, mut picked: std::collections::BTreeMap<String, tessel_proto::Pick>, cwd: Option<String>, caller: Option<SessionId>, chain: Vec<String>) -> Result<Response, RpcError> {
+    fn run_called(&mut self, workflow: String, mut picked: std::collections::BTreeMap<String, tessel_proto::Pick>, cwd: Option<String>, caller: Option<SessionId>, chain: Vec<String>, theirs: std::collections::BTreeSet<String>) -> Result<Response, RpcError> {
         use tessel_proto::{Run, RunStep, StepState};
         let w = crate::workflow::find(&self.cfg.paths.home, cwd.as_deref().map(Path::new), &workflow).ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there's no workflow {workflow}")))?;
         if !w.problems.is_empty() {
@@ -3567,7 +3569,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Some(c) => self.outside_of(c),
             None => picked.get("event").and_then(|p| p.value.get("from")).and_then(serde_json::Value::as_str).map(str::to_owned),
         };
-        if outside.is_some() && w.folder.as_deref().is_some_and(|f| crate::workflow::from_outside(f, caller.is_some())) {
+        if outside.is_some() && w.folder.as_deref().is_some_and(|f| crate::workflow::from_outside(f, &theirs)) {
             return Err(RpcError::new(ErrorCode::Invalid, format!("{}'s folder comes from what other people wrote, so it doesn't run: give it a fixed one", w.name)));
         }
         let team = self.team_for(&w)?;
@@ -3608,7 +3610,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             caller,
             chain,
         };
-        self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None, waits: None, outside });
+        self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None, waits: None, outside, theirs });
         self.start_step(head);
         Ok(Response::Session { summary: self.stamp(self.sessions[&head].state.summary(now_ms())) })
     }
@@ -3634,15 +3636,15 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             Some(from) => crate::workflow::marked(t, &rl.picked, &rl.texts, from),
             None => render(t),
         };
-        let theirs = |t: &str| rl.outside.is_some() && crate::workflow::from_outside(t, rl.run.caller.is_some());
-        const THEIRS: &str = "this step would run or open something named by what other people wrote, so it didn't: have an agent's step read it instead";
+        let theirs = |t: &str| rl.outside.is_some() && crate::workflow::from_outside(t, &rl.theirs);
+        const THEIRS: &str = "this step would run or open something named by what other people wrote, so it didn't: let an agent's step (prompt:) read it and do the work instead";
         let mut term = None;
         let mut message = None;
         let mut problem = None;
         let mut filed = None;
         let mut waits = None;
         match &step.does {
-            StepDoes::Call(to) => match self.step_calls(run_id, to, step.with.iter().map(|(k, v)| (k.clone(), render(v))).collect()) {
+            StepDoes::Call(to) => match self.step_calls(run_id, to, step.with.iter().map(|(k, v)| (k.clone(), render(v))).collect(), step.with.iter().filter(|(_, v)| crate::workflow::from_outside(v, &rl.theirs)).map(|(k, _)| k.clone()).collect()) {
                 Ok(run) => waits = Some(run),
                 Err(e) => problem = Some(e.message),
             },

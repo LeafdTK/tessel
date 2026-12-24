@@ -1,6 +1,6 @@
 use serde_json::Value;
 use serde_yaml_ng::Value as Yaml;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use tessel_proto::{Choice, Input, InputKind, Options, Pick, Step, StepDoes, Workflow};
 
@@ -93,9 +93,10 @@ pub fn parse(id: &str, path: &str, text: &str) -> Result<Workflow, String> {
     if w.steps.iter().filter(|s| s.doc).count() > 1 {
         problems.push("only one step can be the doc".into());
     }
-    if w.on.iter().any(|t| matches!(t, tessel_proto::Trigger::Event { .. })) {
-        if w.folder.as_deref().is_some_and(|f| from_outside(f, false)) {
-            problems.push("folder can't come from an event: other people wrote it".into());
+    if w.on.iter().any(|t| matches!(t, tessel_proto::Trigger::Event { .. } | tessel_proto::Trigger::Label { .. })) {
+        let theirs = only_the_event();
+        if w.folder.as_deref().is_some_and(|f| from_outside(f, &theirs)) {
+            problems.push("folder can't come from what started the run, because other people wrote it: name a fixed one".into());
         }
         for s in &w.steps {
             let t = match &s.does {
@@ -103,8 +104,8 @@ pub fn parse(id: &str, path: &str, text: &str) -> Result<Workflow, String> {
                 StepDoes::Task(_) => s.repo.as_ref(),
                 _ => None,
             };
-            if t.is_some_and(|t| from_outside(t, false)) {
-                problems.push(format!("step \"{}\" would run or open what an event says, and other people wrote it: have an agent's step read it instead", s.name));
+            if t.is_some_and(|t| from_outside(t, &theirs)) {
+                problems.push(format!("step \"{}\" would run or open what started the run, or what a step made of it, and other people wrote that: let an agent's step (prompt:) read it and do the work instead", s.name));
             }
         }
     }
@@ -399,8 +400,12 @@ pub fn render(text: &str, picked: &BTreeMap<String, Pick>, steps: &HashMap<Strin
     })
 }
 
-pub fn from_outside(text: &str, called: bool) -> bool {
-    !step_refs(text).is_empty() || tessel_proto::workflow::names_in(text).iter().any(|n| called || n == "event")
+pub fn from_outside(text: &str, theirs: &BTreeSet<String>) -> bool {
+    !step_refs(text).is_empty() || tessel_proto::workflow::names_in(text).iter().any(|n| theirs.contains(n))
+}
+
+pub fn only_the_event() -> BTreeSet<String> {
+    BTreeSet::from(["event".to_owned()])
 }
 
 pub fn marked(text: &str, picked: &BTreeMap<String, Pick>, steps: &HashMap<String, String>, from: &str) -> String {
@@ -542,20 +547,24 @@ steps:
 "#;
 
     #[test]
-    fn what_starts_from_an_event_never_runs_what_the_event_says() {
-        let said = |rest: &str| parse("x", "/x.yaml", &format!("on: {{event: linear/assigned}}\n{rest}")).unwrap();
-        let w = said("steps: [\"Look at {{event.title}}: {{event.body}}\"]");
-        assert_eq!((w.on.as_slice(), w.problems.len()), (&[tessel_proto::Trigger::Event { event: "linear/assigned".into() }][..], 0), "{:?}", w.problems);
-        for bad in [
-            "steps: [{shell: \"echo {{event.title}}\"}]",
-            "steps: [{id: a, prompt: Hi}, {shell: \"echo {{steps.a.text}}\"}]",
-            "steps: [{checkup: \"{{event.url}}\"}]",
-            "steps: [{task: Fix it, repo: \"{{event.body}}\"}]",
-            "folder: \"~/{{event.title}}\"\nsteps: [Hi]",
-        ] {
-            assert!(said(bad).problems.iter().any(|p| p.contains("other people wrote it")), "{bad}");
+    fn what_other_people_start_never_runs_what_they_said() {
+        for on in ["event: linear/assigned", "github: {repo: acme/web, label: agent}"] {
+            let said = |rest: &str| parse("x", "/x.yaml", &format!("on: {{{on}}}\n{rest}")).unwrap();
+            let w = said("steps: [\"Look at {{event.title}}: {{event.body}}\"]");
+            assert_eq!((w.on.len(), w.problems.len()), (1, 0), "{:?}", w.problems);
+            for bad in [
+                "steps: [{shell: \"echo {{event.title}}\"}]",
+                "steps: [{id: a, prompt: Hi}, {shell: \"echo {{steps.a.text}}\"}]",
+                "steps: [{checkup: \"{{event.url}}\"}]",
+                "steps: [{task: Fix it, repo: \"{{event.body}}\"}]",
+                "folder: \"~/{{event.title}}\"\nsteps: [Hi]",
+            ] {
+                assert!(said(bad).problems.iter().any(|p| p.contains("other people wrote")), "{on} {bad}");
+            }
+            assert!(said("steps: [{shell: make}, {task: \"Fix {{event.title}}\", repo: ~/x, spec: \"{{event.body}}\"}]").problems.is_empty());
         }
-        assert!(said("steps: [{shell: make}, {task: \"Fix {{event.title}}\", repo: ~/x, spec: \"{{event.body}}\"}]").problems.is_empty());
+        assert!(parse("x", "/x.yaml", "on: {files: {in: ~/x, paths: [a]}}\nsteps: [{shell: \"echo {{event.title}}\"}]").unwrap().problems.is_empty());
+        assert_eq!(parse("x", "/x.yaml", "on: {event: linear/assigned}\nsteps: [Hi]").unwrap().on, [tessel_proto::Trigger::Event { event: "linear/assigned".into() }]);
         for bad in ["linear", "linear/", "/x", "a b/c", "a/b/c"] {
             assert!(parse("x", "/x.yaml", &format!("on: {{event: \"{bad}\"}}\nsteps: [Hi]")).unwrap().problems[0].contains("like linear/assigned"), "{bad}");
         }

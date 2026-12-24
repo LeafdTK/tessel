@@ -265,6 +265,7 @@ pub fn issue_event(repo: &str, issue: &serde_json::Value) -> serde_json::Value {
         "url": s("html_url"),
         "number": issue.get("number").cloned().unwrap_or_default(),
         "repo": repo,
+        "from": format!("GitHub ({repo})"),
         "kind": if issue.get("pull_request").is_some() { "pull request" } else { "issue" },
     })
 }

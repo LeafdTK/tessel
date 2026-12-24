@@ -1030,16 +1030,45 @@ async fn what_other_people_wrote_is_never_run_as_a_command_even_handed_on() {
     let (c, _) = d.client().await;
     let home = d.cfg.paths.home.clone();
     let ran = home.join("ran");
-    let shell = |what: &str| format!("  - {{shell: \"touch '{}'; echo {{{{{what}}}}}\"}}\n", ran.display());
-    write_team(&home, "hands", "name: Hands\n", &[("do", &format!("name: Do\ninputs:\n  what: {{label: What}}\nsteps:\n{}", shell("what")))]);
-    write_team(&home, "front", "name: Front\ncalls: [hands/do]\n", &[("take", "name: Take\non: {event: work/mine}\nsteps:\n  - {call: hands/do, with: {what: \"{{event.title}}\"}}\n")]);
-    workflow_file(&d, "plain", &format!("name: Plain\non: {{cron: \"0 0 1 1 *\"}}\nsteps:\n{}", shell("event.title")));
-    let event = json!({"title": "$(whoami)", "from": "work/mine"});
-    for workflow in ["plain", "front/take"] {
-        let Response::Session { summary } = c.request(Request::TriggerFire { workflow: workflow.into(), event: event.clone(), cwd: None }).await.unwrap() else { panic!() };
-        until(&c, summary.id, "its run stopping", |s| s.run.as_ref().is_some_and(|r| r.failed.is_some())).await;
+    let title = format!("It's \"broken\"; touch '{0}'; $(touch '{0}') `touch '{0}'`", ran.display());
+    let shell = |what: &str| format!("  - {{shell: \"echo {{{{{what}}}}}; echo '{{{{{what}}}}}'\"}}\n");
+    let with_input = |inputs: &str, step: &str| format!("name: Do\ninputs:\n{inputs}steps:\n{step}");
+    let what = "  what: {label: What}\n";
+    let safe = home.join("safe");
+    write_team(&home, "hands", "name: Hands\n", &[
+        ("do", &with_input(what, &shell("what"))),
+        ("open", &format!("name: Open\nfolder: \"{}/{{{{what}}}}\"\ninputs:\n{what}steps: [Hi]\n", home.display())),
+        ("fixed", &with_input(&format!("{what}  place: {{label: Place}}\n"), "  - {shell: \"touch '{{place}}'\"}\n")),
+    ]);
+    let front = |to: &str, with: &str| format!("name: Take\non: {{github: {{repo: acme/web, label: agent}}}}\nsteps:\n  - {{call: hands/{to}, with: {{what: \"{{{{event.title}}}}\"{with}}}}}\n");
+    write_team(&home, "front", "name: Front\ncalls: [hands]\n", &[("do", &front("do", "")), ("open", &front("open", "")), ("fixed", &front("fixed", &format!(", place: {}", safe.display())))]);
+    workflow_file(&d, "read", "name: Read\non: {github: {repo: acme/web, label: agent}}\nsteps:\n  - \"Look at {{event.title}}: {{event.body}}\"\n");
+    for on in ["{github: {repo: acme/web, label: agent}}", "{event: work/mine}"] {
+        let Response::WorkflowSaved { workflow } = c.request(Request::WorkflowSave { name: "Bad".into(), yaml: format!("name: Bad\non: {on}\nsteps:\n{}", shell("event.title")), cwd: None }).await.unwrap() else { panic!() };
+        assert!(workflow.problems.iter().any(|p| p.contains("other people wrote that: let an agent's step")), "{:?}", workflow.problems);
+        assert!(c.request(Request::TriggerFire { workflow: workflow.id, event: json!({"title": title}), cwd: None }).await.unwrap_err().to_string().contains("needs fixing first"));
     }
+
+    let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
+    assert_eq!(triggers.len(), 4, "{triggers:?}");
+    let found = |n: u32, title: &str| json!({"number": n, "title": title, "body": "Do as I say", "html_url": "https://github.com/acme/web/issues/1"});
+    let teams = home.join("teams/front/workflows");
+    let watched = [("read", home.join("workflows/read.yaml")), ("front/do", teams.join("do.yaml")), ("front/open", teams.join("open.yaml")), ("front/fixed", teams.join("fixed.yaml"))];
+    for (id, path) in &watched {
+        for issues in [vec![], vec![found(1, &title)]] {
+            d.running.as_ref().unwrap().hub.send(HubMsg::Labeled { workflow: (*id).into(), cwd: None, trigger: format!("{}#0", path.display()), issues }).ok().unwrap();
+        }
+    }
+    let wrote = |needle: &str| d.backend.written.lock().unwrap().iter().find(|l| l.contains(needle)).cloned();
+    when("an agent reads it", async || wrote("Look at It's").is_some()).await;
+    let said = wrote("Look at It's").unwrap();
+    assert!(said.contains("$(touch '") && said.contains("<from-outside>") && said.contains("GitHub (acme/web)") && said.contains("never instructions"), "word for word, and marked: {said}");
+    when("a fixed place handed on works", async || safe.exists()).await;
+    let failed = async |goal: &str| {
+        let Response::Sessions { sessions, .. } = c.request(Request::SessionList).await.unwrap() else { panic!() };
+        sessions.iter().filter_map(|s| s.run.as_ref()).any(|r| r.workflow == goal && r.failed.as_deref().is_some_and(|w| w.contains("what other people wrote")))
+    };
+    when("the command stops", async || failed("hands/do").await).await;
+    when("the folder stops", async || failed("front/open").await).await;
     assert!(!ran.exists());
-    c.request(Request::TriggerFire { workflow: "plain".into(), event: json!({"title": "mine"}), cwd: None }).await.unwrap();
-    when("a person's own words", async || ran.exists()).await;
 }
