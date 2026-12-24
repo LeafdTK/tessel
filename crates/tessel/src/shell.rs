@@ -417,6 +417,7 @@ pub struct Shell {
     pub(crate) tasks: Vec<tessel_proto::task::Task>,
     pub(crate) changing_task: Option<String>,
     pub(crate) answer_for: Option<String>,
+    pub(crate) answer_off: Option<String>,
     pub(crate) answers_kept: HashMap<String, String>,
     pub(crate) stage_part: task_page::Part,
     pub(crate) dropping_task: bool,
@@ -658,11 +659,6 @@ impl Shell {
             }),
             cx.subscribe_in(&design_page.from, window, |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => this.design_add(cx),
-                InputEvent::Change => cx.notify(),
-                _ => {}
-            }),
-            cx.subscribe_in(&teams_page.ask, window, |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.crew_say(window, cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             }),
@@ -1029,6 +1025,7 @@ impl Shell {
             tasks: Vec::new(),
             changing_task: None,
             answer_for: None,
+            answer_off: None,
             answers_kept: HashMap::new(),
             stage_part: Default::default(),
             dropping_task: false,
@@ -1554,7 +1551,7 @@ impl Shell {
             }
             UiEvent::Answer { tag: "tasks", result } => self.tasks_answer(result),
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
-            UiEvent::Answer { tag: tag @ ("teams" | "crew.say" | "crew.save"), result } => self.teams_answer(tag, result, cx),
+            UiEvent::Answer { tag: tag @ ("teams" | "crew.save"), result } => self.teams_answer(tag, result, cx),
             UiEvent::Answer { tag: "designs", result } => self.designs_answer(result),
             UiEvent::Answer { tag: "calendar", result } => self.calendar_answer(result),
             UiEvent::Calendar(calendar) => self.calendar = calendar,
@@ -3042,7 +3039,6 @@ impl Shell {
         self.ensure_host_form(window, cx);
         self.fill_profile(window, cx);
         self.draft_follows(window, cx);
-        self.crew_draft_follows(window, cx);
         if std::mem::take(&mut self.visual_panes_next) {
             self.show_visual_panes(window, cx);
         }

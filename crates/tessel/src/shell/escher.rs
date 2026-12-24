@@ -78,6 +78,9 @@ impl Shell {
 
     fn on_screen(&self) -> String {
         use super::stage::Focus;
+        if let Focus::Room(t) = self.stage_focus() {
+            return format!("\n\nThe team selected on screen: {} ({})", t.name, t.id);
+        }
         let (repo, task) = match self.stage_focus() {
             Focus::Team(repo) => (Some(repo.to_owned()), None),
             Focus::Task(t) => (Some(t.repo.clone()), Some(t)),

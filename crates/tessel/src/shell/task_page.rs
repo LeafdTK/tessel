@@ -193,7 +193,8 @@ impl Shell {
     pub(crate) fn open_question(&self) -> Option<String> {
         let Focus::Task(t) = self.stage_focus() else { return None };
         let asking = if self.is_goal(t) { self.goal_led(t, &self.plan_steps(t))? } else { t };
-        self.asks_you(asking).then(|| asking.id.clone())
+        let off = self.answer_off.as_ref() == Some(&asking.id) && self.room_beside();
+        (self.asks_you(asking) && !off).then(|| asking.id.clone())
     }
 
     pub(crate) fn draft_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -828,7 +829,7 @@ fn brief(why: &str) -> bool {
     why.chars().count() <= 320 && why.lines().count() <= 3 && !why.contains("```")
 }
 
-fn short_why(t: &Task) -> Option<String> {
+pub(crate) fn short_why(t: &Task) -> Option<String> {
     why_of(t).filter(|w| brief(w))
 }
 

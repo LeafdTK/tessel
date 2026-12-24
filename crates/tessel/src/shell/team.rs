@@ -250,6 +250,29 @@ impl Shell {
             .into_any_element()
     }
 
+    fn proof_line(&self, t: &Task, lane: Lane) -> Option<(String, bool)> {
+        use tessel_proto::task::TaskEventKind as Kind;
+        if t.walk || !matches!(lane, Lane::Working | Lane::Done) || t.state == TaskState::Dropped {
+            return None;
+        }
+        let mut mine: Vec<&tessel_proto::task::TaskEvent> = self.goal.log().chain(&self.task_events).filter(|e| e.task_id == t.id && matches!(e.kind, Kind::Proof | Kind::SentBack | Kind::Approved | Kind::Changed)).collect();
+        mine.sort_by_key(|e| e.id);
+        let last = mine.last()?;
+        if lane == Lane::Working {
+            let proof = mine.iter().rev().find(|e| e.kind == Kind::Proof).map(|e| e.detail.as_str());
+            let by = if last.detail.starts_with("sent back by the reviewer") { "Review" } else { "Check" };
+            return (last.kind == Kind::SentBack).then(|| (format!("{by} found: {}", super::goal::sent_back(&last.detail, proof)), true));
+        }
+        let passed = mine.iter().any(|e| e.kind == Kind::Proof && e.detail.starts_with("proved: proven"));
+        let said = match (passed, mine.iter().any(|e| e.kind == Kind::Approved)) {
+            (true, true) => "Checked and reviewed",
+            (true, false) => "Checks passed",
+            (false, true) => "Reviewed",
+            (false, false) => return None,
+        };
+        Some((said.to_owned(), false))
+    }
+
     pub(crate) fn lane_card(&self, t: &Task, lane: Lane, led: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
@@ -265,6 +288,7 @@ impl Shell {
                 this.stage_pick_now(Some(id.clone()));
                 cx.notify();
             }))
+            .children(self.proof_line(t, lane).map(|(said, bad)| div().id(SharedString::from(format!("goal-card-{}-proof", t.id))).test_support().w_full().line_clamp(4).text_ellipsis().set(Type::Subheadline).text_color(if bad { p.failed } else { p.secondary }).child(said.replace('`', ""))))
             .children(line.map(|l| div().w_full().line_clamp(4).text_ellipsis().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(l)))
             .children(ask.map(|a| div().w_full().line_clamp(5).text_ellipsis().set(Type::Subheadline).text_color(p.label).child(a)))
             .when(t.state == TaskState::Review && !led, |d| d.children(self.lane_answers(t, cx).map(|a| div().id(SharedString::from(format!("goal-card-{}-answers", t.id))).w_full().pt(theme::z(4.)).on_click(|_, _, cx| cx.stop_propagation()).child(a))))
@@ -274,6 +298,7 @@ impl Shell {
     fn lane_answers(&self, t: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
         use theme::ButtonKind::{Ghost, Secondary};
         let p = self.palette.get();
+        let open = self.answering().is_some_and(|x| x.id == t.id);
         let say = |label: &'static str| (label.to_owned(), format!("task-change-{}", t.id), None);
         let act = |label: &str, name: &str, a: TaskAct| (label.to_owned(), format!("task-{name}-{}", t.id), Some(a));
         let picks: Vec<(String, String, Option<TaskAct>)> = if !t.options.is_empty() {
@@ -286,6 +311,10 @@ impl Shell {
             vec![act("Merge", "land", TaskAct::Land), say("Ask for changes")]
         };
         let several = !t.options.is_empty();
+        let picks: Vec<_> = picks.into_iter().filter(|(_, _, does)| !open || does.is_some()).collect();
+        if picks.is_empty() {
+            return None;
+        }
         let rows: Vec<AnyElement> = picks
             .into_iter()
             .enumerate()
@@ -390,7 +419,7 @@ impl Shell {
         if !beside {
             return page;
         }
-        let talk = self.conversation(repo, &said, cx);
+        let talk = self.conversation(repo, &said, None, cx);
         self.with_talk(page, talk)
     }
 }

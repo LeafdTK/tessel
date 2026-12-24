@@ -33,9 +33,6 @@ pub(crate) struct Teams {
     pub(crate) shelf: Vec<Crew>,
     pub(crate) drafts: Vec<tessel_proto::team::TeamDraft>,
     pub(crate) search: Entity<InputState>,
-    pub(crate) ask: Entity<InputState>,
-    pub(crate) ask_for: Option<String>,
-    pub(crate) kept: HashMap<String, String>,
     pub(crate) kind: Option<String>,
     pub(crate) adding: Option<String>,
     pub(crate) removing: Option<String>,
@@ -52,9 +49,6 @@ impl Teams {
             shelf: Vec::new(),
             drafts: Vec::new(),
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Find a team")),
-            ask: cx.new(|cx| InputState::new(window, cx)),
-            ask_for: None,
-            kept: HashMap::new(),
             kind: None,
             adding: None,
             removing: None,
@@ -370,7 +364,6 @@ impl Shell {
                 }
             }
             ("crew.save", Err(e)) => self.team_saved(Some(e), cx),
-            ("crew.say", Ok(_)) => self.ask_teams(),
             ("teams", Err(_)) if page.here.is_none() => page.here = Some(Vec::new()),
             (_, Err(e)) => {
                 page.adding = None;
@@ -771,53 +764,6 @@ impl Shell {
         ]
     }
 
-    pub(crate) fn crew_draft_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.stage_pick.as_deref().and_then(|p| p.strip_prefix(CREW)).map(str::to_owned) else { return };
-        if self.teams_page.ask_for.as_ref() == Some(&id) {
-            return;
-        }
-        let Some(name) = self.crew(&id).map(|t| t.name.clone()) else { return };
-        let had = self.teams_page.ask.read(cx).value().to_string();
-        if let Some(old) = self.teams_page.ask_for.replace(id.clone()).filter(|_| !had.trim().is_empty()) {
-            self.teams_page.kept.insert(old, had);
-        }
-        let draft = self.teams_page.kept.remove(&id).unwrap_or_default();
-        self.teams_page.ask.update(cx, |s, cx| {
-            s.set_value(draft, window, cx);
-            s.set_placeholder(if name.chars().count() > 40 { "Ask this team".to_owned() } else { format!("Ask {name}") }, window, cx);
-        });
-    }
-
-    pub(crate) fn crew_say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.teams_page.ask.read(cx).value().trim().to_owned();
-        let Some(id) = self.stage_pick.as_deref().and_then(|p| p.strip_prefix(CREW)).map(str::to_owned) else { return };
-        if text.is_empty() {
-            return;
-        }
-        self.teams_page.wrong = None;
-        self.cmd(Cmd::Ask { tag: "crew.say", req: Request::TeamSay { id, text } });
-        self.teams_page.ask.update(cx, |s, cx| s.set_value("", window, cx));
-        self.teams_page.room = Room::Chat;
-        cx.notify();
-    }
-
-    fn ask_box(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        h_flex()
-            .w_full()
-            .h(theme::z(44.))
-            .px(theme::z(6.))
-            .gap(theme::z(8.))
-            .items_center()
-            .rounded(theme::z(theme::by_height(44.)))
-            .border_1()
-            .border_color(p.separator)
-            .bg(p.raised)
-            .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.teams_page.ask).id("team-ask").appearance(false)))
-            .child(super::composer::submit(&p, "team-send", "Send", !self.teams_page.ask.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.crew_say(window, cx))).test_support())
-            .into_any_element()
-    }
-
     fn start_buttons(&self, t: &Crew, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         (!t.workflows.is_empty()).then(|| {
@@ -958,7 +904,7 @@ impl Shell {
         let p = self.palette.get();
         let said = self.crew_said(t, s);
         let log = if said.is_empty() { div().w_full().set(Type::Body).text_color(p.secondary).child("Nothing said yet") } else { self.feed(&said, cx) };
-        let talk = self.talking(&format!("{CREW}{}", t.id), said.len(), log.into_any_element(), self.ask_box(cx));
+        let talk = self.talking(&format!("{CREW}{}", t.id), said.len(), log.into_any_element(), self.talk_field(cx));
         div().id("room-talk").test_support().size_full().child(talk).into_any_element()
     }
 

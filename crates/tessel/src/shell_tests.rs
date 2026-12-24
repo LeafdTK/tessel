@@ -3568,6 +3568,13 @@ fn what_agents_say_is_beside_the_board_when_there_is_room(cx: &mut TestAppContex
     widen(&mut rig, cx, 1500.);
     assert!(rig.exists(cx, "conversation") && rig.exists(cx, "said-0") && rig.exists(cx, "goal-board"));
     assert!(!rig.exists(cx, "task-part-activity"), "it isn't behind a tab as well");
+    assert!(rig.exists(cx, "answering") && rig.exists(cx, "task-change") && !rig.exists(cx, "talk-input"), "one box, and it answers what waits on you");
+    assert!(rig.exists(cx, "task-decide-gb08") && !rig.exists(cx, "task-change-gb08"), "its card has the other ways to answer");
+    rig.click(cx, "task-change-cancel");
+    assert!(rig.exists(cx, "talk-input") && !rig.exists(cx, "task-change") && rig.exists(cx, "task-change-gb08"), "putting it aside talks to the main agent");
+    rig.click(cx, "task-change-gb08");
+    assert!(rig.exists(cx, "goal-page") && rig.exists(cx, "answering"), "and its card brings it back without leaving");
+    rig.click(cx, "task-change-cancel");
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.talk_input.update(cx, |i, cx| i.set_value("why is this slow?", window, cx)))).unwrap();
     rig.asked();
     rig.click(cx, "talk-send");
@@ -4767,7 +4774,7 @@ fn picked(rig: &Rig, cx: &TestAppContext) -> String {
 }
 
 fn type_for_team(rig: &mut Rig, cx: &mut TestAppContext, text: &str) {
-    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.teams_page.ask.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx)))).unwrap();
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.talk_input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx)))).unwrap();
     rig.settle(cx);
 }
 
@@ -4812,23 +4819,21 @@ fn a_team_that_wont_add_says_why(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_room_talks_to_its_lead_and_keeps_what_you_were_writing(cx: &mut TestAppContext) {
+fn a_room_talks_to_the_main_agent_about_its_team(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
-    let says = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, cx| s.teams_page.ask.read(cx).value().to_string());
     rig.click(cx, "stage-team-general");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Follow(ids) if ids.contains(&crate::shots::sid(91)))), "the lead's chat is loaded while its room is open");
     type_for_team(&mut rig, cx, "find us a queue");
-    rig.click(cx, "stage-team-deadlines");
-    assert_eq!(says(&rig, cx), "", "what was typed for one team never goes to another");
-    rig.click(cx, "stage-team-general");
-    assert_eq!(says(&rig, cx), "find us a queue");
-    team_asks(&mut rig);
-    rig.click(cx, "team-send");
-    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamSay { id, text }] if id == "general" && text == "find us a queue"));
-    assert_eq!(says(&rig, cx), "");
+    rig.asked();
+    rig.click(cx, "talk-send");
+    let sent = rig.asked().into_iter().find_map(|c| match c {
+        Cmd::Ask { tag: "foreman", req: Request::Foreman { text, .. } } => Some(text),
+        _ => None,
+    });
+    let sent = sent.unwrap();
+    assert!(sent.starts_with("find us a queue\n\nThe team selected on screen: ") && sent.ends_with(" (general)"), "{sent}");
+    assert_eq!(crate::shell::stage::foreman_plain(&sent), "find us a queue");
     assert!(rig.exists(cx, "room-talk") && rig.exists(cx, "goal-board"), "what's said is beside the work");
-    rig.feed(cx, vec![UiEvent::Answer { tag: "crew.say", result: Ok(Response::Foreman { session: Some(crate::shots::sid(91)) }) }]);
-    assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
     widen(&mut rig, cx, 1000.);
     rig.click(cx, "room-chat");
     assert!(rig.exists(cx, "room-talk") && !rig.exists(cx, "goal-board"), "one at a time when there's no room for both");
@@ -4921,7 +4926,7 @@ fn a_room_changes_what_its_team_has(cx: &mut TestAppContext) {
 fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams-broken");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "partners"})).unwrap();
-    assert!(rig.exists(cx, "team-problems") && rig.exists(cx, "team-edit") && !rig.exists(cx, "team-send"));
+    assert!(rig.exists(cx, "team-problems") && rig.exists(cx, "team-edit") && !rig.exists(cx, "talk-send"));
     assert!(rig.exists(cx, "team-form-open"), "the workflow is what's wrong, so who is in it can still be changed");
     assert!(rig.exists(cx, "team-calls-none"), "who it can call is what's missing");
     let said = rig.shell.read_with(cx, |s, _| s.crew("partners").unwrap().problems.iter().map(|x| s.problem_text(x)).collect::<Vec<_>>());
@@ -5045,7 +5050,7 @@ fn a_team_of_your_own_is_made_and_its_room_opens(cx: &mut TestAppContext) {
     let Response::Teams { mut teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
     teams.push(tessel_proto::team::Team { id: "gdpr-2".into(), name: "GDPR".into(), ..Default::default() });
     rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Ok(Response::Teams { teams, shelf: vec![], added: None, drafts: vec![] }) }]);
-    assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr-2") && rig.exists(cx, "team-send"));
+    assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr-2") && rig.exists(cx, "talk-send"));
 }
 
 #[gpui_kit::test]

@@ -441,8 +441,12 @@ impl Shell {
         let split = kids.iter().any(|k| k.state != TaskState::Dropped);
         let list = self.goal_list(goal, &kids, cx);
         let asked = self.goal_asked(goal, cx);
-        let talk = self.goal_said(goal);
         let beside = self.room_beside();
+        let asked_here = self.asked_here(goal, &kids).cloned();
+        let talk = match &asked_here {
+            Some(t) => self.with_question(self.goal_said(goal), t),
+            None => self.goal_said(goal),
+        };
         let count = (!goal.accept.is_empty()).then(|| {
             let works = goal.accept.iter().filter(|a| proven(&a.id, goal, &kids).is_some_and(|t| t.ok && !matches!(t.how, Some(How::StandIn | How::NotRun)))).count();
             format!("{works} of {}", goal.accept.len())
@@ -457,7 +461,10 @@ impl Shell {
         let part = parts.iter().map(|(part, _)| *part).find(|x| *x == self.stage_part).unwrap_or_default();
         let mut all: Vec<Piece> = Vec::new();
         match part {
-            Part::Activity => all.push((SharedString::default(), None, div().w_full().max_w(theme::z(640.)).child(self.feed(&talk, cx)).into_any_element())),
+            Part::Activity => {
+                let field = (self.changing_task.is_none() && self.open_question().is_none()).then(|| self.talk_field(cx));
+                all.push((SharedString::default(), None, v_flex().w_full().max_w(theme::z(640.)).gap(theme::z(20.)).child(self.feed(&talk, cx)).children(field).into_any_element()));
+            }
             Part::Brief => all.extend(list.map(|(_, side, body)| (SharedString::default(), side, body))),
             _ => {
                 let led = self.goal_led(goal, &kids);
@@ -472,7 +479,7 @@ impl Shell {
                     if split {
                         let mut plan = kids.clone();
                         plan.sort_by_key(|t| (t.created_ms, t.id.clone()));
-                        all.push(("Tasks".into(), None, self.lanes(&plan, &[], led.map(|t| t.id.as_str()), true, cx)));
+                        all.push(("Tasks".into(), None, self.lanes(&plan, &[], led.filter(|_| asked_here.is_none()).map(|t| t.id.as_str()), true, cx)));
                     }
                     all.extend([self.goal_pictures(goal, cx), asked].into_iter().flatten());
                 }
@@ -491,7 +498,8 @@ impl Shell {
         let head = self.goal_head(goal, &kids, cx);
         let tabs = self.part_tabs(parts, part, cx);
         let body = div().relative().w_full().child(measure).child(pieces(&p, all)).into_any_element();
-        let talk = beside.then(|| self.conversation(&goal.id, &talk, cx));
+        let under = asked_here.as_ref().and_then(|t| self.question_under(t, goal, cx));
+        let talk = beside.then(|| self.conversation(&goal.id, &talk, under, cx));
         self.detail("goal-page".into(), Head { tabs, ..head }, Some(LANES_LEAST), Body::Scrolls(body), rail, talk)
     }
 
@@ -506,6 +514,18 @@ impl Shell {
         waiting.next().filter(|_| !goal.state.finished() && waiting.next().is_none())
     }
 
+    fn asked_here<'a>(&self, goal: &'a Task, kids: &[&'a Task]) -> Option<&'a Task> {
+        self.goal_led(goal, kids).filter(|t| self.room_beside() && t.options.iter().all(|o| o.shots.is_empty()))
+    }
+
+    fn question_under(&self, t: &Task, goal: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let why = super::task_page::short_why(t).map(|w| div().w_full().set(Type::Body).text_color(p.secondary).child(TextView::markdown(SharedString::from(format!("task-reason-{}", t.id)), w).selectable(true).style(theme::prose(&p))));
+        let open = self.open_question().as_ref() == Some(&t.id);
+        let acts = (t.id == goal.id).then(|| self.stage_answers(t, 0, open, true, cx)).flatten();
+        (why.is_some() || acts.is_some()).then(|| v_flex().w_full().gap(theme::z(10.)).children(why).children(acts).into_any_element())
+    }
+
     fn goal_head(&self, goal: &Task, kids: &[&Task], cx: &mut Context<Self>) -> Head {
         let p = self.palette.get();
         let (state, live) = self.goal_state(goal, kids);
@@ -513,9 +533,12 @@ impl Shell {
         let waiting: Vec<&Task> = kids.iter().copied().filter(|k| self.wants_you(k)).collect();
         let changing = self.changing_task.as_deref() == Some(goal.id.as_str());
         let led = self.goal_led(goal, kids);
+        let beside = self.room_beside();
+        let here = self.asked_here(goal, kids).is_some();
         let says = match goal.state {
             TaskState::Dropped => String::new(),
             _ if over => walked_whole(&goal.tried).unwrap_or_else(|| goal.title.clone()),
+            _ if beside => String::new(),
             _ if led.is_some_and(|t| t.ask.is_some() || t.id != goal.id) => led.map(|t| self.task_says(t)).unwrap_or_default(),
             _ => goal.title.clone(),
         };
@@ -529,8 +552,8 @@ impl Shell {
             _ => state.name().to_owned(),
         };
         let mut under = Vec::new();
-        if changing {
-            under.push(self.answer_box(goal, cx));
+        if changing || here {
+            under.extend((!beside).then(|| self.answer_box(goal, cx)));
         } else if let Some(t) = led.filter(|t| t.id == goal.id || t.options.iter().all(|o| o.shots.is_empty())) {
             under.extend(self.asking(t, cx));
         } else if goal.state == TaskState::Draft || led.is_some() {
@@ -875,22 +898,36 @@ mod tests {
     }
 
     #[test]
-    fn agents_say_what_they_hand_each_other() {
+    fn the_main_agent_tells_the_work_and_others_speak_when_they_need_you() {
         let busy = conversation("busy");
-        let has = |who: Who, to: Option<Who>, text: &str| busy.iter().any(|s| s.who == who && s.to == to && s.text.starts_with(text));
-        let builder = |id: &str| Who::Builder(id.into());
-        let planner = Who::Planner("goal-busy".into());
-        assert_eq!((busy[0].who.clone(), busy[0].to.clone()), (Who::You, Some(planner.clone())));
-        assert!(has(planner.clone(), None, "Split into 10 tasks"), "{busy:?}");
-        assert!(has(planner, Some(builder("gb05")), "Search across every pod"), "work handed out");
-        assert!(has(Who::Checker, Some(builder("gb03")), "The list drops lines above 4,000 a second"), "{busy:?}");
-        assert!(has(Who::Reviewer, Some(builder("gb06")), "The export breaks on empty rows"), "{busy:?}");
-        assert!(has(builder("gb08"), Some(Who::You), "How far back should a search look by default?"), "{busy:?}");
-        assert!(has(Who::Escher, Some(builder("gb05")), "Gave it a fresh computer"), "{busy:?}");
-        assert!(has(builder("gb02"), None, "Merged “Read kubeconfig"), "{busy:?}");
+        let told = |text: &str| busy.iter().any(|s| s.who == Who::Escher && s.to.is_none() && s.text.starts_with(text));
+        assert_eq!((busy[0].who.clone(), busy[0].to.clone()), (Who::You, Some(Who::Escher)));
+        assert!(told("Split into 10 tasks"), "{busy:?}");
+        assert!(busy.iter().any(|s| s.text.contains("went back to be fixed. The list drops lines above 4,000 a second") && s.sour), "{busy:?}");
+        assert!(busy.iter().any(|s| s.text.contains("The export breaks on empty rows")), "{busy:?}");
+        assert!(told("Merged “"), "{busy:?}");
+        assert!(busy.iter().any(|s| s.who == Who::Builder("gb08".into()) && s.to == Some(Who::You) && s.text.starts_with("How far back should a search look by default?")), "{busy:?}");
+        assert!(busy.iter().filter(|s| s.who != Who::You && s.who != Who::Escher).all(|s| s.to == Some(Who::You)), "{busy:?}");
         let done = conversation("done");
-        assert!(done.iter().any(|s| matches!(s.who, Who::Tester(_)) && s.text == "7 of 8 work"), "{done:?}");
+        assert!(done.iter().any(|s| s.who == Who::Escher && s.text == "The tester finished: 7 of 8 work"), "{done:?}");
         assert!(done.iter().any(|s| s.who == Who::You && s.text == "Show the pod's name beside each match"), "{done:?}");
+    }
+
+    #[test]
+    fn work_that_starts_together_is_one_line() {
+        let all = family("busy");
+        let start = |id: &str, n: i64, at_ms: u64| {
+            let mut e = events("gb08")[0].clone();
+            (e.id, e.at_ms, e.task_id, e.kind) = (n as _, at_ms, id.to_owned(), Kind::Dispatched);
+            e
+        };
+        let one = [start("gb01", 1, 1_000), start("gb02", 2, 2_000), start("gb03", 3, 3_000)];
+        let find = |id: &str| all.iter().find(|t| t.id == id).map(|t| (t, false));
+        let got = said(one.iter(), find);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].text.ends_with("and 1 more") && got[0].task.is_none(), "{got:?}");
+        let apart = [start("gb01", 1, 1_000), start("gb02", 2, 3_600_000)];
+        assert_eq!(said(apart.iter(), find).len(), 2);
     }
 
     #[test]

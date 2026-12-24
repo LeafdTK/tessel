@@ -197,7 +197,7 @@ impl Shell {
 
     pub(crate) fn answer_task(&mut self, id: &str, dropping: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if self.stage_pick.as_deref() != Some(id) {
+        if self.stage_pick.as_deref() != Some(id) && !self.in_thread(id) {
             self.stage_pick_now(Some(id.to_owned()));
         }
         self.changing_task = Some(id.to_owned());
@@ -209,7 +209,11 @@ impl Shell {
     }
 
     pub(crate) fn cancel_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.changing_task = None;
+        if self.changing_task.take().is_none() {
+            self.answer_off = self.open_question();
+            cx.notify();
+            return;
+        }
         self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
         self.answer_prompt(window, cx);
         cx.notify();
