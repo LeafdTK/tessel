@@ -129,7 +129,7 @@ impl Shell {
                 "session.stop" => self.model.open_summary().is_some_and(|s| s.run_state.is_busy()),
                 "session.archive" => !self.show_new && self.model.open_summary().is_some_and(|o| if s.preset == "{}" { o.archived_ms.is_none() && self.why_not_archive(o).is_none() } else { o.archived_ms.is_some() }),
                 "session.allow" => self.model.open.as_ref().is_some_and(|o| o.pending.iter().any(|p| !p.is_question)),
-                "session.fork" | "session.retry" | "workflow.from_chat" => !self.show_new && self.model.open_summary().is_some(),
+                "session.fork" | "session.retry" | "session.tab" | "app.focus" | "workflow.from_chat" => !self.show_new && self.model.open_summary().is_some(),
                 "model.favorite" => starred(s).is_some(),
                 _ => true,
             })
