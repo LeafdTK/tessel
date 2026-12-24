@@ -52,7 +52,7 @@ impl ConnectionPage {
     }
 
     pub fn waiting(&self) -> Vec<&Connection> {
-        self.known.iter().flat_map(|k| &k.on).filter(|c| matches!(c.status, Status::SignIn | Status::Failed { .. }) && depended_on(c)).collect()
+        self.known.iter().flat_map(|k| &k.on).filter(|c| matches!(c.status, Status::SignIn | Status::Failed { .. } | Status::Off) && depended_on(c)).collect()
     }
 
     pub fn happening(&self, event: &str) -> Option<&str> {
@@ -247,6 +247,7 @@ impl Shell {
         let what = if waits.is_empty() { "Work that starts on it is waiting".to_owned() } else { format!("{} can't use it until then", super::teams::joined(&waits)) };
         let (title, act) = match (&c.status, c.sign_in) {
             (Status::Failed { .. }, _) => (format!("{} can't be reached", c.name), "Look"),
+            (Status::Off, _) => (format!("{} is off", c.name), "Look"),
             (_, SignIn::Key) => (format!("{} needs a key", c.name), "Add key"),
             _ => (format!("Sign in to {}{}", c.name, if c.used_ms.is_some() { " again" } else { "" }), "Sign in"),
         };
@@ -338,6 +339,7 @@ impl Shell {
         let open = state.open.as_deref() == Some(c.id.as_str());
         let detail = match &c.status {
             Status::Failed { why } => why.clone(),
+            Status::Off => c.problems.last().map(|w| sentence(w)).unwrap_or_default(),
             _ if !c.problems.is_empty() => c.problems.join(". "),
             _ if state.away.as_deref() == Some(c.id.as_str()) => "Waiting for you in the browser".into(),
             _ => {
@@ -367,6 +369,7 @@ impl Shell {
             }
             (Status::SignIn, _) => theme::badge("Needs a key", theme::needs(&p)).into_any_element(),
             (Status::Failed { .. }, _) => theme::badge("Couldn't connect", p.failed).into_any_element(),
+            (Status::Off, _) => theme::badge("Off", theme::needs(&p)).into_any_element(),
             (Status::Checking, _) => badge(&p, "Connecting").into_any_element(),
             _ if busy => badge(&p, "Saving").into_any_element(),
             _ if !c.problems.is_empty() => theme::badge("Needs fixing", theme::needs(&p)).into_any_element(),
@@ -391,11 +394,50 @@ impl Shell {
             .into_any_element()
     }
 
+    fn connection_remove(&self, c: &Connection, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let (id, sure) = (c.id.clone(), self.connection_page.sure.as_deref() == Some(c.id.as_str()));
+        button(&p, format!("connection-rm-{id}"), if sure { "Click again to remove" } else { "Remove" }, None, if sure { theme::ButtonKind::Danger } else { theme::ButtonKind::Ghost }).on_click(cx.listener(move |this, _, _, cx| {
+            if this.connection_page.sure.as_deref() == Some(id.as_str()) {
+                this.connection_ask(&id, Request::ConnectionRemove { id: id.clone() }, cx);
+            } else {
+                this.connection_page.sure = Some(id.clone());
+                cx.notify();
+            }
+        }))
+            .into_any_element()
+    }
+
+    fn connection_off(&self, c: &Connection, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let (id, path) = (c.id.clone(), c.path.clone());
+        let busy = self.connection_page.busy.is_some();
+        let look = (!self.on_host() && !path.is_empty()).then(|| button(&p, "connection-file", "Open file", None, theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, _| this.edit_workflow_file(&path))));
+        let on = button(&p, "connection-on", if busy { "Turning on…" } else { "Turn on" }, None, theme::when(!busy, theme::ButtonKind::Primary)).on_click(cx.listener(move |this, _, _, cx| {
+            if this.connection_page.busy.is_none() {
+                this.connection_ask(&id, Request::ConnectionMode { id: id.clone(), mode: Mode::Ask }, cx);
+            }
+        }));
+        v_flex()
+            .gap(theme::z(12.))
+            .child(
+                v_flex()
+                    .gap(theme::z(6.))
+                    .child(div().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(if c.server.contains("://") { "Talks to" } else { "Runs" }))
+                    .child(div().w_full().set(Type::Code).text_color(p.label).child(c.server.clone())),
+            )
+            .child(h_flex().justify_end().gap(theme::z(4.)).child(self.connection_remove(c, cx)).children(look).child(on))
+            .into_any_element()
+    }
+
     fn connection_open(&self, c: &Connection, uses: &[Use], cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let state = &self.connection_page;
         let part = |name: &'static str| div().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(name);
         let mut body = inset(&p, "connection-open").gap(theme::z(16.));
+        if c.status == Status::Off {
+            return body.child(self.connection_off(c, cx)).into_any_element();
+        }
 
         let keyless = c.sign_in == SignIn::Key && (c.status == Status::SignIn || state.rekey.as_deref() == Some(c.id.as_str()));
         if keyless {
@@ -476,15 +518,7 @@ impl Shell {
             })));
         }
 
-        let (id, sure) = (c.id.clone(), state.sure.as_deref() == Some(c.id.as_str()));
-        let remove = button(&p, format!("connection-rm-{id}"), if sure { "Click again to remove" } else { "Remove" }, None, if sure { theme::ButtonKind::Danger } else { theme::ButtonKind::Ghost }).on_click(cx.listener(move |this, _, _, cx| {
-            if this.connection_page.sure.as_deref() == Some(id.as_str()) {
-                this.connection_ask(&id, Request::ConnectionRemove { id: id.clone() }, cx);
-            } else {
-                this.connection_page.sure = Some(id.clone());
-                cx.notify();
-            }
-        }));
+        let remove = self.connection_remove(c, cx);
         let again = (c.status != Status::SignIn && !keyless)
             .then(|| match c.sign_in {
                 SignIn::Browser => {

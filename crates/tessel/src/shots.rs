@@ -686,6 +686,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-agents", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
     Screen { name: "now-connection", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "now"}"#)] },
     Screen { name: "connections-first", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
+    Screen { name: "connections-off", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
     Screen { name: "connections-open", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
     Screen { name: "connections-key", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
     Screen { name: "connections-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
@@ -978,6 +979,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         settle(cx, &window);
         let _ = window.update(cx, |s, _, _| s.connection_page.open = match screen.name {
             "connections-open" => Some("linear".into()),
+            "connections-off" => Some("family-calendar".into()),
             "connections-key" => Some("stripe".into()),
             _ => None,
         });

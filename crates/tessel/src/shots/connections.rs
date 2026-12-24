@@ -30,6 +30,12 @@ pub fn answer(screen: &str) -> Response {
     let stripe = Connection { key_from: Some("https://dashboard.stripe.com/apikeys".into()), ..one("stripe", "Stripe", "Payments, customers and invoices", SignIn::Key, Status::SignIn) };
     let notes = one("house-notes", "House notes", "", SignIn::None, Status::Failed { why: "Nothing answers at http://localhost:4711/mcp".into() });
     let notion = one("notion", "Notion", "Pages and databases", SignIn::Browser, Status::SignIn);
+    let mine = Connection {
+        server: "npx -y @house/calendar-server --calendar family".into(),
+        path: "/Users/ana/.tessel/connections/family-calendar.yaml".into(),
+        problems: vec!["its file changed: look it over, and turn it on again".into()],
+        ..one("family-calendar", "Family calendar", "", SignIn::None, Status::Off)
+    };
     let shelf = vec![one("github", "GitHub", "Issues, pull requests and code search", SignIn::Key, Status::Off), one("granola", "Granola", "Notes from your meetings", SignIn::Browser, Status::Off), one("supabase", "Supabase", "Databases, logs and functions", SignIn::Browser, Status::Off)];
     let used = |minutes, tool: &str, does, by: &str, failed: Option<&str>| Use { at_ms: ago(minutes), connection: "linear".into(), tool: tool.into(), does, session: None, by: by.into(), failed: failed.map(Into::into) };
     if screen == "connections-first" {
@@ -45,5 +51,5 @@ pub fn answer(screen: &str) -> Response {
         used(26, "create_comment", Does::Write, "Reviewer in Engineering", Some("The issue was deleted")),
         used(190, "list_issues", Does::Read, "Keeper in Deadlines", None),
     ];
-    Response::Connections { connections: vec![linear, notion, sentry, stripe, notes], shelf, uses, added: None }
+    Response::Connections { connections: vec![linear, notion, sentry, stripe, notes, mine], shelf, uses, added: None }
 }
