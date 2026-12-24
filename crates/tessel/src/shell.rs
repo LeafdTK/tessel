@@ -796,9 +796,11 @@ impl Shell {
                     batch.push(more);
                 }
                 let alive = in_window(&this, cx, |this, window, cx| {
+                    let (start, count) = (Instant::now(), batch.len());
                     for ev in batch {
                         this.apply(ev, cx);
                     }
+                    this.stalled(start.elapsed(), || format!("taking in {count} updates"));
                     // commands from scripts run as soon as they arrive, with the window to hand.
                     if !this.ui_calls.is_empty() {
                         this.run_ui_calls(window, cx);
@@ -1229,6 +1231,20 @@ impl Shell {
 
     fn cmd(&self, cmd: Cmd) {
         let _ = self.bridge.cmds.send(cmd);
+    }
+
+    fn stalled(&self, took: Duration, doing: impl FnOnce() -> String) {
+        if took < Duration::from_millis(200) || cfg!(test) || INDOORS.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let line = format!("{} {} ms {}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), took.as_millis(), doing());
+        let path = self.hosts.home.join("app-slow.log");
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+            let file = std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(&path);
+            let _ = file.and_then(|mut f| f.write_all(line.as_bytes()));
+        });
     }
 
     // ---- events from the daemon ------------------------------------------------
@@ -2990,6 +3006,7 @@ impl Render for Shell {
         #[cfg(not(feature = "hot"))]
         let el = self.render_shell(window, cx).into_any_element();
         self.ask_shots();
+        self.stalled(start.elapsed(), || format!("drawing {}", self.stage_pick.as_deref().unwrap_or("a chat")));
         self.render_us += start.elapsed().as_micros() as u64;
         el
     }
