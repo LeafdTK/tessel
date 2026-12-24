@@ -448,7 +448,7 @@ impl Shell {
             TaskState::Review if t.failure.is_some() || !self.problems(t).is_empty() => {
                 row = row
                     .when(!led, |d| d.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Primary, cx)))
-                    .child(act("decide", "Let it decide", if led { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, TaskAct::Decide, cx))
+                    .child(act("decide", "Keep trying", if led { theme::ButtonKind::Primary } else { theme::ButtonKind::Secondary }, TaskAct::Decide, cx))
                     .children(land.filter(|_| own).map(|word| act("land", word, theme::ButtonKind::Secondary, TaskAct::Land, cx)));
             }
             TaskState::Review => {
