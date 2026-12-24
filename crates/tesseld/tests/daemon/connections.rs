@@ -1128,3 +1128,92 @@ async fn the_main_agent_hears_of_connections_and_a_team_can_be_proposed_before_i
     until(&c, s, "its agent, as what's missing stops nothing else", |s| s.warm).await;
     w.stop().await;
 }
+
+const NOTES: &str = r#"import json, sys
+log = open(sys.argv[1], 'a', buffering=1)
+notes = {"n1": "Buy oat milk", "n2": "The launch word is marmalade"}
+def tool(name, about, props, **hints):
+    return {"name": name, "description": about, "inputSchema": {"type": "object", "properties": props, "required": list(props)}, "annotations": hints}
+TOOLS = [tool("list_notes", "List every note", {}, readOnlyHint=True), tool("save_note", "Save a new note", {"text": {"type": "string"}}, readOnlyHint=False, destructiveHint=False)]
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    r = {}
+    if m["method"] == "initialize":
+        r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "notes", "version": "1"}}
+    elif m["method"] == "tools/list":
+        r = {"tools": TOOLS}
+    elif m["method"] == "tools/call":
+        p = m["params"]
+        log.write(json.dumps(p) + "\n")
+        if p["name"] == "save_note":
+            notes["n3"] = p["arguments"]["text"]
+        r = {"content": [{"type": "text", "text": json.dumps(notes)}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn a_real_agent_reads_on_its_own_and_asks_before_it_changes_anything() {
+    let tmp = tempfile::Builder::new().prefix("ph").tempdir_in("/tmp").unwrap();
+    let mut cfg = Config::new(Paths::at(tmp.path()));
+    cfg.secrets = Arc::new(tesseld::keys::InMemory::default());
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_tesseld")).with_file_name("tesselctl");
+    assert!(bin.is_file(), "build tesselctl first");
+    cfg.tools_bin = Some(bin);
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (server, log) = (tmp.path().join("notes.py"), tmp.path().join("calls"));
+    std::fs::write(&server, NOTES).unwrap();
+    write_connection(tmp.path(), "notes", &format!("name: Test notes\nserver: python3 -I {} {}\n", server.display(), log.display()));
+    let running = tesseld::start(cfg.clone(), Arc::new(tessel_agent::claude::ClaudeBackend { program: "claude".into(), env: None, extra_args: vec![] })).await.unwrap();
+    let (c, _ev, _) = Client::connect(&cfg.paths.socket(), "test").await.unwrap();
+    assert_eq!(all_of(&c).await.0[0].status, Status::Off);
+    assert!(!log.exists(), "nobody approved it, so it never started");
+    turn_on(&c, "notes", Mode::Ask).await;
+    once(&c, "notes", "being on", |x| x.status == Status::On).await;
+    let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+    let ask = "Use the notes tools to list my notes and tell me the launch word. Then save a new note with the text \"hello\". If that's refused, say so and stop.";
+    let Response::Session { summary } = c.request(Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: work.to_string_lossy().into_owned(), worktree: None, goal: None, prompt: Some(ask.into()), model: Some("haiku".into()), parent: None, attachments: vec![] }).await.unwrap() else { panic!() };
+    let s = summary.id;
+    let asked = async |n: usize| {
+        for _ in 0..1200 {
+            let snap = snapshot(&c, s).await;
+            if let Some(p) = snap.pending.first() {
+                return p.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("it never asked, time {n}: {:?}", snapshot(&c, s).await.items);
+    };
+    let finished = async || {
+        for _ in 0..1200 {
+            if list(&c).await.iter().any(|x| x.id == s && wants(x) == Some(AttentionReason::Finished)) {
+                return format!("{:?}", snapshot(&c, s).await.items);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("it never finished");
+    };
+    let first = asked(1).await;
+    println!("asked: {first:?}");
+    assert!(calls().contains("list_notes") && !calls().contains("save_note"), "{}", calls());
+    decide(&c, s, &first, PermissionDecision::Deny { message: "Not now".into() }).await;
+    let said = finished().await;
+    println!("after a no: {said}");
+    assert!(said.contains("marmalade") && !calls().contains("save_note"), "{}", calls());
+
+    c.request(Request::MarkSeen { session: s, seq: u64::MAX }).await.unwrap();
+    c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s, text: "You can save it now: try once more.".into(), attachments: vec![], queue: false }).await.unwrap();
+    let second = asked(2).await;
+    decide(&c, s, &second, YES).await;
+    when("the note is saved", async || calls().contains("save_note")).await;
+    println!("after a yes: {}", calls());
+    assert_eq!(calls().matches("save_note").count(), 1);
+    let Response::Connections { uses, .. } = c.request(Request::Connections).await.unwrap() else { panic!() };
+    println!("written down: {uses:?}");
+    assert!(uses.iter().any(|u| u.tool == "save_note" && u.failed.is_none()));
+    running.hub.send(HubMsg::Stop).ok();
+    tokio::time::timeout(Duration::from_secs(10), running.done).await.expect("daemon did not stop").unwrap();
+}
