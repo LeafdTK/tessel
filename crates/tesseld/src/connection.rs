@@ -11,6 +11,10 @@ const KEY_KEYS: [&str; 5] = ["from", "header", "format", "env", "hosts"];
 const EVENT_KEYS: [&str; 10] = ["name", "every", "tool", "get", "with", "rows", "id", "title", "url", "body"];
 const REMOVED: &str = ".removed";
 const NAME_MAX: usize = 60;
+const ID_MAX: usize = 200;
+const TITLE_MAX: usize = 300;
+const BODY_MAX: usize = 8000;
+const MOST_ROWS: usize = 200;
 const SERVER_MAX: usize = 2000;
 const MOST_IDS: usize = 200;
 const OWN: &str = "tessel";
@@ -418,6 +422,32 @@ fn matches(pattern: &str, name: &str) -> bool {
     globset::Glob::new(pattern).is_ok_and(|g| g.compile_matcher().is_match(name))
 }
 
+impl Event {
+    pub fn happened(&self, connection: &str, answer: &Value) -> Result<Vec<(String, Value)>, String> {
+        let rows = match &self.rows {
+            None => crate::mcp::rows(answer),
+            Some(at) => at.split('.').try_fold(answer, |v, k| v.get(k)).and_then(Value::as_array).cloned().ok_or_else(|| format!("its answer has no list called {at}"))?,
+        };
+        let part = |row: &Value, said: &str| if said.contains("{{") { crate::workflow::render_with(said, |n| crate::mcp::field(row, n)) } else { crate::mcp::field(row, said).unwrap_or_default() };
+        let (all, mut seen) = (rows.len(), std::collections::HashSet::new());
+        let mut out = Vec::new();
+        for row in rows.iter().take(MOST_ROWS) {
+            let id = part(row, &self.key);
+            if id.trim().is_empty() {
+                continue;
+            }
+            let id = if id.len() > ID_MAX { format!("{:x}", crate::triggers::fingerprint(&id)) } else { id };
+            let title = one_line(&part(row, &self.title), TITLE_MAX);
+            let url = self.url.as_deref().map(|u| part(row, u)).filter(|u| u.len() <= SERVER_MAX && !u.contains(char::is_whitespace) && (u.starts_with("https://") || u.starts_with("http://"))).unwrap_or_default();
+            let body: String = self.body.as_deref().map(|b| part(row, b)).unwrap_or_default().chars().take(BODY_MAX).collect();
+            if seen.insert(id.clone()) {
+                out.push((id.clone(), serde_json::json!({"title": if title.is_empty() { &self.name } else { &title }, "url": url, "body": body, "id": id, "from": format!("{connection}/{}", self.id)})));
+            }
+        }
+        if out.is_empty() && all > 0 { Err(format!("nothing in its answer has \"{}\", which tells one from another", self.key)) } else { Ok(out) }
+    }
+}
+
 impl File {
     pub fn does(&self, tool: &Value) -> Does {
         let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -519,6 +549,30 @@ mod tests {
         assert_eq!(does("list_deleted", json!({"readOnlyHint": true})), Does::Read);
         assert_eq!((does("api_read", Value::Null), does("sql", json!({"readOnlyHint": true})), does("move_page", json!({"destructiveHint": true}))), (Does::Read, Does::Destroy, Does::Write));
         assert_eq!(does("delete_preview", Value::Null), Does::Read, "the file has the last word");
+    }
+
+    #[test]
+    fn what_happened_is_read_from_any_shape_of_answer() {
+        let f = parse("x", "server: https://a.example\nevents:\n  new: { tool: t, rows: data.issues, id: \"{{team.key}}-{{n}}\", title: \"{{team.key}}: {{name}}\", url: link, body: text }\n  plain: { tool: t }\n").unwrap();
+        let answer = json!({"data": {"issues": [
+            {"n": 1, "team": {"key": "A"}, "name": "Broken\nbutton", "link": "https://a.example/1", "text": "It is"},
+            {"n": 1, "team": {"key": "A"}, "name": "Again"},
+            {"n": 2, "team": {"key": "A"}, "link": "javascript:alert(1)"},
+        ]}});
+        let got = f.events[0].happened("x", &answer).unwrap();
+        assert_eq!(got.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["A-1", "A-2"]);
+        assert_eq!(got[0].1, json!({"title": "A: Broken button", "url": "https://a.example/1", "body": "It is", "id": "A-1", "from": "x/new"}));
+        assert_eq!(got[1].1["url"], "");
+        assert!(f.events[0].happened("x", &json!({"data": {}})).unwrap_err().contains("no list called data.issues"));
+        assert!(f.events[0].happened("x", &json!({"data": {"issues": []}})).unwrap().is_empty());
+        let plain = |v: Value| f.events[1].happened("x", &v);
+        assert_eq!(plain(json!({"total": 1, "items": [{"id": 7, "title": "Hi"}]})).unwrap()[0].0, "7");
+        assert_eq!(plain(json!([{"id": "a"}])).unwrap()[0].1["title"], "plain", "without a title it's called what the event is");
+        assert!(plain(json!([])).unwrap().is_empty());
+        assert!(plain(json!([{"key": 1}])).unwrap_err().contains("\"id\""));
+        assert!(plain(json!("Nothing found")).is_err());
+        let long = "x".repeat(9000);
+        assert!(plain(json!([{"id": long}])).unwrap()[0].0.len() <= 16);
     }
 
     #[test]

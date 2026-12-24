@@ -48,6 +48,7 @@ pub struct Config {
     pub tick: Duration,
     pub apps: std::path::PathBuf,
     pub watch_every: Duration,
+    pub events_every: Option<Duration>,
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
     pub tools_bin: Option<std::path::PathBuf>,
     pub titles: bool,
@@ -81,6 +82,7 @@ impl Config {
             tick: Duration::from_millis(500),
             apps: crate::projects::expand("~/apps"),
             watch_every: Duration::from_secs(5),
+            events_every: None,
             tools_bin: None,
             titles: false,
             adopted: HashSet::new(),
@@ -140,6 +142,7 @@ pub enum HubMsg {
     Calendar(Box<crate::calendar::Heard>),
     Connection(Box<connections::Heard>),
     ConnectionUsed(Box<connected::Used>),
+    Happened(Box<events::Happened>),
     ConnectionSigned { client: ClientId, req: u64, id: String, link: Arc<crate::link::Link>, result: Result<(), String> },
     SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, api: Arc<dyn crate::slack::Api> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
@@ -231,6 +234,8 @@ struct RunLive {
     term: Option<TermId>,
     #[serde(default)]
     waits: Option<SessionId>,
+    #[serde(default)]
+    outside: Option<String>,
 }
 
 fn headline(text: &str) -> String {
@@ -1075,6 +1080,7 @@ impl Hub {
             HubMsg::Connection(heard) => self.connection_heard(*heard),
             HubMsg::ConnectionSigned { client, req, id, link, result } => self.connection_signed(client, req, &id, link, result),
             HubMsg::ConnectionUsed(used) => self.connection_used(*used),
+            HubMsg::Happened(happened) => self.event_happened(*happened),
             HubMsg::SupportRead { ask, asker, thread, api } => self.support_read(*ask, asker, thread, api),
             HubMsg::Issues { repo, issues } => {
                 for i in issues {
@@ -3557,6 +3563,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if let Some(missing) = w.inputs.iter().find(|i| !i.optional && picked.get(&i.id).is_none_or(|p| crate::workflow::plain(&p.value).trim().is_empty())) {
             return Err(RpcError::new(ErrorCode::Invalid, format!("{} needs {}", w.name, missing.label)));
         }
+        let outside = match caller {
+            Some(c) => self.outside_of(c),
+            None => picked.get("event").and_then(|p| p.value.get("from")).and_then(serde_json::Value::as_str).map(str::to_owned),
+        };
+        if outside.is_some() && w.folder.as_deref().is_some_and(|f| crate::workflow::from_outside(f, caller.is_some())) {
+            return Err(RpcError::new(ErrorCode::Invalid, format!("{}'s folder comes from what other people wrote, so it doesn't run: give it a fixed one", w.name)));
+        }
         let team = self.team_for(&w)?;
         if !w.on.is_empty() && !picked.contains_key("event") {
             let time = crate::triggers::Local::at((now_ms() / 1000) as i64).stamp();
@@ -3595,7 +3608,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             caller,
             chain,
         };
-        self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None, waits: None });
+        self.runs.insert(head, RunLive { run, workflow: w, picked, texts: HashMap::new(), folder, from: 0, cost_from: 0.0, busy_seen: false, term: None, waits: None, outside });
         self.start_step(head);
         Ok(Response::Session { summary: self.stamp(self.sessions[&head].state.summary(now_ms())) })
     }
@@ -3617,6 +3630,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         };
         let mut session = (0..at).rev().find_map(|i| rl.run.steps[i].session).unwrap_or(run_id);
         let render = |t: &str| crate::workflow::render(t, &rl.picked, &rl.texts);
+        let marked = |t: &str| match &rl.outside {
+            Some(from) => crate::workflow::marked(t, &rl.picked, &rl.texts, from),
+            None => render(t),
+        };
+        let theirs = |t: &str| rl.outside.is_some() && crate::workflow::from_outside(t, rl.run.caller.is_some());
+        const THEIRS: &str = "this step would run or open something named by what other people wrote, so it didn't: have an agent's step read it instead";
         let mut term = None;
         let mut message = None;
         let mut problem = None;
@@ -3627,9 +3646,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(run) => waits = Some(run),
                 Err(e) => problem = Some(e.message),
             },
+            StepDoes::Shell(t) | StepDoes::Checkup(t) if theirs(t) => problem = Some(THEIRS.into()),
+            StepDoes::Task(_) if step.repo.as_deref().is_some_and(theirs) => problem = Some(THEIRS.into()),
             StepDoes::Task(title) => {
                 let repo = step.repo.as_deref().map(render).unwrap_or_default();
-                let spec = step.spec.as_deref().map(render).unwrap_or_default();
+                let spec = step.spec.as_deref().map(marked).unwrap_or_default();
                 match self.task_create(repo, headline(&render(title)), spec, Vec::new(), None, true, None, false, Vec::new()) {
                     Ok(Response::Task { task }) => filed = Some(format!("Filed {}: {}", task.id, task.title)),
                     Ok(_) => {}
@@ -3645,7 +3666,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Err(e) => problem = Some(e.message),
             },
             StepDoes::Prompt(t) | StepDoes::Ask(t) => {
-                let mut text = render(t);
+                let mut text = marked(t);
                 if matches!(step.does, StepDoes::Ask(_)) {
                     text.push_str(ASK_NOTE);
                 }
@@ -4268,6 +4289,8 @@ mod teams;
 mod connections;
 #[path = "hub_connected.rs"]
 mod connected;
+#[path = "hub_events.rs"]
+mod events;
 #[path = "hub_support.rs"]
 mod support_state;
 

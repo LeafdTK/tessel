@@ -49,6 +49,7 @@ pub(super) struct State {
     pub(super) uses: std::collections::VecDeque<tessel_proto::connection::Use>,
     pub(super) untold: bool,
     pub(super) told_ms: u64,
+    pub(super) happenings: events::State,
 }
 
 pub struct Heard {
@@ -176,21 +177,24 @@ impl Hub {
         });
     }
 
+    pub(super) fn connection_due(&self, id: &str, now: u64) -> bool {
+        self.connections.all.get(id).is_some_and(|o| o.link.is_some())
+            && self.connection_approved(id)
+            && !self.connections.checking.contains(id)
+            && self.connections.kept.get(id).is_none_or(|k| {
+                let rest = if matches!(k.status, Some(Status::Failed { .. })) { FAILED_AGAIN_MS } else { AGAIN_AFTER_MS };
+                now.saturating_sub(k.checked_ms) >= rest
+            })
+    }
+
+    pub(super) fn connection_does(&self, id: &str, tool: &str) -> Option<tessel_proto::connection::Does> {
+        let raw = self.connections.kept.get(id)?.tools.iter().find(|t| t["name"] == tool)?;
+        Some(self.connections.all.get(id)?.file.does(raw))
+    }
+
     pub(super) fn connections_look(&mut self) {
         let now = now_ms();
-        let due: Vec<String> = self
-            .connections
-            .all
-            .iter()
-            .filter(|(id, o)| o.link.is_some() && self.connection_approved(id) && !self.connections.checking.contains(*id))
-            .filter(|(id, _)| {
-                self.connections.kept.get(*id).is_none_or(|k| {
-                    let rest = if matches!(k.status, Some(Status::Failed { .. })) { FAILED_AGAIN_MS } else { AGAIN_AFTER_MS };
-                    now.saturating_sub(k.checked_ms) >= rest
-                })
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
+        let due: Vec<String> = self.connections.all.keys().filter(|id| self.connection_due(id, now)).cloned().collect();
         for id in due {
             self.connection_check(&id, async { Ok(()) });
         }
@@ -256,6 +260,7 @@ impl Hub {
             tools: kept.tools.iter().map(|t| f.tool(t)).collect(),
             teams: teams.iter().filter(|t| t.access.as_ref().is_some_and(|a| a.servers.contains_key(&f.id))).map(|t| t.id.clone()).collect(),
             used_ms: kept.used_ms,
+            events: self.events_shown(f),
             problems,
             path: f.path.clone(),
             ..on_the_shelf(f)
@@ -300,6 +305,7 @@ impl Hub {
         self.connections.checking.remove(which);
         self.forget_allowed(&format!("{}__", connected::all_of(which)));
         self.connection_waited(which);
+        self.events_forget(which);
         self.connections_changed();
         let (secrets, name, left) = (self.cfg.secrets.clone(), crate::link::named(which), self.connections(client, None));
         self.later(client, id, async move {

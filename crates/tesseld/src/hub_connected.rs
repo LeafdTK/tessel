@@ -399,6 +399,7 @@ impl Hub {
             self.save_connections();
             self.tell_everyone(Event::Connections);
         }
+        self.events_tick();
     }
 }
 

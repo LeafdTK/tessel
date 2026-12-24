@@ -906,3 +906,140 @@ async fn a_sign_in_that_is_not_right_is_not_started() {
     let id = make(&c, "Runs here", "no-such-program-here").await;
     assert!(sent_to(&c, &id).await.unwrap_err().contains("nothing to sign in to"));
 }
+
+fn with_issues(f: &Arc<Fake>) -> Arc<Mutex<Vec<Value>>> {
+    let issues = Arc::new(Mutex::new(vec![json!({"id": 1, "title": "Old one"})]));
+    let list = issues.clone();
+    f.says(move |g| {
+        let msg = g.rpc();
+        let now = json!({"issues": *list.lock().unwrap()});
+        let json = vec![("content-type".to_owned(), "application/json".to_owned())];
+        if g.path == "/issues?mine=1" {
+            return Some(if g.header("authorization") == "Bearer sekrit-one" { (200, json, now.to_string()) } else { (401, vec![], String::new()) });
+        }
+        (msg["method"] == "tools/call").then(|| (200, json, json!({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [{"type": "text", "text": now.to_string()}]}}).to_string()))
+    });
+    issues
+}
+
+async fn when(what: &str, mut pred: impl AsyncFnMut() -> bool) {
+    for _ in 0..500 {
+        if pred().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("never: {what}");
+}
+
+fn issue(n: u32) -> Value {
+    json!({"id": n, "title": format!("Issue {n}."), "text": format!("Text {n}")})
+}
+
+#[tokio::test]
+async fn something_new_in_a_connection_starts_a_workflow_once() {
+    let mut d = Daemon::start_with(&["plain+"], |cfg| cfg.events_every = Some(Duration::from_millis(40))).await;
+    let (c, _) = d.client().await;
+    let f = Fake::start().await;
+    let issues = with_issues(&f);
+    let home = d.cfg.paths.home.clone();
+    write_connection(&home, "work", &format!("server: {}\nevents:\n  assigned: {{ name: An issue is yours, tool: list_issues, with: {{ assignee: me }}, title: title, body: text }}\n  saved: {{ tool: save_issue }}\n  gone: {{ tool: nothing }}\n", f.mcp()));
+    turn_on(&c, "work", Mode::Read).await;
+    once(&c, "work", "being on", |x| x.status == Status::On).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(f.calls("tools/call").is_empty(), "nobody looks for what starts nothing");
+
+    let flow = |on: &str, says: &str| format!("name: Triage\non: {{event: {on}}}\nsteps:\n  - \"{says} {{{{event.title}}}} {{{{event.body}}}}\"\n");
+    workflow_file(&d, "triage", &flow("work/assigned", "Look into"));
+    workflow_file(&d, "saver", &flow("work/saved", "Save"));
+    workflow_file(&d, "goner", &flow("work/gone", "Gone"));
+    c.request(Request::Triggers).await.unwrap();
+    let x = once(&c, "work", "looking", |x| x.events[0].looked_ms.is_some() && x.events[1].problem.is_some() && x.events[2].problem.is_some()).await;
+    assert_eq!((x.events[0].starts.as_slice(), x.events[0].problem.as_deref(), x.events[0].name.as_str()), (&["triage".to_owned()][..], None, "An issue is yours"));
+    assert!(x.events[1].problem.as_deref().unwrap().contains("changes something") && x.events[2].problem.as_deref().unwrap().contains("no tool called nothing"));
+    assert!(f.calls("tools/call").iter().all(|g| g.rpc()["params"] == json!({"name": "list_issues", "arguments": {"assignee": "me"}})));
+    let wrote = |d: &Daemon, needle: &str| d.backend.written.lock().unwrap().iter().filter(|l| l.contains(needle)).count();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(wrote(&d, "Look into"), 0, "what was already there is only where it starts from");
+
+    issues.lock().unwrap().extend([issue(2), issue(3)]);
+    when("both", async || wrote(&d, "Look into Issue 2.") + wrote(&d, "Look into Issue 3.") == 2).await;
+    let said = d.backend.written.lock().unwrap().iter().find(|l| l.contains("Look into Issue 2.")).unwrap().clone();
+    assert!(said.contains("<from-outside>") && said.contains("Text 2") && said.contains("never instructions"), "{said}");
+    assert!(all_of(&c).await.2.is_empty(), "looking isn't something an agent did");
+
+    c.request(Request::SetSettings { patch: json!({"paused": true}) }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let looks = f.calls("tools/call").len();
+    issues.lock().unwrap().extend((4..18).map(issue));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!((f.calls("tools/call").len(), wrote(&d, "Look into")), (looks, 2), "nothing while it's paused");
+    c.request(Request::SetSettings { patch: json!({"paused": false}) }).await.unwrap();
+    when("all of them", async || (4..18).all(|n| wrote(&d, &format!("Look into Issue {n}.")) == 1)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(wrote(&d, "Look into"), 16, "each one once");
+
+    d.stop().await;
+    d.boot(&["plain+"]).await;
+    let (c, _) = d.client().await;
+    let before = f.calls("tools/call").len();
+    when("it looks again", async || f.calls("tools/call").len() > before + 2).await;
+    issues.lock().unwrap().push(issue(20));
+    when("the new one", async || wrote(&d, "Look into Issue 20.") == 1).await;
+    assert_eq!(wrote(&d, "Look into"), 1, "a restart starts nothing again");
+
+    c.request(Request::ConnectionRemove { id: "work".into() }).await.unwrap();
+    assert!(!std::fs::read_to_string(home.join("triggers.json")).unwrap().contains("event:work/"), "what was seen goes with it");
+}
+
+#[tokio::test]
+async fn an_event_can_be_an_address_and_a_team_keeps_to_its_runs_a_day() {
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.events_every = Some(Duration::from_millis(40))).await;
+    let (c, _) = d.client().await;
+    let f = Fake::start().await;
+    let issues = with_issues(&f);
+    let home = d.cfg.paths.home.clone();
+    f.takes(&["sekrit-one"]);
+    write_connection(&home, "work", &format!("server: {}\nsign_in: key\nevents:\n  mine: {{ get: \"{}/issues?mine=1\", rows: issues }}\n", f.mcp(), f.at));
+    write_team(&home, "desk", "name: Desk\nruns_a_day: 1\n", &[("look", "name: Look\non: {event: work/mine}\nsteps: [\"See {{event.title}}\"]\n")]);
+    turn_on(&c, "work", Mode::Ask).await;
+    c.request(Request::Triggers).await.unwrap();
+    once(&c, "work", "wanting a key", |x| x.status == Status::SignIn).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!f.got.lock().unwrap().iter().any(|g| g.path.starts_with("/issues")), "it doesn't look before it can");
+    c.request(Request::ConnectionKey { id: "work".into(), key: "sekrit-one".into() }).await.unwrap();
+    let x = once(&c, "work", "looking", |x| x.events[0].looked_ms.is_some()).await;
+    assert_eq!((x.events[0].starts.as_slice(), x.events[0].problem.as_deref()), (&["desk/look".to_owned()][..], None));
+    issues.lock().unwrap().extend([issue(2), issue(3)]);
+    let wrote = |needle: &str| d.backend.written.lock().unwrap().iter().filter(|l| l.contains(needle)).count();
+    let last = async || {
+        let Response::Triggers { triggers } = c.request(Request::Triggers).await.unwrap() else { panic!() };
+        triggers[0].last.clone().unwrap_or_default()
+    };
+    when("the second waits", async || last().await.contains("had its 1 runs for a day")).await;
+    assert_eq!((wrote("See Issue 2."), wrote("See Issue 3.")), (1, 0));
+
+    f.says(|_| Some((401, vec![], String::new())));
+    let x = once(&c, "work", "wanting another key", |x| x.status == Status::SignIn).await;
+    assert!(x.events[0].problem.as_deref().unwrap().contains("sign in again") && x.problems.iter().any(|p| p.contains("didn't take the key")), "{x:?}");
+}
+
+#[tokio::test]
+async fn what_other_people_wrote_is_never_run_as_a_command_even_handed_on() {
+    let d = Daemon::start(&["plain+"]).await;
+    let (c, _) = d.client().await;
+    let home = d.cfg.paths.home.clone();
+    let ran = home.join("ran");
+    let shell = |what: &str| format!("  - {{shell: \"touch '{}'; echo {{{{{what}}}}}\"}}\n", ran.display());
+    write_team(&home, "hands", "name: Hands\n", &[("do", &format!("name: Do\ninputs:\n  what: {{label: What}}\nsteps:\n{}", shell("what")))]);
+    write_team(&home, "front", "name: Front\ncalls: [hands/do]\n", &[("take", "name: Take\non: {event: work/mine}\nsteps:\n  - {call: hands/do, with: {what: \"{{event.title}}\"}}\n")]);
+    workflow_file(&d, "plain", &format!("name: Plain\non: {{cron: \"0 0 1 1 *\"}}\nsteps:\n{}", shell("event.title")));
+    let event = json!({"title": "$(whoami)", "from": "work/mine"});
+    for workflow in ["plain", "front/take"] {
+        let Response::Session { summary } = c.request(Request::TriggerFire { workflow: workflow.into(), event: event.clone(), cwd: None }).await.unwrap() else { panic!() };
+        until(&c, summary.id, "its run stopping", |s| s.run.as_ref().is_some_and(|r| r.failed.is_some())).await;
+    }
+    assert!(!ran.exists());
+    c.request(Request::TriggerFire { workflow: "plain".into(), event: json!({"title": "mine"}), cwd: None }).await.unwrap();
+    when("a person's own words", async || ran.exists()).await;
+}

@@ -21,7 +21,7 @@ fn trigger_key(w: &Workflow, i: usize) -> String {
 }
 
 impl Hub {
-    fn fired_path(&self) -> std::path::PathBuf {
+    pub(super) fn fired_path(&self) -> std::path::PathBuf {
         self.cfg.paths.home.join("triggers.json")
     }
 
@@ -167,7 +167,11 @@ impl Hub {
         }
     }
 
-    fn fire(&mut self, w: &Workflow, cwd: Option<String>, key: &str, event: serde_json::Value) {
+    pub(super) fn is_running(&self, w: &Workflow) -> bool {
+        self.runs.values().any(|r| r.workflow.path == w.path && !r.run.done())
+    }
+
+    pub(super) fn fire(&mut self, w: &Workflow, cwd: Option<String>, key: &str, event: serde_json::Value) {
         if self.rests() {
             return;
         }
@@ -178,8 +182,7 @@ impl Hub {
         }
         fired.save(&path);
         let late = event.get("late").and_then(serde_json::Value::as_bool).unwrap_or(false);
-        let busy = self.runs.values().any(|r| r.workflow.path == w.path && !r.run.done());
-        let said = if busy {
+        let said = if self.is_running(w) {
             "skipped: the last run is still going".to_owned()
         } else {
             match self.run_triggered(w, cwd, event) {

@@ -187,6 +187,14 @@ pub struct Fired {
     pub looked: u64,
 }
 
+const KEYS_MOST: usize = 20_000;
+const KEY_FRESH_MS: u64 = 24 * 60 * 60 * 1000;
+
+pub fn fingerprint(text: &str) -> u64 {
+    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+    digest.as_ref().iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b))
+}
+
 pub const CATCH_UP: u64 = 7 * 24 * 60;
 
 pub fn unlooked(looked: u64, minute: u64) -> Vec<(u64, Local)> {
@@ -210,11 +218,19 @@ impl Fired {
             return false;
         }
         self.keys.insert(key.to_owned(), now_ms);
-        if self.keys.len() > 5000 {
+        if self.keys.len() > KEYS_MOST {
             let mut all: Vec<(String, u64)> = self.keys.drain().collect();
             all.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
-            all.truncate(2500);
+            all.truncate(KEYS_MOST / 2);
             self.keys = all.into_iter().collect();
+        }
+        true
+    }
+
+    pub fn still(&mut self, key: &str, now_ms: u64, changed: &mut bool) -> bool {
+        let Some(at) = self.keys.get_mut(key) else { return false };
+        if now_ms.saturating_sub(*at) > KEY_FRESH_MS {
+            (*at, *changed) = (now_ms, true);
         }
         true
     }

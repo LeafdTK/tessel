@@ -486,14 +486,15 @@ pub fn rows(v: &Value) -> Vec<Value> {
     }
 }
 
+pub fn field(row: &Value, name: &str) -> Option<String> {
+    let mut at = row;
+    for part in name.split('.') {
+        at = at.get(part)?;
+    }
+    Some(crate::workflow::plain(at)).filter(|s| !s.is_empty())
+}
+
 pub fn choices(result: &Value, label: Option<&str>, value: Option<&str>) -> Vec<Choice> {
-    let field = |row: &Value, name: &str| -> Option<String> {
-        let mut at = row;
-        for part in name.split('.') {
-            at = at.get(part)?;
-        }
-        Some(crate::workflow::plain(at)).filter(|s| !s.is_empty())
-    };
     let first = |row: &Value, names: &[&str]| names.iter().find_map(|n| field(row, n));
     rows(result)
         .iter()

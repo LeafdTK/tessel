@@ -1,8 +1,8 @@
-use crate::connection::{File, Server};
+use crate::connection::{Event, File, Look, Server};
 use crate::keys::Secrets;
 use crate::mcp::{Challenge, Client, Fail, Local, Remote, Signed};
 use crate::oauth::{self, Lost};
-use crate::web::Http;
+use crate::web::{Http, Place};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tessel_proto::connection::SignIn;
 
 const ANSWER_MAX: usize = 8 * 1024 * 1024;
+const LOOKS_IN: std::time::Duration = std::time::Duration::from_secs(30);
 const SOON_MS: u64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,8 +173,17 @@ impl Link {
         }
     }
 
-    fn signs(&self, secret: Option<&Secret>) -> Signed {
+    fn signs(&self, secret: Option<&Secret>, to: Option<&Place>) -> Result<Signed, Fail> {
         let mut signed = Signed::default();
+        if let (Some(p), Some(s)) = (to, secret) {
+            if !self.trusted_with(s).contains(&p.origin()) {
+                return Err(Fail::Said(format!("{} isn't where you signed in, so tessel doesn't look there", p.host)));
+            }
+            if let Secret::Key { key, .. } = s {
+                signed.headers.push((self.file.key.header.clone(), filled(&self.file.key.format, key)));
+                return Ok(signed);
+            }
+        }
         match secret {
             None => {}
             Some(Secret::Tokens { access, .. }) => signed.headers.push(("Authorization".into(), format!("Bearer {access}"))),
@@ -183,10 +193,10 @@ impl Link {
                 _ => signed.headers.push((self.file.key.header.clone(), filled(&self.file.key.format, key))),
             },
         }
-        signed
+        Ok(signed)
     }
 
-    async fn ask<T, F: Future<Output = Result<T, Fail>>>(&self, work: impl Fn(Signed) -> F) -> (Result<T, Fail>, Option<Secret>) {
+    async fn ask<T, F: Future<Output = Result<T, Fail>>>(&self, to: Option<&Place>, work: impl Fn(Signed) -> F) -> (Result<T, Fail>, Option<Secret>) {
         let secret = match self.secret(None).await {
             Ok(s) => s,
             Err(e) => return (Err(e), None),
@@ -194,12 +204,19 @@ impl Link {
         if self.needs_sign_in(secret.as_ref()) {
             return (Err(Fail::SignIn(Challenge::default())), None);
         }
-        let got = work(self.signs(secret.as_ref())).await.map_err(|e| hidden(e, secret.as_ref()));
+        let signed = match self.signs(secret.as_ref(), to) {
+            Ok(s) => s,
+            Err(e) => return (Err(e), secret),
+        };
+        let got = work(signed).await.map_err(|e| hidden(e, secret.as_ref()));
         if !matches!((&got, &secret), (Err(Fail::SignIn(_)), Some(Secret::Tokens { .. }))) {
             return (got, secret);
         }
         match self.secret(secret.as_ref()).await {
-            Ok(Some(newer)) => (work(self.signs(Some(&newer))).await.map_err(|e| hidden(e, Some(&newer))), Some(newer)),
+            Ok(Some(newer)) => match self.signs(Some(&newer), to) {
+                Ok(signed) => (work(signed).await.map_err(|e| hidden(e, Some(&newer))), Some(newer)),
+                Err(e) => (Err(e), Some(newer)),
+            },
             Ok(None) => (got, None),
             Err(e) => (Err(e), secret),
         }
@@ -240,7 +257,7 @@ impl Link {
     }
 
     pub async fn call(&self, tool: &str, args: &Value) -> Result<Value, Fail> {
-        let (got, secret) = self.ask(async |signed: Signed| self.client.call(&signed, tool, args).await).await;
+        let (got, secret) = self.ask(None, async |signed: Signed| self.client.call(&signed, tool, args).await).await;
         let got = got?;
         let text = got.to_string();
         if text.len() > ANSWER_MAX {
@@ -250,9 +267,36 @@ impl Link {
         if shown == text { Ok(got) } else { serde_json::from_str(&shown).map_err(|_| Fail::Said("the answer had the key in it, so it wasn't passed on".into())) }
     }
 
+    async fn get(&self, at: &Place, signed: Signed) -> Result<Value, Fail> {
+        let mut headers = vec![("accept".to_owned(), "application/json".to_owned())];
+        headers.extend(signed.headers);
+        let host = &at.host;
+        tokio::time::timeout(LOOKS_IN, async {
+            let got = self.http.send("GET", at, &headers, None, LOOKS_IN).await?;
+            match got.status {
+                200..=299 => serde_json::from_slice(&got.whole().await?).map_err(|_| Fail::Said(format!("{host} answered with something that isn't JSON"))),
+                300..=399 => Err(Fail::Said(format!("{host} sent tessel to another address, and it doesn't take a sign-in there"))),
+                401 => Err(Fail::SignIn(Challenge::default())),
+                status => Err(Fail::Said(format!("{host} answered with an error ({status})"))),
+            }
+        })
+        .await
+        .map_err(|_| Fail::Said(format!("{host} took too long to answer")))?
+    }
+
+    pub async fn look(&self, event: &Event) -> Result<Value, Fail> {
+        match &event.look {
+            Look::Get(at) => self.ask(Some(at), async |signed: Signed| self.get(at, signed).await).await.0,
+            Look::Tool { name, with } => {
+                let args = if with.is_null() { serde_json::json!({}) } else { with.clone() };
+                crate::mcp::said(&self.call(name, &args).await?).map_err(|why| Fail::Said(crate::team::one_line(&why, 200)))
+            }
+        }
+    }
+
     pub async fn check(&self) -> Checked {
         let had = self.read(&mut *self.held.lock().await).await.is_some();
-        let (tools, secret) = self.ask(async |signed: Signed| self.client.tools(&signed).await).await;
+        let (tools, secret) = self.ask(None, async |signed: Signed| self.client.tools(&signed).await).await;
         let mut out = Checked { tools, signed: had, sign_in: self.file.sign_in };
         if out.sign_in.is_none() {
             out.sign_in = match &out.tools {
