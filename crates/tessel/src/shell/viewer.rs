@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 
 const BAR_H: f32 = 52.;
+const BAR_WIDE: f32 = 700.;
 const STRIP_H: f32 = 74.;
 const SIDE_W: f32 = 300.;
 const AROUND: f32 = 20.;
@@ -409,6 +410,8 @@ impl Shell {
             }))
             .children(writing.filter(|w| w.id.is_none() && w.path == path).map(|w| at_spot(w.x, w.y).child(pin(&p, (total + 1).to_string(), true))));
         let icon = |id: &str, icon: &str, name: &'static str| super::cards::icon_button(&p, id.to_owned(), icon).aria_label(name).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx));
+        let tight = f32::from(view.width) - z(SIDE_W) < z(BAR_WIDE);
+        let tool = |id: &'static str, glyph: &str, name: &'static str| if tight { icon(id, glyph, name) } else { theme::button(&p, id, name, None, theme::ButtonKind::Ghost).test_support() };
         let refer = reference(&path);
         let copied = path.clone();
         let bar = h_flex()
@@ -434,12 +437,12 @@ impl Shell {
                     cx.notify();
                 })))
             })
-            .child(theme::button(&p, "viewer-copy", "Copy picture", None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(move |this, _, _, cx| this.copy_picture(&copied, cx))))
-            .child(theme::button(&p, "viewer-copy-reference", "Copy reference", None, theme::ButtonKind::Ghost).test_support().on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(refer.clone()))))
-            .child(icon("viewer-close", "x", "Close").on_click(cx.listener(|this, _, window, cx| {
-                this.keep_spot(window, cx);
-                this.close_viewer(cx);
-            })));
+            .child(tool("viewer-copy", "copy", "Copy picture").on_click(cx.listener(move |this, _, _, cx| this.copy_picture(&copied, cx))))
+            .child(tool("viewer-copy-reference", "link", "Copy reference").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(refer.clone()))));
+        let close = icon("viewer-close", "x", "Close").on_click(cx.listener(|this, _, window, cx| {
+            this.keep_spot(window, cx);
+            this.close_viewer(cx);
+        }));
         let stage = div().id("viewer-room").flex_1().min_h_0().w_full().overflow_scroll().child(div().min_w_full().min_h_full().flex().items_center().justify_center().when(!o.whole, |d| d.w(px(w + z(AROUND * 2.))).h(px(h + z(AROUND * 2.)))).child(picture));
         let strip = self.picture_strip("viewer", Some(&o.task), &o.pictures, o.at, |this, i, window, cx| this.show_picture(i, window, cx), cx);
         let mut notes = v_flex().id("viewer-notes").flex_1().min_h_0().w_full().overflow_y_scroll().px(theme::z(16.)).pb(theme::z(16.)).gap(theme::z(4.));
@@ -465,7 +468,7 @@ impl Shell {
             .bg(p.window)
             .border_l_1()
             .border_color(p.separator)
-            .child(h_flex().h(theme::z(BAR_H)).flex_shrink_0().px(theme::z(16.)).items_center().set(Type::Headline).text_color(p.label).child("Changes"))
+            .child(h_flex().h(theme::z(BAR_H)).flex_shrink_0().pl(theme::z(16.)).pr(theme::z(10.)).items_center().child(div().flex_1().set(Type::Headline).text_color(p.label).child("Changes")).child(close))
             .child(notes)
             .child(div().flex_shrink_0().p(theme::z(16.)).border_t_1().border_color(p.separator).child(theme::button(&p, "viewer-send", send, None, theme::when(unsent > 0, theme::ButtonKind::Primary)).w_full().test_support().on_click(cx.listener(|this, _, window, cx| this.send_spots(window, cx)))));
         Some(
