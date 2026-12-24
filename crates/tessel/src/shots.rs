@@ -844,7 +844,10 @@ pub(crate) struct Scene {
 
 impl Scene {
     fn close(self, cx: &mut VisualTestAppContext) {
-        let _ = self.window.update(cx, |_, window, _| window.remove_window());
+        let _ = self.window.update(cx, |_, window, cx| {
+            cx.stop_active_drag(window);
+            window.remove_window();
+        });
         cx.run_until_parked();
         let _ = std::fs::remove_dir_all(&self.scratch);
     }
