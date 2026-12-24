@@ -392,6 +392,10 @@ pub(crate) fn status_el(status: ChangeStatus, p: &Palette) -> Div {
     div().w(theme::z(12.)).flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(letter)
 }
 
+pub(crate) fn file_name(name: &str) -> Div {
+    div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis_middle().child(name.to_owned())
+}
+
 pub(crate) fn split_path(path: &str) -> (&str, &str) {
     match path.rsplit_once('/') {
         Some((dir, name)) => (name, dir),
@@ -943,7 +947,7 @@ impl Shell {
                             .min_w_0()
                             .set(Type::Code)
                             .child(div().min_w(px(7.3 * if dir.is_empty() { 0. } else { (dir.chars().count() + 1).min(6) as f32 })).flex_shrink(20.0).truncate().text_color(p.tertiary).child(if dir.is_empty() { String::new() } else { format!("{dir}/") }))
-                            .child(div().min_w_0().flex_shrink(1.0).truncate().text_color(p.label).child(name.to_owned())),
+                            .child(file_name(name).flex_shrink(1.0).text_color(p.label)),
                     )
                     .children(remarked.filter(|n| *n > 0).map(|n| {
                         h_flex().flex_shrink_0().gap(px(3.)).set(Type::Subheadline).text_color(p.secondary).child(gpui_kit::component::Icon::empty().path("icons/message-square.svg").size(px(12.))).child(n.to_string())
@@ -1078,7 +1082,7 @@ impl Shell {
                             .justify_center()
                             .child(gpui_kit::component::Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(14.)).text_color(if is_dir { p.secondary } else { p.tertiary })),
                     )
-                    .child(div().flex_1().min_w_0().overflow_hidden().set(Type::Callout).text_color(status.filter(|(l, _)| *l != "M").map_or(p.label, |(_, ink)| ink)).truncate().child(row.name))
+                    .child(file_name(&row.name).flex_1().set(Type::Callout).text_color(status.filter(|(l, _)| *l != "M").map_or(p.label, |(_, ink)| ink)))
                     .children(status.map(|(letter, ink)| div().flex_shrink_0().ml_2().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(letter)))
                     .when(holds_changes, |d| d.child(div().flex_shrink_0().ml_2().size(px(5.)).rounded_full().bg(p.tertiary)));
             // a right click: download it, show it, copy its path.

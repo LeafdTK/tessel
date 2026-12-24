@@ -132,7 +132,7 @@ impl Shell {
                     .when(!open, |d| d.hover(|d| d.bg(p.hover)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_found(path.clone(), None, cx)))
                     .child(Icon::empty().path(format!("icons/{}.svg", file_icon(name))).size(theme::z(14.)).text_color(p.tertiary))
-                    .child(div().flex_shrink_0().max_w(relative(0.7)).truncate().set(Type::Callout).text_color(p.label).child(name.to_owned()))
+                    .child(super::panel::file_name(name).flex_shrink_0().max_w(relative(0.7)).set(Type::Callout).text_color(p.label))
                     .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(dir.to_owned())),
             );
             for l in &f.lines {
