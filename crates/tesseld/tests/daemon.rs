@@ -5716,6 +5716,21 @@ async fn the_main_agent_proposes_a_team_and_only_a_person_sets_it_up() {
 }
 
 #[tokio::test]
+async fn the_main_agent_hears_how_work_it_gave_a_team_went() {
+    let w = Working::start(|_| {}).await;
+    write_team(&w.cfg.paths.home, "finder", "name: Finder", &[("look", "name: Look around\nsteps: [\"Look\"]\n")]);
+    let c = w.person().await;
+    let (foreman, _) = foreman_and_worker(&w, &c).await;
+    assert_eq!(w.asks(foreman, &Request::TeamCall { workflow: "finder/look".into(), with: Default::default() }).await, "yes");
+    let run = list(&c).await.into_iter().find(|s| s.run.as_ref().is_some_and(|r| r.caller == Some(foreman))).unwrap().id;
+    until(&c, run, "its agent", |s| s.warm).await;
+    c.request(Request::SessionInterrupt { cmd_id: Uuid::new_v4(), session: run }).await.unwrap();
+    run_of(&c, run, "the end of the run", |r| r.done()).await;
+    until(&c, foreman, "the main agent to be told", |s| s.queued.iter().any(|q| q.starts_with("Look around is stopped early"))).await;
+    w.stop().await;
+}
+
+#[tokio::test]
 async fn a_team_the_person_doesnt_want_is_gone_and_the_main_agent_hears() {
     let w = Working::start(|_| {}).await;
     let home = w.cfg.paths.home.clone();

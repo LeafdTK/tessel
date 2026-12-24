@@ -372,7 +372,7 @@ impl Hub {
             self.start_step(*id);
         }
         if waiting.is_empty()
-            && let Some(lead) = caller.filter(|c| load_leads(&self.cfg.paths.home).values().any(|l| l == c) && self.sessions.contains_key(c))
+            && let Some(lead) = caller.filter(|c| (load_leads(&self.cfg.paths.home).values().any(|l| l == c) || self.is_foreman(*c)) && self.sessions.contains_key(c))
         {
             let text = format!("{name} is {went}\n\nTell the person what matters about it in a line or two.");
             if let Err(e) = self.tell_chat(lead, text) {
