@@ -140,7 +140,7 @@ impl Hub {
             return None;
         }
         let Some((team, _)) = self.team_of(session).ok()? else { return Some(Reach { only: Vec::new(), each: false }) };
-        let Some(access) = &team.access else { return (!team.light).then(|| Reach { only: Vec::new(), each: false }) };
+        let Some(access) = &team.access else { return Some(Reach { only: Vec::new(), each: false }) };
         let only: Vec<String> = access.servers.get(id)?.iter().map(|t| as_claude_names(t)).collect();
         Some(Reach { each: access.private && only.is_empty(), only })
     }

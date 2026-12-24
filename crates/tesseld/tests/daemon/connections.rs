@@ -601,6 +601,15 @@ async fn a_team_gets_what_its_file_lists_and_no_more_than_the_mode() {
     decide(&c, s, &asks, YES).await;
     assert_eq!(w.asks(s, &call("list_issues", json!({}))).await, "yes");
 
+    write_team(&home, "quick", "name: Quick\nlight: true\n", &[("look", "name: Look\nsteps: [\"Look\"]\n")]);
+    let light = run_team(&c, "quick/look").await;
+    until(&c, light, "its agent", |s| s.warm).await;
+    hears(&w, light, r#""args":["mcp","notes"]"#).await;
+    let args = told(&w, light, "args");
+    assert!(args.contains("mcp__tessel-notes") && args.contains("--strict-mcp-config"), "a light team leaves out your own tools, not the connections: {args}");
+    let said = w.asks_all(light, &all).await;
+    assert!(said[0]["yes"].is_object() && said[1]["yes"].is_object() && said[2]["yes"].is_object() && said[3]["no"].is_string(), "{said:?}");
+
     let repo = home.join("vault");
     std::fs::create_dir_all(repo.join(".tessel")).unwrap();
     std::fs::write(repo.join(".tessel/settings.toml"), "[sandbox]\nsealed = true\n").unwrap();
