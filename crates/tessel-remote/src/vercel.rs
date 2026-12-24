@@ -126,6 +126,43 @@ pub fn save_token(token: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+const HEADERS_DIR: &str = "tessel-vercel-";
+
+struct Headers(PathBuf);
+
+impl Headers {
+    fn write(token: &str, extra: &[(&str, &str)]) -> std::io::Result<Headers> {
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        SWEPT.call_once(|| sweep(&std::env::temp_dir(), Duration::from_secs(3600)));
+        let dir = std::env::temp_dir().join(format!("{HEADERS_DIR}{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let made = Headers(dir.join(format!("{:x}.cfg", rand_u64())));
+        let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&made.0)?;
+        writeln!(f, "header = \"Authorization: Bearer {token}\"")?;
+        for (k, v) in extra {
+            writeln!(f, "header = \"{k}: {v}\"")?;
+        }
+        Ok(made)
+    }
+}
+
+impl Drop for Headers {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn sweep(tmp: &Path, idle: Duration) {
+    for e in std::fs::read_dir(tmp).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let ours = name.to_str().and_then(|n| n.strip_prefix(HEADERS_DIR)).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let old = e.metadata().ok().filter(|m| m.is_dir()).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= idle);
+        if ours && old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 impl Account {
     pub fn load(home: &Path, sandbox: &Sandbox) -> anyhow::Result<Account> {
         let token = token().context("no vercel token: `tesselctl secret vercel`, or paste one in Settings › Hosts")?;
@@ -137,20 +174,11 @@ impl Account {
 
     /// one call to the api: the token goes to curl in a file only its owner reads, never in an argument.
     async fn call(&self, method: &str, path: &str, body: Option<Vec<u8>>, content_type: &str, extra: &[(&str, &str)], limit: u64) -> anyhow::Result<(u16, Vec<u8>)> {
-        let dir = std::env::temp_dir().join(format!("tessel-vercel-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let cfg = dir.join(format!("{:x}.cfg", rand_u64()));
-        {
-            let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&cfg)?;
-            writeln!(f, "header = \"Authorization: Bearer {}\"", self.token)?;
-            for (k, v) in extra {
-                writeln!(f, "header = \"{k}: {v}\"")?;
-            }
-        }
+        let cfg = Headers::write(&self.token, extra)?;
         let sep = if path.contains('?') { '&' } else { '?' };
         let url = format!("https://api.vercel.com{path}{sep}teamId={}", self.team);
         let mut cmd = tokio::process::Command::new("curl");
-        cmd.args(["-sS", "-m", &limit.to_string(), "-K"]).arg(&cfg).args(["-X", method, "-w", "\n%{http_code}", "-H", &format!("Content-Type: {content_type}")]);
+        cmd.args(["-sS", "-m", &limit.to_string(), "-K"]).arg(&cfg.0).args(["-X", method, "-w", "\n%{http_code}", "-H", &format!("Content-Type: {content_type}")]);
         if body.is_some() {
             cmd.args(["--data-binary", "@-"]);
         }
@@ -165,7 +193,7 @@ impl Account {
             let _ = stdin.shutdown().await;
         });
         let out = child.wait_with_output().await;
-        let _ = std::fs::remove_file(&cfg);
+        drop(cfg);
         feed.abort();
         let out = out?;
         anyhow::ensure!(out.status.success(), "reaching vercel: {}", String::from_utf8_lossy(&out.stderr).trim());
@@ -396,19 +424,12 @@ impl Account {
 
     async fn upload_once(&self, session: &str, dir: &str, tgz: &[u8], say: &mut (dyn FnMut(Said) + Send)) -> anyhow::Result<()> {
         use tokio::io::AsyncWriteExt;
-        let tmp = std::env::temp_dir().join(format!("tessel-vercel-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp)?;
-        let cfg = tmp.join(format!("{:x}.cfg", rand_u64()));
-        {
-            let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&cfg)?;
-            writeln!(f, "header = \"Authorization: Bearer {}\"", self.token)?;
-            writeln!(f, "header = \"x-cwd: {dir}\"")?;
-        }
+        let cfg = Headers::write(&self.token, &[("x-cwd", dir)])?;
         let url = format!("https://api.vercel.com/v2/sandboxes/sessions/{session}/fs/write?teamId={}", self.team);
         let mut cmd = tokio::process::Command::new("curl");
         // slower than a byte a second for 20 seconds is stuck, not slow.
         cmd.args(["-sS", "-m", "600", "--speed-limit", "1", "--speed-time", "20", "-K"])
-            .arg(&cfg)
+            .arg(&cfg.0)
             .args(["-X", "POST", "-w", "\n%{http_code}", "-H", "Content-Type: application/gzip", "--data-binary", "@-"])
             .arg(&url)
             .stdin(std::process::Stdio::piped())
@@ -447,7 +468,7 @@ impl Account {
                 }
             }
         };
-        let _ = std::fs::remove_file(&cfg);
+        drop(cfg);
         feed.abort();
         let out = out?;
         anyhow::ensure!(out.status.success(), "copying files: {}", String::from_utf8_lossy(&out.stderr).trim());
@@ -1054,5 +1075,33 @@ mod key_tests {
             assert_eq!(rules[0]["transform"][0]["headers"]["authorization"], "Bearer xapp-1");
             assert!(rules[1].get("match").is_none() && rules[1]["transform"][0]["headers"]["authorization"] == "Bearer xoxb-1", "everything else gets the bot's key, not a refusal");
         }
+    }
+}
+
+#[cfg(test)]
+mod headers_tests {
+    use super::*;
+
+    #[test]
+    fn a_token_file_goes_when_its_call_is_cut_short() {
+        let made = Headers::write("secret", &[("x-cwd", "/work")]).unwrap();
+        let path = made.0.clone();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "header = \"Authorization: Bearer secret\"\nheader = \"x-cwd: /work\"\n");
+        drop(made);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn folders_left_by_a_killed_process_are_swept() {
+        let tmp = std::env::temp_dir().join(format!("tessel-sweep-{:x}", rand_u64()));
+        for d in ["tessel-vercel-12", "tessel-vercel-notes", "other"] {
+            std::fs::create_dir_all(tmp.join(d)).unwrap();
+        }
+        sweep(&tmp, Duration::from_secs(3600));
+        assert!(tmp.join("tessel-vercel-12").exists(), "one still in use stays");
+        sweep(&tmp, Duration::ZERO);
+        let left = ["tessel-vercel-12", "tessel-vercel-notes", "other"].map(|d| tmp.join(d).exists());
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(left, [false, true, true]);
     }
 }
