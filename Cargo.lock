@@ -9192,6 +9192,7 @@ dependencies = [
  "tessel-rich",
  "tessel-term",
  "tokio",
+ "url",
  "uuid",
 ]
 

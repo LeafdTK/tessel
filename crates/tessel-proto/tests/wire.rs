@@ -182,6 +182,7 @@ fn every_event_round_trips() {
         Event::PendingChanged { session: sid(), pending: vec![] },
         Event::Lagged,
         Event::Teams,
+        Event::Connections,
     ];
     for ev in all {
         round_trip(&Envelope::Ev { ev });

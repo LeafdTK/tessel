@@ -1679,6 +1679,7 @@ pub enum Event {
         entry: crate::task::TaskEvent,
     },
     Teams,
+    Connections,
     /// the engine changed: found, installing, installed (to everyone).
     BrowserEngine {
         engine: crate::BrowserEngine,

@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 
 pub mod clicks;
 pub(crate) mod demo;
+mod connections;
 mod spent;
 pub(crate) mod goal;
 pub(crate) mod teams;
@@ -683,7 +684,11 @@ const SCREENS: &[Screen] = &[
     Screen { name: "settings-models", launch: Launch::default, calls: &[("app.settings", r#"{"section": "models"}"#)] },
     Screen { name: "settings-terminal", launch: Launch::default, calls: &[("app.settings", r#"{"section": "terminal"}"#)] },
     Screen { name: "settings-agents", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
-    Screen { name: "settings-agents-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
+    Screen { name: "now-connection", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "now"}"#)] },
+    Screen { name: "connections-first", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
+    Screen { name: "connections-open", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
+    Screen { name: "connections-key", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
+    Screen { name: "connections-adding", launch: Launch::default, calls: &[("app.settings", r#"{"section": "connections"}"#)] },
     Screen { name: "settings-agents-end", launch: Launch::default, calls: &[("app.settings", r#"{"section": "agents"}"#)] },
     Screen { name: "settings-scripts", launch: || Launch { open: Some("00000000-0000-0000-0000-000000000001".into()), ..Default::default() }, calls: &[("app.settings", r#"{"section": "scripts"}"#)] },
     Screen { name: "settings-hosts", launch: Launch::default, calls: &[("app.settings", r#"{"section": "hosts"}"#)] },
@@ -962,10 +967,20 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     if let Some(form) = match screen.name {
         "settings-design-adding" => Some("design"),
         "settings-you-adding" => Some("link"),
-        "settings-agents-adding" => Some("mcp"),
+        "connections-adding" => Some("connection"),
         _ => None,
     } {
         let _ = window.update(cx, |s, _, _| s.settings_adding = Some(form));
+    }
+    if screen.name == "now-connection" || screen.name.starts_with("connections-") {
+        let _ = events.send(UiEvent::Answer { tag: "teams", result: Ok(teams::answer("teams")) });
+        let _ = events.send(UiEvent::Answer { tag: "connections", result: Ok(connections::answer(screen.name)) });
+        settle(cx, &window);
+        let _ = window.update(cx, |s, _, _| s.connection_page.open = match screen.name {
+            "connections-open" => Some("linear".into()),
+            "connections-key" => Some("stripe".into()),
+            _ => None,
+        });
     }
     if screen.name.starts_with("settings-usage") {
         let _ = events.send(UiEvent::Answer { tag: "teams", result: Ok(teams::answer(screen.name)) });

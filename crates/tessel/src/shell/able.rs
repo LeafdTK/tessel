@@ -7,7 +7,7 @@ const VERBS: [&str; 47] = [
 ];
 const BETWEEN: [&str; 5] = ["to", "from", "in", "on", "for"];
 const AS_IT_IS: [&str; 6] = ["and", "or", "by", "with", "as", "of"];
-const ONE_AND_MANY: [&str; 14] = ["all", "mail", "email", "data", "metadata", "history", "info", "information", "content", "feedback", "me", "usage", "text", "media"];
+const ONE_AND_MANY: [&str; 15] = ["documentation", "all", "mail", "email", "data", "metadata", "history", "info", "information", "content", "feedback", "me", "usage", "text", "media"];
 
 pub(crate) fn able(server: &str, tools: &[String]) -> String {
     let home = words(server.rsplit("__").next().unwrap_or(server));
@@ -45,6 +45,16 @@ pub(crate) fn able(server: &str, tools: &[String]) -> String {
     said
 }
 
+pub(crate) fn plain(tool: &str, server: &str) -> String {
+    let (verb, what) = parts(tool, &words(server));
+    format!("{verb} {}", what.join(" ")).trim_end().to_owned()
+}
+
+pub(crate) fn object(tool: &str, server: &str) -> String {
+    let (verb, what) = act(tool, &words(server));
+    if what.is_empty() { verb } else { what }
+}
+
 fn words(name: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut low = false;
@@ -62,17 +72,24 @@ fn words(name: &str) -> Vec<String> {
 }
 
 fn act(tool: &str, home: &[String]) -> (String, String) {
+    let (verb, what) = parts(tool, home);
+    let said = if verb == "use" { what.join(" ") } else { many(&what) };
+    (verb, said)
+}
+
+fn parts(tool: &str, home: &[String]) -> (String, Vec<String>) {
     let all = words(tool.rsplit("__").next().unwrap_or(tool));
     let mut said = all.strip_prefix(home).filter(|rest| !rest.is_empty()).unwrap_or(&all).to_vec();
     let verb = |w: &String| PLAIN.iter().find(|(raw, _)| raw == w).map(|(_, plain)| *plain).or_else(|| VERBS.iter().find(|v| *v == w).copied());
     if let Some(v) = said.first().and_then(verb) {
-        return (v.to_owned(), many(&said[1..]));
+        said.remove(0);
+        return (v.to_owned(), said);
     }
     if let Some(v) = said.last().and_then(verb) {
         said.pop();
-        return (v.to_owned(), many(&said));
+        return (v.to_owned(), said);
     }
-    ("use".into(), said.join(" "))
+    ("use".into(), said)
 }
 
 fn many(what: &[String]) -> String {
@@ -96,7 +113,16 @@ fn plural(w: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::able;
+    use super::{able, object, plain};
+
+    #[test]
+    fn one_tool_reads_like_one_thing_done() {
+        assert_eq!(plain("update_issue", "linear"), "update issue");
+        assert_eq!(plain("linear_list_issues", "linear"), "list issues");
+        assert_eq!(object("get_document", "linear"), "documents");
+        assert_eq!(object("search_documentation", "linear"), "documentation");
+        assert_eq!(object("search", "linear"), "search");
+    }
 
     #[test]
     fn what_a_server_lets_it_do_reads_like_a_sentence() {

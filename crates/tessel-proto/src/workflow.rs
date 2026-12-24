@@ -37,6 +37,7 @@ pub enum Trigger {
     Cron { at: String },
     Files { folder: String, paths: Vec<String> },
     Label { repo: String, label: String },
+    Event { event: String },
     #[serde(other)]
     Unknown,
 }
@@ -58,6 +59,10 @@ impl Trigger {
             Trigger::Cron { at } => format!("on a schedule ({at})"),
             Trigger::Files { paths, .. } => format!("when {} change", paths.join(", ")),
             Trigger::Label { repo, label } => format!("when an issue in {repo} is labeled {label}"),
+            Trigger::Event { event } => match event.split_once('/') {
+                Some((connection, what)) => format!("on {} from {connection}", what.replace(['-', '_'], " ")),
+                None => format!("on {event}"),
+            },
             Trigger::Unknown => "on something this version doesn't know".into(),
         }
     }

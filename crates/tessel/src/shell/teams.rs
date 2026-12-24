@@ -146,7 +146,30 @@ pub(crate) fn starts_when(t: &Trigger) -> String {
         Trigger::Cron { at } => cron_words(at),
         Trigger::Files { paths, .. } => format!("When {} changes", paths.join(" or ")),
         Trigger::Label { label, .. } => format!("When an issue is labeled {label}"),
+        Trigger::Event { event } => {
+            let (connection, what) = event.split_once('/').unwrap_or(("", event));
+            let what = what.replace(['-', '_'], " ");
+            if connection.is_empty() { format!("On {what}") } else { format!("On {what} in {}", sentence(connection)) }
+        }
         Trigger::Unknown => "By itself".into(),
+    }
+}
+
+impl Shell {
+    pub(crate) fn starts(&self, t: &Trigger) -> String {
+        let named = match t {
+            Trigger::Event { event } => self.connection_page.happening(event),
+            _ => None,
+        };
+        named.map_or_else(|| starts_when(t), |name| format!("When {}", lowered(name)))
+    }
+}
+
+fn lowered(s: &str) -> String {
+    let mut all = s.chars();
+    match (all.next(), all.clone().next()) {
+        (Some(first), next) if next.is_none_or(|n| !n.is_uppercase()) => first.to_lowercase().chain(all).collect(),
+        _ => s.to_owned(),
     }
 }
 
@@ -512,7 +535,7 @@ impl Shell {
             return (Some((j.mark, j.live)), said);
         }
         if let Some(on) = t.workflows.iter().flat_map(|w| &w.on).next() {
-            return (None, starts_when(on));
+            return (None, self.starts(on));
         }
         match s.jobs.iter().map(|j| j.at_ms).max() {
             Some(at) => (None, format!("Last worked {} ago", super::stage::age_of(at, now_ms()))),
@@ -980,7 +1003,7 @@ impl Shell {
             .workflows
             .iter()
             .filter(|w| !w.on.is_empty())
-            .map(|w| v_flex().w_full().child(div().truncate().set(Type::Body).text_color(p.label).child(joined(&w.on.iter().map(starts_when).collect::<Vec<_>>()))).child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(w.name.clone())).into_any_element())
+            .map(|w| v_flex().w_full().child(div().truncate().set(Type::Body).text_color(p.label).child(joined(&w.on.iter().map(|on| self.starts(on)).collect::<Vec<_>>()))).child(div().truncate().set(Type::Subheadline).text_color(p.secondary).child(w.name.clone())).into_any_element())
             .collect();
         if !when.is_empty() {
             out.push(rail_part(&p, "Schedule", None, when));

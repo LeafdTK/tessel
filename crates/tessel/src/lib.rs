@@ -3,6 +3,7 @@
 //! a library with a small launcher (`main.rs`) so that the ui tests and the
 //! benchmark harness can reach the same code the real app runs.
 
+mod back;
 pub mod bridge;
 pub mod commands;
 pub mod drops;

@@ -1845,6 +1845,7 @@ async fn follow_events(events: &mut Events, json: bool) {
                 }
             }
             Event::Teams => println!("teams changed"),
+            Event::Connections => println!("connections changed"),
             Event::Lagged => println!("!! fell behind; events were dropped. run again for a fresh view."),
             Event::Ui { window, kind, .. } => println!("window {window}: {kind}"),
             Event::Settings { settings } => println!("settings: {}", serde_json::to_string(&settings).unwrap_or_default()),

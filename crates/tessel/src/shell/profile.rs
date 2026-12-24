@@ -8,9 +8,6 @@ pub(crate) struct ProfileForm {
     pub link_name: Entity<InputState>,
     pub link_url: Entity<InputState>,
     pub link_note: Entity<InputState>,
-    pub mcp_name: Entity<InputState>,
-    pub mcp_target: Entity<InputState>,
-    pub mcp_auth: Entity<InputState>,
     pub github_asker: Entity<InputState>,
     pub slack_asker: Entity<InputState>,
 }
@@ -22,44 +19,10 @@ impl ProfileForm {
             link_name: cx.new(|cx| InputState::new(window, cx).placeholder("Platform docs")),
             link_url: cx.new(|cx| InputState::new(window, cx).placeholder("https://docs.example.com")),
             link_note: cx.new(|cx| InputState::new(window, cx).placeholder("Optional")),
-            mcp_name: cx.new(|cx| InputState::new(window, cx).placeholder("linear")),
-            mcp_target: cx.new(|cx| InputState::new(window, cx).placeholder("https://mcp.linear.app/mcp")),
-            mcp_auth: cx.new(|cx| InputState::new(window, cx).placeholder("Optional: a token, or the whole header value").masked(true)),
             github_asker: cx.new(|cx| InputState::new(window, cx).placeholder("GitHub login")),
             slack_asker: cx.new(|cx| InputState::new(window, cx).placeholder("Slack member ID, like U0123ABCD")),
         }
     }
-}
-
-pub(crate) fn server_from(name: &str, target: &str, auth: &str) -> Result<McpServer, String> {
-    let (name, target, auth) = (name.trim(), target.trim(), auth.trim());
-    if name.is_empty() || target.is_empty() {
-        return Err("A server needs a name and its address or command.".into());
-    }
-    let mut server = McpServer { name: name.to_owned(), ..Default::default() };
-    if server.slug().is_empty() {
-        return Err("Give the server a name with letters or numbers in it.".into());
-    }
-    if server.slug() == "tessel" {
-        return Err("tessel is the name of tessel's own tools; pick another.".into());
-    }
-    if target.starts_with("http://") || target.starts_with("https://") {
-        server.url = target.to_owned();
-        if !auth.is_empty() {
-            let value = if auth.contains(' ') { auth.to_owned() } else { format!("Bearer {auth}") };
-            server.headers.insert("Authorization".into(), value);
-        }
-    } else {
-        let Some(words) = shlex::split(target).filter(|w| !w.is_empty()) else {
-            return Err("That command has an unclosed quote.".into());
-        };
-        if !auth.is_empty() {
-            return Err("An Authorization header is for servers at a URL; a command takes its secrets from Keys.".into());
-        }
-        server.command = words[0].clone();
-        server.args = words[1..].to_vec();
-    }
-    Ok(server)
 }
 
 pub(crate) fn link_from(name: &str, url: &str, note: &str) -> Result<Link, String> {
@@ -92,15 +55,6 @@ pub(crate) fn with_asker(mut p: Profile, who: String, slack: bool) -> Profile {
     let list = if slack { &mut p.slack_askers } else { &mut p.github_askers };
     if !list.iter().any(|a| a.eq_ignore_ascii_case(&who)) {
         list.push(who);
-    }
-    p
-}
-
-pub(crate) fn with_server(mut p: Profile, server: McpServer) -> Profile {
-    let slug = server.slug();
-    match p.mcp.iter_mut().find(|m| m.slug() == slug) {
-        Some(old) => *old = server,
-        None => p.mcp.push(server),
     }
     p
 }
@@ -159,24 +113,6 @@ impl Shell {
                 }
                 self.settings_adding = None;
                 self.save_profile(|p| with_link(p, link), cx);
-            }
-            Err(e) => {
-                self.error = Some(e);
-                cx.notify();
-            }
-        }
-    }
-
-    fn add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let f = &self.profile_inputs;
-        let read = |e: &Entity<InputState>| e.read(cx).value().to_string();
-        match server_from(&read(&f.mcp_name), &read(&f.mcp_target), &read(&f.mcp_auth)) {
-            Ok(server) => {
-                for e in [f.mcp_name.clone(), f.mcp_target.clone(), f.mcp_auth.clone()] {
-                    e.update(cx, |s, cx| s.set_value("", window, cx));
-                }
-                self.settings_adding = None;
-                self.save_profile(|p| with_server(p, server), cx);
             }
             Err(e) => {
                 self.error = Some(e);
@@ -322,23 +258,17 @@ impl Shell {
     pub(crate) fn agents_profile(&self, cx: &mut Context<Self>) -> Div {
         use super::cards::*;
         let p = self.palette.get();
-        let page = v_flex().gap(theme::z(12.));
-        let Some(profile) = &self.profile else { return page };
-        let f = &self.profile_inputs;
-        let adding = self.settings_adding;
+        if self.profile.is_none() {
+            return div();
+        }
+        div().child(card(&p, "profile-askers", "People who can assign work", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx))))
+    }
 
+    pub(crate) fn older_servers(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use super::cards::*;
+        let p = self.palette.get();
+        let profile = self.profile.as_ref().filter(|x| !x.mcp.is_empty())?;
         let mut tools = card_body();
-        if adding == Some("mcp") {
-            tools = tools.child(
-                inset(&p, "mcp-form")
-                    .child(h_flex().gap(theme::z(8.)).child(div().w(theme::z(180.)).child(field(&p, "Name", input(&p, &f.mcp_name, "mcp-name")))).child(field(&p, "URL or command", input(&p, &f.mcp_target, "mcp-target"))))
-                    .child(field(&p, "Authorization header", input(&p, &f.mcp_auth, "mcp-auth")))
-                    .child(h_flex().justify_end().gap(theme::z(8.)).child(self.adding_cancel("mcp-cancel", cx)).child(button(&p, "mcp-add", "Add server", None, theme::when(filled(&f.mcp_name, cx) && filled(&f.mcp_target, cx), theme::ButtonKind::Primary)).on_click(cx.listener(|this, _, window, cx| this.add_server(window, cx))))),
-            );
-        }
-        if profile.mcp.is_empty() && adding != Some("mcp") {
-            tools = tools.child(empty(&p, "No servers yet."));
-        }
         for (i, m) in profile.mcp.iter().enumerate() {
             let slug = m.slug();
             let id = format!("profile-mcp-{slug}");
@@ -365,8 +295,13 @@ impl Shell {
                     }))),
             );
         }
-        let tools = card(&p, "profile-mcp", "MCP servers", self.adding_open("mcp-new", "Add", "mcp", cx).into_iter().collect()).child(tools);
+        Some(card(&p, "profile-mcp", "Added before", vec![]).child(tools).into_any_element())
+    }
 
+    pub(crate) fn claude_servers(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use super::cards::*;
+        let p = self.palette.get();
+        let profile = self.profile.as_ref()?;
         let on = profile.claude_servers;
         let switch = gpui_kit::component::switch::Switch::new("profile-claude-servers").checked(on).on_click(cx.listener(|this, on: &bool, _, cx| {
             let on = *on;
@@ -407,17 +342,14 @@ impl Shell {
                 }
             }
         }
-        let claude = card(&p, "profile-claude", "MCP servers from Claude Code", vec![switch.into_any_element()]).child(claude);
-
-        let askers = card(&p, "profile-askers", "People who can assign work", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)));
-
-        page.child(tools).child(claude).child(askers)
+        Some(card(&p, "profile-claude", "From Claude Code", vec![switch.into_any_element()]).child(claude).into_any_element())
     }
 
     pub(crate) fn fill_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(about) = self.profile_fill.take() {
             self.profile_inputs.about.update(cx, |s, cx| s.set_value(about, window, cx));
         }
+        self.connection_fields(window, cx);
         if std::mem::take(&mut self.design_page.clear) {
             self.design_page.from.update(cx, |s, cx| s.set_value("", window, cx));
         }
@@ -427,6 +359,10 @@ impl Shell {
         match self.settings_section {
             "keys" => self.cmd(Cmd::Ask { tag: "keys", req: Request::Keys }),
             "design" => self.cmd(Cmd::Ask { tag: "designs", req: Request::Designs }),
+            "connections" => {
+                self.cmd(Cmd::Ask { tag: "connections", req: Request::Connections });
+                self.cmd(Cmd::Ask { tag: "profile", req: Request::Profile });
+            }
             "usage" => {
                 self.cmd(Cmd::Ask { tag: "usage", req: Request::Usage });
                 self.cmd(Cmd::Ask { tag: "usage.spent", req: Request::UsageSpent });
@@ -489,23 +425,8 @@ fn server_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{asker, link_from, server_from, with_asker, with_link, with_server, worst_first};
+    use super::{asker, link_from, with_asker, with_link, worst_first};
     use tessel_proto::profile::{FoundServer, Link, Profile};
-
-    #[test]
-    fn a_server_is_a_url_or_a_command() {
-        let http = server_from("Linear", " https://mcp.linear.app/mcp ", "lin_abc").unwrap();
-        assert_eq!((http.url.as_str(), http.headers.get("Authorization").map(String::as_str)), ("https://mcp.linear.app/mcp", Some("Bearer lin_abc")));
-        let basic = server_from("x", "https://x.dev/mcp", "Basic Zm9v").unwrap();
-        assert_eq!(basic.headers["Authorization"], "Basic Zm9v", "a full header is kept as typed");
-        let stdio = server_from("docs", "npx -y \"@acme/docs server\"", "").unwrap();
-        assert_eq!((stdio.command.as_str(), stdio.args.clone()), ("npx", vec!["-y".to_owned(), "@acme/docs server".to_owned()]));
-        assert!(server_from("Tessel", "https://x.dev", "").is_err(), "tessel's own tools keep their name");
-        assert!(server_from("!!", "https://x.dev", "").is_err());
-        assert!(server_from("a", "npx 'open", "").is_err());
-        assert!(server_from("a", "npx a", "secret").is_err(), "a header can't go to a command");
-        assert!(server_from("", "https://x.dev", "").is_err());
-    }
 
     #[test]
     fn a_server_that_needs_you_comes_first() {
@@ -526,10 +447,7 @@ mod tests {
 
     #[test]
     fn adding_again_by_the_same_name_replaces() {
-        let p = with_server(Profile::default(), server_from("Linear", "https://a.dev/mcp", "").unwrap());
-        let p = with_server(p, server_from("linear", "https://b.dev/mcp", "").unwrap());
-        assert_eq!(p.mcp.iter().map(|m| m.url.as_str()).collect::<Vec<_>>(), ["https://b.dev/mcp"]);
-        let p = with_link(p, link_from("Orchard docs", "https://a", "").unwrap());
+        let p = with_link(Profile::default(), link_from("Orchard docs", "https://a", "").unwrap());
         let p = with_link(p, link_from("orchard docs", "https://b", "the API").unwrap());
         assert_eq!(p.links, vec![Link { name: "orchard docs".into(), url: "https://b".into(), note: "the API".into() }]);
         assert!(link_from("x", " ", "").is_err());

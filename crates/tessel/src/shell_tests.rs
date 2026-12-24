@@ -3643,6 +3643,80 @@ fn a_card_glides_to_its_next_column(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_connection_is_added_signed_in_to_limited_and_removed(cx: &mut TestAppContext) {
+    use crate::back::Came;
+    use tessel_proto::Request;
+    use tessel_proto::connection::{Connection, Does, Mode, SignIn, Status, Tool, Use};
+    let mut rig = Rig::with_sessions(cx, session(1, "Fix login", RunState::Idle, None), vec![]);
+    rig.shell.update(cx, |s, cx| s.open_settings(cx));
+    rig.asked();
+    rig.click(cx, "settings-tab-connections");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "connections", req: Request::Connections })));
+    let tool = |name: &str, does: Does| Tool { name: name.into(), does, ..Default::default() };
+    let linear = Connection { id: "linear".into(), name: "Linear".into(), sign_in: SignIn::Browser, status: Status::SignIn, ..Default::default() };
+    let stripe = Connection { id: "stripe".into(), name: "Stripe".into(), sign_in: SignIn::Key, status: Status::SignIn, key_from: Some("https://example.com/keys".into()), ..Default::default() };
+    let answer = |on: Vec<Connection>, shelf: Vec<Connection>, uses: Vec<Use>, added: Option<&str>| UiEvent::Answer { tag: "connections", result: Ok(Response::Connections { connections: on, shelf, uses, added: added.map(Into::into) }) };
+    rig.feed(cx, vec![answer(vec![], vec![linear.clone(), stripe.clone()], vec![], None)]);
+    assert!(rig.exists(cx, "shelf-linear") && !rig.exists(cx, "connections-on"));
+
+    rig.click(cx, "connection-add-linear");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionAdd { id }, .. } if id == "linear")));
+    rig.click(cx, "connection-add-stripe");
+    assert!(rig.asked().is_empty(), "one at a time");
+    rig.feed(cx, vec![answer(vec![linear.clone()], vec![stripe.clone()], vec![], Some("linear"))]);
+    let asked = rig.asked();
+    let back = asked.iter().find_map(|c| if let Cmd::Ask { req: Request::ConnectionSignIn { id, back }, .. } = c { Some((id.clone(), back.clone())) } else { None }).expect("adding one that signs in goes straight to signing in");
+    assert!(back.0 == "linear" && back.1.starts_with("http://127.0.0.1:") && back.1.ends_with("/back"));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "connections", result: Ok(Response::ConnectionUrl { url: "http://evil.example/sign-in".into() }) }]);
+    assert!(rig.shell.read_with(cx, |s, _| s.error.as_deref().is_some_and(|e| e.contains("safe address")) && s.connection_page.away.is_none()));
+    rig.click(cx, "connection-sign-in-linear");
+    assert!(rig.exists(cx, "connection-stop-linear"));
+    rig.click(cx, "connection-stop-linear");
+    assert!(rig.exists(cx, "connection-sign-in-linear"), "waiting for the browser can be stopped");
+    rig.asked();
+    rig.shell.update(cx, |s, cx| s.connection_back("linear", Some(Came::Code { code: "c1".into(), state: "s1".into() }), cx));
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionSignedIn { id, code, state }, .. } if id == "linear" && code == "c1" && state == "s1")));
+
+    let ready = Connection { status: Status::On, tools: vec![tool("list_issues", Does::Read), tool("create_issue", Does::Write), tool("delete_issue", Does::Destroy)], events: vec![tessel_proto::connection::Happening { id: "assigned".into(), name: "An issue is assigned to you".into(), ..Default::default() }], ..linear.clone() };
+    let used = Use { at_ms: 1, connection: "linear".into(), tool: "create_issue".into(), does: Does::Write, session: None, by: "Engineer".into(), failed: None };
+    rig.feed(cx, vec![answer(vec![ready.clone()], vec![stripe.clone()], vec![used], None)]);
+    assert!(rig.exists(cx, "connection-tools") && rig.exists(cx, "connection-lately") && !rig.exists(cx, "connection-sign-in-linear"));
+    let on = |event: &str| tessel_proto::Trigger::Event { event: event.into() };
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.starts(&on("linear/assigned"))), "When an issue is assigned to you");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.starts(&on("mail/new-reply"))), "On new reply in Mail", "one it doesn't know still reads");
+    rig.click(cx, "connection-mode-ask");
+    assert!(rig.asked().is_empty(), "it's that already");
+    rig.click(cx, "connection-mode-read");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionMode { id, mode: Mode::Read }, .. } if id == "linear")));
+    rig.click(cx, "connection-rm-linear");
+    assert!(rig.asked().is_empty(), "removing takes a second click");
+    rig.click(cx, "connection-rm-linear");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionRemove { id }, .. } if id == "linear")));
+
+    let cut_off = Connection { teams: vec!["engineering".into()], ..linear.clone() };
+    rig.feed(cx, vec![answer(vec![cut_off], vec![], vec![], None)]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.connection_page.waiting().len()), 1, "a team waits on it");
+    rig.feed(cx, vec![answer(vec![linear.clone()], vec![], vec![], None)]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.connection_page.waiting().len()), 0, "nothing depends on it, so it isn't on Now");
+
+    rig.feed(cx, vec![answer(vec![stripe.clone()], vec![linear], vec![], Some("stripe"))]);
+    assert!(rig.asked().is_empty(), "a key is typed, so no browser opens");
+    rig.click(cx, "connection-key");
+    rig.typed(cx, "sk_test_1");
+    rig.click(cx, "connection-key-save");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionKey { id, key }, .. } if id == "stripe" && key == "sk_test_1")));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "connections", result: Err("Stripe didn't take that key".into()) }]);
+    assert!(!rig.shell.read_with(cx, |s, cx| s.connection_page.key.read(cx).value().is_empty()), "what was typed is still there to fix");
+
+    rig.click(cx, "connection-new");
+    rig.typed(cx, "Notes");
+    rig.click(cx, "connection-server");
+    rig.typed(cx, "https://notes.example.com/mcp");
+    rig.click(cx, "connection-form-add");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::ConnectionNew { name, server }, .. } if name == "Notes" && server == "https://notes.example.com/mcp")));
+}
+
+#[gpui_kit::test]
 fn designs_are_looked_at_added_chosen_and_removed(cx: &mut TestAppContext) {
     use tessel_proto::Request;
     use tessel_proto::design::{Design, DesignUse, Pattern, Token};
@@ -3994,20 +4068,6 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
     assert!(!rig.exists(cx, "profile-about-save"), "and nothing reads as unsaved");
     rig.click(cx, "settings-tab-agents");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "profile", req: tessel_proto::Request::Profile })), "the agents page reads it too");
-    rig.click(cx, "mcp-new");
-    rig.click(cx, "mcp-name");
-    rig.typed(cx, "Linear");
-    rig.click(cx, "mcp-target");
-    rig.typed(cx, "https://mcp.linear.app/mcp");
-    rig.click(cx, "mcp-add");
-    match rig.asked().as_slice() {
-        [Cmd::Ask { tag: "profile", req: tessel_proto::Request::ProfileSet { profile } }] => {
-            assert_eq!(profile.about, "I run Orchard, kubeops and tessel.", "the rest of the profile is kept");
-            assert_eq!(profile.links.len(), 1);
-            assert_eq!(profile.mcp.iter().map(|m| (m.slug(), m.url.as_str())).collect::<Vec<_>>(), [("linear".to_owned(), "https://mcp.linear.app/mcp")]);
-        }
-        other => panic!("{other:?}"),
-    }
     rig.click(cx, "settings-tab-you");
     rig.asked();
     rig.click(cx, "profile-link-orchard-docs-rm");

@@ -258,7 +258,7 @@ impl Shell {
                 .child(theme::side_icon(&p, icon))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
-        let need_count = self.tally(|x| self.on_board(x)).asking + if self.board_project.is_none() { self.teams_page.drafts.len() } else { 0 };
+        let need_count = self.tally(|x| self.on_board(x)).asking + if self.board_project.is_none() { self.teams_page.drafts.len() + self.connection_page.waiting().len() } else { 0 };
         let nav = v_flex()
             .flex_shrink_0()
             .gap(theme::z(1.))

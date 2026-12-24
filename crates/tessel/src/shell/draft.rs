@@ -1,15 +1,15 @@
 use super::board::page_card;
 use super::face::{Mood, face};
-use super::teams::{face_key, reach, starts_when, tile};
+use super::teams::{face_key, reach, tile};
 use super::*;
 use tessel_proto::Request;
 use tessel_proto::team::TeamDraft;
 
 const CARD_W: f32 = 640.;
 
-fn runs(d: &TeamDraft) -> String {
+fn runs(d: &TeamDraft, starts: impl Fn(&tessel_proto::Trigger) -> String) -> String {
     let mut all: Vec<String> = Vec::new();
-    for said in d.team.workflows.iter().flat_map(|w| w.on.iter().map(starts_when)) {
+    for said in d.team.workflows.iter().flat_map(|w| w.on.iter().map(&starts)) {
         if !all.contains(&said) {
             all.push(said);
         }
@@ -68,7 +68,7 @@ impl Shell {
                             .when(!m.does.is_empty(), |c| c.child(div().w_full().set(Type::Subheadline).line_height(theme::z(17.)).text_color(p.secondary).child(m.does.clone()))),
                     )
             })))
-            .child(line().pt(theme::z(14.)).flex().flex_col().gap(theme::z(8.)).child(told("Starts", vec![runs(d)])).child(told("Can use", can)))
+            .child(line().pt(theme::z(14.)).flex().flex_col().gap(theme::z(8.)).child(told("Starts", vec![runs(d, |on| self.starts(on))])).child(told("Can use", can)))
             .children(self.teams_page.wrong.clone().filter(|_| !busy).map(|w| div().w_full().set(Type::Body).text_color(p.failed).child(sentence(&w))))
             .child(h_flex().w_full().gap(theme::z(8.)).child(button(true, if busy { "Setting up…" } else { "Set it up" }, theme::when(!busy, theme::ButtonKind::Primary))).child(button(false, "Not now", theme::ButtonKind::Secondary)))
             .into_any_element()
@@ -106,10 +106,10 @@ mod tests {
         let flow = |on: Vec<Trigger>| tessel_proto::Workflow { on, ..Default::default() };
         let at = || Trigger::Cron { at: "0 8 * * 1-5".into() };
         let mut d = TeamDraft::default();
-        assert_eq!(runs(&d), "When you ask");
+        assert_eq!(runs(&d, super::super::teams::starts_when), "When you ask");
         d.team.workflows = vec![flow(vec![at()]), flow(vec![at()])];
-        assert_eq!(runs(&d), "Weekdays at 8:00");
+        assert_eq!(runs(&d, super::super::teams::starts_when), "Weekdays at 8:00");
         d.team.runs_a_day = Some(4);
-        assert_eq!(runs(&d), "Weekdays at 8:00, 4 a day at most");
+        assert_eq!(runs(&d, super::super::teams::starts_when), "Weekdays at 8:00, 4 a day at most");
     }
 }

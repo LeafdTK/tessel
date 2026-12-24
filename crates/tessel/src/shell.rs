@@ -53,6 +53,7 @@ mod slack;
 mod live;
 #[cfg(test)]
 pub(crate) use board::{Split, split_for_test as board_split_for_test};
+mod connections;
 mod designs;
 mod keys;
 mod profile;
@@ -386,6 +387,7 @@ pub struct Shell {
     pub(crate) board_teach: Entity<InputState>,
     pub(crate) key_inputs: keys::KeyForm,
     pub(crate) design_page: designs::DesignPage,
+    pub(crate) connection_page: connections::ConnectionPage,
     pub(crate) calendar_inputs: calendar::CalendarForm,
     pub(crate) calendar: tessel_proto::calendar::Calendar,
     pub(crate) profile_inputs: profile::ProfileForm,
@@ -599,6 +601,7 @@ impl Shell {
         let task_title = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe a change, paste a list or a spec, or an issue like #42…"));
         let key_inputs = keys::KeyForm::new(window, cx);
         let design_page = designs::DesignPage::new(window, cx);
+        let connection_page = connections::ConnectionPage::new(window, cx);
         let calendar_inputs = calendar::CalendarForm::new(window, cx);
         let profile_inputs = profile::ProfileForm::new(window, cx);
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
@@ -662,6 +665,21 @@ impl Shell {
                 InputEvent::PressEnter { .. } => this.design_add(cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
+            }),
+            cx.subscribe_in(&connection_page.key, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::PressEnter { .. } => this.connection_key(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+            cx.subscribe_in(&connection_page.server, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::PressEnter { .. } => this.connection_new(cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+            cx.subscribe_in(&connection_page.name, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&teams_page.search, window, |_, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
@@ -994,6 +1012,7 @@ impl Shell {
             board_files: Vec::new(),
             key_inputs,
             design_page,
+            connection_page,
             calendar_inputs,
             calendar: Default::default(),
             profile_inputs,
@@ -1283,6 +1302,7 @@ impl Shell {
                     self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 600 } });
                     self.ask_foreman(String::new());
                     self.ask_teams();
+                    self.cmd(Cmd::Ask { tag: "connections.quiet", req: tessel_proto::Request::Connections });
                 }
                 self.ask_deleted();
                 self.ask_workflows();
@@ -1463,6 +1483,7 @@ impl Shell {
             UiEvent::Call { call, cmd, args } => self.ui_calls.push((call, cmd, args)),
             UiEvent::Watched(w) => self.ui_watched = w,
             UiEvent::Teams => self.ask_teams(),
+            UiEvent::Connections => self.cmd(Cmd::Ask { tag: "connections.quiet", req: tessel_proto::Request::Connections }),
             UiEvent::DaemonSettings(d) => {
                 self.model.projects = d.projects.clone().unwrap_or_default();
                 self.notify_settings_came(d.notify.as_ref());
@@ -1554,6 +1575,12 @@ impl Shell {
             UiEvent::Answer { tag: "keys", result } => self.keys_answer(result),
             UiEvent::Answer { tag: tag @ ("teams" | "crew.save"), result } => self.teams_answer(tag, result, cx),
             UiEvent::Answer { tag: "designs", result } => self.designs_answer(result),
+            UiEvent::Answer { tag: "connections.quiet", result } => {
+                if result.is_ok() {
+                    self.connections_answer(result, cx);
+                }
+            }
+            UiEvent::Answer { tag: "connections", result } => self.connections_answer(result, cx),
             UiEvent::Answer { tag: "calendar", result } => self.calendar_answer(result),
             UiEvent::Calendar(calendar) => self.calendar = calendar,
             UiEvent::Answer { tag: "profile", result } => self.profile_answer(result, cx),
