@@ -4608,6 +4608,24 @@ fn a_running_task_is_steered_from_its_page(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_tasks_app_opens_from_its_page_and_its_link_can_be_copied(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "gb06"})).unwrap();
+    rig.asked();
+    rig.click(cx, "task-app-copy-gb06");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "app.link", req: Request::AppLink { task: Some(id), close: false, .. } } if id == "gb06")));
+    assert!(!rig.exists(cx, "task-app-open-gb06"), "asked once, not twice");
+    let link = Response::AppLink { url: Some("https://sb-x.vercel.run/?tessel=k".into()), port: 41000, running: true };
+    rig.feed(cx, vec![UiEvent::Answer { tag: "app.link", result: Ok(link) }]);
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("https://sb-x.vercel.run/?tessel=k"));
+    rig.click(cx, "task-app-open-gb06");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "app.link", result: Err("no dev server is running there".into()) }]);
+    assert!(rig.exists(cx, "task-app-open-gb06"));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.error.clone()).as_deref(), Some("no dev server is running there"));
+}
+
+#[gpui_kit::test]
 fn a_question_can_be_answered_as_soon_as_its_task_opens(cx: &mut TestAppContext) {
     use tessel_proto::task::TaskAct;
     let mut rig = watching(cx, "busy");

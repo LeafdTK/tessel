@@ -120,6 +120,7 @@ impl Hub {
             | Request::PrFeedback { session } => vec![(*session, Read)],
             Request::SessionCreate { parent, .. } => parent.iter().map(|s| (*s, Work)).collect(),
             Request::TaskCreate { from, .. } => from.iter().map(|s| (*s, Work)).collect(),
+            Request::AppLink { session, .. } => session.iter().map(|s| (*s, Work)).collect(),
             Request::TermOpen { session, .. } => session.iter().map(|s| (*s, Work)).collect(),
             Request::SessionSend { session, .. }
             | Request::SessionUnqueue { session, .. }

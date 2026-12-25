@@ -18,6 +18,7 @@ pub mod checkup;
 pub mod calendar;
 pub mod ci;
 pub mod connection;
+pub mod door;
 pub mod egress;
 pub mod held;
 pub mod evidence;

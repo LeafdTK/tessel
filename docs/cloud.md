@@ -168,6 +168,17 @@ commands, agents and the git identity.
   making it fails, and a task whose worker vanished is held saying so.
 - Planning stays on the hub: it's cheap.
 
+## Links to a dev server (running)
+
+"Open" and "Copy link" on a task's page, `tesselctl task link ID [PORT]`, or asking Escher (Slack DMs too).
+
+- A sandbox publishes ports 7734 to 7737 when it's made. One made before that gets them added while it runs (`PATCH /v2/sandboxes/NAME`, about 0.2 s, no restart). Each has its own `https://sb-….vercel.run`.
+- Nothing listens on them until a link is asked for. Then `door.rs` does, and passes on to one port on localhost: web pages, websockets, IPv4 or IPv6.
+- The link carries a key, kept in a cookie after the first visit. Without it: 401. The app never sees the key, and gets localhost as its host and origin, so dev servers that refuse unknown hosts work.
+- With no port given: whatever answers on `$TESSEL_PORT` to `+9`, then any other web server the workspace started. With nothing running, `[scripts.run.dev]` (or `[proof] serve`) is started in a terminal, and the page waits for it.
+- Four at a time in a sandbox; a fifth takes the oldest one's address. They last until closed (`--close`) or until the sandbox goes, when its task lands or is dropped.
+- On a computer that isn't a sandbox the link is `http://localhost:PORT`.
+
 ## Goals (running)
 
 - `tesselctl ask "…"` (or a chat in the app) talks to Escher. It

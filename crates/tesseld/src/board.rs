@@ -715,7 +715,8 @@ Hand wide reading or a part that stands on its own to a subagent when that saves
 A reviewer who hasn't seen any of this reads the whole change afterwards.\n\n\
 Your time goes on waiting for commands, so don't wait for nothing. Run anything that takes over a minute in the background and carry on with something else; you're told when it ends. Never sleep to wait for it: when there's nothing else left to do, wait on the thing itself. \
 Give each command a timeout close to what it should take, so one that hangs costs you a minute and not ten. Run checks that don't touch each other at the same time. \
-While you work, run only the checks for what you just changed; run every check your change can break once, at the end. After that tessel runs the whole set again itself, with the screenshots.";
+While you work, run only the checks for what you just changed; run every check your change can break once, at the end. After that tessel runs the whole set again itself, with the screenshots.\n\n\
+The person can open the app from this task: when the repository has something to look at in a browser, [scripts.run.dev] in .tessel/settings.toml starts it on $TESSEL_PORT. Add it when it's missing, and keep it working.";
 
 const JUST_ACTS: [&str; 2] = ["land it", "take it as it is"];
 

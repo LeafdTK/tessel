@@ -132,6 +132,7 @@ pub enum HubMsg {
     DesignAdded { client: ClientId, id: u64, result: Result<String, String> },
     DesignPut { client: ClientId, id: u64, result: Result<(), String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
+    AppFound { asked: door_state::Asked, found: Result<door_state::Found, String> },
     Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
@@ -407,6 +408,7 @@ pub struct Hub {
     pr_read: Arc<std::sync::Mutex<HashMap<SessionId, tessel_proto::PrFeedback>>>,
     /// each workspace's ten ports.
     ports: crate::setup::Ports,
+    doors: crate::door::Doors,
     /// the account's usage limits, as an agent last said them.
     usage: Vec<tessel_proto::UsageWindow>,
     meter: crate::meter::Meter,
@@ -488,6 +490,7 @@ impl Hub {
         tx: mpsc::UnboundedSender<HubMsg>,
     ) -> anyhow::Result<Self> {
         let ports_path = cfg.paths.home.join("ports.json");
+        let doors = crate::door::Doors::resume(&cfg.paths.home);
         let browser = {
             let tx = tx.clone();
             Arc::new(crate::browser::Browser::new(cfg.paths.home.clone(), Arc::new(move |ev| {
@@ -596,6 +599,7 @@ impl Hub {
             git_undo: Default::default(),
             pr_read: Default::default(),
             ports: crate::setup::Ports::load(ports_path),
+            doors,
             browser,
             browser_watch: HashMap::new(),
             usage: Vec::new(),
@@ -1106,6 +1110,7 @@ impl Hub {
             HubMsg::Seen { key, workflow, cwd, files } => self.files_seen(key, workflow, cwd, files),
             HubMsg::Labeled { workflow, cwd, trigger, issues } => self.labeled(workflow, cwd, trigger, issues),
             HubMsg::Walked { task, walked } => self.walked(task, *walked),
+            HubMsg::AppFound { asked, found } => self.app_found(asked, found),
             HubMsg::ProofIdle { session } => {
                 self.proving.remove(&session);
             }
@@ -2102,6 +2107,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return None;
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
+            Request::AppLink { task, session, port, close, routes } => return self.app_link(client, id, task, session, port, close, routes),
             Request::Learned { repo } => Ok(Response::Learned {
                 learned: match repo {
                     Some(repo) => crate::learned::told(&self.cfg.paths.home, &repo),
@@ -4257,6 +4263,9 @@ mod workers_state;
 
 #[path = "hub_look.rs"]
 mod look_state;
+
+#[path = "hub_door.rs"]
+mod door_state;
 
 #[path = "hub_goals.rs"]
 mod goals_state;

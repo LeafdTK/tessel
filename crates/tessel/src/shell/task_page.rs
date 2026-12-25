@@ -718,12 +718,65 @@ impl Shell {
         if !t.also.is_empty() {
             facts = facts.child(fact(&p, "Also in", told_text(&p, t.also.iter().map(|a| super::projects::folder_name(&a.repo)).collect::<Vec<_>>().join(", "))));
         }
+        if self.has_app(t) {
+            facts = facts.child(fact(&p, "App", self.app_fact(t, &p, cx)));
+        }
         let took = self.how_long(t, t.state.finished().then(|| self.goal_since(t)));
         facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
         if let Some(used) = self.used_text(std::iter::once(t)) {
             facts = facts.child(fact(&p, "Usage", told_text(&p, used)));
         }
         self.walk_results(t, cx).into_iter().chain([facts.into_any_element()]).chain(self.rail_checks(t, &p)).collect()
+    }
+
+    pub(crate) fn has_app(&self, t: &Task) -> bool {
+        let there = matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Review | TaskState::Landing | TaskState::Checking) || super::stage::pr_open(t);
+        there && !t.plan && !t.walk && (t.session.is_some() || t.worker.is_some())
+    }
+
+    fn app_fact(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.app_wanted.as_ref().is_some_and(|(id, _)| *id == t.id) {
+            return div().text_color(p.secondary).child("Opening…").into_any_element();
+        }
+        let ink = p.secondary;
+        let act = |id: &str, copy: bool, el: AnyElement| {
+            let task = t.id.clone();
+            h_flex()
+                .id(SharedString::from(format!("{id}-{task}")))
+                .test_support()
+                .gap(theme::z(6.))
+                .items_center()
+                .cursor_pointer()
+                .hover(move |d| d.text_color(ink))
+                .on_click(cx.listener(move |this, _, _, cx| this.want_app(task.clone(), copy, cx)))
+                .child(el)
+        };
+        h_flex()
+            .gap(theme::z(16.))
+            .items_center()
+            .child(act("task-app-open", false, h_flex().gap(theme::z(6.)).items_center().child("Open").child(glyph(p, "arrow-up-right")).into_any_element()))
+            .child(act("task-app-copy", true, div().child("Copy link").into_any_element()))
+            .into_any_element()
+    }
+
+    fn want_app(&mut self, task: String, copy: bool, cx: &mut Context<Self>) {
+        self.app_wanted = Some((task.clone(), copy));
+        self.cmd(Cmd::Ask { tag: "app.link", req: tessel_proto::Request::AppLink { task: Some(task), session: None, port: None, close: false, routes: Vec::new() } });
+        cx.notify();
+    }
+
+    pub(crate) fn app_link_answer(&mut self, result: Result<tessel_proto::Response, String>, cx: &mut Context<Self>) {
+        let Some((_, copy)) = self.app_wanted.take() else { return };
+        match result {
+            Ok(tessel_proto::Response::AppLink { url: Some(url), .. }) if copy => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+                self.say("Link copied.");
+            }
+            Ok(tessel_proto::Response::AppLink { url: Some(url), .. }) => super::open_url(cx, &url),
+            Ok(_) => {}
+            Err(e) => self.say(e),
+        }
+        cx.notify();
     }
 
     fn rail_checks(&self, t: &Task, p: &Palette) -> Option<AnyElement> {

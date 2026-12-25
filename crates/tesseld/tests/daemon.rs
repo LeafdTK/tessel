@@ -7473,3 +7473,40 @@ async fn a_persons_own_settings_take_effect_in_a_sealed_repository() {
     let scope = scopes.values().find(|s| s.session == Some(next.id)).unwrap();
     assert_eq!((scope.sealed, scope.allow.as_slice()), (true, &["registry.npmjs.org".to_owned()][..]), "a tighter seal doesn't wait");
 }
+
+#[tokio::test]
+async fn an_app_gets_a_link_and_its_dev_server_is_started_when_nothing_runs() {
+    let d = Daemon::start(&["plain+"; 2]).await;
+    let (c, _) = d.client().await;
+    let plain = task_repo(&d, "plain", "[proof]\nverify = \"true\"\n");
+    let s = create(&c, plain.to_str().unwrap(), Some("hi")).await;
+    let ask = |session, port, close, routes| Request::AppLink { task: None, session: Some(session), port, close, routes };
+    let no = c.request(ask(s.id, None, false, vec![])).await.unwrap_err().to_string();
+    assert!(no.contains("[scripts.run.dev]"), "{no}");
+
+    let repo = task_repo(&d, "site", "[scripts.run.dev]\ncommand = \"exec python3 -m http.server $TESSEL_PORT --bind 127.0.0.1\"\n");
+    let s = create(&c, repo.to_str().unwrap(), Some("hi")).await;
+    let gate = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let routes = vec![(gate, "https://sb-x.vercel.run".to_owned())];
+    let Response::AppLink { url: Some(url), port, running } = c.request(ask(s.id, None, false, routes)).await.unwrap() else { panic!() };
+    assert!(!running && url.starts_with("https://sb-x.vercel.run/?tessel="), "{url}");
+    let by = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let Response::AppLink { url: Some(again), port: at, running } = c.request(ask(s.id, None, false, vec![])).await.unwrap() else { panic!() };
+        assert_eq!((again.as_str(), at), (url.as_str(), port), "the same link, and its addresses are kept");
+        if running {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < by, "it never started");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Response::Terms { terms } = c.request(Request::TermList).await.unwrap() else { panic!() };
+    assert_eq!(terms.iter().filter(|t| t.session == Some(s.id)).count(), 1, "started once, in a terminal you can see");
+    assert!(tokio::net::TcpStream::connect(("127.0.0.1", gate)).await.is_ok());
+    let Response::AppLink { url: None, .. } = c.request(ask(s.id, None, true, vec![])).await.unwrap() else { panic!() };
+    let by = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::net::TcpStream::connect(("127.0.0.1", gate)).await.is_ok() {
+        assert!(tokio::time::Instant::now() < by, "closed, nothing answers there");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

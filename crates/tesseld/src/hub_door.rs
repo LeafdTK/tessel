@@ -1,0 +1,141 @@
+use super::*;
+use std::collections::BTreeMap;
+
+pub struct Asked {
+    pub client: ClientId,
+    pub id: u64,
+    pub session: SessionId,
+    pub may_start: bool,
+}
+
+pub struct Found {
+    pub port: Option<u16>,
+    pub running: bool,
+    pub routes: BTreeMap<u16, String>,
+}
+
+const BLOCK: u16 = 10;
+
+fn is_dev(id: &str) -> bool {
+    matches!(id, "dev" | "serve" | "start" | "web" | "app")
+}
+
+pub(super) fn starts_with(scripts: &tessel_proto::WorkspaceScripts, serve: Option<&str>) -> Option<String> {
+    let dev = scripts.actions.iter().find(|a| is_dev(&a.id)).or_else(|| scripts.actions.iter().find(|a| a.default));
+    dev.map(|a| a.command.clone()).or_else(|| serve.map(|s| format!("export PORT=$TESSEL_PORT; {s}")))
+}
+
+async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, theirs: impl FnOnce() -> Vec<u16> + Send + 'static) -> Result<Found, String> {
+    let mut routes = crate::door::routes(&home);
+    if routes.is_empty() {
+        let saved = tessel_remote::vercel::Saved::load(&home);
+        if let Some(name) = saved.me.clone() {
+            let sb = tessel_remote::vercel::Sandbox { name: name.clone(), team: saved.team, project: saved.project, vcpus: 2, path: None, persistent: true, image: None };
+            let acct = tessel_remote::vercel::Account::load(&home, &sb).map_err(|e| format!("{e:#}"))?;
+            routes = acct.open_gates(&name).await.map_err(|e| format!("couldn't get a public address: {e:#}"))?;
+            crate::door::save_routes(&home, &routes).map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(port) = asked {
+        return Ok(Found { port: Some(port), running: crate::door::answers(port).await, routes });
+    }
+    for port in block..block.saturating_add(BLOCK) {
+        if crate::door::answers(port).await {
+            return Ok(Found { port: Some(port), running: true, routes });
+        }
+    }
+    let others = tokio::task::spawn_blocking(theirs).await.unwrap_or_default();
+    for port in others {
+        if crate::door::says_http(port).await {
+            return Ok(Found { port: Some(port), running: true, routes });
+        }
+    }
+    Ok(Found { port: None, running: false, routes })
+}
+
+impl Hub {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn app_link(&mut self, client: ClientId, id: u64, task: Option<String>, session: Option<SessionId>, port: Option<u16>, close: bool, routes: Vec<(u16, String)>) -> Option<Result<Response, RpcError>> {
+        let refuse = |why: String| Some(Err(RpcError::new(ErrorCode::Conflict, why)));
+        if let Some(task) = &task {
+            if !self.tasks.contains_key(task) {
+                return Some(Err(RpcError::new(ErrorCode::NotFound, format!("there's no task {task}"))));
+            }
+            if let Some((at, fleet)) = self.placed.get(task).cloned().zip(self.fleet.clone()) {
+                let (answer, heard) = tokio::sync::oneshot::channel();
+                let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port, close, answer });
+                return self.later(client, id, async move { heard.await.unwrap_or_else(|_| Err("its sandbox is gone".into())) });
+            }
+        }
+        let session = session.or_else(|| task.as_ref().and_then(|t| self.tasks[t].session));
+        let Some(live) = session.and_then(|s| self.sessions.get(&s)) else {
+            return refuse("it has no workspace to run its app in: it hasn't started, or it's finished and cleaned up".into());
+        };
+        let (session, cwd) = (live.state.meta.id, live.state.meta.cwd.clone());
+        if close {
+            return Some(self.doors.close(port).map(|_| Response::AppLink { url: None, port: port.unwrap_or(0), running: false }).map_err(|e| RpcError::new(ErrorCode::Internal, e)));
+        }
+        let home = self.cfg.paths.home.clone();
+        if !routes.is_empty()
+            && let Err(e) = crate::door::save_routes(&home, &routes.into_iter().collect())
+        {
+            return refuse(format!("couldn't keep its addresses: {e}"));
+        }
+        let asked = Asked { client, id, session, may_start: self.asking_agent(client).is_none_or(|me| !self.asks_first(me)) };
+        let (block, known, tx) = (self.ports.of(&cwd), self.known_procs(), self.tx.clone());
+        tokio::spawn(async move {
+            let theirs = move || crate::procs::list(&known).0.into_iter().filter(|p| p.session == Some(session)).flat_map(|p| p.ports).collect();
+            let found = found(home, block, port, theirs).await;
+            let _ = tx.send(HubMsg::AppFound { asked, found });
+        });
+        None
+    }
+
+    pub(super) fn app_found(&mut self, asked: Asked, found: Result<Found, String>) {
+        let result = found.and_then(|f| self.app_opened(&asked, f)).map_err(|e| RpcError::new(ErrorCode::Conflict, e));
+        self.respond(asked.client, asked.id, result);
+    }
+
+    fn app_opened(&mut self, asked: &Asked, found: Found) -> Result<Response, String> {
+        let port = match found.port {
+            Some(p) => p,
+            None => self.start_app(asked)?,
+        };
+        let url = if found.routes.is_empty() { format!("http://localhost:{port}") } else { self.doors.open(port, &found.routes)? };
+        Ok(Response::AppLink { url: Some(url), port, running: found.running })
+    }
+
+    fn start_app(&mut self, asked: &Asked) -> Result<u16, String> {
+        let live = self.sessions.get(&asked.session).ok_or("its workspace is gone")?;
+        let cwd = live.state.meta.cwd.clone();
+        let root = live.state.meta.worktree.as_ref().map_or_else(|| cwd.clone(), |w| w.repo.clone());
+        let (ws, root) = (std::path::Path::new(&cwd), std::path::Path::new(&root));
+        let serve = crate::rules::config(ws).serve.or_else(|| crate::rules::config(root).serve);
+        let command = starts_with(&crate::setup::load(ws, root), serve.as_deref())
+            .ok_or("no dev server is running there, and the repository doesn't say how to start one: have its agent start it on $TESSEL_PORT and add [scripts.run.dev] to .tessel/settings.toml, then ask again")?;
+        let port = self.ports.of(&cwd);
+        if self.terms.values().any(|t| t.info.session == Some(asked.session) && t.info.exited.is_none() && t.info.command.first() == Some(&command)) {
+            return Ok(port);
+        }
+        if !asked.may_start {
+            return Err("no dev server is running there: start it on $TESSEL_PORT first, then ask again".into());
+        }
+        self.open_term(Some(asked.session), cwd, vec![command], 100, 30, true).map_err(|e| e.message)?;
+        Ok(port)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dev_script_starts_the_app_before_the_default_one_and_serve_is_the_last_resort() {
+        let run = |id: &str, default| tessel_proto::ScriptAction { id: id.into(), command: format!("run {id}"), icon: None, default };
+        let with = |actions| tessel_proto::WorkspaceScripts { setup: None, archive: None, actions, copy: vec![], concurrent: true, from: vec![] };
+        assert_eq!(starts_with(&with(vec![run("test", true), run("dev", false)]), Some("serve")).as_deref(), Some("run dev"));
+        assert_eq!(starts_with(&with(vec![run("site", true)]), Some("serve")).as_deref(), Some("run site"));
+        assert_eq!(starts_with(&with(vec![]), Some("npx serve")).as_deref(), Some("export PORT=$TESSEL_PORT; npx serve"));
+        assert_eq!(starts_with(&with(vec![run("test", false)]), None), None, "tests aren't an app");
+    }
+}

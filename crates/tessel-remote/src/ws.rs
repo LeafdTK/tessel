@@ -33,7 +33,7 @@ pub fn new_token() -> anyhow::Result<String> {
 }
 
 /// equal, in a time that doesn't say how much of it was.
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

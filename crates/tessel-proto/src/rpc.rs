@@ -494,6 +494,18 @@ pub enum Request {
         #[serde(default)]
         frame: bool,
     },
+    AppLink {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        close: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        routes: Vec<(u16, String)>,
+    },
     Lessons {
         task: String,
     },
@@ -1298,6 +1310,14 @@ pub enum Response {
     },
     TaskLook {
         look: crate::task::TaskLook,
+    },
+    AppLink {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default)]
+        port: u16,
+        #[serde(default)]
+        running: bool,
     },
     Lessons {
         lessons: Vec<crate::task::Lesson>,

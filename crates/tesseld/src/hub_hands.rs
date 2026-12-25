@@ -43,7 +43,7 @@ impl Hub {
         Ok(())
     }
 
-    fn asks_first(&self, session: SessionId) -> bool {
+    pub(super) fn asks_first(&self, session: SessionId) -> bool {
         self.sessions.get(&session).is_some_and(|l| !matches!(l.state.permission_mode.as_deref(), Some("auto" | "bypassPermissions"))) && !self.kept_in(session)
     }
 

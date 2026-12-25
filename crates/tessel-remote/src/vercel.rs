@@ -14,6 +14,7 @@ use crate::hosts::{Host, Transport};
 use crate::setup::{Options, Said};
 use anyhow::{Context, bail};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,10 @@ const LEASE: Duration = Duration::from_secs(10 * 60);
 const RENEW: Duration = Duration::from_secs(4 * 60);
 
 const API_LIMIT_S: u64 = 60;
+
+pub const GATES: [u16; 4] = [7734, 7735, 7736, 7737];
+
+pub const ROUTES: &str = "app-routes.json";
 
 /// a sandbox the host lives in.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -255,14 +260,28 @@ pub struct Session {
     pub resumed: bool,
     /// where its websocket service is reached (its route for `ws::PORT`).
     pub url: Option<String>,
+    pub gates: BTreeMap<u16, String>,
     pub arch: String,
+}
+
+fn published() -> Vec<u16> {
+    std::iter::once(crate::ws::PORT).chain(GATES).collect()
+}
+
+fn routes_of(v: &Value) -> BTreeMap<u16, String> {
+    let route = |r: &Value| Some((u16::try_from(r["port"].as_u64()?).ok()?, r["url"].as_str()?.to_owned()));
+    v["routes"].as_array().into_iter().flatten().filter_map(route).collect()
+}
+
+fn gates_of(v: &Value) -> BTreeMap<u16, String> {
+    routes_of(v).into_iter().filter(|(p, _)| GATES.contains(p)).collect()
 }
 
 fn session_of(v: &Value) -> anyhow::Result<Session> {
     let id = v["session"]["id"].as_str().context("vercel didn't say which session")?.to_owned();
-    let url = v["routes"].as_array().and_then(|rs| rs.iter().find(|r| r["port"].as_u64() == Some(u64::from(crate::ws::PORT)))).and_then(|r| r["url"].as_str()).map(str::to_owned);
+    let url = routes_of(v).remove(&crate::ws::PORT);
     let arch = v["sandbox"]["architecture"].as_str().or(v["session"]["architecture"].as_str()).unwrap_or("amd64").to_owned();
-    Ok(Session { id, url, arch, resumed: v["resumed"].as_bool().unwrap_or(false) })
+    Ok(Session { id, url, gates: gates_of(v), arch, resumed: v["resumed"].as_bool().unwrap_or(false) })
 }
 
 impl Account {
@@ -296,6 +315,19 @@ impl Account {
         }
     }
 
+    pub async fn open_gates(&self, name: &str) -> anyhow::Result<BTreeMap<u16, String>> {
+        let at = format!("/v2/sandboxes/{name}?projectId={}", self.project);
+        let now = self.api("GET", &at, None).await?;
+        let open = routes_of(&now);
+        if GATES.iter().all(|g| open.contains_key(g)) {
+            return Ok(gates_of(&now));
+        }
+        let ports: std::collections::BTreeSet<u16> = open.into_keys().chain(published()).collect();
+        let made = gates_of(&self.api("PATCH", &at, Some(json!({ "ports": ports }))).await?);
+        anyhow::ensure!(!made.is_empty(), "vercel gave {name} no public address");
+        Ok(made)
+    }
+
     pub async fn remove(&self, name: &str) -> anyhow::Result<()> {
         match self.api("DELETE", &format!("/v2/sandboxes/{name}?projectId={}&deleteOrphanSnapshots=true", self.project), None).await {
             Ok(_) => Ok(()),
@@ -325,7 +357,7 @@ impl Account {
                 Some(json!({
                     "name": name,
                     "projectId": self.project,
-                    "ports": [crate::ws::PORT],
+                    "ports": published(),
                     "timeout": timeout.as_millis() as u64,
                     "runtime": "node24",
                     "resources": {"vcpus": vcpus, "memory": vcpus * 2048},
@@ -364,7 +396,7 @@ impl Account {
                 json!({
                     "name": sb.name,
                     "projectId": self.project,
-                    "ports": [crate::ws::PORT],
+                    "ports": published(),
                     "timeout": timeout,
                     "resources": {"vcpus": sb.vcpus, "memory": sb.vcpus * 2048},
                     "persistent": sb.persistent,
@@ -954,6 +986,11 @@ pub async fn setup(home: &Path, host: &mut Host, opts: &Options, say: &mut (dyn 
         .run(&session.id, "sh", &["-c", "umask 077; mkdir -p \"$HOME/.tessel/remote\" && printf %s \"$TESSEL_TOKEN\" > \"$HOME/.tessel/remote/ws-token\" && chmod 755 \"$HOME/.tessel/bin/tesseld\" \"$HOME/.tessel/bin/tesselctl\""], &[("TESSEL_TOKEN", &token)])
         .await?;
     anyhow::ensure!(code == 0, "putting the token there: {out}");
+    if !session.gates.is_empty() {
+        let routes = serde_json::to_string(&session.gates)?;
+        let (code, out) = acct.run(&session.id, "sh", &["-c", &format!("printf %s \"$ROUTES\" > \"$HOME/.tessel/{ROUTES}\"")], &[("ROUTES", &routes)]).await?;
+        anyhow::ensure!(code == 0, "saying where its apps are reached: {out}");
+    }
     std::fs::create_dir_all(crate::identity::dir(home))?;
     {
         let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(token_path(home, &host.id))?;

@@ -62,12 +62,12 @@ read (term, history: also what scrolled away) -> its text; wait (term, text: unt
 list; close (term).",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["open", "run", "send", "read", "wait", "list", "close"]},
-                "term": {"type": "integer", "description": "from open or list"},
+                "term": {"type": "integer"},
                 "command": {"type": "string"},
                 "text": {"type": "string"},
                 "show": {"type": "boolean"},
                 "history": {"type": "boolean"},
-                "timeout": {"type": "number", "description": "wait: seconds"}
+                "timeout": {"type": "number"}
             }, "required": ["op"]}
         },
         {
@@ -105,15 +105,16 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Tasks, ids by prefix. add (title, about: one plain sentence on what changes for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text)",
+            "description": "Tasks, ids by prefix. add (title, about: one plain sentence on what changes for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port): a public URL to its dev server",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due", "link"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "design": {"type": "string"},
                 "kind": {"type": "string"},
                 "patch": {"type": "object"},
                 "index": {"type": "integer"},
+                "port": {"type": "integer"},
                 "repo": {"type": "string"},
                 "id": {"type": "string"},
                 "goal": {"type": "string"},
@@ -178,7 +179,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                     "optional": {"type": "boolean"},
                     "placeholder": {"type": "string"}
                 }, "required": ["id", "label"]}},
-                "submit": {"type": "string", "description": "button label"}
+                "submit": {"type": "string"}
             }, "required": ["fields"]}
         },
         {
@@ -509,12 +510,7 @@ impl Server {
                             Response::Tasks { tasks } => tasks,
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         };
-                        let hits: Vec<&tessel_proto::task::Task> = tasks.iter().filter(|t| !want.is_empty() && t.id.to_lowercase().starts_with(&want)).collect();
-                        let t = match hits.as_slice() {
-                            [t] => *t,
-                            [] => anyhow::bail!("no task {want}"),
-                            _ => anyhow::bail!("{want} matches {} tasks: give more of its id", hits.len()),
-                        };
+                        let t = crate::one_task(&tasks, &want)?;
                         if matches!(op, "land" | "drop") && t.plan && !t.accept.is_empty() {
                             anyhow::bail!("{GOALS_CLOSE_BY_WALKING}");
                         }
@@ -550,6 +546,22 @@ impl Server {
                         };
                         match self.ask(Request::TaskAccept { id, accept }).await? {
                             Response::Task { task } => format!("{} {}:\n{}", if task.plan { "the goal's list" } else { "what it finishes" }, task.id, task.accept.iter().map(|a| format!("- {}{}: {}", a.id, if a.hidden { " (hidden)" } else { "" }, a.title)).collect::<Vec<_>>().join("\n")),
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
+                    "link" => {
+                        let id = Some(s("id").trim_start_matches('@').to_lowercase()).filter(|i| !i.is_empty());
+                        let task = match id {
+                            Some(want) => {
+                                let Response::Tasks { tasks } = self.ask(Request::TaskList).await? else { anyhow::bail!("unexpected reply") };
+                                Some(crate::one_task(&tasks, &want)?.id.clone())
+                            }
+                            None => None,
+                        };
+                        let session = self.session.filter(|_| task.is_none());
+                        let port = args.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
+                        match self.ask(Request::AppLink { task, session, port, close: false, routes: Vec::new() }).await? {
+                            Response::AppLink { url: Some(url), port, running } => crate::linked(&url, port, running),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }

@@ -82,6 +82,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl slack channels                  the Slack channels the bot is in
   tesselctl task ls|ready|draft|land|drop|decide ID | pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
+  tesselctl task link ID [PORT] [--close]   a public URL to the dev server in its workspace, started if it has to be
   tesselctl task due ID DATE                when it should be done: 2026-12-24, friday, 3d, or none
   tesselctl task clear [ID…]                take finished work off the board (or just these) (it stays in your history)
   tesselctl task events [ID] [--since N] [--limit N] [--follow] [--json]
@@ -962,6 +963,18 @@ async fn run() -> anyhow::Result<()> {
                         n += 1;
                     }
                     println!("cleared {n} finished task(s) from the board");
+                }
+                "link" => {
+                    let id = args.next("a task")?;
+                    let close = args.flag("--close");
+                    let port = args.rest.first().map(|p| p.parse::<u16>().context("which port? a number")).transpose()?;
+                    let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
+                    let task = Some(one_task(&tasks, &id)?.id.clone());
+                    match client.request(Request::AppLink { task, session: None, port, close, routes: Vec::new() }).await? {
+                        Response::AppLink { url: Some(url), port, running } => println!("{}", linked(&url, port, running)),
+                        Response::AppLink { .. } => println!("closed"),
+                        _ => bail!("unexpected reply"),
+                    }
                 }
                 "restore" => {
                     let id = args.next("a task")?;
@@ -2543,6 +2556,21 @@ fn design_text(d: &tessel_proto::design::Design) -> String {
 fn today_line(m: &tessel_proto::views::Metrics) -> String {
     let week = m.week_today.map(|w| format!(", {} of the weekly limit", share(w))).unwrap_or_default();
     format!("today: {} tokens of factory work{week}", count(m.tokens_today.total()))
+}
+
+pub(crate) fn one_task<'a>(tasks: &'a [tessel_proto::task::Task], want: &str) -> anyhow::Result<&'a tessel_proto::task::Task> {
+    let hits: Vec<_> = tasks.iter().filter(|t| !want.is_empty() && t.id.to_lowercase().starts_with(&want.to_lowercase())).collect();
+    match hits.as_slice() {
+        [t] => Ok(t),
+        [] => bail!("no task {want}"),
+        _ => bail!("{want} matches {} tasks: give more of its id", hits.len()),
+    }
+}
+
+pub(crate) fn linked(url: &str, port: u16, running: bool) -> String {
+    let now = if running { "" } else { "\nNothing answers there yet: the page opens the app as soon as it does." };
+    let here = if url.starts_with("http://localhost") { "it only opens on this computer" } else { "whoever has the whole link can open it, until its sandbox goes" };
+    format!("{url}\nPort {port}; {here}.{now}")
 }
 
 fn option_lines(t: &tessel_proto::task::Task) -> Vec<String> {
