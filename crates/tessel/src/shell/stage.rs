@@ -472,7 +472,7 @@ impl Shell {
                 if let Some(why) = draft_reason(t).filter(|_| pr_open(t)) {
                     row = row.child(act("continue", "Finish the pull request", theme::ButtonKind::Secondary, TaskAct::Change { text: format!("{}: {why}", tessel_proto::task::FINISH_PR) }, cx));
                 }
-                row = row.child(act("clear", "Remove from list", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
+                row = row.child(act("clear", "Archive", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
             }
             _ => {
                 row = row.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
@@ -540,7 +540,7 @@ impl Shell {
             }))));
         }
         if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) && !t.cleared {
-            out.push(small(format!("task-clear-{id}"), "Remove from list", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
+            out.push(small(format!("task-clear-{id}"), "Archive", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
         }
         out
     }

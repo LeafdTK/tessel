@@ -14,7 +14,10 @@ const WIDEST: f32 = 360.;
 const BESIDE: f32 = 280.;
 const BAR: f32 = 30.;
 const GLASS: f32 = 132.;
-const BIG: f32 = 300.;
+const BIG_LEAVES: f32 = 470.;
+const BIG_LEAST: f32 = 201.;
+const BIG_MOST: f32 = 300.;
+const BIG_PICTURE: f32 = 460.;
 const GAP: f32 = 12.;
 const SHOWN: usize = 8;
 pub(super) const LINGER_MS: u64 = 45_000;
@@ -239,7 +242,7 @@ impl Shell {
                     .when(at_work, |d| d.child(super::frame::mark(super::frame::Mark::Working, true, &p))),
             )
             .child(div().w_full().h(theme::z(GLASS)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).when(!at_work, |d| d.opacity(0.6)).child(glass(&screen.show, GLASS, &p)));
-        let list = steps.then(|| latest(&look, GLASS + BAR - 4., now_ms(), &p)).flatten();
+        let list = steps.then(|| latest(&look, &[], ((GLASS + BAR - 4.) / 24.) as usize, now_ms(), &p)).flatten();
         let alone = steps;
         h_flex()
             .id(SharedString::from(format!("computer-{id}")))
@@ -267,6 +270,8 @@ impl Shell {
     pub(crate) fn big_screen(&self, t: &Task) -> Option<AnyElement> {
         let p = self.palette.get();
         let (screen, _) = self.screen_for(t);
+        let most = if matches!(screen.show, super::screen::Show::Picture(_)) { BIG_PICTURE } else { BIG_MOST };
+        let big = (self.viewport.1 / f32::from(theme::z(1.)) - BIG_LEAVES).clamp(BIG_LEAST, most);
         Some(
             v_flex()
                 .id("big-screen")
@@ -290,7 +295,7 @@ impl Shell {
                         .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(screen.doing.clone()))
                         .child(super::frame::mark(super::frame::Mark::Working, true, &p)),
                 )
-                .child(div().w_full().h(theme::z(BIG)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).child(glass(&screen.show, BIG, &p)))
+                .child(div().w_full().h(theme::z(big)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).child(glass(&screen.show, big, &p)))
                 .into_any_element(),
         )
     }

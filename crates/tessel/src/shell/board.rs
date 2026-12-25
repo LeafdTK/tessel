@@ -211,7 +211,8 @@ impl Shell {
         if self.stage_pick.as_deref() != Some(id) && !self.in_thread(id) {
             self.stage_pick_now(Some(id.to_owned()));
         }
-        self.changing_task = Some(id.to_owned());
+        let steers = !dropping && self.steering().is_some_and(|t| t.id == id);
+        self.changing_task = (!steers).then(|| id.to_owned());
         self.dropping_task = dropping;
         self.draft_follows(window, cx);
         self.answer_prompt(window, cx);
@@ -237,7 +238,7 @@ impl Shell {
             self.task_change.update(cx, |s, cx| s.focus(window, cx));
             return;
         }
-        let Some(id) = self.changing_task.take().or_else(|| self.open_question()) else { return };
+        let Some(id) = self.changing_task.take().or_else(|| self.open_question()).or_else(|| self.steering().map(|t| t.id.clone())) else { return };
         self.task_change.update(cx, |s, cx| s.set_value("", window, cx));
         self.answer_prompt(window, cx);
         if dropping {

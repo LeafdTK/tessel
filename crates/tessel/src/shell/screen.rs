@@ -118,6 +118,7 @@ pub(crate) fn glass(screen: &Show, tall: f32, p: &Palette) -> AnyElement {
     let round = theme::z(theme::R_CARD - 1.);
     let pane = || v_flex().size_full().overflow_hidden().rounded_b(round).set(Type::Code).text_size(theme::z(11.)).line_height(theme::z(LINE));
     match screen {
+        Show::Picture(frame) if tall > MATTED => div().size_full().bg(p.fill).rounded_b(round).p(theme::z(10.)).child(img(ImageSource::Render(frame.clone())).size_full().rounded(theme::z(6.)).object_fit(ObjectFit::Contain)).into_any_element(),
         Show::Picture(frame) => div().size_full().bg(p.fill).rounded_b(round).child(img(ImageSource::Render(frame.clone())).size_full().rounded_b(round).object_fit(ObjectFit::Contain)).into_any_element(),
         Show::Terminal { command, output } => {
             let (typed, output) = terminal_lines(command, output, room);
@@ -149,19 +150,39 @@ pub(crate) fn glass(screen: &Show, tall: f32, p: &Palette) -> AnyElement {
     }
 }
 
-pub(crate) fn latest(look: &TaskLook, tall: f32, now: u64, p: &Palette) -> Option<AnyElement> {
-    if look.steps.is_empty() {
+const MATTED: f32 = 200.;
+
+struct Row {
+    verb: String,
+    what: String,
+    side: String,
+    failed: bool,
+    at_ms: u64,
+}
+
+pub(crate) fn latest(look: &TaskLook, said: &[(u64, String)], most: usize, now: u64, p: &Palette) -> Option<AnyElement> {
+    let mut rows: Vec<Row> = look
+        .steps
+        .iter()
+        .map(|s| {
+            let (_, verb, what) = step_says(&s.tool, &s.input);
+            let side = if s.failed { "Failed".to_owned() } else if s.running { "Now".to_owned() } else { super::stage::age_of(s.at_ms, now) };
+            Row { verb, what, side, failed: s.failed, at_ms: s.at_ms }
+        })
+        .collect();
+    rows.extend(said.iter().map(|(at, text)| Row { verb: "You said".into(), what: text.split_whitespace().collect::<Vec<_>>().join(" "), side: super::stage::age_of(*at, now), failed: false, at_ms: *at }));
+    if rows.is_empty() {
         return None;
     }
-    let most = (tall / 24.).floor().max(1.) as usize;
+    rows.sort_by_key(|r| std::cmp::Reverse(r.at_ms));
     Some(
         v_flex()
+            .id("latest-steps")
+            .test_support()
             .w_full()
-            .h(theme::z(tall))
+            .h(theme::z(24. * most as f32))
             .overflow_hidden()
-            .children(look.steps.iter().take(most).enumerate().map(|(i, s)| {
-                let (_, verb, what) = step_says(&s.tool, &s.input);
-                let ink = if i == 0 { p.label } else { p.secondary };
+            .children(rows.into_iter().take(most).enumerate().map(|(i, r)| {
                 h_flex()
                     .w_full()
                     .h(theme::z(24.))
@@ -169,10 +190,10 @@ pub(crate) fn latest(look: &TaskLook, tall: f32, now: u64, p: &Palette) -> Optio
                     .gap(theme::z(10.))
                     .items_center()
                     .set(Type::Subheadline)
-                    .text_color(ink)
-                    .child(div().w(theme::z(64.)).flex_shrink_0().truncate().font_weight(FontWeight::MEDIUM).child(verb))
-                    .child(div().flex_1().min_w_0().truncate().child(what))
-                    .child(div().flex_shrink_0().font_features(theme::tabular()).text_color(if s.failed { p.failed } else { p.secondary }).child(if s.failed { "Failed".to_owned() } else if s.running { "Now".to_owned() } else { super::stage::age_of(s.at_ms, now) }))
+                    .text_color(if i == 0 { p.label } else { p.secondary })
+                    .child(div().w(theme::z(64.)).flex_shrink_0().truncate().font_weight(FontWeight::MEDIUM).child(r.verb))
+                    .child(div().flex_1().min_w_0().truncate().child(r.what))
+                    .child(div().flex_shrink_0().font_features(theme::tabular()).text_color(if r.failed { p.failed } else { p.secondary }).child(r.side))
             }))
             .into_any_element(),
     )

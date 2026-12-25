@@ -102,6 +102,11 @@ fn steps(scene: &str, from: &[Step]) -> Vec<Task> {
             }
             t.tokens = matches!(s.state, TaskState::Landed | TaskState::Running | TaskState::Proving | TaskState::Review).then(|| spent(s.id, 900_000));
             t.worker = matches!(s.state, TaskState::Running | TaskState::Proving).then(|| format!("w-{}", s.id));
+            if s.id == "gb06" {
+                t.about = Some("You'll be able to save the rows you see as a file that opens in a spreadsheet.".into());
+                t.spec = "Add an export of the rows on screen.\n\n- Keep the columns in the order they're shown, and leave out the hidden ones.\n- Write the header even when there are no rows.\n- Quote cells that hold a comma, a quote or a new line.\n\nThe button sits beside search, and the file is named after the pod.".into();
+                t.notes.push(tessel_proto::task::TaskNote { at_ms: now() - 95_000, by: "you".into(), text: "Name the file after the deployment, not the pod".into() });
+            }
             t.created_ms = now() - (began(scene) - 10 - i as u64) * MIN;
             t
         })
@@ -290,11 +295,15 @@ fn last_steps() -> Vec<tessel_proto::task::LookStep> {
     .collect()
 }
 
+fn changed() -> Vec<tessel_proto::task::FileStat> {
+    [("src/export.rs", 84, 12), ("src/export/columns.rs", 31, 4), ("tests/empty_rows.rs", 46, 0), ("docs/export.md", 9, 2)].into_iter().map(|(path, added, removed)| tessel_proto::task::FileStat { path: path.into(), added, removed }).collect()
+}
+
 fn look(id: &str, framed: bool) -> TaskLook {
     let tool = |tool: &str, input: serde_json::Value, output: &[&str], running: bool| TaskLook { id: id.into(), tool: Some(tool.into()), input, output: output.iter().map(|l| (*l).to_owned()).collect(), running, since_ms: Some(now() - 40_000), ..Default::default() };
     match id {
         "gb05" => TaskLook { frame: framed.then(frame).flatten(), ..tool("Bash", serde_json::json!({"command": "cargo run"}), &[], true) },
-        "gb06" => TaskLook { steps: last_steps(), ..tool("Bash", serde_json::json!({"description": "Run the export tests", "command": "cargo test -q -p logs-export --test empty_rows -- --nocapture"}), &["running 14 tests", "test header_only_when_no_rows ... ok", "test hidden_columns_keep_their_header ... ok", "test quotes_and_newlines ... FAILED", "assertion `left == right` failed: line 3"], false) },
+        "gb06" => TaskLook { steps: last_steps(), changed: changed(), ..tool("Bash", serde_json::json!({"description": "Run the export tests", "command": "cargo test -q -p logs-export --test empty_rows -- --nocapture"}), &["running 14 tests", "test header_only_when_no_rows ... ok", "test hidden_columns_keep_their_header ... ok", "test quotes_and_newlines ... FAILED", "assertion `left == right` failed: line 3"], false) },
         "gb07" => TaskLook { steps: last_steps(), ..tool("Edit", serde_json::json!({"file_path": "/w/lantern/src/saved.rs", "old_string": "    pub fn save(&self, name: &str) -> Result<()> {\n        let query = self.query.clone();\n        self.store.put(name, &query)\n    }", "new_string": "    pub fn save(&self, name: &str) -> Result<()> {\n        let name = name.trim();\n        anyhow::ensure!(!name.is_empty(), \"give it a name\");\n        let query = self.query.clone();\n        self.store.put(name, &query)\n    }"}), &[], false) },
         "goal-new" => tool("Read", serde_json::json!({"file_path": "/w/shop/src/product/stock.rs"}), &[], true),
         _ => TaskLook { id: id.into(), ..Default::default() },

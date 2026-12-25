@@ -12,6 +12,8 @@ const READ_W: f32 = 700.;
 const TAB_H: f32 = 36.;
 const MAT: f32 = theme::R_CARD;
 const MAT_PAD: f32 = 12.;
+const LATEST: usize = 9;
+const CHANGED: usize = 12;
 const SHOT_WIDE: f32 = 520.;
 const SHOT_LEAVES: f32 = 430.;
 const SHOT_LEAST: f32 = 240.;
@@ -23,6 +25,7 @@ pub(crate) enum Part {
     Overview,
     Changes,
     Brief,
+    Request,
     Activity,
 }
 
@@ -32,6 +35,7 @@ impl Part {
             Part::Overview => "Overview",
             Part::Changes => "Changes",
             Part::Brief => "Acceptance",
+            Part::Request => "Brief",
             Part::Activity => "Activity",
         }
     }
@@ -41,6 +45,7 @@ impl Part {
             Part::Overview => "task-part-overview",
             Part::Changes => "task-part-changes",
             Part::Brief => "task-part-brief",
+            Part::Request => "task-part-request",
             Part::Activity => "task-part-activity",
         }
     }
@@ -62,6 +67,7 @@ pub(crate) enum Body {
     Scrolls(AnyElement),
     Fills(AnyElement),
     Bleeds(AnyElement),
+    Steers(AnyElement, AnyElement),
 }
 
 fn column(wide: bool) -> Div {
@@ -69,17 +75,19 @@ fn column(wide: bool) -> Div {
 }
 
 fn band(p: &Palette, wide: bool, h: Head) -> Div {
-    let tabbed = h.tabs.is_some();
+    let (tabbed, worded) = (h.tabs.is_some(), !h.word.is_empty());
+    let headed = worded || !h.says.is_empty();
     v_flex().w_full().flex_shrink_0().bg(super::cards::card_bg(p)).border_b_1().border_color(p.separator).child(
         column(wide)
             .pt(theme::z(22.))
             .when(!tabbed, |d| d.pb(theme::z(22.)))
             .map(|d| match h.big {
                 true => d.child(h_flex().gap(theme::z(10.)).items_center().child(h.mark).child(div().set(Type::Focus).font_features(theme::tabular()).text_color(p.label).child(h.word))),
+                false if !worded => d,
                 false => d.child(h_flex().gap(theme::z(8.)).items_center().child(h.mark).child(div().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if h.urgent { theme::needs(p) } else { p.secondary }).child(h.word))),
             })
-            .when(!h.says.is_empty(), |d| d.child(div().mt(theme::z(8.)).max_w(theme::z(READ_W + 40.)).set(Type::Focus).text_color(p.label).child(h.says)))
-            .children(h.under.into_iter().map(|u| div().w_full().mt(theme::z(16.)).child(u)))
+            .when(!h.says.is_empty(), |d| d.child(div().when(worded, |d| d.mt(theme::z(8.))).max_w(theme::z(READ_W + 40.)).set(Type::Focus).text_color(p.label).child(h.says)))
+            .children(h.under.into_iter().enumerate().map(|(i, u)| div().w_full().when(i > 0 || headed, |d| d.mt(theme::z(16.))).child(u)))
             .children(h.tabs.map(|t| div().mt(theme::z(18.)).child(t))),
     )
 }
@@ -200,7 +208,7 @@ impl Shell {
     }
 
     pub(crate) fn draft_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let want = self.changing_task.clone().or_else(|| self.open_question());
+        let want = self.changing_task.clone().or_else(|| self.open_question()).or_else(|| self.steering().map(|t| t.id.clone()));
         let Some(want) = want.filter(|w| self.answer_for.as_ref() != Some(w)) else { return };
         let had = self.task_change.read(cx).value().to_string();
         if let Some(old) = self.answer_for.replace(want.clone()).filter(|_| !had.trim().is_empty()) {
@@ -214,7 +222,12 @@ impl Shell {
     pub(crate) fn answer_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changing = self.changing_task.is_some();
         let asked = self.answer_for.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).is_some_and(|t| self.asks_you(t));
-        let hint = if changing && self.dropping_task { "Reason (optional)" } else if asked { "Your answer" } else { "What to change" };
+        let hint = match self.steering().filter(|_| !changing) {
+            Some(t) => format!("Tell {} what to change", self.agent_of(t).role),
+            None if changing && self.dropping_task => "Reason (optional)".to_owned(),
+            None if asked => "Your answer".to_owned(),
+            None => "What to change".to_owned(),
+        };
         self.task_change.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
     }
 
@@ -277,6 +290,9 @@ impl Shell {
         let changing = self.changing_task.as_deref() == Some(t.id.as_str());
         if super::live::busy(t.state) {
             self.goal_watching();
+            if !changing && !t.walk {
+                return self.running_task(t, cx);
+            }
         }
         let mut under = self.asking(t, cx);
         let over = t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t);
@@ -302,6 +318,141 @@ impl Shell {
         self.detail(format!("task-details-{}", t.id), head, None, body, self.task_rail(t, cx), None)
     }
 
+    fn running_task(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let mut parts = vec![(Part::Overview, None)];
+        let spec = super::goal::purpose(&t.spec);
+        if !spec.is_empty() && spec != t.title.trim() {
+            parts.push((Part::Request, None));
+        }
+        parts.extend(self.task_parts(t).into_iter().filter(|(x, _)| matches!(x, Part::Changes | Part::Activity)).map(|(x, side)| (x, side.filter(|_| x == Part::Activity || t.state != TaskState::Running))));
+        let part = parts.iter().map(|(part, _)| *part).find(|x| *x == self.stage_part).unwrap_or_default();
+        let tabs = self.part_tabs(parts, part, cx);
+        let head = Head { mark: div(), word: SharedString::default(), urgent: false, big: false, says: t.about.clone().unwrap_or_default(), under: vec![self.stages(t)], tabs };
+        let (_, look) = self.screen_for(t);
+        let body = match part {
+            Part::Changes => self.stage_diff_el(t, &p, cx).map_or_else(|| Body::Fills(self.stage_files(t, &p)), Body::Bleeds),
+            Part::Activity => Body::Scrolls(self.task_activity(t, cx).into_any_element()),
+            Part::Request => Body::Scrolls(div().max_w(theme::z(READ_W)).set(Type::Prose).text_color(p.label).child(TextView::markdown(SharedString::from(format!("task-brief-{}", t.id)), spec).selectable(true).style(theme::prose(&p))).into_any_element()),
+            _ => {
+                let said: Vec<(u64, String)> = t.notes.iter().filter(|n| n.by == "you").map(|n| (n.at_ms, n.text.clone())).collect();
+                let steps = super::screen::latest(&look, &said, LATEST, super::now_ms(), &p);
+                let el = v_flex().w_full().gap(theme::z(16.)).children(self.big_screen(t)).children(steps).into_any_element();
+                match self.steering().is_some() {
+                    true => Body::Steers(el, self.steer_box(t, cx)),
+                    false => Body::Scrolls(el),
+                }
+            }
+        };
+        let mut rail = self.task_rail(t, cx);
+        if !look.changed.is_empty() {
+            rail.insert(1.min(rail.len()), self.changed_so_far(&look.changed));
+        }
+        self.detail(format!("task-details-{}", t.id), head, None, body, rail, None)
+    }
+
+    fn stages(&self, t: &Task) -> AnyElement {
+        let p = self.palette.get();
+        let land = t.land.clone().or_else(|| self.daemon_settings.as_ref().map(|d| d.land.clone())).unwrap_or_default();
+        let last = match land.as_str() {
+            "pr" => "Pull request",
+            "keep" => "Keep the branch",
+            _ => "Merge",
+        };
+        let at = stage_at(t);
+        let paused = self.factory_paused();
+        h_flex()
+            .id("task-stages")
+            .test_support()
+            .aria_label(SharedString::from(["Building", "Checking", "Review", last][at]))
+            .w_full()
+            .max_w(theme::z(READ_W + 40.))
+            .gap(theme::z(12.))
+            .items_center()
+            .children(["Building", "Checking", "Review", last].into_iter().enumerate().flat_map(|(i, name)| {
+                let kind = match i.cmp(&at) {
+                    std::cmp::Ordering::Less => Mark::Done,
+                    std::cmp::Ordering::Equal if paused => Mark::Paused,
+                    std::cmp::Ordering::Equal => Mark::Working,
+                    std::cmp::Ordering::Greater => Mark::Queued,
+                };
+                let line = (i > 0).then(|| div().flex_1().min_w(theme::z(12.)).h(px(1.)).bg(if i <= at { p.finished.opacity(0.5) } else { p.separator }).into_any_element());
+                let step = h_flex()
+                    .flex_shrink_0()
+                    .gap(theme::z(7.))
+                    .items_center()
+                    .child(mark(kind, i == at && self.task_live(t), &p))
+                    .child(div().set(Type::Body).font_weight(if i == at { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(if i == at { p.label } else { p.secondary }).child(name))
+                    .into_any_element();
+                line.into_iter().chain([step])
+            }))
+            .into_any_element()
+    }
+
+    pub(crate) fn steering(&self) -> Option<&Task> {
+        let Focus::Task(t) = self.stage_focus() else { return None };
+        (t.state == TaskState::Running && !t.walk && !self.is_goal(t)).then_some(t)
+    }
+
+    fn steer_box(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let ready = !self.task_change.read(cx).value().trim().is_empty();
+        let agent = self.agent_of(t);
+        h_flex()
+            .w_full()
+            .h(theme::z(46.))
+            .pl(theme::z(12.))
+            .pr(theme::z(7.))
+            .gap(theme::z(8.))
+            .items_center()
+            .rounded(theme::z(theme::by_height(46.)))
+            .border_1()
+            .border_color(p.separator)
+            .bg(p.raised)
+            .shadow_sm()
+            .child(super::face::face(&agent.key, theme::z(20.), agent.mood, &p))
+            .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.task_change).id("task-change").appearance(false)))
+            .child(super::composer::submit(&p, "task-change-send", "Send", ready).on_click(cx.listener(|this, _, window, cx| this.change_task(window, cx))).test_support())
+            .into_any_element()
+    }
+
+    fn changed_so_far(&self, changed: &[tessel_proto::task::FileStat]) -> AnyElement {
+        let p = self.palette.get();
+        let (added, removed) = changed.iter().fold((0u64, 0u64), |(a, r), f| (a + u64::from(f.added), r + u64::from(f.removed)));
+        let count = |n: u64, sign: &str, ink: Hsla| (n > 0).then(|| div().flex_shrink_0().text_color(ink).child(format!("{sign}{n}")));
+        v_flex()
+            .id("task-changed")
+            .test_support()
+            .w_full()
+            .gap(theme::z(6.))
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(theme::z(8.))
+                    .items_center()
+                    .child(div().flex_1().set(Type::Headline).text_color(p.label).child("Changed so far"))
+                    .child(h_flex().gap(theme::z(6.)).set(Type::Subheadline).font_features(theme::tabular()).children(count(added, "+", p.finished)).children(count(removed, "−", p.failed))),
+            )
+            .children(changed.iter().take(CHANGED).map(|f| {
+                let name = std::path::Path::new(&f.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.path.clone());
+                let whole = f.path.clone();
+                h_flex()
+                    .id(SharedString::from(format!("task-changed-{}", f.path)))
+                    .w_full()
+                    .h(theme::z(24.))
+                    .gap(theme::z(8.))
+                    .items_center()
+                    .set(Type::Subheadline)
+                    .font_features(theme::tabular())
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(whole.clone()).build(w, cx))
+                    .child(div().flex_1().min_w_0().truncate().text_color(p.label).child(name))
+                    .children(count(u64::from(f.added), "+", p.finished))
+                    .children(count(u64::from(f.removed), "−", p.failed))
+            }))
+            .when(changed.len() > CHANGED, |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("{} more", changed.len() - CHANGED))))
+            .into_any_element()
+    }
+
     pub(crate) fn part_tabs(&self, parts: Vec<(Part, Option<String>)>, part: Part, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette.get();
         (parts.len() > 1).then(|| {
@@ -324,6 +475,16 @@ impl Shell {
         let side = |rail: Vec<AnyElement>| v_flex().w_full().gap(theme::z(18.)).children(rail.into_iter().enumerate().map(|(i, r)| div().w_full().when(i > 0, |d| d.pt(theme::z(18.)).border_t_1().border_color(p.separator)).child(r)));
         let (mut beside_rail, under_rail) = if beside { (Some(rail), None) } else { (None, Some(rail)) };
         let body = match body {
+            Body::Steers(el, field) => v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    div().id("detail-scroll").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().child(
+                        column(wide).pt(theme::z(20.)).pb(theme::z(16.)).gap(theme::z(24.)).child(el).children(under_rail.map(|r| div().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).child(side(r)))),
+                    ),
+                )
+                .child(column(wide).flex_shrink_0().pt(theme::z(4.)).pb(theme::z(20.)).child(field)),
             Body::Fills(el) => div().flex_1().min_h_0().w_full().flex().flex_col().child(column(wide).flex_1().min_h_0().py(theme::z(20.)).child(el)),
             Body::Bleeds(el) => div().flex_1().min_h_0().w_full().flex().flex_col().when(!self.ui.theme.compact.unwrap_or(false), |d| d.pb(px(theme::R_PANEL))).child(div().flex_1().min_h_0().w_full().flex().flex_col().overflow_hidden().child(el)),
             Body::Scrolls(el) => div().flex_1().min_h_0().w_full().child(
@@ -752,6 +913,15 @@ impl Shell {
                 })),
         );
         Some((name.into(), Some(side), body.into_any_element()))
+    }
+}
+
+fn stage_at(t: &Task) -> usize {
+    match t.state {
+        TaskState::Proving if t.notes.last().is_some_and(|n| n.text == "in final review") => 2,
+        TaskState::Proving => 1,
+        TaskState::Landing | TaskState::Checking => 3,
+        _ => 0,
     }
 }
 

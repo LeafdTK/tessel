@@ -4495,6 +4495,29 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_running_task_is_steered_from_its_page(cx: &mut TestAppContext) {
+    use tessel_proto::task::TaskAct;
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "gb06"})).unwrap();
+    answer_goal(&mut rig, cx);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "big-screen") && rig.exists(cx, "latest-steps") && rig.exists(cx, "task-changed"), "what it's doing, what it did, what it changed");
+    rig.click(cx, "task-part-request");
+    assert!(!rig.exists(cx, "big-screen"));
+    rig.click(cx, "task-part-overview");
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("name it after the deployment", window, cx)))).unwrap();
+    rig.asked();
+    rig.click(cx, "task-change-send");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: Request::TaskAct { id, act: TaskAct::Change { text } }, .. } if id == "gb06" && text == "name it after the deployment")));
+    assert!(rig.exists(cx, "task-change"), "and there's room for the next one");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "gb07"})).unwrap();
+    assert!(rig.exists(cx, "task-stages") && !rig.exists(cx, "task-change"), "while it's checked there's nobody to tell");
+    rig.click(cx, "task-drop-gb07");
+    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-cancel"));
+}
+
+#[gpui_kit::test]
 fn a_question_can_be_answered_as_soon_as_its_task_opens(cx: &mut TestAppContext) {
     use tessel_proto::task::TaskAct;
     let mut rig = watching(cx, "busy");
@@ -4509,8 +4532,7 @@ fn a_question_can_be_answered_as_soon_as_its_task_opens(cx: &mut TestAppContext)
     assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-send") && !rig.exists(cx, "task-change-gb08"), "the answer goes right under the question");
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("one hour", window, cx)))).unwrap();
     open(&mut rig, cx, "gb05");
-    assert!(!rig.exists(cx, "task-change"));
-    rig.click(cx, "task-change-gb05");
+    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-stages") && rig.exists(cx, "big-screen"), "a running task can be steered");
     assert_eq!(says(&rig, cx), "", "what was typed for one task never goes to another");
     open(&mut rig, cx, "gb08");
     assert_eq!(says(&rig, cx), "one hour", "and it is still there on the way back");
