@@ -13,7 +13,11 @@ pub fn path(home: &Path) -> PathBuf {
 
 pub fn load(home: &Path) -> Vec<KeyInfo> {
     let Ok(text) = std::fs::read_to_string(path(home)) else { return Vec::new() };
-    toml::from_str::<File>(&text).map(|f| f.key).unwrap_or_default()
+    let mut keys = toml::from_str::<File>(&text).map(|f| f.key).unwrap_or_default();
+    for k in keys.iter_mut().filter(|k| k.name == crate::slack::KEY && k.hosts.iter().any(|h| h == "slack.com") && !k.hosts.iter().any(|h| h == crate::slack::FILES_HOST)) {
+        k.hosts.push(crate::slack::FILES_HOST.into());
+    }
+    keys
 }
 
 pub fn save(home: &Path, keys: &[KeyInfo]) -> std::io::Result<()> {

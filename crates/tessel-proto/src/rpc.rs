@@ -535,6 +535,14 @@ pub enum Request {
     Checkup {
         repo: String,
     },
+    SlackSend {
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        task: Option<String>,
+    },
     SlackChannels,
     SlackPeople {
         ids: Vec<String>,

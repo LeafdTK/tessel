@@ -38,8 +38,13 @@ impl Fail {
 pub type Params<'a> = &'a [(&'a str, String)];
 pub type Answer<'a> = Pin<Box<dyn Future<Output = Result<Value, Fail>> + Send + 'a>>;
 
+pub type Fetched<'a> = Pin<Box<dyn Future<Output = Result<Bytes, Fail>> + Send + 'a>>;
+pub type Put<'a> = Pin<Box<dyn Future<Output = Result<(), Fail>> + Send + 'a>>;
+
 pub trait Api: Send + Sync {
     fn call<'a>(&'a self, method: &'a str, params: Params<'a>) -> Answer<'a>;
+    fn fetch<'a>(&'a self, url: &'a str, most: usize) -> Fetched<'a>;
+    fn put<'a>(&'a self, url: &'a str, body: Bytes) -> Put<'a>;
 }
 
 impl<F> Api for F
@@ -48,6 +53,17 @@ where
 {
     fn call<'a>(&'a self, method: &'a str, params: Params<'a>) -> Answer<'a> {
         let got = self(method, params);
+        Box::pin(async move { got })
+    }
+
+    fn fetch<'a>(&'a self, url: &'a str, most: usize) -> Fetched<'a> {
+        use base64::Engine as _;
+        let got = self("fetch", &[("url", url.to_owned())]).map(|v| Bytes::from(base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().unwrap_or_default()).unwrap_or_default()));
+        Box::pin(async move { got.and_then(|b| if b.len() > most { Err(Fail::Other(TOO_BIG.into())) } else { Ok(b) }) })
+    }
+
+    fn put<'a>(&'a self, url: &'a str, body: Bytes) -> Put<'a> {
+        let got = self("put", &[("url", url.to_owned()), ("size", body.len().to_string())]).map(|_| ());
         Box::pin(async move { got })
     }
 }
@@ -92,15 +108,23 @@ pub fn tls() -> Result<Arc<rustls::ClientConfig>, String> {
 const NEEDS_TEAM: [&str; 3] = ["conversations.list", "users.conversations", "users.list"];
 
 const HOST: &str = "slack.com";
+pub const FILES_HOST: &str = "files.slack.com";
+pub const TOO_BIG: &str = "it's too big";
+pub const CANT_READ_FILES: &str = "tessel's Slack app isn't allowed to read files yet: add files:read under OAuth & Permissions on api.slack.com/apps, then reinstall it";
+pub const CANT_SEND_FILES: &str = "tessel's Slack app isn't allowed to send files yet: add files:write under OAuth & Permissions on api.slack.com/apps, then reinstall it";
+
+fn on_files_host(url: &str) -> Result<&str, Fail> {
+    url.strip_prefix("https://files.slack.com").filter(|p| p.starts_with('/') && !p.chars().any(|c| c.is_whitespace() || c.is_control())).ok_or_else(|| Fail::Other("that isn't a file on Slack".into()))
+}
 
 impl Web {
     pub fn new(token: String) -> Result<Self, String> {
         Ok(Self { token, tls: tls()?, sender: tokio::sync::Mutex::new(None), team: tokio::sync::OnceCell::new() })
     }
 
-    async fn connect(&self) -> std::io::Result<Sender> {
-        let tcp = tokio::net::TcpStream::connect((HOST, 443)).await?;
-        let name = rustls::pki_types::ServerName::try_from(HOST).map_err(std::io::Error::other)?;
+    async fn connect(&self, host: &'static str) -> std::io::Result<Sender> {
+        let tcp = tokio::net::TcpStream::connect((host, 443)).await?;
+        let name = rustls::pki_types::ServerName::try_from(host).map_err(std::io::Error::other)?;
         let tls = tokio_rustls::TlsConnector::from(self.tls.clone()).connect(name, tcp).await?;
         let (s, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls)).await.map_err(std::io::Error::other)?;
         tokio::spawn(conn);
@@ -112,7 +136,7 @@ impl Web {
         for _ in 0..2 {
             let mut guard = self.sender.lock().await;
             if guard.as_ref().is_none_or(|s| s.is_closed()) {
-                *guard = Some(self.connect().await.map_err(|e| e.to_string())?);
+                *guard = Some(self.connect(HOST).await.map_err(|e| e.to_string())?);
             }
             let req = hyper::Request::post(path)
                 .header(hyper::header::HOST, HOST)
@@ -140,6 +164,51 @@ impl Web {
 }
 
 impl Web {
+    async fn file(&self, req: hyper::Request<Full<Bytes>>, most: usize) -> Result<(u16, String, Bytes), Fail> {
+        let work = async {
+            let mut s = self.connect(FILES_HOST).await.map_err(|e| e.to_string())?;
+            let resp = s.send_request(req).await.map_err(|e| e.to_string())?;
+            let kind = resp.headers().get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+            let status = resp.status().as_u16();
+            match http_body_util::Limited::new(resp.into_body(), most).collect().await {
+                Ok(b) => Ok((status, kind, b.to_bytes())),
+                Err(e) if e.is::<http_body_util::LengthLimitError>() => Err(TOO_BIG.to_owned()),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(90), work).await {
+            Ok(done) => done.map_err(|e| Fail::Other(if e == TOO_BIG { e } else { format!("Couldn't reach Slack: {e}") })),
+            Err(_) => Err(Fail::Other("Slack took too long".into())),
+        }
+    }
+
+    async fn get_file(&self, url: &str, most: usize) -> Result<Bytes, Fail> {
+        let req = hyper::Request::get(on_files_host(url)?)
+            .header(hyper::header::HOST, FILES_HOST)
+            .header(hyper::header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(hyper::header::USER_AGENT, "tessel")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| Fail::Other(e.to_string()))?;
+        match self.file(req, most).await? {
+            (200, kind, body) if !kind.starts_with("text/html") => Ok(body),
+            (200 | 301 | 302 | 303 | 401 | 403, ..) => Err(Fail::Other(CANT_READ_FILES.into())),
+            (status, ..) => Err(Fail::Other(format!("Slack answered {status} for it"))),
+        }
+    }
+
+    async fn put_file(&self, url: &str, body: Bytes) -> Result<(), Fail> {
+        let req = hyper::Request::post(on_files_host(url)?)
+            .header(hyper::header::HOST, FILES_HOST)
+            .header(hyper::header::USER_AGENT, "tessel")
+            .header(hyper::header::CONTENT_TYPE, "application/octet-stream")
+            .body(Full::new(body))
+            .map_err(|e| Fail::Other(e.to_string()))?;
+        match self.file(req, 1 << 20).await? {
+            (200, ..) => Ok(()),
+            (status, ..) => Err(Fail::Other(format!("Slack answered {status} to the upload"))),
+        }
+    }
+
     async fn team(&self) -> Option<String> {
         self.team
             .get_or_init(|| async {
@@ -192,6 +261,14 @@ impl Api for Web {
             }
             Err(Fail::Other("Slack kept asking tessel to slow down: try again in a minute".into()))
         })
+    }
+
+    fn fetch<'a>(&'a self, url: &'a str, most: usize) -> Fetched<'a> {
+        Box::pin(self.get_file(url, most))
+    }
+
+    fn put<'a>(&'a self, url: &'a str, body: Bytes) -> Put<'a> {
+        Box::pin(self.put_file(url, body))
     }
 }
 
@@ -249,6 +326,14 @@ impl Api for Boxed {
                 other => other,
             }
         })
+    }
+
+    fn fetch<'a>(&'a self, url: &'a str, most: usize) -> Fetched<'a> {
+        self.0.fetch(url, most)
+    }
+
+    fn put<'a>(&'a self, url: &'a str, body: Bytes) -> Put<'a> {
+        self.0.put(url, body)
     }
 }
 

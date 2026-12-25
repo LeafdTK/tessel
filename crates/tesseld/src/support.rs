@@ -17,6 +17,8 @@ pub struct Ask {
     pub place: String,
     #[serde(default)]
     pub link: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::slack_files::Sent>,
 }
 
 impl Ask {
@@ -64,11 +66,11 @@ fn text(v: &Value, k: &str) -> String {
 pub fn heard(payload: &Value) -> Option<Heard> {
     let e = &payload["event"];
     let team = e["user_team"].as_str().or(e["team"].as_str()).or(payload["team_id"].as_str()).unwrap_or_default().to_owned();
-    let from_a_bot = e.get("bot_id").is_some_and(|b| !b.is_null()) || e.get("subtype").is_some_and(|s| !s.is_null());
+    let from_a_bot = e.get("bot_id").is_some_and(|b| !b.is_null()) || e.get("subtype").is_some_and(|s| !s.is_null() && s != "file_share");
     let ask = |dm: bool| {
         let ts = text(e, "ts");
         let thread = e["thread_ts"].as_str().map(str::to_owned).unwrap_or_else(|| ts.clone());
-        Some(Heard::Ask(Ask { channel: text(e, "channel"), thread, ts, user: text(e, "user"), team: team.clone(), text: clean(&text(e, "text")), dm, place: String::new(), link: String::new() }))
+        Some(Heard::Ask(Ask { channel: text(e, "channel"), thread, ts, user: text(e, "user"), team: team.clone(), text: clean(&text(e, "text")), dm, place: String::new(), link: String::new(), files: crate::slack_files::sent(e) }))
             .filter(|h| matches!(h, Heard::Ask(a) if !a.channel.is_empty() && !a.user.is_empty() && !a.ts.is_empty()))
     };
     match e["type"].as_str()? {
@@ -142,6 +144,8 @@ pub const FROM_SLACK: &str = "\n\nThis chat is a direct message in Slack. The pe
 - A question goes in that message too, one at a time, with the answer you'd pick. The question tools don't reach them.
 - Looking around and filing work is free. Merging or dropping work, making a repository, changing settings, and any command that does more than look wait for them to press Approve in Slack: ask for one at a time, and only when it's needed.
 - When work they asked for opens a pull request or gets merged, tessel posts the link here by itself. Don't repeat it.
+- To show them something, use tessel_task op slack: files (paths of pictures or files here) or id (a task, for its screenshots), with text as the caption. A picture says more than a description.
+- When they want to see or try it, give them the link from op link.
 - Never write a password, a key or a token in a message.";
 
 pub fn first_dm(text: &str, thread: &str) -> String {
@@ -409,6 +413,13 @@ pub struct Step {
     pub id: String,
     pub title: String,
     pub status: &'static str,
+}
+
+pub fn brief(why: &str) -> String {
+    const MOST: usize = 700;
+    let why = why.trim();
+    let cut: String = why.chars().take(MOST).collect();
+    if cut.len() < why.len() { format!("{}…", cut.trim_end()) } else { cut }
 }
 
 fn short(s: &str, most: usize) -> String {

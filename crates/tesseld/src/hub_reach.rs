@@ -227,6 +227,7 @@ impl Hub {
             | Request::Metrics
             | Request::Checkup { .. }
             | Request::SlackChannels
+            | Request::SlackSend { .. }
             | Request::SlackPeople { .. }
             | Request::SlackRead { .. }
             | Request::Triggers

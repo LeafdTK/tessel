@@ -163,6 +163,7 @@ impl Hub {
         }
         self.log(id, Some(from), fact);
         self.task_saved(id);
+        self.slack_moved(id, from);
         Ok(())
     }
 

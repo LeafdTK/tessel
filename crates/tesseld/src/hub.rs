@@ -145,7 +145,8 @@ pub enum HubMsg {
     ConnectionUsed(Box<connected::Used>),
     Happened(Box<events::Happened>),
     ConnectionSigned { client: ClientId, req: u64, id: String, link: Arc<crate::link::Link>, result: Result<(), String> },
-    SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, api: Arc<dyn crate::slack::Api> },
+    SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, brought: Box<crate::slack_files::Brought>, api: Arc<dyn crate::slack::Api> },
+    SlackSent { client: ClientId, id: u64, session: SessionId, ask: Option<Box<crate::support::Ask>>, api: Option<Arc<dyn crate::slack::Api>>, result: Result<String, String> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
     SlackRead { repo: String, result: Result<Box<crate::slack::Outcome>, String>, ready: bool, reply: Option<(ClientId, u64)> },
     Named { session: SessionId, was: String, goal: String },
@@ -1096,7 +1097,8 @@ impl Hub {
             HubMsg::ConnectionSigned { client, req, id, link, result } => self.connection_signed(client, req, &id, link, result),
             HubMsg::ConnectionUsed(used) => self.connection_used(*used),
             HubMsg::Happened(happened) => self.event_happened(*happened),
-            HubMsg::SupportRead { ask, asker, thread, api } => self.support_read(*ask, asker, thread, api),
+            HubMsg::SupportRead { ask, asker, thread, brought, api } => self.support_read(*ask, asker, thread, *brought, api),
+            HubMsg::SlackSent { client, id, session, ask, api, result } => self.slack_sent(client, id, session, ask.map(|a| *a), api, result),
             HubMsg::Issues { repo, issues } => {
                 for i in issues {
                     let _ = self.task_from(repo.clone(), i, true);
@@ -2107,6 +2109,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return None;
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
+            Request::SlackSend { text, files, task } => return self.slack_send(client, id, text, files, task),
             Request::AppLink { task, session, port, close, routes } => return self.app_link(client, id, task, session, port, close, routes),
             Request::Learned { repo } => Ok(Response::Learned {
                 learned: match repo {

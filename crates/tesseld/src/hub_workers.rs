@@ -208,13 +208,13 @@ impl Hub {
                 Some(why) => self.record(id, Kind::SentBack, why),
                 None => self.record(id, mirrored_kind(to), format!("in its sandbox: {}", to.word())),
             }
+            self.slack_moved(id, from);
         } else if moved {
             self.task_saved(id);
         }
         if let Some(url) = pr.clone().filter(|_| had_pr.is_none()) {
-            let title = self.tasks.get(id).map(|t| t.title.clone()).unwrap_or_default();
             self.github_says(id, format!("Opened {url}"));
-            self.slack_says(id, format!("Opened <{url}|a pull request> for {title}. It's tested and waiting for your review."));
+            self.slack_opened(id, &url);
         }
         if landed.is_some() && had_landed.is_none() && !walk {
             let repo = self.tasks.get(id).map(|t| t.repo.clone()).unwrap_or_default();

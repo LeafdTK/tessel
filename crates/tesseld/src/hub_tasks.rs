@@ -1857,6 +1857,8 @@ Then stop."
                 t.link = crate::ship::web_url(&t.repo).map(|u| format!("{u}/tree/{branch}"));
                 t.landed = Some(branch.clone());
                 self.note(&id, "tessel", said.clone());
+                let title = self.tasks.get(&id).map(|t| t.title.clone()).unwrap_or_default();
+                self.slack_says(&id, format!("“{title}” is done. It's on the branch {branch}, not merged."));
                 let _ = self.advance_fact(&id, TaskState::Landed, Fact::new(Kind::Landed, said).extra(serde_json::json!({"branch": branch})));
             }
             Ok(Landed::Opened { url, said }) => {
@@ -1870,8 +1872,7 @@ Then stop."
                 self.tasks.get_mut(&id).unwrap().pr = Some(url.clone());
                 self.ci_polled.remove(&id);
                 self.github_says(&id, format!("Opened {url}"));
-                let title = self.tasks.get(&id).map(|t| t.title.clone()).unwrap_or_default();
-                self.slack_says(&id, format!("Opened <{url}|a pull request> for {title}. It's tested and waiting for your review."));
+                self.slack_opened(&id, &url);
                 self.note(&id, "tessel", format!("{said} Waiting for its checks."));
                 let _ = self.advance_fact(&id, TaskState::Checking, Fact::new(Kind::OpenedPr, format!("{said} {url}")).extra(serde_json::json!({"pr": url})));
             }

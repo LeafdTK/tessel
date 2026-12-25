@@ -96,6 +96,7 @@ impl Hub {
         }
         let (home, stub, tx) = (self.cfg.paths.home.clone(), self.cfg.slack.clone(), self.tx.clone());
         let known = self.asked.contains_key(&ask.key());
+        let mine = ask.dm && profile.is_me(&ask.user);
         tokio::spawn(async move {
             let Ok(api) = crate::slack::connect(home, stub).await else { return };
             let mut ask = ask;
@@ -114,11 +115,15 @@ impl Hub {
                     }
                 }
             };
-            let _ = tx.send(HubMsg::SupportRead { ask: Box::new(ask), asker, thread, api });
+            let brought = if mine { crate::slack_files::bring(api.as_ref(), &ask.files).await } else { Default::default() };
+            if !brought.missed.is_empty() {
+                support::say(api.as_ref(), &ask, &brought.missed.join("\n")).await;
+            }
+            let _ = tx.send(HubMsg::SupportRead { ask: Box::new(ask), asker, thread, brought: Box::new(brought), api });
         });
     }
 
-    pub(super) fn support_read(&mut self, mut ask: Ask, asker: String, thread: String, api: Arc<dyn crate::slack::Api>) {
+    pub(super) fn support_read(&mut self, mut ask: Ask, asker: String, thread: String, brought: crate::slack_files::Brought, api: Arc<dyn crate::slack::Api>) {
         let key = ask.key();
         if let Some(before) = self.asked.get(&key) {
             if ask.place.is_empty() {
@@ -132,7 +137,7 @@ impl Hub {
         let existing = self.asked.get(&key).map(|a| a.session).filter(|s| self.sessions.contains_key(s));
         let main = existing.map_or_else(|| ask.dm && crate::profile::load(&self.cfg.paths.home).is_me(&ask.user), |s| self.in_a_dm(s));
         if main {
-            return self.dm_read(ask, existing, &thread, api);
+            return self.dm_read(ask, existing, &thread, brought, api);
         }
         let (session, text) = match existing {
             Some(s) => (s, support::follow_up(&asker, &ask.text)),
@@ -157,24 +162,28 @@ impl Hub {
         }
     }
 
-    fn dm_read(&mut self, ask: Ask, existing: Option<SessionId>, thread: &str, api: Arc<dyn crate::slack::Api>) {
-        let text = if existing.is_some() { ask.text.trim().to_owned() } else { support::first_dm(&ask.text, thread) };
-        if ask.text.trim().is_empty() {
+    fn dm_read(&mut self, ask: Ask, existing: Option<SessionId>, thread: &str, brought: crate::slack_files::Brought, api: Arc<dyn crate::slack::Api>) {
+        let crate::slack_files::Brought { files, words, missed } = brought;
+        if ask.text.trim().is_empty() && files.is_empty() && words.is_empty() {
             return;
         }
+        let said = if existing.is_some() { ask.text.trim().to_owned() } else { support::first_dm(&ask.text, thread) };
+        let lost = if missed.is_empty() { "" } else { "\n\nThey sent files that couldn't be opened too. They've been told why." };
+        let text = format!("{said}{words}{lost}").trim().to_owned();
+        let about = if ask.text.trim().is_empty() { ask.files.first().map(|f| f.name.clone()).unwrap_or_default() } else { ask.text.trim().to_owned() };
         let key = ask.key();
         let since = existing.map_or(0, |s| self.last_item(s));
-        let out = support::spawn(std::future::ready(Some(api.clone())), ask.clone(), crate::activity::truncate(ask.text.trim()));
+        let out = support::spawn(std::future::ready(Some(api.clone())), ask.clone(), crate::activity::truncate(&about));
         let asked = |session, out| Asked { session, ask, out: Some(out), since, pushed: std::time::Instant::now(), api: Some(api), put: HashSet::new(), main: true, owes: None };
         if let Some(s) = existing {
             self.asked.insert(key, asked(s, out));
             self.support_save();
-            if let Err(e) = self.foreman_dm(Some(s), text, Vec::new()) {
+            if let Err(e) = self.foreman_dm(Some(s), text, files) {
                 self.support_says(s, format!("I couldn't start: {}", e.message));
             }
             return;
         }
-        match self.foreman_dm(None, text, Vec::new()) {
+        match self.foreman_dm(None, text, files) {
             Ok(s) => {
                 self.asked_by.insert(s, key.clone());
                 self.asked.insert(key, asked(s, out));
@@ -379,14 +388,121 @@ impl Hub {
     }
 
     pub(super) fn slack_says(&self, id: &str, text: String) {
+        self.slack_shows(id, text, Vec::new());
+    }
+
+    pub(super) fn slack_opened(&self, id: &str, url: &str) {
+        let Some(t) = self.tasks.get(id) else { return };
+        let mine = t.filed_by.is_some_and(|s| self.in_a_dm(s));
+        let shots = t.shots.iter().filter(|_| mine).filter_map(|s| crate::slack_files::may_send(&self.cfg.paths.home, Path::new(s)).ok()).take(3).collect();
+        self.slack_shows(id, format!("Opened <{url}|a pull request> for {}. It's tested and waiting for your review.", t.title), shots);
+    }
+
+    fn slack_shows(&self, id: &str, text: String, shots: Vec<std::path::PathBuf>) {
         let Some(t) = self.tasks.get(id) else { return };
         let Some(ask) = t.filed_by.and_then(|s| self.asked_by.get(&s)).and_then(|k| self.asked.get(k)).map(|a| a.ask.clone()) else { return };
-        let (home, stub) = (self.cfg.paths.home.clone(), self.cfg.slack.clone());
+        let api = self.slack_api();
         tokio::spawn(async move {
-            if let Ok(api) = crate::slack::connect(home, stub).await {
+            let Some(api) = api.await else { return };
+            if shots.is_empty() || crate::slack_files::send(api.as_ref(), &ask.channel, &ask.thread, &shots, &text).await.is_err() {
                 support::say(api.as_ref(), &ask, &text).await;
             }
         });
+    }
+
+    pub(super) fn slack_moved(&self, id: &str, from: tessel_proto::task::TaskState) {
+        use tessel_proto::task::TaskState;
+        let Some(t) = self.tasks.get(id).filter(|t| t.state != from && !t.walk) else { return };
+        let Some(by) = t.filed_by.or_else(|| self.tasks.get(t.parent.as_ref()?)?.filed_by).filter(|s| self.in_a_dm(*s)) else { return };
+        let text = match (t.state, &t.ask) {
+            (TaskState::Review, Some(why)) if !t.plan => format!("“{}” needs you: {}", t.title, support::brief(why)),
+            (TaskState::Landed, _) if t.plan => format!("“{}” is done.", t.title),
+            _ => return,
+        };
+        let Some(ask) = self.asked_in(by).map(|a| a.ask.clone()) else { return };
+        let api = self.slack_api();
+        tokio::spawn(async move {
+            if let Some(api) = api.await {
+                support::say(api.as_ref(), &ask, &text).await;
+            }
+        });
+    }
+
+    pub(super) fn slack_send(&mut self, client: ClientId, id: u64, text: String, files: Vec<String>, task: Option<String>) -> Option<Result<Response, RpcError>> {
+        let no = |why: String| Some(Err(RpcError::new(ErrorCode::Conflict, why)));
+        let Some(session) = self.asking_agent(client).filter(|_| self.asks_as_foreman(client)) else {
+            return no(format!("only {} writes to the person in Slack", tessel_proto::MAIN_AGENT));
+        };
+        let me = crate::profile::load(&self.cfg.paths.home).slack_me;
+        if me.is_empty() {
+            return no("tessel doesn't know which Slack account is theirs: they pick it under Escher DMs in Settings › Agents, or tell you their member ID (their Slack profile, ⋮, Copy member ID) for you to set as slack_me".into());
+        }
+        let mut paths: Vec<std::path::PathBuf> = files.iter().map(|f| crate::projects::expand(f)).collect();
+        if let Some(task) = &task {
+            let Some(t) = self.tasks.get(task) else { return no(format!("there's no task {task}")) };
+            let steps = self.tasks.values().filter(|k| t.plan && k.parent.as_ref() == Some(task)).flat_map(|k| k.shots.iter());
+            let shots: Vec<std::path::PathBuf> = t.shots.iter().chain(steps).map(std::path::PathBuf::from).filter(|p| p.is_file()).collect();
+            if shots.is_empty() && paths.is_empty() {
+                return no(format!("“{}” has no screenshots", t.title));
+            }
+            paths.extend(shots);
+        }
+        if paths.is_empty() && text.trim().is_empty() {
+            return no("say what to send: text, files, or the id of a task for its screenshots".into());
+        }
+        let left = paths.len().saturating_sub(crate::slack_files::MOST);
+        paths.truncate(crate::slack_files::MOST);
+        for p in &mut paths {
+            match crate::slack_files::may_send(&self.cfg.paths.home, p) {
+                Ok(real) => *p = real,
+                Err(why) => return no(why),
+            }
+        }
+        let there = self.asked_in(session).filter(|a| a.main).map(|a| a.ask.clone());
+        let title = self.sessions.get(&session).map(|l| l.state.meta.goal.clone()).unwrap_or_default();
+        let (api, tx) = (self.slack_api(), self.tx.clone());
+        tokio::spawn(async move {
+            let done = |ask: Option<Ask>, api, result| {
+                let _ = tx.send(HubMsg::SlackSent { client, id, session, ask: ask.map(Box::new), api, result });
+            };
+            let Some(api) = api.await else { return done(None, None, Err(crate::slack::NOT_CONNECTED.into())) };
+            let (ask, fresh) = match there {
+                Some(ask) => (ask, false),
+                None => {
+                    let first = if text.trim().is_empty() { title.clone() } else { text.trim().to_owned() };
+                    let made = api.call("chat.postMessage", &[("channel", me.clone()), ("text", first)]).await;
+                    let made = match made {
+                        Ok(v) => v,
+                        Err(e) => return done(None, None, Err(e.sentence())),
+                    };
+                    let (Some(channel), Some(ts)) = (made["channel"].as_str(), made["ts"].as_str()) else { return done(None, None, Err("Slack didn't say where it put the message".into())) };
+                    let mut ask = Ask { channel: channel.into(), thread: ts.into(), ts: ts.into(), user: me, team: String::new(), text: title, dm: true, place: String::new(), link: String::new(), files: Vec::new() };
+                    support::place(api.as_ref(), &mut ask).await;
+                    (ask, true)
+                }
+            };
+            let sent = match (paths.is_empty(), fresh) {
+                (true, true) => Ok(()),
+                (true, false) => api.call("chat.postMessage", &[("channel", ask.channel.clone()), ("thread_ts", ask.thread.clone()), ("text", text)]).await.map(|_| ()).map_err(|e| e.sentence()),
+                (false, _) => crate::slack_files::send(api.as_ref(), &ask.channel, &ask.thread, &paths, if fresh { "" } else { &text }).await,
+            };
+            let more = if left > 0 { format!(" {left} more pictures weren't: ten at a time.") } else { String::new() };
+            let result = sent.map(|()| format!("sent.{more}{}", if fresh { support::FROM_SLACK } else { "" }));
+            done(fresh.then_some(ask), Some(api), result);
+        });
+        None
+    }
+
+    pub(super) fn slack_sent(&mut self, client: ClientId, id: u64, session: SessionId, ask: Option<Ask>, api: Option<Arc<dyn crate::slack::Api>>, result: Result<String, String>) {
+        if let Some(ask) = ask.filter(|_| self.sessions.contains_key(&session)) {
+            let (key, last) = (ask.key(), self.last_item(session));
+            self.asked_by.insert(session, key.clone());
+            self.asked.insert(key, Asked { session, ask, out: None, since: last, pushed: std::time::Instant::now(), api, put: HashSet::new(), main: true, owes: None });
+            self.support_save();
+            self.tell_allowed(session);
+            self.publish_summary(session, now_ms());
+        }
+        self.respond(client, id, result.map(|text| Response::Said { text }).map_err(|e| RpcError::new(ErrorCode::Conflict, e)));
     }
 
     pub(super) fn support_guard(&self, session: SessionId) -> Option<tessel_agent::backend::Guard> {

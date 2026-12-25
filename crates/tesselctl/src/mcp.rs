@@ -94,8 +94,8 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "name": "tessel_workflow_save",
             "description": "Save a tessel workflow (YAML), so the person can run it again from a form. It answers with problems and the format: fix and save until it's clean.",
             "inputSchema": {"type": "object", "properties": {
-                "name": {"type": "string", "description": "its name"},
-                "yaml": {"type": "string", "description": "all of it"}
+                "name": {"type": "string"},
+                "yaml": {"type": "string"}
             }, "required": ["name", "yaml"]}
         },
         {
@@ -105,15 +105,16 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Tasks, ids by prefix. add (title, about: one plain sentence on what changes for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port): a public URL to its dev server",
+            "description": "Tasks, ids by prefix. add (title, about: one plain sentence for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port): a URL to try it, slack (text, files, id): tell the person in Slack",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due", "link"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due", "link", "slack"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "design": {"type": "string"},
                 "kind": {"type": "string"},
                 "patch": {"type": "object"},
                 "index": {"type": "integer"},
+                "files": {"type": "array"},
                 "port": {"type": "integer"},
                 "repo": {"type": "string"},
                 "id": {"type": "string"},
@@ -156,7 +157,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_slack",
-            "description": "Read a Slack channel through tessel (use this, not other Slack tools) and file a task for each thing asked there. Skips what's filed already.",
+            "description": "Read a Slack channel through tessel (use this, not other Slack tools) and file a task for each thing asked there.",
             "inputSchema": {"type": "object", "properties": {
                 "channel": {"type": "string"},
                 "repo": {"type": "string"},
@@ -167,10 +168,10 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_ask",
-            "description": "Ask the person and wait, as a small form in the chat, instead of ending your turn with a question. A few fields, the likely answer first. Answers come back as JSON by field id, empty ones left out.",
+            "description": "Ask the person and wait, as a small form in the chat, instead of ending your turn with a question. A few fields, the likely answer first. Answers come back as JSON by field id.",
             "inputSchema": {"type": "object", "properties": {
-                "title": {"type": "string", "description": "a short heading"},
-                "note": {"type": "string", "description": "a line of context"},
+                "title": {"type": "string"},
+                "note": {"type": "string"},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
                     "id": {"type": "string"},
                     "label": {"type": "string"},
@@ -546,6 +547,21 @@ impl Server {
                         };
                         match self.ask(Request::TaskAccept { id, accept }).await? {
                             Response::Task { task } => format!("{} {}:\n{}", if task.plan { "the goal's list" } else { "what it finishes" }, task.id, task.accept.iter().map(|a| format!("- {}{}: {}", a.id, if a.hidden { " (hidden)" } else { "" }, a.title)).collect::<Vec<_>>().join("\n")),
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        }
+                    }
+                    "slack" => {
+                        let id = Some(s("id").trim_start_matches('@').to_lowercase()).filter(|i| !i.is_empty());
+                        let task = match id {
+                            Some(want) => {
+                                let Response::Tasks { tasks } = self.ask(Request::TaskList).await? else { anyhow::bail!("unexpected reply") };
+                                Some(crate::one_task(&tasks, &want)?.id.clone())
+                            }
+                            None => None,
+                        };
+                        let files = args.get("files").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+                        match self.ask(Request::SlackSend { text: s("text"), files, task }).await? {
+                            Response::Said { text } => text,
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
