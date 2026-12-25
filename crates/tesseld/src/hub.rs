@@ -401,6 +401,7 @@ pub struct Hub {
     seal_shown: HashMap<std::path::PathBuf, (String, crate::held::Files)>,
     triggers: triggers_state::State,
     asks: HashMap<(SessionId, String), (ClientId, u64)>,
+    people_asks: HashMap<(SessionId, String), tessel_proto::profile::Profile>,
     choices_kept: HashMap<String, (Millis, Vec<tessel_proto::Choice>)>,
     /// asked to restart: handed over once no agent is mid-turn, or the wait runs out.
     restart: Option<Restart>,
@@ -594,6 +595,7 @@ impl Hub {
             seal_shown: HashMap::new(),
             triggers: Default::default(),
             asks: HashMap::new(),
+            people_asks: HashMap::new(),
             choices_kept: HashMap::new(),
             next_term: 1,
             restart: None,
@@ -1623,7 +1625,7 @@ impl Hub {
                     Ok(Response::Bytes { name, data: base64::engine::general_purpose::STANDARD.encode(bytes) })
                 });
             }
-            Request::AskAnswer { session, surface, answers } => self.ask_answered(session, surface, answers),
+            Request::AskAnswer { session, surface, answers } => self.ask_answered(client, session, surface, answers),
             Request::Workflows { cwd } => Ok(Response::Workflows { workflows: crate::workflow::load_all(&self.cfg.paths.home, cwd.as_deref().map(Path::new)) }),
             Request::WorkflowSave { name, yaml, .. } => crate::workflow::save(&self.cfg.paths.home, &name, &yaml)
                 .map(|workflow| Response::WorkflowSaved { workflow })
@@ -2231,10 +2233,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     return None;
                 }
             }
-            Request::ProfileSet { profile } => {
-                let found = self.own_fresh().unwrap_or_default().into_iter().map(|o| o.found).collect();
-                crate::profile::save(&self.cfg.paths.home, &profile).map(|()| Response::Profile { profile, found }).map_err(|e| RpcError::new(ErrorCode::Internal, e))
-            }
+            Request::ProfileSet { profile } => return self.profile_set(client, id, profile),
             Request::Rules { session } => {
                 let Some(live) = self.sessions.get(&session) else { return Some(Err(not_found(session))) };
                 let ws = std::path::PathBuf::from(&live.state.meta.cwd);
@@ -3469,13 +3468,22 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         None
     }
 
-    fn ask_answered(&mut self, session: SessionId, surface: String, answers: serde_json::Value) -> Result<Response, RpcError> {
+    fn ask_answered(&mut self, by: ClientId, session: SessionId, surface: String, answers: serde_json::Value) -> Result<Response, RpcError> {
+        let key = (session, surface.clone());
+        if self.people_asks.contains_key(&key) {
+            self.only_a_person(by)?;
+        }
         let Some((client, id)) = self.asks.remove(&(session, surface.clone())) else {
             return Err(RpcError::new(ErrorCode::Conflict, "that question isn't waiting any more"));
         };
         let props = serde_json::json!({"answered": true, "answers": answers});
         let _ = self.apply(session, Input::Surface(tessel_proto::surface::SurfaceOp::Set { surface, element: String::new(), props }));
-        self.respond(client, id, Ok(Response::Answered { answers }));
+        let answer = match self.people_asks.remove(&key) {
+            Some(profile) if answers["ok"] == allowed_state::CHANGE_IT => self.set_profile(profile),
+            Some(_) => Err(RpcError::new(ErrorCode::Conflict, "they'd rather leave it as it is")),
+            None => Ok(Response::Answered { answers }),
+        };
+        self.respond(client, id, answer);
         self.mark_asking(session, false);
         Ok(Response::Ack)
     }
@@ -3483,6 +3491,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     fn let_go_of_asks(&mut self, session: SessionId, client: Option<ClientId>, why: &str) {
         let gone: Vec<(SessionId, String)> = self.asks.iter().filter(|((s, _), (c, _))| *s == session || client == Some(*c)).map(|(k, _)| k.clone()).collect();
         for key in gone {
+            self.people_asks.remove(&key);
             if let Some((c, i)) = self.asks.remove(&key) {
                 self.respond(c, i, Err(RpcError::new(ErrorCode::Conflict, why)));
             }

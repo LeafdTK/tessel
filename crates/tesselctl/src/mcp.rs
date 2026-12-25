@@ -589,15 +589,23 @@ impl Server {
                         }
                     }
                     "settings" => {
-                        let patch = args.get("patch").cloned().filter(|p| p.as_object().is_some_and(|o| !o.is_empty()));
-                        let answer = match patch {
-                            Some(patch) => self.ask(Request::SetSettings { patch }).await?,
-                            None => self.ask(Request::Settings).await?,
+                        let (yours, factory) = split_patch(args.get("patch"));
+                        let Response::Profile { profile, .. } = self.ask(Request::Profile).await? else { anyhow::bail!("unexpected reply") };
+                        let profile = if yours.is_empty() {
+                            profile
+                        } else {
+                            match self.ask(Request::ProfileSet { profile: with_yours(profile, yours)? }).await? {
+                                Response::Profile { profile, .. } => profile,
+                                other => anyhow::bail!("unexpected reply: {other:?}"),
+                            }
                         };
-                        match answer {
-                            Response::Settings { settings } => serde_json::to_string_pretty(&settings)?,
-                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        let answer = if factory.is_empty() { self.ask(Request::Settings).await? } else { self.ask(Request::SetSettings { patch: Value::Object(factory) }).await? };
+                        let Response::Settings { settings } = answer else { anyhow::bail!("unexpected reply: {answer:?}") };
+                        let mut all = serde_json::to_value(&settings)?;
+                        for (k, v) in yours_of(&profile) {
+                            all[k] = v;
                         }
+                        serde_json::to_string_pretty(&all)?
                     }
                     "notify" => {
                         let session = self.session.ok_or_else(|| anyhow::anyhow!("notify is for an agent in a tessel session"))?;
@@ -857,6 +865,36 @@ fn team_tool_for(tool: &Value, teamed: bool, foreman: bool) -> bool {
     if proposes { foreman && !teamed } else { teamed }
 }
 
+const YOURS: [&str; 8] = ["about", "links", "slack_me", "slack_askers", "github_askers", "answer_slack", "claude_servers", "decide_when_away"];
+
+type Fields = serde_json::Map<String, Value>;
+
+fn split_patch(patch: Option<&Value>) -> (Fields, Fields) {
+    patch.and_then(Value::as_object).cloned().unwrap_or_default().into_iter().partition(|(k, _)| YOURS.contains(&k.as_str()))
+}
+
+fn yours_of(p: &tessel_proto::profile::Profile) -> Vec<(&'static str, Value)> {
+    let all = json!({"about": p.about, "links": p.links, "slack_me": p.slack_me, "slack_askers": p.slack_askers, "github_askers": p.github_askers, "answer_slack": p.answer_slack, "claude_servers": p.claude_servers, "decide_when_away": p.decide_when_away});
+    YOURS.into_iter().map(|k| (k, all[k].clone())).collect()
+}
+
+fn with_yours(profile: tessel_proto::profile::Profile, patch: Fields) -> anyhow::Result<tessel_proto::profile::Profile> {
+    let mut all = serde_json::to_value(&profile)?;
+    for (k, v) in patch {
+        all[k] = v;
+    }
+    let mut next: tessel_proto::profile::Profile = serde_json::from_value(all).map_err(|e| anyhow::anyhow!("that isn't a setting's value: {e}"))?;
+    let slack_id = |id: &str| id.len() >= 6 && id.starts_with(['U', 'W']) && id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    next.slack_me = next.slack_me.trim().trim_matches(['<', '>', '@']).to_uppercase();
+    if let Some(bad) = next.slack_askers.iter().chain(Some(&next.slack_me).filter(|m| !m.is_empty())).find(|id| !slack_id(id)) {
+        anyhow::bail!("{bad} isn't a Slack member ID: they look like U0123ABCD, and it's in their Slack profile under ⋮, Copy member ID");
+    }
+    if !next.slack_me.is_empty() && !next.slack_askers.contains(&next.slack_me) {
+        next.slack_askers.push(next.slack_me.clone());
+    }
+    Ok(next)
+}
+
 fn land_asked(land: &str) -> anyhow::Result<Option<String>> {
     match land.trim() {
         "" => Ok(None),
@@ -977,6 +1015,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_settings_patch_reaches_the_factory_or_the_person_and_a_slack_id_is_one() {
+        let (yours, factory) = split_patch(Some(&json!({"slack_me": "<@u0123abcd>", "week_cap": 80})));
+        assert!(yours.len() == 1 && factory["week_cap"] == 80);
+        let p = with_yours(Default::default(), yours).unwrap();
+        assert!(p.is_me("U0123ABCD"), "it can ask too: {p:?}");
+        assert!(with_yours(p.clone(), split_patch(Some(&json!({"slack_me": "seb"}))).0).unwrap_err().to_string().contains("Copy member ID"));
+        assert!(with_yours(p.clone(), split_patch(Some(&json!({"answer_slack": "maybe"}))).0).is_err());
+        assert!(yours_of(&p).iter().all(|(k, v)| *k != "mcp" && !v.is_null()), "tool servers can hold keys, so they aren't shown");
+    }
 
     #[test]
     fn work_everywhere_is_what_is_open_and_one_repository_is_all_of_it() {

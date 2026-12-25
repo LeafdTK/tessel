@@ -3,7 +3,6 @@ use crate::peer::{Chat, Who};
 use tessel_proto::{AllowRule, Allowed};
 
 const FOR_A_PERSON: [&str; 3] = ["session.allow", "session.mode", "daemon.set"];
-const FOREMAN_SETS: [&str; 6] = ["land", "autonomy", "bother", "auto_merge", "paused", "groups"];
 
 fn path(home: &Path) -> std::path::PathBuf {
     home.join("allowed.json")
@@ -23,6 +22,30 @@ fn save(home: &Path, allowed: &[Allowed]) -> Result<(), RpcError> {
 pub(super) fn root(path: &str) -> String {
     let root = crate::board::repo_root(&crate::projects::expand(path));
     root.canonicalize().unwrap_or(root).to_string_lossy().into_owned()
+}
+
+pub(super) const CHANGE_IT: &str = "Change it";
+
+fn people_changed(was: &tessel_proto::profile::Profile, next: &tessel_proto::profile::Profile) -> String {
+    let mut out = Vec::new();
+    if was.slack_me != next.slack_me {
+        let name = |id: &str| if id.is_empty() { "nobody".to_owned() } else { id.to_owned() };
+        out.push(format!("{} answers the Slack messages of {}, not {}.", tessel_proto::MAIN_AGENT, name(&next.slack_me), name(&was.slack_me)));
+    }
+    for (place, was, next) in [("Slack", &was.slack_askers, &next.slack_askers), ("GitHub", &was.github_askers, &next.github_askers)] {
+        let only = |a: &[String], b: &[String]| a.iter().filter(|x| !b.contains(x)).cloned().collect::<Vec<_>>().join(", ");
+        let (more, less) = (only(next, was), only(was, next));
+        if !more.is_empty() {
+            out.push(format!("{more} can ask tessel in {place}."));
+        }
+        if !less.is_empty() {
+            out.push(format!("{less} can't ask tessel in {place} any more."));
+        }
+    }
+    if was.answer_slack != next.answer_slack {
+        out.push(format!("tessel {} in Slack.", if next.answer_slack { "answers" } else { "stops answering" }));
+    }
+    out.join(" ")
 }
 
 impl Hub {
@@ -65,12 +88,38 @@ impl Hub {
         let may = match req {
             Request::PermissionRespond { .. } | Request::SessionSetMode { .. } | Request::TeamDecide { .. } => false,
             Request::ConnectionAdd { .. } | Request::ConnectionNew { .. } | Request::ConnectionRemove { .. } | Request::ConnectionKey { .. } | Request::ConnectionSignIn { .. } | Request::ConnectionSignedIn { .. } | Request::ConnectionMode { .. } => false,
-            Request::ProfileSet { profile } => crate::profile::load(&self.cfg.paths.home).answers_the_same_people(profile),
+            Request::ProfileSet { profile } => self.asks_as_foreman(client) || crate::profile::load(&self.cfg.paths.home).answers_the_same_people(profile),
             Request::UiExec { cmd, .. } => !FOR_A_PERSON.contains(&cmd.trim()),
-            Request::SetSettings { patch } => self.asks_as_foreman(client) && patch.as_object().is_none_or(|p| p.keys().all(|k| FOREMAN_SETS.contains(&k.as_str()))),
+            Request::SetSettings { .. } => self.asks_as_foreman(client),
             _ => true,
         };
         if may { Ok(()) } else { self.only_a_person(client) }
+    }
+
+    pub(super) fn set_profile(&mut self, profile: tessel_proto::profile::Profile) -> Result<Response, RpcError> {
+        let found = self.own_fresh().unwrap_or_default().into_iter().map(|o| o.found).collect();
+        crate::profile::save(&self.cfg.paths.home, &profile).map(|()| Response::Profile { profile, found }).map_err(|e| RpcError::new(ErrorCode::Internal, e))
+    }
+
+    pub(super) fn profile_set(&mut self, client: ClientId, id: u64, profile: tessel_proto::profile::Profile) -> Option<Result<Response, RpcError>> {
+        let now = crate::profile::load(&self.cfg.paths.home);
+        let asker = self.asking_agent(client).filter(|_| !self.is_person(client));
+        let Some(session) = asker.filter(|s| !now.answers_the_same_people(&profile) && !self.in_a_dm(*s)) else {
+            return Some(self.set_profile(profile));
+        };
+        let form = serde_json::json!({
+            "title": "Change who tessel answers",
+            "note": people_changed(&now, &profile),
+            "submit": "Continue",
+            "fields": [{"id": "ok", "label": "This change", "type": "select", "options": [CHANGE_IT, "Leave it as it is"]}],
+        });
+        let answer = self.ask_person(client, id, session, form);
+        if answer.is_none()
+            && let Some(key) = self.asks.iter().find(|(_, who)| **who == (client, id)).map(|(k, _)| k.clone())
+        {
+            self.people_asks.insert(key, profile);
+        }
+        answer
     }
 
     pub(super) fn repo_of(&self, session: SessionId) -> Option<String> {

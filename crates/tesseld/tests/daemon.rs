@@ -5821,7 +5821,7 @@ async fn an_agent_cant_answer_what_it_asked_or_loosen_its_guard() {
 }
 
 #[tokio::test]
-async fn the_foreman_changes_the_settings_its_told_about_and_no_others() {
+async fn the_main_agent_changes_any_setting_and_no_other_agent_does() {
     let w = Working::start(|_| {}).await;
     let c = w.person().await;
     let repo = w.cfg.paths.home.join("shop");
@@ -5841,15 +5841,17 @@ async fn the_foreman_changes_the_settings_its_told_about_and_no_others() {
         serde_json::json!({"paused": true}),
         serde_json::json!({"paused": false}),
         serde_json::json!({"groups": [{"name": "Shop", "repos": [cwd]}]}),
+        serde_json::json!({"week_cap": 80, "parallel": 3, "roles": {"build": "opus"}, "no_comments": true}),
     ];
     for patch in told {
         assert_eq!(w.asks(foreman, &set(patch.clone())).await, "yes", "{patch}");
     }
     let Response::Settings { settings } = c.request(Request::Settings).await.unwrap() else { panic!() };
     assert_eq!((settings.land.as_str(), settings.autonomy.as_str(), settings.auto_merge, settings.groups.len()), ("main", "custom", true, 1));
+    assert_eq!((settings.week_cap, settings.parallel, settings.no_comments), (Some(80), Some(3), true));
 
-    for patch in [serde_json::json!({"agent_tools": true}), serde_json::json!({"week_cap": 100}), serde_json::json!({"autonomy": "me", "week_cap": 100})] {
-        let said = w.asks(foreman, &set(patch.clone())).await;
+    for patch in [serde_json::json!({"land": "main"}), serde_json::json!({"week_cap": 100})] {
+        let said = w.asks(worker, &set(patch.clone())).await;
         assert!(said.contains("only a person can"), "{patch}: {said}");
     }
     let said = w.asks_with(worker, "tesselctl-mcp", &format!("TESSEL_SESSION={foreman}"), &set(serde_json::json!({"autonomy": "full"}))).await;
@@ -6199,15 +6201,49 @@ async fn only_a_person_says_who_may_ask_and_which_slack_account_is_theirs() {
     let w = Working::start(|_| {}).await;
     let c = w.person().await;
     let of = |v: serde_json::Value| Request::ProfileSet { profile: serde_json::from_value(v).unwrap() };
+    let profile = async || {
+        let Response::Profile { profile, .. } = c.request(Request::Profile).await.unwrap() else { panic!() };
+        profile
+    };
     c.request(of(serde_json::json!({"slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0SEB"}))).await.unwrap();
-    let Response::Foreman { session: Some(foreman), .. } = c.request(Request::Foreman { repo: String::new(), text: "hi".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
+    let (foreman, worker) = foreman_and_worker(&w, &c).await;
     for p in [serde_json::json!({"slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0ANA"}), serde_json::json!({"slack_askers": ["U0EVE"]}), serde_json::json!({})] {
-        let said = w.asks(foreman, &of(p)).await;
+        let said = w.asks(worker, &of(p)).await;
         assert!(said.contains("only a person can change this"), "{said}");
     }
     assert_eq!(w.asks(foreman, &of(serde_json::json!({"about": "Ships on Fridays.", "slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0SEB"}))).await, "yes");
-    let Response::Profile { profile, .. } = c.request(Request::Profile).await.unwrap() else { panic!() };
-    assert_eq!((profile.about.as_str(), profile.slack_me.as_str()), ("Ships on Fridays.", "U0SEB"));
+    let now = profile().await;
+    assert_eq!((now.about.as_str(), now.slack_me.as_str()), ("Ships on Fridays.", "U0SEB"));
+
+    let wants = of(serde_json::json!({"slack_askers": ["U0SEB", "U0EVE"], "slack_me": "U0SEB"}));
+    let shown = async |after: usize| {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let forms: Vec<_> = snapshot(&c, foreman).await.items.iter().filter_map(|i| match &i.body {
+                ItemBody::Surface { surface, node, .. } if node["k"] == "form" => Some((surface.clone(), node["p"]["note"].as_str().unwrap_or("").to_owned())),
+                _ => None,
+            }).collect();
+            if forms.len() > after {
+                break forms[after].clone();
+            }
+            assert!(tokio::time::Instant::now() < deadline, "the form never showed");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    for (n, pick) in ["Leave it as it is", "Change it"].into_iter().enumerate() {
+        let person = async {
+            let (surface, note) = shown(n).await;
+            assert_eq!(note, "U0EVE can ask tessel in Slack. U0ANA can't ask tessel in Slack any more.");
+            let answer = Request::AskAnswer { session: foreman, surface, answers: serde_json::json!({"ok": pick}) };
+            let said = w.asks(worker, &answer).await;
+            assert!(said.contains("only a person can change this"), "{said}");
+            assert!(!profile().await.slack_askers.contains(&"U0EVE".to_owned()), "nothing changes before a person says so");
+            c.request(answer).await.unwrap();
+        };
+        let (said, ()) = tokio::join!(w.asks(foreman, &wants), person);
+        assert_eq!(said == "yes", pick == "Change it", "{said}");
+        assert_eq!(profile().await.slack_askers.contains(&"U0EVE".to_owned()), pick == "Change it");
+    }
     w.stop().await;
 }
 
