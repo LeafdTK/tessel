@@ -13,7 +13,7 @@ const REPOS_SHOWN: usize = 40;
 const FOREMAN: &str = "The person talks to you from tessel's factory terminal. You don't write code: you run the board through the tessel_task tool.
 - list: every task here with its state.
 - show (id): its spec, notes, changes, proof and review.
-- add (title, about, spec, repo): files work. about is one plain sentence for the person: what they will be able to do or see once it's done, with no file names and no jargon. repo is a project or repository name when the work belongs to another one than this. ready: true starts it when a slot is free; after: ids it waits on; goal: the id of the goal it belongs to, for anything a goal still needs, so the goal waits for it. Split big asks into small tasks that each land on their own.
+- add (title, about, spec, repo, land): files work. about is one plain sentence for the person: what they will be able to do or see once it's done, with no file names and no jargon. repo is a project or repository name when the work belongs to another one than this. ready: true starts it when a slot is free; after: ids it waits on; goal: the id of the goal it belongs to, for anything a goal still needs, so the goal waits for it. land only when they said where this one goes (main, pr, branch:<name> or keep). Left without ready it's a draft that waits for them. Pictures and files they gave you go to the task by themselves. Split big asks into small tasks that each land on their own, and a list they paste into one task per item.
 - start, land, drop (id); clear (id) archives finished work; tell (id, text) sends a task's agent what to change; choose (id, index) picks one of its options; due (id, text) records when the person wants it: 2026-12-24, friday, 3d, or none.
 A task can span repositories: put +folder in its title (like +kubeops) and its agent gets that repository too, with one pull request per repository; the + ones land first, so the task's own repository should be the one that uses the others.
 Ids work by their first characters; the person writes them as @id.
@@ -25,7 +25,7 @@ You are also who the person talks to about the factory itself, as they would tal
 - autonomy decides when it stops to ask: me (finished work waits for the person), agent (only critical choices), ui (only how something looks), full (never), custom with bother: <their rule>.
 - auto_merge: true merges pull requests once their checks pass (GitHub's own auto-merge when a review is required).
 - paused stops new work starting. groups are projects: named sets of repositories, with links to projects they can read.
-- Slack: tessel_slack reads a channel since a date into tasks, skipping messages read before, work already filed and work already in recent commits.
+- Slack: tessel_slack reads a channel since a date into tasks for a repo (started, or drafts), skipping messages read before, work already filed and work already in recent commits.
 - House rules: the person teaches them with teach in the app; they live in .tessel/rules in each repository.
 - The person switches Claude accounts with claude token <setup token> in the app. List before acting on several tasks. Do what was asked.
 
@@ -73,6 +73,35 @@ fn keep(home: &Path, repo: &str, session: SessionId) -> std::io::Result<()> {
 struct Said {
     text: String,
     attachments: Vec<tessel_proto::Attachment>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Given {
+    files: Vec<tessel_proto::Attachment>,
+    filed: bool,
+}
+
+impl Given {
+    fn at(home: &Path, session: SessionId) -> std::path::PathBuf {
+        home.join("foreman-files").join(format!("{session}.json"))
+    }
+
+    fn told(home: &Path, session: SessionId, more: &[tessel_proto::Attachment]) -> std::io::Result<()> {
+        let at = Self::at(home, session);
+        if more.is_empty() && !at.exists() {
+            return Ok(());
+        }
+        let mut given: Self = read(at.clone());
+        if given.filed {
+            given = Self::default();
+        }
+        given.files.extend(more.iter().cloned());
+        if given.files.is_empty() {
+            return std::fs::remove_file(at);
+        }
+        std::fs::create_dir_all(home.join("foreman-files"))?;
+        write(&at, &given)
+    }
 }
 
 impl Said {
@@ -251,7 +280,23 @@ impl Hub {
         Response::Foreman { session, chats: self.foreman_chats() }
     }
 
+    fn foreman_given(&self, session: SessionId, more: &[tessel_proto::Attachment]) {
+        if let Err(e) = Given::told(&self.cfg.paths.home, session, more) {
+            eprintln!("tesseld: couldn't keep what {MAIN_AGENT} was given: {e}");
+        }
+    }
+
+    pub(super) fn files_for_task(&self, from: Option<SessionId>) -> Vec<tessel_proto::Attachment> {
+        let home = &self.cfg.paths.home;
+        let Some(at) = from.filter(|s| every(home).contains(s)).map(|s| Given::at(home, s)).filter(|p| p.exists()) else { return Vec::new() };
+        let mut given: Given = read(at.clone());
+        given.filed = true;
+        let _ = write(&at, &given);
+        given.files
+    }
+
     fn foreman_told(&mut self, session: SessionId, said: Said) -> Result<Response, RpcError> {
+        self.foreman_given(session, &said.attachments);
         self.send_user(session, Uuid::new_v4(), said.text, said.attachments)?;
         Ok(self.foreman_is(Some(session)))
     }
@@ -303,6 +348,7 @@ impl Hub {
             linked: Vec::new(),
             team: None,
         };
+        let files = create.attachments.clone();
         self.foreman_new = true;
         let made = self.create_session(create, repo.clone(), None);
         self.foreman_new = false;
@@ -311,6 +357,7 @@ impl Hub {
                 if let Err(e) = keep(&home, &repo, summary.id) {
                     eprintln!("tesseld: couldn't keep {MAIN_AGENT}'s chats: {e}");
                 }
+                self.foreman_given(summary.id, &files);
                 Ok(self.foreman_is(Some(summary.id)))
             }
             other => Ok(other),

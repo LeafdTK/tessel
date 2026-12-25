@@ -29,7 +29,7 @@ impl Hub {
     }
 
     pub(super) fn slack_read(&mut self, repo: &str, channel: String, since: Option<i64>, note: String, ready: bool, reply: Option<(ClientId, u64)>) -> Result<(), RpcError> {
-        let path = crate::projects::expand(repo);
+        let path = self.repo_for_work(repo)?;
         if !path.is_dir() {
             return Err(RpcError::new(ErrorCode::Invalid, format!("{repo} isn't a folder here")));
         }

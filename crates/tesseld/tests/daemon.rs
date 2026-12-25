@@ -5724,6 +5724,30 @@ async fn the_main_agent_proposes_a_team_and_only_a_person_sets_it_up() {
 }
 
 #[tokio::test]
+async fn a_picture_given_to_the_main_agent_goes_with_the_work_it_files() {
+    let w = Working::start(|_| {}).await;
+    let c = w.person().await;
+    let repo = w.cfg.paths.home.join("shop");
+    std::fs::create_dir_all(&repo).unwrap();
+    let shot = tessel_proto::Attachment { name: "badge.png".into(), media_type: "image/png".into(), data: "aGk=".into(), element: None };
+    let say = |text: &str, session, attachments| Request::Foreman { repo: String::new(), text: text.into(), session, fresh: false, attachments };
+    let Response::Foreman { session: Some(foreman), .. } = c.request(say("this badge is cut off", None, vec![shot])).await.unwrap() else { panic!() };
+    let file = |title: &str, land: Option<&str>| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(foreman), attachments: vec![], land: land.map(Into::into), accept: vec![], walk: false, about: String::new() };
+    let filed = async |title: &str, land: Option<&str>| {
+        let Response::Task { task } = c.request(file(title, land)).await.unwrap() else { panic!() };
+        task
+    };
+    c.request(say("the blue one", Some(foreman), vec![])).await.unwrap();
+    let (first, second) = (filed("Fix the badge", Some("keep")).await, filed("Test the badge", None).await);
+    assert_eq!((first.attachments.len(), second.attachments.len()), (1, 1), "a later answer doesn't lose the picture");
+    assert_eq!((first.filed_by, first.land.as_deref(), first.state), (Some(foreman), Some("keep"), tessel_proto::task::TaskState::Draft));
+    c.request(say("now something else", Some(foreman), vec![])).await.unwrap();
+    let other = filed("Add coupons", Some("pr")).await;
+    assert!(other.attachments.is_empty() && other.filed_by == Some(foreman), "{other:?}");
+    w.stop().await;
+}
+
+#[tokio::test]
 async fn the_main_agent_hears_how_work_it_gave_a_team_went() {
     let w = Working::start(|_| {}).await;
     write_team(&w.cfg.paths.home, "finder", "name: Finder", &[("look", "name: Look around\nsteps: [\"Look\"]\n")]);

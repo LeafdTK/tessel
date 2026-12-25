@@ -62,7 +62,7 @@ read (term, history: also what scrolled away) -> its text; wait (term, text: unt
 list; close (term).",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["open", "run", "send", "read", "wait", "list", "close"]},
-                "term": {"type": "integer", "description": "which terminal (from open or list)"},
+                "term": {"type": "integer", "description": "from open or list"},
                 "command": {"type": "string"},
                 "text": {"type": "string"},
                 "show": {"type": "boolean"},
@@ -78,8 +78,8 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["open", "back", "forward", "reload", "snapshot", "read", "screenshot", "click", "type", "select", "key", "scroll"]},
                 "url": {"type": "string"},
-                "ref": {"type": "string", "description": "an element, as a snapshot names it: e12"},
-                "root": {"type": "string", "description": "snapshot: only under this element (a ref or selector)"},
+                "ref": {"type": "string", "description": "an element from a snapshot: e12"},
+                "root": {"type": "string", "description": "snapshot: only under this ref or selector"},
                 "value": {"type": "string", "description": "select: the option's value or text"},
                 "selector": {"type": "string", "description": "a CSS selector, as read gives them"},
                 "x": {"type": "number"},
@@ -92,10 +92,10 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_workflow_save",
-            "description": "Save a tessel workflow (YAML), so the person can run it again from a form. It answers with any problems and the format: fix them and save again until it saves clean.",
+            "description": "Save a tessel workflow (YAML), so the person can run it again from a form. It answers with problems and the format: fix and save until it's clean.",
             "inputSchema": {"type": "object", "properties": {
-                "name": {"type": "string", "description": "the workflow's name (its file is named after it)"},
-                "yaml": {"type": "string", "description": "the whole workflow"}
+                "name": {"type": "string", "description": "its name"},
+                "yaml": {"type": "string", "description": "all of it"}
             }, "required": ["name", "yaml"]}
         },
         {
@@ -105,7 +105,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Tasks, ids by prefix. add (title, about: one plain sentence on what changes for the person, spec, repo, after, goal, ready, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text)",
+            "description": "Tasks, ids by prefix. add (title, about: one plain sentence on what changes for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text)",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due"]},
                 "plan": {"type": "boolean"},
@@ -124,7 +124,8 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "after": {"type": "array", "items": {"type": "string"}},
                 "accept": {"type": "array", "items": {"type": "string"}},
                 "items": {"type": "array", "items": {"type": "object"}},
-                "ready": {"type": "boolean"}
+                "ready": {"type": "boolean"},
+                "land": {"type": "string"}
             }, "required": ["op"]}
         },
         {
@@ -147,7 +148,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "workflow": {"type": "string"},
                 "with": {"type": "object", "additionalProperties": {"type": "string"}},
                 "id": {"type": "string", "description": "lowercase letters, digits and dashes"},
-                "why": {"type": "string", "description": "a line or two the person reads before they decide"},
+                "why": {"type": "string", "description": "a line or two for the person"},
                 "yaml": {"type": "string"},
                 "workflows": {"type": "object", "additionalProperties": {"type": "string"}}
             }, "required": ["op"]}
@@ -157,6 +158,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
             "description": "Read a Slack channel through tessel (use this, not other Slack tools) and file a task for each thing asked there. Skips what's filed already.",
             "inputSchema": {"type": "object", "properties": {
                 "channel": {"type": "string"},
+                "repo": {"type": "string"},
                 "since": {"type": "string", "description": "YYYY-MM-DD or 7d"},
                 "note": {"type": "string"},
                 "start": {"type": "boolean"}
@@ -164,9 +166,9 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_ask",
-            "description": "Ask the person and wait, as a small form in the chat, instead of asking in text and ending your turn. A few fields, the likely answer first. Answers come back as JSON by field id, empty ones left out.",
+            "description": "Ask the person and wait, as a small form in the chat, instead of ending your turn with a question. A few fields, the likely answer first. Answers come back as JSON by field id, empty ones left out.",
             "inputSchema": {"type": "object", "properties": {
-                "title": {"type": "string", "description": "the question, as a short heading"},
+                "title": {"type": "string", "description": "a short heading"},
                 "note": {"type": "string", "description": "a line of context"},
                 "fields": {"type": "array", "items": {"type": "object", "properties": {
                     "id": {"type": "string"},
@@ -239,6 +241,24 @@ impl Server {
             }
             other => Ok(other?),
         }
+    }
+
+    async fn repo_asked(&mut self, asked: &str) -> anyhow::Result<String> {
+        let asked = asked.trim();
+        if asked.is_empty() {
+            return Ok(std::env::current_dir()?.to_string_lossy().into_owned());
+        }
+        if asked.starts_with(['/', '~']) {
+            return Ok(asked.to_owned());
+        }
+        let want = asked.to_lowercase();
+        let groups = match self.ask(Request::Settings).await? {
+            Response::Settings { settings } => settings.groups,
+            _ => Vec::new(),
+        };
+        let folder = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let found = groups.iter().find(|g| g.name.to_lowercase() == want).and_then(|g| g.repos.first().cloned()).or_else(|| groups.iter().flat_map(|g| g.repos.iter()).find(|r| folder(r) == want).cloned());
+        Ok(found.unwrap_or_else(|| asked.to_owned()))
     }
 
     async fn window(&mut self, cmd: &str, args: Value) -> anyhow::Result<Value> {
@@ -462,20 +482,7 @@ impl Server {
                 let line = |t: &tessel_proto::task::Task| format!("{} {} {}{}", t.id, board_word(t), t.title, if t.deps.is_empty() { String::new() } else { format!(" (after {})", t.deps.join(", ")) });
                 match s("op").as_str() {
                     "add" => {
-                        let repo = match s("repo").trim() {
-                            "" => std::env::current_dir()?.to_string_lossy().into_owned(),
-                            path if path.starts_with(['/', '~']) => path.to_owned(),
-                            asked => {
-                                let want = asked.to_lowercase();
-                                let groups = match self.ask(Request::Settings).await? {
-                                    Response::Settings { settings } => settings.groups,
-                                    _ => Vec::new(),
-                                };
-                                let folder = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
-                                let found = groups.iter().find(|g| g.name.to_lowercase() == want).and_then(|g| g.repos.first().cloned()).or_else(|| groups.iter().flat_map(|g| g.repos.iter()).find(|r| folder(r) == want).cloned());
-                                found.unwrap_or_else(|| asked.to_owned())
-                            }
-                        };
+                        let repo = self.repo_asked(&s("repo")).await?;
                         let deps = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
                         let ready = args.get("ready").and_then(Value::as_bool).unwrap_or(false);
                         let plan = args.get("plan").and_then(Value::as_bool).unwrap_or(false);
@@ -491,7 +498,7 @@ impl Server {
                                 _ => anyhow::bail!("{goal} matches {} goals: give more of its id", hits.len()),
                             }
                         };
-                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args), walk: false, about: s("about") }).await? {
+                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: land_asked(&s("land"))?, accept: accept_ids(args), walk: false, about: s("about") }).await? {
                             Response::Task { task } => format!("added {}", line(&task)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
@@ -630,7 +637,7 @@ impl Server {
             "tessel_slack" => {
                 let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim().to_owned();
                 let here = std::env::current_dir()?;
-                let repo = std::process::Command::new("git").arg("-C").arg(&here).args(["rev-parse", "--show-toplevel"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_else(|| here.to_string_lossy().into_owned());
+                let repo = if !s("repo").is_empty() { self.repo_asked(&s("repo")).await? } else { std::process::Command::new("git").arg("-C").arg(&here).args(["rev-parse", "--show-toplevel"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_else(|| here.to_string_lossy().into_owned()) };
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default();
                 let since = match s("since") {
                     w if w.is_empty() => None,
@@ -768,6 +775,15 @@ fn team_tool_for(tool: &Value, teamed: bool, foreman: bool) -> bool {
     if proposes { foreman && !teamed } else { teamed }
 }
 
+fn land_asked(land: &str) -> anyhow::Result<Option<String>> {
+    match land.trim() {
+        "" => Ok(None),
+        l @ ("main" | "pr" | "keep") => Ok(Some(l.to_owned())),
+        l if l.strip_prefix("branch:").is_some_and(|b| !b.trim().is_empty()) => Ok(Some(l.to_owned())),
+        other => anyhow::bail!("land: {other} isn't main, pr, branch:<name> or keep"),
+    }
+}
+
 fn accept_ids(args: &Value) -> Vec<tessel_proto::task::Accept> {
     args.get("accept").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|id| tessel_proto::task::Accept { id: id.trim().to_owned(), ..Default::default() }).collect()
 }
@@ -860,6 +876,13 @@ fn own_task(want: &str, tasks: &[tessel_proto::task::Task], own: Option<String>)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn where_work_lands_is_one_of_four() {
+        assert_eq!(super::land_asked("").unwrap(), None);
+        assert_eq!(super::land_asked(" branch:next ").unwrap().as_deref(), Some("branch:next"));
+        assert!(super::land_asked("branch:").is_err() && super::land_asked("master").is_err());
+    }
+
     #[test]
     fn a_note_goes_to_the_task_it_names_or_the_agents_own() {
         let task = |id: &str| -> tessel_proto::task::Task { serde_json::from_value(serde_json::json!({"id": id, "title": id, "repo": "/r", "state": "running", "created_ms": 1, "updated_ms": 1})).unwrap() };

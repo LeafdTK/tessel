@@ -1997,10 +1997,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(Response::Ack)
             }
             Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk, about } => {
+                let attachments = if attachments.is_empty() { self.files_for_task(from) } else { attachments };
                 let made = if attachments.is_empty() && land.is_none() && !walk {
                     self.task_create_from(repo, title, spec, deps, parent, ready, budget_usd, plan, from, accept)
                 } else {
-                    match self.task_create(repo, title, spec, deps, parent, false, budget_usd, plan, accept) {
+                    match self.task_create_from(repo, title, spec, deps, parent, false, budget_usd, plan, from.filter(|_| !walk), accept) {
                         Ok(Response::Task { task }) => {
                             if let Some(t) = self.tasks.get_mut(&task.id) {
                                 t.land = land;
