@@ -4255,6 +4255,33 @@ fn the_you_page_saves_docs_and_tools_for_every_agent(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn you_pick_which_slack_account_the_main_agent_answers(cx: &mut TestAppContext) {
+    let a = session(1, "Fix login", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, a, vec![]);
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.settings", &serde_json::json!({"section": "agents"}), window, cx))).unwrap().unwrap();
+    rig.settle(cx);
+    let shown = |rig: &mut Rig, cx: &mut TestAppContext, p: serde_json::Value| {
+        let profile = serde_json::from_value(p).unwrap();
+        rig.feed(cx, vec![UiEvent::Answer { tag: "profile", result: Ok(Response::Profile { profile, found: vec![] }) }]);
+        rig.asked();
+    };
+    let saved = |rig: &mut Rig| match rig.asked().as_slice() {
+        [Cmd::Ask { req: tessel_proto::Request::ProfileSet { profile }, .. }] => (profile.slack_me.clone(), profile.slack_askers.clone()),
+        other => panic!("{other:?}"),
+    };
+    shown(&mut rig, cx, serde_json::json!({}));
+    assert!(!rig.exists(cx, "slack-me-nobody"), "with nobody in Slack there's nothing to pick");
+    shown(&mut rig, cx, serde_json::json!({"slack_askers": ["U0SEB000", "U0ANA000"]}));
+    rig.click(cx, "slack-me-U0SEB000");
+    assert_eq!(saved(&mut rig).0, "U0SEB000");
+    shown(&mut rig, cx, serde_json::json!({"slack_askers": ["U0SEB000", "U0ANA000"], "slack_me": "U0SEB000"}));
+    rig.click(cx, "slack-me-nobody");
+    assert_eq!(saved(&mut rig).0, "");
+    rig.click(cx, "asker-slack-U0SEB000-rm");
+    assert_eq!(saved(&mut rig), (String::new(), vec!["U0ANA000".to_owned()]), "someone removed isn't you any more");
+}
+
+#[gpui_kit::test]
 fn later_hides_what_needs_you_until_its_time_and_wake_brings_it_back(cx: &mut TestAppContext) {
     use tessel_proto::task::{Snoozed, Task, TaskAct, TaskState};
     let a = session(1, "Fix login", RunState::Idle, None);

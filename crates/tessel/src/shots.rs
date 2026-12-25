@@ -530,7 +530,8 @@ fn profile() -> tessel_proto::profile::Profile {
         "about": "I run a small platform team. We ship a hosting product on Kubernetes, hosted and self-hosted. Real fixes over workarounds; check both deploy shapes.",
         "links": [{"name": "Platform docs", "url": "https://docs.example.com", "note": "the API and the CLI"}, {"name": "Runbooks", "url": "https://github.com/acme/runbooks"}],
         "github_askers": ["samortiz", "ana-dev"],
-        "slack_askers": ["U07UBCSSQH3"],
+        "slack_askers": ["U07UBCSSQH3", "U0ANADEV1"],
+        "slack_me": "U07UBCSSQH3",
         "mcp": [{"name": "linear", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer x"}}, {"name": "docs", "command": "npx", "args": ["-y", "@acme/docs-mcp"]}]
     }))
     .unwrap_or_default()
@@ -1210,6 +1211,8 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let rule = |id: &str, repo: &str, rule: &str| tessel_proto::Allowed { id: id.into(), repo: repo.into(), rule: tessel_proto::AllowRule { tool: "Bash".into(), rule: rule.into() }, since_ms: now() };
         let allowed = vec![rule("a1", "/Users/you/code/shop", "cargo test *"), rule("a2", "/Users/you/code/shop", "kubectl get pods *"), rule("a3", "/Users/you/code/billing", "pnpm run lint")];
         let _ = events.send(UiEvent::Answer { tag: "standing", result: Ok(Response::Allowed { allowed }) });
+        let names = [("U07UBCSSQH3".to_owned(), "seb".to_owned()), ("U0ANADEV1".to_owned(), "ana".to_owned())].into_iter().collect();
+        let _ = events.send(UiEvent::Answer { tag: "slack.people", result: Ok(Response::SlackPeople { names }) });
     }
     let to_fix = screen.name.starts_with("chat-to-fix");
     if to_fix || matches!(screen.name, "chat-checks" | "chat-grip" | "pane-checks") {

@@ -65,6 +65,7 @@ impl Hub {
         let may = match req {
             Request::PermissionRespond { .. } | Request::SessionSetMode { .. } | Request::TeamDecide { .. } => false,
             Request::ConnectionAdd { .. } | Request::ConnectionNew { .. } | Request::ConnectionRemove { .. } | Request::ConnectionKey { .. } | Request::ConnectionSignIn { .. } | Request::ConnectionSignedIn { .. } | Request::ConnectionMode { .. } => false,
+            Request::ProfileSet { profile } => crate::profile::load(&self.cfg.paths.home).answers_the_same_people(profile),
             Request::UiExec { cmd, .. } => !FOR_A_PERSON.contains(&cmd.trim()),
             Request::SetSettings { patch } => self.asks_as_foreman(client) && patch.as_object().is_none_or(|p| p.keys().all(|k| FOREMAN_SETS.contains(&k.as_str()))),
             _ => true,

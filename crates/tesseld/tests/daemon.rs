@@ -5750,6 +5750,23 @@ async fn the_main_agent_proposes_a_team_and_only_a_person_sets_it_up() {
 }
 
 #[tokio::test]
+async fn only_a_person_says_who_may_ask_and_which_slack_account_is_theirs() {
+    let w = Working::start(|_| {}).await;
+    let c = w.person().await;
+    let of = |v: serde_json::Value| Request::ProfileSet { profile: serde_json::from_value(v).unwrap() };
+    c.request(of(serde_json::json!({"slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0SEB"}))).await.unwrap();
+    let Response::Foreman { session: Some(foreman), .. } = c.request(Request::Foreman { repo: String::new(), text: "hi".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
+    for p in [serde_json::json!({"slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0ANA"}), serde_json::json!({"slack_askers": ["U0EVE"]}), serde_json::json!({})] {
+        let said = w.asks(foreman, &of(p)).await;
+        assert!(said.contains("only a person can change this"), "{said}");
+    }
+    assert_eq!(w.asks(foreman, &of(serde_json::json!({"about": "Ships on Fridays.", "slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0SEB"}))).await, "yes");
+    let Response::Profile { profile, .. } = c.request(Request::Profile).await.unwrap() else { panic!() };
+    assert_eq!((profile.about.as_str(), profile.slack_me.as_str()), ("Ships on Fridays.", "U0SEB"));
+    w.stop().await;
+}
+
+#[tokio::test]
 async fn a_picture_given_to_the_main_agent_goes_with_the_work_it_files() {
     let w = Working::start(|_| {}).await;
     let c = w.person().await;

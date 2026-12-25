@@ -162,6 +162,9 @@ impl Shell {
                             move |mut p| {
                                 p.github_askers.retain(|a| *a != gone);
                                 p.slack_askers.retain(|a| *a != gone);
+                                if p.slack_me == gone {
+                                    p.slack_me.clear();
+                                }
                                 p
                             },
                             cx,
@@ -174,14 +177,42 @@ impl Shell {
             .gap(theme::z(8.))
             .py(theme::z(8.))
             .when(slack, |d| d.border_t_1().border_color(p.separator))
-            .child(h_flex().gap(theme::z(12.)).child(div().w(theme::z(64.)).flex_shrink_0().set(Type::Body).text_color(p.label).child(if slack { "Slack" } else { "GitHub" })).child(chips))
+            .child(h_flex().gap(theme::z(12.)).child(asker_label(&p, if slack { "Slack" } else { "GitHub" })).child(chips))
             .child(
                 h_flex()
                     .gap(theme::z(8.))
-                    .pl(theme::z(76.))
+                    .pl(theme::z(ASKER_W + 12.))
                     .child(div().flex_1().child(input(&p, state, format!("asker-{tag}"))))
                     .child(button(&p, SharedString::from(format!("asker-{tag}-add")), "Add", None, theme::when(filled(state, cx), theme::ButtonKind::Secondary)).on_click(cx.listener(move |this, _, window, cx| this.add_asker(slack, window, cx)))),
             )
+    }
+
+    fn main_agent_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.palette.get();
+        let profile = self.profile.as_ref().filter(|x| !x.slack_askers.is_empty())?;
+        let mine = profile.slack_askers.iter().find(|a| profile.is_me(a)).cloned().unwrap_or_default();
+        let everyone = std::iter::once((String::new(), "Nobody".to_owned())).chain(profile.slack_askers.iter().map(|id| (id.clone(), self.slack_names.get(id).unwrap_or(id).clone())));
+        let mut tray = theme::tray(&p);
+        for (id, name) in everyone {
+            let on = id == mine;
+            let key = if id.is_empty() { "nobody".to_owned() } else { id.clone() };
+            tray = tray.child(
+                theme::segment(&p, SharedString::from(format!("slack-me-{key}")), name.clone(), on)
+                    .test_support()
+                    .aria_label(SharedString::from(format!("{name}{}", if on { ", selected" } else { "" })))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id.clone();
+                        this.save_profile(
+                            move |mut p| {
+                                p.slack_me = id;
+                                p
+                            },
+                            cx,
+                        )
+                    })),
+            );
+        }
+        Some(h_flex().gap(theme::z(12.)).py(theme::z(8.)).border_t_1().border_color(p.separator).child(asker_label(&p, format!("{} DMs", tessel_proto::MAIN_AGENT))).child(tray))
     }
 
     pub(crate) fn adding_open(&self, id: &'static str, label: &'static str, what: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -261,7 +292,7 @@ impl Shell {
         if self.profile.is_none() {
             return div();
         }
-        div().child(card(&p, "profile-askers", "People who can assign work", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx))))
+        div().child(card(&p, "profile-askers", "People who can assign work", vec![]).child(card_body().child(self.askers_row(false, cx)).child(self.askers_row(true, cx)).children(self.main_agent_row(cx))))
     }
 
     pub(crate) fn older_servers(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -378,6 +409,12 @@ impl Shell {
             _ => {}
         }
     }
+}
+
+const ASKER_W: f32 = 88.;
+
+fn asker_label(p: &Palette, text: impl Into<SharedString>) -> Div {
+    div().w(theme::z(ASKER_W)).flex_shrink_0().set(Type::Body).text_color(p.label).child(text.into())
 }
 
 pub(crate) fn filled(input: &Entity<InputState>, cx: &App) -> bool {

@@ -96,7 +96,7 @@ impl Hub {
     }
 
     pub(super) fn ping_now(&self, text: String) {
-        let Some(user) = crate::profile::load(&self.cfg.paths.home).slack_askers.first().cloned().filter(|u| !u.trim().is_empty()) else { return };
+        let Some(user) = crate::profile::load(&self.cfg.paths.home).my_slack().map(str::to_owned) else { return };
         let (home, stub) = (self.cfg.paths.home.clone(), self.cfg.slack.clone());
         tokio::spawn(async move {
             let Ok(api) = crate::slack::connect(home, stub).await else { return };

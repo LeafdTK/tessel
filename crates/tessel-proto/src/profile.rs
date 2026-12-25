@@ -15,6 +15,8 @@ pub struct Profile {
     pub github_askers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slack_askers: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slack_me: String,
     #[serde(default = "yes")]
     pub answer_slack: bool,
     #[serde(default = "yes")]
@@ -23,7 +25,7 @@ pub struct Profile {
 
 impl Default for Profile {
     fn default() -> Self {
-        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true, github_askers: Vec::new(), slack_askers: Vec::new(), answer_slack: true, decide_when_away: true }
+        Self { about: String::new(), links: Vec::new(), mcp: Vec::new(), claude_servers: true, github_askers: Vec::new(), slack_askers: Vec::new(), slack_me: String::new(), answer_slack: true, decide_when_away: true }
     }
 }
 
@@ -87,6 +89,18 @@ impl McpServer {
 }
 
 impl Profile {
+    pub fn is_me(&self, slack: &str) -> bool {
+        !slack.is_empty() && self.slack_me.trim().eq_ignore_ascii_case(slack) && self.slack_askers.iter().any(|a| a.trim().eq_ignore_ascii_case(slack))
+    }
+
+    pub fn my_slack(&self) -> Option<&str> {
+        Some(self.slack_me.trim()).filter(|m| self.is_me(m)).or_else(|| self.slack_askers.first().map(|a| a.trim())).filter(|u| !u.is_empty())
+    }
+
+    pub fn answers_the_same_people(&self, other: &Self) -> bool {
+        (&self.github_askers, &self.slack_askers, &self.slack_me, self.answer_slack) == (&other.github_askers, &other.slack_askers, &other.slack_me, other.answer_slack)
+    }
+
     pub fn note(&self) -> String {
         let mut out = String::new();
         if !self.about.trim().is_empty() {
@@ -124,6 +138,20 @@ mod tests {
         assert_eq!(p.mcp[1].config()["args"][0], "--read-only");
         assert_eq!(p.mcp[1].slug(), "kube-read");
         assert!(Profile::default().note().is_empty());
+    }
+
+    #[test]
+    fn only_the_account_you_picked_is_you_and_only_while_it_may_ask() {
+        let two = Profile { slack_askers: vec!["U0ANA".into(), "U0SEB".into()], ..Default::default() };
+        assert!(!two.is_me("U0ANA") && !two.is_me(""), "nobody is, until it's picked");
+        assert_eq!(two.my_slack(), Some("U0ANA"));
+        let me = Profile { slack_me: "U0SEB".into(), ..two.clone() };
+        assert!(me.is_me("U0SEB") && !me.is_me("U0ANA"));
+        assert_eq!(me.my_slack(), Some("U0SEB"));
+        assert!(!me.answers_the_same_people(&two) && me.answers_the_same_people(&Profile { about: "x".into(), ..me.clone() }));
+        let gone = Profile { slack_askers: vec!["U0ANA".into()], ..me };
+        assert!(!gone.is_me("U0SEB"));
+        assert_eq!(gone.my_slack(), Some("U0ANA"));
     }
 
     #[test]
