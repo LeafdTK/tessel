@@ -53,7 +53,7 @@ impl Hub {
             return None;
         }
         let cfg = crate::workers::config(&self.cfg.paths.home)?;
-        Some((cfg.image_for(&t.repo)?, cfg.vcpus))
+        Some((cfg.image_for(&t.repo).filter(|_| crate::workers::can_clone(&t.repo))?, cfg.vcpus))
     }
 
     pub(super) fn maybe_warm(&mut self, repo: &str, merged: bool) {
@@ -61,7 +61,7 @@ impl Hub {
             return;
         }
         let Some(cfg) = crate::workers::config(&self.cfg.paths.home) else { return };
-        let Some(image) = cfg.image_for(repo) else { return };
+        let Some(image) = cfg.image_for(repo).filter(|_| crate::workers::can_clone(repo)) else { return };
         if !crate::workers::wants_warm(&image, self.warmed_at.get(repo).copied(), std::time::Instant::now(), merged) {
             return;
         }

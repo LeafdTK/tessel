@@ -48,6 +48,10 @@ impl Config {
     }
 }
 
+pub fn can_clone(repo: &str) -> bool {
+    crate::board::git(Path::new(repo), &["remote", "get-url", "origin"]).is_some_and(|url| !url.is_empty())
+}
+
 pub fn config(home: &Path) -> Option<Config> {
     serde_json::from_slice(&std::fs::read(home.join("workers.json")).ok()?).ok()
 }

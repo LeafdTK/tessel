@@ -3153,6 +3153,32 @@ async fn the_watchdog_nudges_an_agent_that_went_quiet_and_says_so() {
 }
 
 #[tokio::test]
+async fn a_repository_nobody_can_clone_is_worked_on_here_three_at_a_time() {
+    use tessel_proto::task::{TaskAct, TaskEventKind, TaskState};
+    let mut d = Daemon::start(&["interrupt"]).await;
+    let (alone, online) = (task_repo(&d, "alone", ""), task_repo(&d, "online", ""));
+    git(&online, &["remote", "add", "origin", "https://example.invalid/online.git"]);
+    std::fs::write(d.cfg.paths.home.join("workers.json"), r#"{"vcpus": 4, "images": {"*": "base"}}"#).unwrap();
+    let (c, _) = d.client().await;
+    let mut made = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        let Response::Task { task } = c.request(new_task(&alone, title, vec![], None)).await.unwrap() else { panic!() };
+        made.push(task.id);
+    }
+    for id in &made[..3] {
+        task_until(&c, id, "at work here", |t| t.session.is_some()).await;
+    }
+    let Response::Task { task: away } = c.request(new_task(&online, "Five", vec![], None)).await.unwrap() else { panic!() };
+    let placed = task_log(&c, Some(&away.id), None).await;
+    assert!(placed.iter().any(|e| e.kind == TaskEventKind::Dispatched && e.detail.contains("making a 4-CPU worker")), "{placed:?}");
+    let fourth = all_tasks(&c).await.into_iter().find(|t| t.id == made[3]).unwrap();
+    assert_eq!((fourth.state, fourth.session), (TaskState::Ready, None), "the fourth waits for a place");
+    c.request(Request::TaskAct { id: made[0].clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
+    task_until(&c, &made[3], "its turn", |t| t.session.is_some()).await;
+    d.stop().await;
+}
+
+#[tokio::test]
 async fn work_on_a_worker_is_left_to_that_worker_s_own_watchdog_and_outlives_a_restart_here() {
     use tessel_proto::task::{TaskEventKind, TaskState};
     let mut d = Daemon::start(&["interrupt"]).await;
@@ -5511,10 +5537,12 @@ async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
         assert!(said.contains(refused), "{what}: {said}");
     }
     let theirs = home.join("made-by-the-person");
-    c.request(Request::TermInput { term: info.id, text: format!("touch '{}'\r", theirs.display()) }).await.unwrap();
-    for _ in 0..600 {
+    for i in 0..600 {
         if theirs.exists() {
             break;
+        }
+        if i % 100 == 0 {
+            c.request(Request::TermInput { term: info.id, text: format!("touch '{}'\r", theirs.display()) }).await.unwrap();
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

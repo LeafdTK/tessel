@@ -673,10 +673,17 @@ impl Hub {
         let pooled = crate::workers::config(&self.cfg.paths.home).is_some() && !crate::workers::is_worker(&self.cfg.paths.home);
         let parallel = self.settings.parallel.unwrap_or(if pooled { WORKER_PARALLEL } else { DEFAULT_PARALLEL }) as usize;
         let unready = self.tasks.values().filter(|t| self.unlisted(t)).map(|t| t.id.clone()).collect();
+        let at_most = self.settings.parallel.unwrap_or(DEFAULT_PARALLEL).min(DEFAULT_PARALLEL) as usize;
+        let mut here = if pooled { self.tasks.values().filter(|t| t.state.active() && !t.plan && self.worker_for(t).is_none()).count() } else { 0 };
         for id in board::pick_but(&self.tasks, parallel, &unready) {
-            match self.tasks.get(&id).and_then(|t| self.worker_for(t)) {
+            let Some(t) = self.tasks.get(&id) else { continue };
+            match self.worker_for(t) {
                 Some((image, vcpus)) => self.place(&id, image, vcpus),
-                None => self.start_task(&id),
+                None if pooled && !t.plan && here >= at_most => {}
+                None => {
+                    here += usize::from(!t.plan);
+                    self.start_task(&id);
+                }
             }
         }
     }
