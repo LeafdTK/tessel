@@ -591,7 +591,7 @@ impl Shell {
         let learned = self.goal.lessons.iter().rev().map(|l| sentence(&l.why)).collect();
         let in_rail = |(title, side, body): Piece| super::team::rail_part(&p, title, side, [body]);
         let mut rail: Vec<AnyElement> = results.map(in_rail).into_iter().collect();
-        rail.push(self.goal_facts(goal));
+        rail.push(self.goal_facts(goal, cx));
         let memory = if over { None } else { self.rail_memory(&goal.repo, learned, cx) };
         if beside {
             if part == Part::Overview {
@@ -732,7 +732,7 @@ impl Shell {
         self.used_text(std::iter::once(goal).chain(kids.iter().copied()))
     }
 
-    fn goal_facts(&self, goal: &Task) -> AnyElement {
+    fn goal_facts(&self, goal: &Task, cx: &mut Context<Self>) -> AnyElement {
         use super::task_page::{fact, told_text};
         let p = self.palette.get();
         let kids = self.plan_steps(goal);
@@ -748,6 +748,7 @@ impl Shell {
             let late = due < now_ms();
             facts = facts.child(fact(&p, "Due", if late { div().text_color(theme::needs(&p)).child(when).into_any_element() } else { told_text(&p, when) }));
         }
+        facts = facts.children(self.finish_fact(goal, cx));
         let took = self.how_long(goal, over.then(|| kids.iter().map(|k| self.goal_since(k)).max().unwrap_or_else(|| self.goal_since(goal))));
         facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
         if let Some(used) = self.goal_usage(goal, &kids) {

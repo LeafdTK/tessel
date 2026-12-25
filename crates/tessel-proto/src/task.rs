@@ -108,6 +108,10 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onto: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -368,6 +372,7 @@ pub enum TaskAct {
     Mark { kind: String, why: String },
     Snooze { until_ms: Option<Millis> },
     Due { due_ms: Option<Millis> },
+    Lands { land: String },
     Walk,
     #[serde(other)]
     Unknown,
@@ -471,14 +476,33 @@ pub struct FileStat {
 
 pub fn land_word(land: &str) -> String {
     match land {
-        "main" | "" => "Merge into main".into(),
+        "main" | "" => "Push to main".into(),
         "pr" => "Open a pull request".into(),
-        "keep" => "Keep the branch".into(),
+        "open" => "Leave a PR open".into(),
+        "merge" => "Merge once it passes".into(),
+        "keep" => "Keep it on a branch".into(),
         other => match other.strip_prefix("branch:") {
-            Some(b) => format!("Merge into {b}"),
+            Some(b) => format!("Add to {b}"),
             None => other.to_owned(),
         },
     }
+}
+
+pub fn land_asked(land: &str) -> Result<Option<String>, String> {
+    match land.trim() {
+        "" | "default" => Ok(None),
+        l @ ("main" | "pr" | "open" | "merge" | "keep") => Ok(Some(l.to_owned())),
+        l => match l.strip_prefix("branch:").map(str::trim) {
+            Some(b) if branch_name(b) => Ok(Some(format!("branch:{b}"))),
+            Some(b) => Err(format!("{b:?} can't be a branch's name")),
+            None => Err(format!("{l} isn't main, pr, open, merge, branch:<name> or keep")),
+        },
+    }
+}
+
+fn branch_name(b: &str) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '+' | '#');
+    !b.is_empty() && b.len() <= 200 && b.chars().all(plain) && !b.starts_with(['-', '/', '.']) && !b.ends_with(['/', '.']) && !b.contains("..") && !b.contains("//") && !b.contains("/.") && !b.ends_with(".lock")
 }
 
 pub fn owns(spec: &str) -> Vec<String> {

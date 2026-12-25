@@ -145,6 +145,35 @@ async fn push(ws: &Path, branch: &str, remote: &str, adopted: Option<&(String, S
 }
 
 /// do one step. what it did, in words, and a link if it made one.
+pub async fn into(root: &Path, url: &str, base: &str) {
+    if let Err(e) = run("gh", root, &["pr", "edit", url, "--base", base], 60).await {
+        eprintln!("tesseld: {url} still goes into the main branch: {e}");
+    }
+}
+
+pub async fn open_from(root: &Path, branch: &str, title: &str, body: &str) -> Result<String, String> {
+    let Home { remote, branch: main, upstream } = home(root).await;
+    let base = upstream.split_once('/').map_or(main.as_str(), |(_, b)| b).to_owned();
+    let repo = github_repo(&git(root, &["remote", "get-url", &remote]).await?).ok_or("this repository isn't on GitHub")?;
+    let mut last = String::new();
+    for n in 0..3 {
+        if n > 0 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        match run("gh", root, &["pr", "create", "--repo", &repo, "--head", branch, "--base", &base, "--title", title, "--body", body], 60).await {
+            Ok(out) => match out.lines().rev().find(|l| l.starts_with("http")) {
+                Some(url) => return Ok(url.trim().to_owned()),
+                None => last = "GitHub didn't say where it is".into(),
+            },
+            Err(e) => match e.split_whitespace().find(|w| w.starts_with("https://") && w.contains("/pull/")) {
+                Some(url) if e.contains("already exists") => return Ok(url.to_owned()),
+                _ => last = e,
+            },
+        }
+    }
+    Err(last)
+}
+
 pub async fn ship(ws: &Path, root: &Path, goal: &str, step: ShipStep) -> Result<(String, Option<String>), String> {
     let Home { remote, branch: main, upstream } = home(root).await;
     let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;

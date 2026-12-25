@@ -14,7 +14,7 @@ pub enum Land {
 pub fn parse_land(s: &str) -> Land {
     match s.trim() {
         "main" => Land::Main,
-        "pr" | "pull-request" => Land::PullRequest,
+        "pr" | "open" | "merge" | "pull-request" => Land::PullRequest,
         "keep" => Land::Keep,
         other => match other.strip_prefix("branch:").map(str::trim).filter(|b| !b.is_empty()) {
             Some(b) => Land::Branch(b.to_owned()),
@@ -27,6 +27,7 @@ pub fn parse_land(s: &str) -> Land {
 pub struct Factory {
     pub model: Option<String>,
     pub land: Option<Land>,
+    pub lands: Option<String>,
     pub auto_land: bool,
     pub fix_rounds: u32,
     pub checkup_ready: bool,
@@ -46,6 +47,7 @@ pub fn factory(root: &Path) -> Factory {
     Factory {
         model: get("model").and_then(toml::Value::as_str).map(str::to_owned),
         land: get("land").and_then(toml::Value::as_str).map(parse_land),
+        lands: get("land").and_then(toml::Value::as_str).map(|l| l.trim().to_owned()),
         auto_land: get("auto_land").and_then(toml::Value::as_bool).unwrap_or(false),
         fix_rounds: get("fix_rounds").and_then(toml::Value::as_integer).map_or(3, |n| n.clamp(0, 5) as u32),
         checkup_ready: get("checkup").and_then(toml::Value::as_str) != Some("draft"),
@@ -246,6 +248,14 @@ pub fn merges_itself(f: &Factory, everywhere: bool, risk: Option<Risk>) -> bool 
     everywhere || f.merge_auto || (f.auto_land && risk == Some(Risk::Low))
 }
 
+pub fn merges(land: Option<&str>, f: &Factory, everywhere: bool, risk: Option<Risk>) -> bool {
+    match land {
+        Some("open") => false,
+        Some("merge" | "main") => merges_itself(f, true, risk),
+        _ => merges_itself(f, everywhere, risk),
+    }
+}
+
 pub fn keep_ends(text: &str, most: usize) -> String {
     let n = text.chars().count();
     if n <= most {
@@ -268,6 +278,11 @@ pub fn untested(p: &Proof) -> bool {
 }
 
 fn someone_merges_it(task: &Task, f: &Factory) -> bool {
+    match task.land.as_deref() {
+        Some("open") => return true,
+        Some("merge") => return false,
+        _ => {}
+    }
     match task.land.as_deref().map(parse_land).or_else(|| f.land.clone()) {
         Some(Land::Keep) => true,
         Some(Land::PullRequest) => !f.decides_itself,
@@ -287,7 +302,7 @@ fn is_default(repo: &str, b: &str) -> bool {
 }
 
 pub fn merged_by_someone_later(task: &Task, f: &Factory) -> bool {
-    someone_merges_it(task, f) && !f.decides_itself && !f.merge_auto
+    someone_merges_it(task, f) && (task.land.as_deref() == Some("open") || (!f.decides_itself && !f.merge_auto))
 }
 
 pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
@@ -833,7 +848,7 @@ mod tests {
             tokens: None,
             week_share: None,
             also: Vec::new(),
-            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None,
             created_ms: at,
             updated_ms: at,
         }
@@ -1044,7 +1059,7 @@ mod tests {
 
     #[test]
     fn a_failed_proof_goes_back_to_the_agent_a_few_times_then_to_you() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
+        let f = Factory { model: None, land: Some(Land::Main), lands: None, auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
         let failed = Proof { verdict: Verdict::Failed, ..Default::default() };
         let mut t = task("a", TaskState::Proving, &[], 0);
         assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
@@ -1082,7 +1097,7 @@ mod tests {
 
     #[test]
     fn you_merge_unless_the_repository_says_auto_and_risky_code_waits_unless_it_says_so_too() {
-        let mut f = Factory { model: None, land: None, auto_land: false, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
+        let mut f = Factory { model: None, land: None, lands: None, auto_land: false, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
         assert!(!merges_itself(&f, false, Some(Risk::Low)), "by default the pull request waits for your click");
         f.merge_auto = true;
         assert!(merges_itself(&f, false, Some(Risk::Medium)));
@@ -1113,7 +1128,7 @@ mod tests {
 
     #[test]
     fn only_a_small_clean_proven_change_lands_by_itself_and_only_when_asked_to() {
-        let f = Factory { model: None, land: Some(Land::Main), auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
+        let f = Factory { model: None, land: Some(Land::Main), lands: None, auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
         let t = task("a", TaskState::Proving, &[], 0);
         let tested = vec![tessel_proto::proof::Verified { command: "cargo test".into(), ok: true, output: String::new(), ms: 1, rule: None }];
         let clean = Proof { verdict: Verdict::Proven, files: 2, verify: tested, ..Default::default() };

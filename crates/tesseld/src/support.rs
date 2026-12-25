@@ -324,6 +324,8 @@ pub fn judge_dm(tool: &str, input: &Value, title_of: impl Fn(&str) -> Option<Str
                 "repo" => Judged::Ask(format!("make a repository called {}", said("title"))),
                 "settings" if input["patch"].as_object().is_some_and(|p| !p.is_empty()) => Judged::Ask(format!("change settings to {}", whole(&input["patch"].to_string()))),
                 "add" if said("land") == "main" => Judged::Ask(format!("start “{}”, which goes straight to main", said("title"))),
+                "add" if said("land") == "merge" => Judged::Ask(format!("start “{}”, which merges itself once its checks pass", said("title"))),
+                "finish" if matches!(said("land").as_str(), "main" | "merge") => Judged::Ask(format!("let {} go to main when it's done", which())),
                 _ => Judged::Allow,
             }
         }

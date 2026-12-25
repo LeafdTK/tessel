@@ -51,15 +51,19 @@ const RISKY_LATER: &str = "It touches risky code (auth, secrets, migrations or i
 const OWN_PROOF: &str = "GitHub runs no checks here, and this repository makes its own calls: tessel's own proof is the gate, so it merges";
 
 fn own_proof_merges(t: &Task, everywhere: bool) -> bool {
-    let f = board::factory(std::path::Path::new(&t.repo));
-    f.decides_itself && board::merges_itself(&f, everywhere, t.risk)
+    let repo = std::path::Path::new(&t.repo);
+    let f = board::factory(repo);
+    (f.decides_itself || (t.land.as_deref() == Some("merge") && !has_workflows(repo))) && board::merges(t.land.as_deref(), &f, everywhere, t.risk)
+}
+
+fn has_workflows(repo: &std::path::Path) -> bool {
+    std::fs::read_dir(repo.join(".github/workflows")).is_ok_and(|mut d| d.next().is_some())
 }
 
 fn checks_itself(t: &Task) -> bool {
     let repo = std::path::Path::new(&t.repo);
     let f = board::factory(repo);
-    let workflows = std::fs::read_dir(repo.join(".github/workflows")).is_ok_and(|mut d| d.next().is_some());
-    f.decides_itself && f.required_checks.is_empty() && !workflows
+    f.decides_itself && f.required_checks.is_empty() && !has_workflows(repo)
 }
 
 pub(super) fn drafted(t: &Task) -> Option<String> {
@@ -101,7 +105,9 @@ fn merged_every(base: std::time::Duration, open: usize) -> std::time::Duration {
 
 impl Hub {
     pub(super) fn task_saved(&mut self, id: &str) {
+        let finish = self.tasks.get(id).filter(|t| !t.walk && !t.state.finished()).map(|t| self.finishes(t));
         let Some(t) = self.tasks.get_mut(id) else { return };
+        t.finish = finish.or(t.finish.take());
         t.updated_ms = now_ms();
         t.worker = self.placed.get(id).map(|at| at.worker.clone());
         if t.snoozed.as_ref().is_some_and(|z| z.on != snooze::task_mark(t)) {
@@ -231,7 +237,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -331,6 +337,12 @@ impl Hub {
 
     pub(super) fn task_act(&mut self, id: &str, act: TaskAct) -> Result<Response, RpcError> {
         let Some(t) = self.tasks.get(id).cloned() else { return Err(RpcError::new(ErrorCode::NotFound, format!("there's no task {id}"))) };
+        if matches!(act, TaskAct::Land) && self.open_again(id) {
+            return Ok(Response::Task { task: self.tasks[id].clone() });
+        }
+        if let TaskAct::Lands { land } = &act {
+            return self.lands_asked(id, land);
+        }
         if let Some(r) = self.placed_act(id, &act) {
             return r;
         }
@@ -575,7 +587,7 @@ impl Hub {
                 }
                 return Ok(Response::Task { task: self.tasks[id].clone() });
             }
-            TaskAct::Unknown => return Err(RpcError::new(ErrorCode::Invalid, "tessel doesn't know that")),
+            TaskAct::Lands { .. } | TaskAct::Unknown => return Err(RpcError::new(ErrorCode::Invalid, "tessel doesn't know that")),
         }
         if let Some(t) = self.tasks.get_mut(id)
             && t.state != TaskState::Review
@@ -762,10 +774,8 @@ impl Hub {
             Some(board::Land::Branch(b)) => Some(b),
             _ => None,
         };
-        let lands = match self.tasks.get(id).and_then(|t| t.land.as_deref()).map(board::parse_land) {
-            Some(board::Land::Branch(b)) => Some(b),
-            _ => None,
-        };
+        self.gather(id);
+        let lands = self.onto_branch(id);
         let (mut name, mut resume) = (name, None);
         if let Some(b) = self.tasks.get(id).and_then(|t| t.resume.clone()) {
             let same = b.strip_prefix("tessel/").map(str::to_owned).filter(|n| crate::worktree::slug(n) == *n).filter(|n| board::git(std::path::Path::new(&create.cwd), &["show-ref", "--verify", "--quiet", &format!("refs/heads/tessel/{n}")]).is_none());
@@ -832,9 +842,7 @@ impl Hub {
             return;
         }
         if landed == kids.len() {
-            self.tasks.get_mut(parent).unwrap().landed = Some(format!("{landed} tasks"));
-            self.note(parent, "tessel", format!("all {landed} of its tasks landed"));
-            let _ = self.advance(parent, TaskState::Landed, Kind::Landed, format!("all {landed} of its tasks landed"));
+            self.goal_done(parent, format!("all {landed} of its tasks landed"), landed);
         } else {
             self.hold(parent, FailureClass::Cancelled, format!("{landed} of its {} tasks landed; the rest were dropped", kids.len()));
         }
@@ -1059,7 +1067,8 @@ impl Hub {
 
     pub(super) fn task_proved(&mut self, session: SessionId, proof: &tessel_proto::proof::Proof) {
         let Some(id) = self.task_of(session) else { return };
-        let t = self.tasks[&id].clone();
+        let mut t = self.tasks[&id].clone();
+        t.land = Some(self.lands(&t));
         if t.state != TaskState::Proving {
             return;
         }
@@ -1472,7 +1481,8 @@ Then stop."
             return;
         }
         self.reviewing.remove(&id);
-        let Some(t) = self.tasks.get(&id).cloned() else { return };
+        let Some(mut t) = self.tasks.get(&id).cloned() else { return };
+        t.land = Some(self.lands(&t));
         if t.state != TaskState::Proving {
             return;
         }
@@ -1735,7 +1745,7 @@ Then stop."
             let web = crate::ship::web_url(&t.repo);
             let rounds = board::review_rounds(&t);
             let verify = crate::rules::config(&root).verify;
-            let mode = t.land.as_deref().map(board::parse_land).or(board::factory(&root).land).unwrap_or_else(|| board::parse_land(&self.settings.land));
+            let mode = board::parse_land(&self.lands(&t));
             self.landing = Some(id.clone());
             self.landing_at = now_ms();
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
@@ -1886,7 +1896,7 @@ Then stop."
                     self.start_proof(s, false, false);
                 }
             }
-            Err(Stuck::Nothing) if parent.is_none() && self.tasks.get(&id).and_then(|t| t.land.as_deref()).is_some_and(|l| matches!(board::parse_land(l), board::Land::Branch(_))) => {
+            Err(Stuck::Nothing) if parent.is_none() && self.lands_of(&id).is_some_and(|l| matches!(board::parse_land(&l), board::Land::Branch(_))) => {
                 let said = "nothing was left to change on that branch";
                 self.note(&id, "tessel", said);
                 let what = self.tasks.get(&id).and_then(|t| t.summary.clone()).map(|s| crate::mentions::lead(&s)).unwrap_or_default();
@@ -2063,7 +2073,8 @@ Then stop."
 
     fn pr_settled(&mut self, id: &str, result: Result<crate::ci::Ci, String>) {
         use crate::ci::Ci;
-        let Some(t) = self.tasks.get(id).cloned() else { return };
+        let Some(mut t) = self.tasks.get(id).cloned() else { return };
+        t.land = Some(self.merges_as(&t));
         match result {
             Ok(Ci::Merged(sha)) => {
                 let landed = if sha.is_empty() { t.pr.clone().unwrap_or_default() } else { sha };
@@ -2087,7 +2098,7 @@ Then stop."
                 self.record(id, Kind::Merging, OWN_PROOF);
                 self.merge_pr(id, t.pr.clone().unwrap_or_default());
             }
-            Ok(Ci::Passed) if drafted(&t).is_none() && !self.merge_asked.contains(id) && board::merges_itself(&board::factory(std::path::Path::new(&t.repo)), self.settings.auto_merge, t.risk) => {
+            Ok(Ci::Passed) if drafted(&t).is_none() && !self.merge_asked.contains(id) && board::merges(t.land.as_deref(), &board::factory(std::path::Path::new(&t.repo)), self.settings.auto_merge, t.risk) => {
                 self.merge_asked.insert(id.to_owned());
                 self.note(id, "tessel", "its pull request is green and this repository merges its own work: merging");
                 self.record(id, Kind::Merging, "its pull request is green: merging");
@@ -2166,7 +2177,8 @@ Then stop."
     pub(super) fn task_ci(&mut self, id: String, result: Result<crate::ci::Ci, String>, why: String) {
         use crate::ci::Ci;
         self.ci_busy.remove(&id);
-        let Some(t) = self.tasks.get(&id).cloned() else { return };
+        let Some(mut t) = self.tasks.get(&id).cloned() else { return };
+        t.land = Some(self.merges_as(&t));
         if t.state == TaskState::Landed && t.landed.is_none() {
             self.pr_settled(&id, result);
             return;
@@ -2185,7 +2197,7 @@ Then stop."
             Err(e) if e == "auto-merge on" => self.pr_ready(&id, "its pull request merges by itself once GitHub's review passes (auto-merge is on)"),
             Err(e) if e.starts_with("review wanted") => self.pr_ready(&id, "its pull request is ready: GitHub wants a review before it merges"),
             Err(e) if ["not mergeable", "prohibits", "review is required", "approving review"].iter().any(|w| e.contains(w)) => {
-                if board::merges_itself(&board::factory(std::path::Path::new(&t.repo)), self.settings.auto_merge, t.risk)
+                if board::merges(t.land.as_deref(), &board::factory(std::path::Path::new(&t.repo)), self.settings.auto_merge, t.risk)
                     && let Some(url) = t.pr.clone()
                 {
                     let (tx, repo, task) = (self.tx.clone(), std::path::PathBuf::from(&t.repo), id.clone());
@@ -2244,7 +2256,7 @@ Then stop."
             Ok(Ci::Passed) if drafted(&t).is_some() => self.pr_ready(&id, "its draft pull request is ready: its checks pass, and what's still open is in its description"),
             Ok(Ci::Passed) => {
                 let f = board::factory(std::path::Path::new(&t.repo));
-                if board::merges_itself(&f, self.settings.auto_merge, t.risk) {
+                if board::merges(t.land.as_deref(), &f, self.settings.auto_merge, t.risk) {
                     self.note(&id, "tessel", "its checks passed: merging");
                     self.record(&id, Kind::Merging, "its checks passed: merging");
                     self.merge_pr(&id, t.pr.clone().unwrap_or_default());

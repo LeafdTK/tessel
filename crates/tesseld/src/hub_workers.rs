@@ -73,9 +73,11 @@ impl Hub {
             return;
         }
         self.note(id, "tessel", format!("making a worker for it from {image}"));
+        self.gather(id);
         let Some(t) = self.tasks.get(id).cloned() else { return };
         self.task_saved(id);
         let mut sent = t.clone();
+        sent.land = Some(self.lands(&t));
         let goal = t.parent.as_ref().and_then(|p| self.tasks.get(p));
         let others: Vec<String> = goal.iter().flat_map(|_| self.tasks.values()).filter(|o| !t.walk && o.parent == t.parent && o.id != t.id && !o.walk && !o.state.finished()).map(|o| o.title.clone()).collect();
         sent.spec = spec_to_send(&t, goal, &others);

@@ -126,6 +126,7 @@ pub enum HubMsg {
     Guarded { text: String },
     TaskNamed { id: String, was: String, title: String },
     TaskNote { task: String, text: String },
+    GoalOpened { goal: String, said: String, result: lands_state::Opened },
     Learned { goal: String, result: Result<(Vec<tessel_proto::task::Learned>, Vec<String>), String> },
     PrPicked { client: ClientId, id: u64, cmd_id: Uuid, session: SessionId, queue: bool, result: Result<(Vec<String>, String), RpcError> },
     PrFeedback { task: String, result: Result<Option<crate::prwatch::Feedback>, String> },
@@ -402,6 +403,7 @@ pub struct Hub {
     triggers: triggers_state::State,
     asks: HashMap<(SessionId, String), (ClientId, u64)>,
     people_asks: HashMap<(SessionId, String), tessel_proto::profile::Profile>,
+    goals_opening: HashSet<String>,
     choices_kept: HashMap<String, (Millis, Vec<tessel_proto::Choice>)>,
     /// asked to restart: handed over once no agent is mid-turn, or the wait runs out.
     restart: Option<Restart>,
@@ -596,6 +598,7 @@ impl Hub {
             triggers: Default::default(),
             asks: HashMap::new(),
             people_asks: HashMap::new(),
+            goals_opening: HashSet::new(),
             choices_kept: HashMap::new(),
             next_term: 1,
             restart: None,
@@ -1053,6 +1056,7 @@ impl Hub {
                 self.task_saved(&task);
             }
             HubMsg::Ci { task, result, why } => self.task_ci(task, result, why),
+            HubMsg::GoalOpened { goal, said, result } => self.goal_opened(&goal, said, result),
             HubMsg::Followed { session, url, result } => self.followed(session, url, result),
             HubMsg::PrFound { session, url } => self.follow_pr(session, url),
             HubMsg::Fleet(heard) => self.fleet_heard(heard),
@@ -2010,6 +2014,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(Response::Ack)
             }
             Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk, about } => {
+                let land = match tessel_proto::task::land_asked(land.as_deref().unwrap_or_default()) {
+                    Ok(land) => land,
+                    Err(e) => return Some(Err(RpcError::new(ErrorCode::Invalid, e))),
+                };
                 let attachments = if attachments.is_empty() { self.files_for_task(from) } else { attachments };
                 let made = if attachments.is_empty() && land.is_none() && !walk {
                     self.task_create_from(repo, title, spec, deps, parent, ready, budget_usd, plan, from, accept)
@@ -2040,7 +2048,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Some(prev) => Ok(prev.clone()),
                 None => self.asked_act(client, &id, act).inspect(|r| self.remember(cmd_id, r.clone())),
             },
-            Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().map(|t| crate::board::for_a_list(t, now_ms())).collect() }),
+            Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().map(|t| self.listed(t)).collect() }),
             Request::Foreman { repo, text, session, fresh, attachments } => self.foreman_asked(repo, text, session, fresh, attachments),
             Request::SessionUnqueue { session, index, text } => {
                 self.unqueue(session, index, &text);
@@ -2499,6 +2507,13 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     if every.get(k).is_none() {
                         let known: Vec<String> = every.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
                         return Some(Err(RpcError::new(ErrorCode::Invalid, format!("there's no setting \"{k}\". settings: {}", known.join(", ")))));
+                    }
+                    if k == "land" {
+                        match tessel_proto::task::land_asked(v.as_str().unwrap_or("?")) {
+                            Ok(land) => all[k] = land.unwrap_or_else(|| "pr".into()).into(),
+                            Err(e) => return Some(Err(RpcError::new(ErrorCode::Invalid, e))),
+                        }
+                        continue;
                     }
                     if k == "notify" {
                         if let Err(e) = notify_state::merge(&mut all[k], v, k) {
@@ -4338,6 +4353,9 @@ mod meter_state;
 
 #[path = "hub_foreman.rs"]
 mod foreman;
+
+#[path = "hub_lands.rs"]
+mod lands_state;
 
 fn load_settings(path: &std::path::Path) -> tessel_proto::DaemonSettings {
     let mut s = load_settings_as_saved(path);

@@ -5312,6 +5312,71 @@ async fn delete_with_workspace(c: &Client, s: &SessionSummary) {
 }
 
 #[tokio::test]
+async fn a_goal_told_to_leave_its_pull_request_open_gathers_its_steps_and_opens_one() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    for land in ["open", "keep"] {
+        let d = Daemon::start(&["perm_allow", "plain", "plain"]).await;
+        let (repo, _) = on_github(&d);
+        fake_gh(&repo, SHOP);
+        let (c, _) = d.client().await;
+        c.request(Request::SetSettings { patch: serde_json::json!({"auto_merge": true}) }).await.unwrap();
+        let Request::TaskCreate { repo: at, title, .. } = new_task(&repo, "Notes on orders", vec![], None) else { panic!() };
+        let goal = Request::TaskCreate { about: "You can write notes on orders.".into(), repo: at.clone(), title, spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: Some(land.into()), accept: vec![], walk: false };
+        let Response::Task { task: goal } = c.request(goal).await.unwrap() else { panic!() };
+        let planner = task_until(&c, &goal.id, "planning", |t| t.session.is_some()).await.session.unwrap();
+        until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+        let step = async |title: &str, deps: Vec<String>| {
+            let made = Request::TaskCreate { about: String::new(), repo: at.clone(), title: title.into(), spec: String::new(), deps, parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: vec![], walk: false };
+            let Response::Task { task } = c.request(made).await.unwrap() else { panic!() };
+            task.id
+        };
+        let first = step("Store them", vec![]).await;
+        let second = step("Show them", vec![first.clone()]).await;
+        let request_id = snapshot(&c, planner).await.pending[0].request_id.clone();
+        c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: planner, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+        for (id, file, before) in [(&first, "store.txt", None), (&second, "show.txt", Some("store.txt"))] {
+            let t = task_until(&c, id, "worked", |x| x.state == TaskState::Review).await;
+            let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+            assert!(before.is_none_or(|f| ws.join(f).exists()), "it builds on the step before it");
+            std::fs::write(ws.join(file), "done\n").unwrap();
+            git(&ws, &["add", "-A"]);
+            git(&ws, &["commit", "-q", "-m", &format!("feat: {file}")]);
+            c.request(Request::TaskAct { id: id.clone(), act: TaskAct::Land }).await.unwrap();
+            let t = task_until(&c, id, "landed", |x| x.state.finished()).await;
+            assert!(t.state == TaskState::Landed && t.pr.is_none(), "{:?}", t.notes);
+        }
+        let done = task_until(&c, &goal.id, "finished", |t| t.state.finished()).await;
+        let onto = done.onto.clone().unwrap();
+        assert_eq!(onto, format!("goal/notes-on-orders-{}", goal.id));
+        let on = |b: &str| git(&repo, &["ls-tree", "--name-only", &format!("origin/{b}")]);
+        git(&repo, &["fetch", "-q", "origin"]);
+        assert!(on(&onto).contains("store.txt") && on(&onto).contains("show.txt") && !on("main").contains("store.txt"), "nothing was merged");
+        let opened = |asked: &str| asked.lines().filter(|l| l.starts_with("pr create")).count();
+        if land == "keep" {
+            assert!(done.landed.as_deref() == Some(onto.as_str()) && opened(&gh_asked(&repo)) == 0, "{:?}", done.notes);
+            assert!(done.notes.iter().any(|n| n.text == format!("Everything is on the branch {onto}, not merged.")));
+            continue;
+        }
+        assert_eq!((done.pr.as_deref(), done.landed.as_deref()), (Some("https://github.com/acme/shop/pull/20"), None));
+        let asked = gh_asked(&repo);
+        assert!(opened(&asked) == 1 && asked.contains(&format!("--head {onto} --base main --title Notes on orders")) && asked.contains("You can write notes on orders.") && asked.contains("- Store them"), "{asked}");
+        let hub = &d.running.as_ref().unwrap().hub;
+        let passed = || HubMsg::Ci { task: goal.id.clone(), result: Ok(tesseld::ci::Ci::Passed), why: String::new() };
+        hub.send(passed()).unwrap();
+        let refused = refused(c.request(Request::TaskAct { id: goal.id.clone(), act: TaskAct::Lands { land: "branch:next".into() } }).await);
+        assert!(refused.message.contains("already open"), "{}", refused.message);
+        assert!(!gh_asked(&repo).contains("pr merge"), "left open, even though pull requests merge themselves here");
+        c.request(Request::TaskAct { id: goal.id.clone(), act: TaskAct::Lands { land: "merge".into() } }).await.unwrap();
+        hub.send(passed()).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !gh_asked(&repo).contains("pr merge") {
+            assert!(tokio::time::Instant::now() < deadline, "until you say otherwise");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn what_a_chat_can_start_from_is_listed_and_a_signed_out_gh_is_said_not_shown_as_nothing() {
     let d = Daemon::start(&["plain"]).await;
     let (repo, _) = on_github(&d);

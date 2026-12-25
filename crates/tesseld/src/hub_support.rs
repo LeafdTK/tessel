@@ -416,7 +416,7 @@ impl Hub {
         let Some(by) = t.filed_by.or_else(|| self.tasks.get(t.parent.as_ref()?)?.filed_by).filter(|s| self.in_a_dm(*s)) else { return };
         let text = match (t.state, &t.ask) {
             (TaskState::Review, Some(why)) if !t.plan => format!("“{}” needs you: {}", t.title, support::brief(why)),
-            (TaskState::Landed, _) if t.plan => format!("“{}” is done.", t.title),
+            (TaskState::Landed, _) if t.plan && t.pr.is_none() => format!("“{}” is done.", t.title),
             _ => return,
         };
         let Some(ask) = self.asked_in(by).map(|a| a.ask.clone()) else { return };

@@ -640,9 +640,29 @@ impl Shell {
             .child(v_flex().gap(px(2.)).child(div().set(Type::Body).child("Interrupt me for")).child(div().set(Type::Subheadline).text_color(p.secondary).child(about)))
             .child(choice("autonomy", level, &levels, true, std::rc::Rc::new(|v: &str| if v == "custom" { json!({}) } else { json!({"autonomy": v}) }), cx));
         let decisions = card(&p, "factory-decisions", "Decisions", vec![]).child(rows(v_flex().child(interrupt).child(self.setting_row(
-            "When a task is done",
+            "When work is done",
             "",
-            choice("land", &d.land, &words(&[("main", "Merge into main"), ("pr", "Pull request"), ("keep", "Keep the branch")]), false, std::rc::Rc::new(|v: &str| json!({"land": v})), cx),
+            self.finish_menu(
+                "set-land",
+                match d.land.as_str() {
+                    "pr" if d.auto_merge => "merge",
+                    "pr" => "open",
+                    l => l,
+                },
+                &["open", "merge", "main", "keep"],
+                Some(180.),
+                std::rc::Rc::new(|this: &mut Shell, land: &str, window: &mut Window, cx: &mut Context<Shell>| {
+                    let patch = match land {
+                        "merge" => json!({"land": "pr", "auto_merge": true}),
+                        "open" => json!({"land": "open", "auto_merge": false}),
+                        l => json!({"land": l}),
+                    };
+                    if let Err(e) = this.exec("daemon.set", &patch, window, cx) {
+                        this.error = Some(e);
+                    }
+                }),
+                cx,
+            ),
         ))));
 
         let named = |value: &str, fallback: &str| {
@@ -706,6 +726,15 @@ impl Shell {
                 choice("week-cap", chosen, &caps, false, std::rc::Rc::new(|v: &str| if v == "own" { json!({}) } else { json!({"week_cap": v.parse::<u32>().ok()}) }), cx),
             ));
         page.child(decisions).child(models).child(card(&p, "factory-limits", "Limits", vec![]).child(rows(limits)))
+    }
+
+    pub(crate) fn finish_menu(&self, id: impl Into<SharedString>, land: &str, offers: &[&str], width: Option<f32>, pick: super::select::Pick, cx: &mut Context<Self>) -> AnyElement {
+        let mut options: Vec<(String, String)> = offers.iter().map(|l| ((*l).to_owned(), tessel_proto::task::land_word(l))).collect();
+        if !offers.contains(&land) {
+            options.push((land.to_owned(), tessel_proto::task::land_word(land)));
+        }
+        let height = if width.is_some() { theme::CONTROL_H } else { 24. };
+        self.select(super::select::Select { id: id.into(), label: tessel_proto::task::land_word(land), options, current: land.to_owned(), width, height, up: false }, pick, cx)
     }
 
     pub(crate) fn setting_row(&self, label: impl Into<SharedString>, hint: impl Into<SharedString>, control: impl IntoElement) -> Div {

@@ -144,7 +144,7 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         tokens: (!matches!(state, TaskState::Draft | TaskState::Ready)).then(|| spent(id, if state == TaskState::Running && session.is_none() { 4_000 } else { 900_000 })),
         week_share: None,
         also: Vec::new(),
-            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, worker: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None,
         created_ms: now() - 3_600_000,
         updated_ms: now() - 60_000,
     }

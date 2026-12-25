@@ -105,9 +105,9 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Tasks, ids by prefix. add (title, about: one plain sentence for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port): a URL to try it, slack (text, files, id): tell the person in Slack",
+            "description": "Tasks, ids by prefix. add (title, about: one plain sentence for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), finish (land), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port): a URL to try it, slack (text, files, id): tell the person in Slack",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due", "link", "slack"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due", "link", "slack", "finish"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "design": {"type": "string"},
@@ -505,7 +505,7 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    op @ ("show" | "start" | "land" | "drop" | "clear" | "restore" | "tell" | "choose" | "walk" | "due") => {
+                    op @ ("show" | "start" | "land" | "drop" | "clear" | "restore" | "tell" | "choose" | "walk" | "due" | "finish") => {
                         let want = s("id").trim_start_matches('@').to_lowercase();
                         let tasks = match self.ask(Request::TaskList).await? {
                             Response::Tasks { tasks } => tasks,
@@ -530,6 +530,7 @@ impl Server {
                                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default();
                                     TaskAct::Due { due_ms: crate::due_ms(&s("text"), now)? }
                                 }
+                                "finish" => TaskAct::Lands { land: land_asked(&s("land"))?.unwrap_or_default() },
                                 "tell" => TaskAct::Change { text: s("text") },
                                 _ => TaskAct::Choose { index: args.get("index").and_then(Value::as_u64).unwrap_or(0) as usize },
                             };
@@ -896,12 +897,7 @@ fn with_yours(profile: tessel_proto::profile::Profile, patch: Fields) -> anyhow:
 }
 
 fn land_asked(land: &str) -> anyhow::Result<Option<String>> {
-    match land.trim() {
-        "" => Ok(None),
-        l @ ("main" | "pr" | "keep") => Ok(Some(l.to_owned())),
-        l if l.strip_prefix("branch:").is_some_and(|b| !b.trim().is_empty()) => Ok(Some(l.to_owned())),
-        other => anyhow::bail!("land: {other} isn't main, pr, branch:<name> or keep"),
-    }
+    tessel_proto::task::land_asked(land).map_err(|e| anyhow::anyhow!("land: {e}"))
 }
 
 fn accept_ids(args: &Value) -> Vec<tessel_proto::task::Accept> {
@@ -997,7 +993,7 @@ fn own_task(want: &str, tasks: &[tessel_proto::task::Task], own: Option<String>)
 #[cfg(test)]
 mod tests {
     #[test]
-    fn where_work_lands_is_one_of_four() {
+    fn where_work_lands_is_one_of_six() {
         assert_eq!(super::land_asked("").unwrap(), None);
         assert_eq!(super::land_asked(" branch:next ").unwrap().as_deref(), Some("branch:next"));
         assert!(super::land_asked("branch:").is_err() && super::land_asked("master").is_err());

@@ -86,16 +86,18 @@ impl Hub {
                 self.ping_person(said, super::calendar_state::About::Task { id: id.to_owned(), mark });
             }
             Next::Done(said) => {
-                if let Some(g) = self.tasks.get_mut(id) {
-                    g.landed = Some(format!("{steps} tasks"));
+                if !self.goal_done(id, said, steps) {
+                    return;
                 }
-                self.note(id, "tessel", said.clone());
-                let _ = self.advance(id, TaskState::Landed, Kind::Landed, said);
-                self.ask_rules(&goal);
-                self.learn(&goal);
+                self.goal_learns(&goal);
             }
         }
         self.task_saved(id);
+    }
+
+    pub(super) fn goal_learns(&mut self, goal: &Task) {
+        self.ask_rules(goal);
+        self.learn(goal);
     }
 
     fn learn(&mut self, goal: &Task) {

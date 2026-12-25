@@ -65,7 +65,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl ps stop PID [--force]           stop one, and everything under it
   tesselctl secret vercel [--remove]        keep a key in the keychain: vercel makes dev boxes in vercel sandboxes
   tesselctl task add TITLE… [--spec TEXT] [--after ID]… [--ready] [--plan] [--budget USD] [--repo DIR]
-             [--land main|pr|keep|branch:NAME]   where it goes when it's done
+             [--land open|merge|main|keep|branch:NAME]   what happens when it's done
                                             --plan: an agent splits it into small tasks first
                                             a task for the board; ready ones are worked on in workspaces of
                                             their own, proved, and wait for you to land them
@@ -80,7 +80,8 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             last ended, and a message is never filed twice. the token is
                                             a key named slack (Settings, Keys)
   tesselctl slack channels                  the Slack channels the bot is in
-  tesselctl task ls|ready|draft|land|drop|decide ID | pr ID URL | change ID TEXT…
+  tesselctl task ls|ready|draft|land|drop|decide ID | finish ID open|merge|main|keep|branch:NAME
+  tesselctl task pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
   tesselctl task link ID [PORT] [--close]   a public URL to the dev server in its workspace, started if it has to be
   tesselctl task due ID DATE                when it should be done: 2026-12-24, friday, 3d, or none
@@ -1000,7 +1001,7 @@ async fn run() -> anyhow::Result<()> {
                     let t = one(client.request(Request::TaskAct { id, act: TaskAct::Choose { index: n - 1 } }).await?)?;
                     println!("{}", line(&t));
                 }
-                "ready" | "draft" | "land" | "drop" | "change" | "plan" | "decide" | "pr" | "walk" => {
+                "ready" | "draft" | "land" | "drop" | "change" | "plan" | "decide" | "pr" | "walk" | "finish" => {
                     let id = args.next("a task")?;
                     if matches!(sub.as_str(), "land" | "drop") && std::env::var_os("TESSEL_SESSION").is_some() {
                         let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
@@ -1016,13 +1017,14 @@ async fn run() -> anyhow::Result<()> {
                         "walk" => TaskAct::Walk,
                         "plan" => TaskAct::Plan,
                         "decide" => TaskAct::Decide,
+                        "finish" => TaskAct::Lands { land: args.next("how it ends: open, merge, main, keep or branch:NAME")? },
                         "pr" => TaskAct::Pr { url: args.next("the pull request link")? },
                         _ => TaskAct::Change { text: args.rest.join(" ") },
                     };
                     let t = one(client.request(Request::TaskAct { id, act }).await?)?;
                     println!("{}", line(&t));
                 }
-                other => bail!("task {other}? ls, show, add, events, slack, due, ready, draft, land, change, choose or drop"),
+                other => bail!("task {other}? ls, show, add, events, slack, due, ready, draft, land, finish, change, choose or drop"),
             }
         }
         "slack" => {

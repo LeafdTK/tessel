@@ -355,10 +355,9 @@ impl Shell {
 
     fn stages(&self, t: &Task) -> AnyElement {
         let p = self.palette.get();
-        let land = t.land.clone().or_else(|| self.daemon_settings.as_ref().map(|d| d.land.clone())).unwrap_or_default();
-        let last = match land.as_str() {
-            "pr" => "Pull request",
-            "keep" => "Keep the branch",
+        let last = match self.finish_of(t).as_str() {
+            "open" | "pr" => "Pull request",
+            "keep" => "Branch",
             _ => "Merge",
         };
         let at = stage_at(t);
@@ -700,6 +699,7 @@ impl Shell {
         } else if let Some(sha) = t.landed.as_ref().filter(|_| !t.walk) {
             facts = facts.child(fact(&p, "Commit", told_text(&p, format!("{}{}", short_id(sha), self.outcome(t).strip_prefix("Merged into ").and_then(|m| m.split(" as ").next()).map(|b| format!(" on {b}")).unwrap_or_default()))));
         }
+        facts = facts.children(self.finish_fact(t, cx));
         let mut links: Vec<String> = t.source.iter().chain(&t.issue).cloned().collect();
         for hop in self.task_hops(t).into_iter().filter(|h| !matches!(h.icon, "git-pull-request" | "git-merge")) {
             facts = facts.child(match hop.label.strip_prefix("Round ") {
@@ -729,6 +729,24 @@ impl Shell {
             facts = facts.child(fact(&p, "Usage", told_text(&p, used)));
         }
         self.walk_results(t, cx).into_iter().chain([facts.into_any_element()]).chain(self.rail_checks(t, &p)).collect()
+    }
+
+    pub(crate) fn finish_of(&self, t: &Task) -> String {
+        t.finish.clone().or_else(|| t.land.clone()).unwrap_or_else(|| match &self.daemon_settings {
+            Some(d) if d.land == "pr" => if d.auto_merge { "merge".into() } else { "open".into() },
+            Some(d) => d.land.clone(),
+            None => "open".into(),
+        })
+    }
+
+    pub(crate) fn finish_fact(&self, t: &Task, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if t.walk || t.parent.is_some() || t.state.finished() || t.state == TaskState::Landing {
+            return None;
+        }
+        let task = t.id.clone();
+        let offers: &[&str] = if t.pr.is_some() { &["open", "merge"] } else { &["open", "merge", "main", "keep"] };
+        let menu = self.finish_menu(format!("task-finish-{}", t.id), &self.finish_of(t), offers, None, std::rc::Rc::new(move |this: &mut Shell, land: &str, _: &mut Window, cx: &mut Context<Shell>| this.act_task(&task, TaskAct::Lands { land: land.to_owned() }, cx)), cx);
+        Some(fact(&self.palette.get(), "When done", menu).into_any_element())
     }
 
     pub(crate) fn has_app(&self, t: &Task) -> bool {

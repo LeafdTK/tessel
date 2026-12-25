@@ -91,6 +91,10 @@ pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, titl
 }
 
 async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: bool) -> Result<Landed, Stuck> {
+    let into = match &mode {
+        Land::Branch(b) if concerns.is_some() => Some(b.clone()),
+        _ => None,
+    };
     let mode = if concerns.is_some() && mode != Land::Keep { Land::PullRequest } else { mode };
     let other = |e: String| Stuck::Other(e);
     let up = crate::ship::remote_main(root).await;
@@ -101,8 +105,8 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         Some((_, m)) => m.clone(),
         None => crate::ship::main_branch(ws).await,
     };
-    let target = match &mode {
-        Land::Branch(b) => b.clone(),
+    let target = match (&mode, &into) {
+        (Land::Branch(b), _) | (_, Some(b)) => b.clone(),
         _ => main.clone(),
     };
     let remote_has = |r: &str, b: &str| {
@@ -296,6 +300,11 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         }
         Land::PullRequest => {
             let (said, url) = crate::ship::ship(ws, root, title, ShipStep::PullRequest { title: message, body: [concerns.map(|c| format!("**Not finished:** {c}")), evidence.map(str::to_owned), closes].into_iter().flatten().collect::<Vec<_>>().join("\n\n"), draft: concerns.is_some() }).await.map_err(other)?;
+            if let (Some(b), Some(url)) = (&into, &url)
+                && onto.ends_with(&format!("/{b}"))
+            {
+                crate::ship::into(root, url, b).await;
+            }
             Ok(Landed::Opened { url: url.unwrap_or_default(), said })
         }
         Land::Keep => unreachable!(),
