@@ -120,6 +120,7 @@ impl Hub {
     }
 
     fn tell_chat(&mut self, session: SessionId, text: String) -> Result<(), RpcError> {
+        self.dm_owes(session);
         if self.held_at_limit(session) || self.sessions.get(&session).is_some_and(|l| l.state.turn_open()) {
             self.enqueue(session, text, Vec::new());
             return Ok(());

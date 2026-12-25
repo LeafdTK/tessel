@@ -327,6 +327,7 @@ pub struct Hub {
     /// when the sign-in files last changed, as last seen.
     sign_ins_at: Option<std::time::SystemTime>,
     foreman_new: bool,
+    foreman_from_slack: bool,
     foremen_told: HashMap<SessionId, u64>,
     team_asks: HashMap<SessionId, SessionId>,
     deleted: HashMap<SessionId, Deleted>,
@@ -516,6 +517,7 @@ impl Hub {
             procs_looked: std::time::Instant::now(),
             sign_ins_at: None,
             foreman_new: false,
+            foreman_from_slack: false,
             foremen_told: HashMap::new(),
             team_asks: HashMap::new(),
             connections: Default::default(),
@@ -3079,6 +3081,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let tasked = self.tasks.values().any(|t| t.session == Some(session));
         let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + tmp.map_or("", |_| rest::TMP_NOTE) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
         let joined = self.connections_give(session);
+        let ask: Vec<String> = joined.iter().map(|id| connected::all_of(id)).chain(self.dm_asks(session)).collect();
         let foreman = self.is_foreman(session).then(|| if self.is_everywhere(session) { "everywhere" } else { "here" });
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();
@@ -3134,7 +3137,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     servers: profile.mcp.iter().filter(|m| !m.slug().is_empty() && !joined.contains(&m.slug()) && limits.as_ref().is_none_or(|l| l.servers.contains_key(&m.slug()))).map(|m| (m.slug(), m.config())).chain(joined.iter().map(|id| (connected::server(id), serde_json::json!({"type": "stdio", "command": bin, "args": ["mcp", id], "env": {"TESSEL_SESSION": session.to_string(), "TESSEL_HOME": self.cfg.paths.home}})))).collect(),
                     found: own.into_iter().filter(|o| o.found.usable() && !joined.contains(&o.found.name) && limits.as_ref().is_none_or(|l| l.servers.contains_key(&o.found.name))).map(|o| (o.found.name, o.config)).collect(),
                     guard: guard.clone(),
-                    ask: joined.iter().map(|id| connected::all_of(id)).collect(),
+                    ask,
                 }
             }),
         };
@@ -3205,7 +3208,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     }
                     let mut ev = ev;
                     if let AgentEvent::PermissionRequested { request } = &mut ev
-                        && let Some(decision) = self.connection_asked(session, request)
+                        && let Some(decision) = self.connection_asked(session, request).or_else(|| self.dm_answers(session, request))
                     {
                         if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
                             agent.answer(request, &decision);
@@ -3342,10 +3345,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if ended && self.asks.keys().any(|(s, _)| *s == session) {
             self.let_go_of_asks(session, None, "the turn ended before it was answered");
         }
-        if self.asked_by.contains_key(&session) {
+        let in_slack = self.asked_by.contains_key(&session);
+        if in_slack {
             self.support_progress(session, done);
             self.support_permits(session);
-        } else if (was_open && ended) || done {
+        }
+        if (!in_slack || self.in_a_dm(session)) && ((was_open && ended) || done) {
             let held = self.turn_met_limit(session);
             if !held && self.deliver_queued(session) {
                 return Ok(());

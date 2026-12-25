@@ -110,8 +110,12 @@ impl Hub {
         if !rules.is_empty()
             && let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref())
         {
-            agent.set_allowed(&rules, &self.connections_ask(session));
+            agent.set_allowed(&rules, &self.asks_always(session));
         }
+    }
+
+    fn asks_always(&self, session: SessionId) -> Vec<String> {
+        self.connections_ask(session).into_iter().chain(self.dm_asks(session)).collect()
     }
 
     fn tell_all_allowed(&self, repo: &str) {
@@ -121,7 +125,7 @@ impl Hub {
             let Some(agent) = live.agent.as_ref().filter(|_| !self.kept_in(*id)) else { continue };
             let folder = live.state.meta.worktree.as_ref().map_or(&live.state.meta.cwd, |w| &w.repo);
             if roots.entry(folder.clone()).or_insert_with(|| root(folder)) == repo {
-                agent.set_allowed(&rules, &self.connections_ask(*id));
+                agent.set_allowed(&rules, &self.asks_always(*id));
             }
         }
     }

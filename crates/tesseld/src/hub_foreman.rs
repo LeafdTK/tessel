@@ -59,12 +59,13 @@ fn every(home: &Path) -> Vec<SessionId> {
     all
 }
 
-fn keep(home: &Path, repo: &str, session: SessionId) -> std::io::Result<()> {
+fn keep(home: &Path, repo: Option<&str>, session: SessionId) -> std::io::Result<()> {
     let mut all = every(home);
     if !all.contains(&session) {
         all.push(session);
     }
     write(&home.join("foreman-chats.json"), &all)?;
+    let Some(repo) = repo else { return Ok(()) };
     let mut now = current(home);
     now.insert(repo.to_owned(), session);
     write(&home.join("foreman.json"), &now)
@@ -73,6 +74,12 @@ fn keep(home: &Path, repo: &str, session: SessionId) -> std::io::Result<()> {
 struct Said {
     text: String,
     attachments: Vec<tessel_proto::Attachment>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum From {
+    App,
+    Slack,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -200,7 +207,7 @@ impl Hub {
         self.connections_read();
         let brief = self.foreman_brief(self.is_everywhere(session));
         self.foremen_told.insert(session, told(&brief));
-        brief
+        if self.in_a_dm(session) { brief + crate::support::FROM_SLACK } else { brief }
     }
 
     pub(super) fn asks_as_foreman(&self, client: ClientId) -> bool {
@@ -309,14 +316,26 @@ impl Hub {
             }
             return if said.nothing() { Ok(self.foreman_is(Some(s))) } else { self.foreman_told(s, said) };
         }
-        self.foreman_in(repo, said, fresh)
+        self.foreman_in(repo, said, fresh, From::App)
+    }
+
+    pub(super) fn foreman_dm(&mut self, session: Option<SessionId>, text: String, attachments: Vec<tessel_proto::Attachment>) -> Result<SessionId, RpcError> {
+        let said = Said { text, attachments };
+        let answer = match session {
+            Some(s) => self.foreman_told(s, said)?,
+            None => self.foreman_in(String::new(), said, true, From::Slack)?,
+        };
+        match answer {
+            Response::Foreman { session: Some(s), .. } => Ok(s),
+            _ => Err(RpcError::new(ErrorCode::Internal, "the chat wasn't made")),
+        }
     }
 
     pub(super) fn foreman(&mut self, repo: String, text: String) -> Result<Response, RpcError> {
-        self.foreman_in(repo, Said { text: text.trim().to_owned(), attachments: Vec::new() }, false)
+        self.foreman_in(repo, Said { text: text.trim().to_owned(), attachments: Vec::new() }, false, From::App)
     }
 
-    fn foreman_in(&mut self, repo: String, said: Said, fresh: bool) -> Result<Response, RpcError> {
+    fn foreman_in(&mut self, repo: String, said: Said, fresh: bool, from: From) -> Result<Response, RpcError> {
         let anywhere = repo.is_empty() || repo == "~/apps";
         let repo = if anywhere {
             self.cfg.apps.to_string_lossy().into_owned()
@@ -349,12 +368,12 @@ impl Hub {
             team: None,
         };
         let files = create.attachments.clone();
-        self.foreman_new = true;
+        (self.foreman_new, self.foreman_from_slack) = (true, from == From::Slack);
         let made = self.create_session(create, repo.clone(), None);
-        self.foreman_new = false;
+        (self.foreman_new, self.foreman_from_slack) = (false, false);
         match made? {
             Response::Session { summary } => {
-                if let Err(e) = keep(&home, &repo, summary.id) {
+                if let Err(e) = keep(&home, (from == From::App).then_some(repo.as_str()), summary.id) {
                     eprintln!("tesseld: couldn't keep {MAIN_AGENT}'s chats: {e}");
                 }
                 self.foreman_given(summary.id, &files);

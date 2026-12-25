@@ -5749,6 +5749,178 @@ async fn the_main_agent_proposes_a_team_and_only_a_person_sets_it_up() {
     w.stop().await;
 }
 
+type SlackCalls = Arc<std::sync::Mutex<Vec<(String, std::collections::HashMap<String, String>)>>>;
+
+fn a_slack(calls: &SlackCalls) -> Arc<dyn tesseld::slack::Api> {
+    let seen = calls.clone();
+    let api = move |method: &str, params: &[(&str, String)]| -> Result<serde_json::Value, tesseld::slack::Fail> {
+        seen.lock().unwrap().push((method.to_owned(), params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()));
+        Ok(match method {
+            "conversations.replies" => serde_json::json!({"ok": true, "messages": []}),
+            "users.info" => serde_json::json!({"ok": true, "user": {"profile": {"display_name": "seb"}}}),
+            "chat.startStream" => serde_json::json!({"ok": true, "ts": "9.0"}),
+            _ => serde_json::json!({"ok": true}),
+        })
+    };
+    Arc::new(api)
+}
+
+async fn slack_got(calls: &SlackCalls, method: &str, has: &str) -> std::collections::HashMap<String, String> {
+    for _ in 0..1000 {
+        if let Some(c) = calls.lock().unwrap().iter().find(|(m, p)| m == method && p.values().any(|v| v.contains(has))) {
+            return c.1.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no {method} with {has}: {:#?}", calls.lock().unwrap());
+}
+
+fn a_dm(user: &str, channel: &str, thread: &str, ts: &str, text: &str) -> HubMsg {
+    use tesseld::support::{Ask, Heard};
+    HubMsg::SlackHeard(Box::new(Heard::Ask(Ask { channel: channel.into(), thread: thread.into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: true, place: String::new(), link: String::new() })))
+}
+
+async fn heard_by(w: &Working, s: SessionId, text: &str) -> String {
+    let at = w.cfg.paths.home.join("jobs").join(format!("{s}.heard"));
+    for _ in 0..1000 {
+        if let Ok(h) = std::fs::read_to_string(&at)
+            && h.contains(text)
+        {
+            return h;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("it never heard {text}: {:?}", std::fs::read_to_string(&at));
+}
+
+fn may_i(id: &str, tool: &str, input: serde_json::Value) -> String {
+    serde_json::json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input, "tool_use_id": format!("toolu_{id}")}}).to_string() + "\n"
+}
+
+#[tokio::test]
+async fn your_own_slack_dms_are_chats_with_the_main_agent() {
+    let calls: SlackCalls = Arc::default();
+    let api = a_slack(&calls);
+    let w = Working::start(move |cfg| cfg.slack = Some(api)).await;
+    let home = w.cfg.paths.home.clone();
+    std::fs::write(home.join("profile.json"), r#"{"slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0SEB"}"#).unwrap();
+    let repo = home.join("web");
+    std::fs::create_dir_all(&repo).unwrap();
+    let c = w.person().await;
+    let hub = w.running.hub.clone();
+    let chats = async || {
+        let Response::Foreman { session, chats } = c.request(Request::Foreman { repo: String::new(), text: String::new(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
+        (session, chats)
+    };
+    let args = |s: SessionId| std::fs::read_to_string(home.join("jobs").join(format!("{s}.args"))).unwrap();
+
+    hub.send(a_dm("U0SEB", "D0SEB", "1.0", "1.0", "Make the badge blue")).unwrap();
+    for _ in 0..500 {
+        if !chats().await.1.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (now, all) = chats().await;
+    assert_eq!((now, all.len()), (None, 1), "it's one of its chats, without becoming the one the app goes on with");
+    let s = all[0];
+    until(&c, s, "its agent", |s| s.warm).await;
+    assert!(heard_by(&w, s, "Make the badge blue").await.lines().any(|l| l.contains("Make the badge blue") && !l.contains("asked you")), "as written");
+    let started = args(s);
+    assert!(started.contains("direct message in Slack") && started.contains("You run the software factory") && !started.contains("support agent"));
+    let settings: serde_json::Value = started.lines().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok().filter(|v| v["permissions"]["ask"].is_array())).unwrap();
+    assert!(settings["permissions"]["ask"].as_array().unwrap().iter().any(|a| a == "Bash"), "{settings}");
+
+    let file = Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Blue badge".into(), spec: "blue".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: vec![], walk: false };
+    assert_eq!(w.asks(s, &file).await, "yes", "it keeps its own powers");
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    let id = tasks[0].id.clone();
+
+    w.give(s, "says", &may_i("free", "mcp__tessel__tessel_task", serde_json::json!({"op": "list"})));
+    heard_by(&w, s, r#""request_id":"free""#).await;
+    w.give(s, "says", &may_i("asks", "mcp__tessel__tessel_task", serde_json::json!({"op": "drop", "id": id})));
+    let asked = slack_got(&calls, "chat.postMessage", "may I drop “Blue badge”?").await;
+    assert_eq!((asked["channel"].as_str(), asked["thread_ts"].as_str()), ("D0SEB", "1.0"));
+    assert_eq!(calls.lock().unwrap().iter().filter(|(m, _)| m == "chat.postMessage").count(), 1, "looking at the board asks nobody");
+    let press = |user: &str| HubMsg::SlackHeard(Box::new(tesseld::support::Heard::Pressed { user: user.into(), allow: true, value: format!("{s}|asks"), channel: "D0SEB".into(), ts: "5.0".into() }));
+    hub.send(press("U0ANA")).unwrap();
+    slack_got(&calls, "chat.postEphemeral", "U0ANA").await;
+    assert!(!heard_by(&w, s, "badge").await.contains(r#""request_id":"asks""#), "someone else who may ask can't approve what this agent does");
+    hub.send(press("U0SEB")).unwrap();
+    assert!(heard_by(&w, s, r#""request_id":"asks""#).await.contains("allow"));
+
+    w.give(s, "says", &a_turn("The badge is on the board."));
+    let said = slack_got(&calls, "chat.stopStream", "The badge is on the board.").await;
+    assert_eq!(said["channel"], "D0SEB");
+    until(&c, s, "the end of the turn", |s| s.run_state == RunState::Idle).await;
+
+    say(&c, s, "and from the app?", false).await;
+    heard_by(&w, s, "and from the app?").await;
+    w.give(s, "says", &a_turn("Only the app hears this."));
+    until(&c, s, "that turn", |s| s.run_state == RunState::Idle).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!format!("{:?}", calls.lock().unwrap()).contains("Only the app hears this."));
+
+    hub.send(a_dm("U0SEB", "D0SEB", "1.0", "2.0", "round it too")).unwrap();
+    heard_by(&w, s, "round it too").await;
+    w.give(s, "says", &a_turn("Rounded."));
+    slack_got(&calls, "chat.stopStream", "Rounded.").await;
+    assert_eq!(chats().await.1.len(), 1, "a thread is one chat");
+
+    hub.send(a_dm("U0ANA", "D0ANA", "3.0", "3.0", "why is it slow?")).unwrap();
+    let mut support = None;
+    for _ in 0..500 {
+        support = list(&c).await.into_iter().find(|x| x.id != s && x.warm);
+        if support.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let support = support.expect("an answer for the other person").id;
+    heard_by(&w, support, "why is it slow?").await;
+    assert!(args(support).contains("support agent"), "everyone else keeps the one that only looks");
+    assert_eq!(chats().await.1.len(), 1);
+
+    std::fs::write(home.join("profile.json"), r#"{"slack_askers": ["U0ANA", "U0SEB"]}"#).unwrap();
+    hub.send(a_dm("U0SEB", "D0SEB", "1.0", "4.0", "still there?")).unwrap();
+    slack_got(&calls, "chat.postMessage", "Settings › Agents").await;
+    assert!(!heard_by(&w, s, "round it too").await.contains("still there?"), "an account that isn't you any more gets nothing out of it");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn what_comes_of_work_you_asked_for_in_a_dm_is_told_there() {
+    let calls: SlackCalls = Arc::default();
+    let api = a_slack(&calls);
+    let w = Working::start(move |cfg| cfg.slack = Some(api)).await;
+    let home = w.cfg.paths.home.clone();
+    std::fs::write(home.join("profile.json"), r#"{"slack_askers": ["U0SEB"], "slack_me": "U0SEB"}"#).unwrap();
+    write_team(&home, "finder", "name: Finder", &[("look", "name: Look around\nsteps: [\"Look\"]\n")]);
+    let c = w.person().await;
+    w.running.hub.send(a_dm("U0SEB", "D0SEB", "1.0", "1.0", "have the finder look around")).unwrap();
+    let mut found = None;
+    for _ in 0..500 {
+        found = list(&c).await.into_iter().find(|x| x.warm);
+        if found.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let s = found.expect("its chat").id;
+    assert_eq!(w.asks(s, &Request::TeamCall { workflow: "finder/look".into(), with: Default::default() }).await, "yes");
+    let run = list(&c).await.into_iter().find(|x| x.run.as_ref().is_some_and(|r| r.caller == Some(s))).unwrap().id;
+    until(&c, run, "its agent", |s| s.warm).await;
+    c.request(Request::SessionInterrupt { cmd_id: Uuid::new_v4(), session: run }).await.unwrap();
+    run_of(&c, run, "the end of the run", |r| r.done()).await;
+    until(&c, s, "word of it", |s| s.queued.iter().any(|q| q.starts_with("Look around is stopped early"))).await;
+    w.give(s, "says", &a_turn("It's looking."));
+    slack_got(&calls, "chat.stopStream", "It's looking.").await;
+    heard_by(&w, s, "Look around is stopped early").await;
+    w.give(s, "says", &a_turn("It stopped early."));
+    slack_got(&calls, "chat.stopStream", "It stopped early.").await;
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn only_a_person_says_who_may_ask_and_which_slack_account_is_theirs() {
     let w = Working::start(|_| {}).await;

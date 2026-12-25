@@ -593,7 +593,7 @@ impl Hub {
         if !t.state.finished() {
             let why = format!("Dropped “{}”: {}", t.title, fact.text().trim_end_matches('.'));
             self.github_says(id, why.clone());
-            self.slack_says(id, why);
+            self.slack_hears(id, why);
         }
         self.stop_swatches(id);
         if let Some(s) = t.session
@@ -1303,7 +1303,7 @@ Then stop."
 
     pub(super) fn report_back(&mut self, id: &str, text: &str) {
         self.github_says(id, text.to_owned());
-        self.slack_says(id, text.to_owned());
+        self.slack_hears(id, text.to_owned());
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let all = foreman::current(&self.cfg.paths.home);
         let filed = t.filed_by.or_else(|| t.parent.as_ref().and_then(|p| self.tasks.get(p)).and_then(|p| p.filed_by)).filter(|s| self.is_foreman(*s));
@@ -1311,6 +1311,7 @@ Then stop."
         let text = format!("Report from task {} ({}): {text}\n\nIf there's follow-up work worth doing, file it; otherwise just note it in one line.", t.id, t.title);
         match filed.filter(|s| self.sessions.contains_key(s)).or_else(|| group.iter().find_map(|r| all.get(r).copied())).filter(|s| self.sessions.contains_key(s)) {
             Some(s) => {
+                self.dm_owes(s);
                 let _ = self.send_user(s, Uuid::new_v4(), text, Vec::new());
             }
             None if t.parent.is_some() && board::factory(std::path::Path::new(&t.repo)).decides_itself => {
