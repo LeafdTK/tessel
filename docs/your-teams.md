@@ -2,8 +2,8 @@
 
 A team is a few agents with one job between them, a folder they work in, and
 pieces of work you can run by hand, on a schedule, or from another team. Four
-come with tessel: Engineering, General, GDPR requests and Deadlines. Add one on
-the Teams page, or with `tesselctl team add gdpr`.
+come with tessel: Engineering, General, GDPR requests and Deadlines. Add one with
+the + beside Teams, or with `tesselctl team add gdpr`.
 
 Everything a team is lives in files you can edit:
 
@@ -148,8 +148,8 @@ does it with what the team can reach. What a private team answers, only you see.
 
 When something will come back and no team fits, it proposes one. You see who
 would be in it, what it could reach and when it would run, and nothing of it
-exists until you say yes. Proposals wait on the Teams page, ten at most, and in
-the terminal:
+exists until you say yes. Proposals wait on Home, ten at most, and in the
+terminal:
 
 ```
 tesselctl team show invoices

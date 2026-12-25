@@ -55,12 +55,24 @@ Mac app (control plane UI)          Slack, GitHub
   dependencies, the claude sign-in, gh and tailscale. The hub drives a
   worker's tesseld over the same remote protocol the Mac uses for hosts
   today, so tasks, sessions and events look the same wherever they run.
-- **The app.** Connects to the hub by default. Now, Runs and Map show the
-  hub's world. The Mac's own daemon is optional: local chats still work.
+- **The app.** Connects to the hub by default. Home, projects and teams show
+  the hub's world. The Mac's own daemon is optional: local chats still work.
+
+## The factory's pages
+
+| Page | What it's for |
+| --- | --- |
+| Home | What needs you, what's being worked on, what finished. All tasks is at the bottom |
+| Escher | Asking for work. Each chat shows a live card for every task it started |
+| Project | Its board, issues and rules |
+| Task | How it's going, and a box to change it while it runs |
+| Team | Work that repeats: its board, and what the team is about |
+
+Work starts by asking Escher, from a project's issues, or from a team.
 
 ## Goals: "build me an app"
 
-1. **Shape it together.** On Now you talk to the factory agent. It asks
+1. **Shape it together.** You tell Escher what you want. It asks
    one question at a time and writes a spec into the repo
    (`.tessel/goals/<name>.md`): what it does, screens, data, how we check
    it works (acceptance criteria written as things a browser can verify),
@@ -76,7 +88,7 @@ Mac app (control plane UI)          Slack, GitHub
    from what it knows, writes it down as a decision, and keeps going.
    Only a true blocker (a credential it can't get) waits, and it works on
    something else meanwhile.
-5. **Coming back.** Now shows what works (screenshots and a live preview
+5. **Coming back.** Home shows what works (screenshots and a live preview
    link), each decision it made for you with keep or change, open
    questions, and what it spent.
 
@@ -158,7 +170,7 @@ commands, agents and the git identity.
 
 ## Goals (running)
 
-- `tesselctl ask "…"` (or the Now input) talks to the factory agent. It
+- `tesselctl ask "…"` (or a chat in the app) talks to Escher. It
   checks presence (`presence`: you count as here for 20 minutes after
   anything you do in a window), shapes the goal with you, makes a repo
   (`repo`), files one plan task with the whole spec, and records what it
@@ -166,7 +178,7 @@ commands, agents and the git identity.
 - While you're away, a task that waits on a question for 10 minutes is
   decided by its agent, and the decision is recorded. Turn it off with
   `decide_when_away: false` in the profile.
-- Now shows each recorded decision under Decided for you, with Keep and
+- Home shows each recorded decision under Decided for you, with Keep and
   Change.
 
 ## Order of work

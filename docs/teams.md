@@ -71,8 +71,8 @@ is about 5 hours whatever the work is.
 
 - **Files are a lock.** Each spec ends with an `Owns:` line. The dispatcher
   never runs two tasks whose files overlap (a folder covers what's inside it).
-  It checks a running task's changed files too, and Runs says which task the
-  waiting one waits for.
+  It checks a running task's changed files too, and a waiting task says which
+  one it waits for.
 - **Workers start warm.** A repo's first worker starts building a warm image:
   - fork the repo's image;
   - fetch main;
