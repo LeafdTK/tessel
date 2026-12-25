@@ -2721,6 +2721,40 @@ async fn risky_work_lands_by_itself_only_where_the_repo_says_so() {
 }
 
 #[tokio::test]
+async fn a_step_starts_from_the_branch_the_steps_before_it_landed_on() {
+    use tessel_proto::task::TaskState;
+    for remote in [false, true] {
+        let d = Daemon::start(&["plain+"]).await;
+        let repo = task_repo(&d, "repo", "[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 2\"\n");
+        if remote {
+            let up = d.cfg.paths.home.join("up.git");
+            git(&repo, &["init", "-q", "--bare", "-b", "main", up.to_str().unwrap()]);
+            git(&repo, &["remote", "add", "origin", up.to_str().unwrap()]);
+            git(&repo, &["push", "-q", "-u", "origin", "main"]);
+            git(&repo, &["remote", "set-head", "origin", "main"]);
+        }
+        let (c, _) = d.client().await;
+        let land = "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned();
+        d.backend.reviews.lock().unwrap().extend([("final reviewer".to_owned(), land.clone()), ("final reviewer".to_owned(), land)]);
+        let place = async |id: &str| {
+            let t = task_until(&c, id, "gets a session", |t| t.session.is_some()).await;
+            PathBuf::from(list(&c).await.into_iter().find(|x| Some(x.id) == t.session).unwrap().cwd)
+        };
+        let Response::Task { task: base } = c.request(new_task(&repo, "Lay the base", vec![], Some("branch:feat/kit"))).await.unwrap() else { panic!() };
+        let Response::Task { task: next } = c.request(new_task(&repo, "Build on it", vec![base.id.clone()], Some("branch:feat/kit"))).await.unwrap() else { panic!() };
+        let ws = place(&base.id).await;
+        std::fs::write(ws.join("base.txt"), "shared\n").unwrap();
+        task_until(&c, &base.id, "lands", |t| t.state == TaskState::Landed).await;
+        assert!(!repo.join("base.txt").exists(), "main doesn't have it");
+        let ws = place(&next.id).await;
+        assert_eq!(std::fs::read_to_string(ws.join("base.txt")).unwrap_or_default(), "shared\n", "remote: {remote}");
+        std::fs::write(ws.join("next.txt"), "more\n").unwrap();
+        let done = task_until(&c, &next.id, "lands", |t| t.state == TaskState::Landed).await;
+        assert_eq!(done.changes.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["next.txt"], "only its own work is checked and reviewed");
+    }
+}
+
+#[tokio::test]
 async fn risky_work_on_a_branch_someone_merges_later_goes_on_and_says_so() {
     use tessel_proto::task::TaskState;
     for (land, autonomy, goes_on) in [("branch:feat/kit", "agent", true), ("branch:staging", "agent", false), ("branch:feat/kit", "me", false)] {

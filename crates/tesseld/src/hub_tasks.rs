@@ -755,6 +755,10 @@ impl Hub {
             Some(board::Land::Branch(b)) => Some(b),
             _ => None,
         };
+        let lands = match self.tasks.get(id).and_then(|t| t.land.as_deref()).map(board::parse_land) {
+            Some(board::Land::Branch(b)) => Some(b),
+            _ => None,
+        };
         let (mut name, mut resume) = (name, None);
         if let Some(b) = self.tasks.get(id).and_then(|t| t.resume.clone()) {
             let same = b.strip_prefix("tessel/").map(str::to_owned).filter(|n| crate::worktree::slug(n) == *n).filter(|n| board::git(std::path::Path::new(&create.cwd), &["show-ref", "--verify", "--quiet", &format!("refs/heads/tessel/{n}")]).is_none());
@@ -766,7 +770,7 @@ impl Hub {
         if let Some(t) = self.tasks.get_mut(id) {
             t.branch = Some(format!("tessel/{}", crate::worktree::slug(&name)));
         }
-        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, resume, name: Some(name), ..Default::default() }, also);
+        self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, resume, lands, name: Some(name), ..Default::default() }, also);
     }
 
     fn free_name(&self, id: &str, title: &str, repo: &str) -> String {

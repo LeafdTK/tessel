@@ -54,7 +54,13 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
     let base = match &spec.base {
         Some(b) if b != "HEAD" => remote_or_local(&repo_path, b).await,
         Some(b) => b.clone(),
-        None => default_base(&repo_path).await,
+        None => match &spec.lands {
+            Some(b) => match there(&repo_path, &remote_or_local(&repo_path, b).await).await {
+                Some(b) => b,
+                None => default_base(&repo_path).await,
+            },
+            None => default_base(&repo_path).await,
+        },
     };
     let from = match &spec.resume {
         Some(b) => remote_or_local(&repo_path, b).await,
@@ -165,6 +171,15 @@ async fn remote_or_local(repo: &Path, branch: &str) -> String {
     let _ = git(repo, &["fetch", "--quiet", &remote], Duration::from_secs(20)).await;
     let theirs = format!("refs/remotes/{remote}/{branch}");
     if git(repo, &["show-ref", "--verify", "--quiet", &theirs], QUICK).await.is_ok() { format!("{remote}/{branch}") } else { branch.to_owned() }
+}
+
+async fn there(repo: &Path, name: &str) -> Option<String> {
+    for under in ["refs/remotes", "refs/heads"] {
+        if git(repo, &["show-ref", "--verify", "--quiet", &format!("{under}/{name}")], QUICK).await.is_ok() {
+            return Some(name.to_owned());
+        }
+    }
+    None
 }
 
 async fn default_base(repo: &Path) -> String {

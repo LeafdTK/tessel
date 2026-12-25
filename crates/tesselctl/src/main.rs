@@ -527,7 +527,7 @@ async fn run() -> anyhow::Result<()> {
             let (branch, pr, issue) = (args.opt("--branch")?, args.opt("--pr")?, args.opt("--issue")?);
             let from = branch.is_some() || pr.is_some() || issue.is_some();
             anyhow::ensure!(!from || welcome.proto_minor >= 58, OLDER);
-            let worktree = (want_worktree || from || base.is_some() || name.is_some()).then_some(WorktreeSpec { base, resume: None, name, branch, pr, issue });
+            let worktree = (want_worktree || from || base.is_some() || name.is_some()).then_some(WorktreeSpec { base, name, branch, pr, issue, ..Default::default() });
             let goal = args.opt("--goal")?;
             let model = args.opt("--model")?;
             let prompt = (!args.rest.is_empty()).then(|| args.rest.join(" "));
