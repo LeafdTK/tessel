@@ -42,7 +42,7 @@ mod board;
 mod dock;
 mod screen;
 mod draft;
-mod escher;
+pub(crate) mod escher;
 pub(crate) mod feed;
 mod glide;
 pub(crate) mod face;
@@ -407,7 +407,8 @@ pub struct Shell {
     pub(crate) account: Option<tessel_proto::Account>,
     pub(crate) spending: Option<usage::Spending>,
     pub(crate) teams_page: teams::Teams,
-    pub(crate) talk_input: Entity<InputState>,
+    pub(crate) talk_input: Entity<gpui_kit::component::input::TextareaState>,
+    pub(crate) talk: escher::Talk,
     pub(crate) runs_query: Entity<InputState>,
     pub(crate) runs_filter: stage::RunsFilter,
     pub(crate) talk_focus: bool,
@@ -612,7 +613,7 @@ impl Shell {
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
         let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let teams_page = teams::Teams::new(window, cx);
-        let talk_input = cx.new(|cx| InputState::new(window, cx).placeholder(format!("Tell {} what you want done", tessel_proto::MAIN_AGENT)));
+        let talk_input = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder(format!("Tell {} what you want done", tessel_proto::MAIN_AGENT)));
         let runs_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
 
         // the `/` and `@` menus get their keys before the message box does:
@@ -692,7 +693,7 @@ impl Shell {
                 }
             }),
             cx.subscribe_in(&talk_input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
                     this.talk_send(window, cx);
                 }
                 if let InputEvent::Change = ev {
@@ -1043,6 +1044,7 @@ impl Shell {
             spending: None,
             teams_page,
             talk_input,
+            talk: Default::default(),
             runs_query,
             runs_filter: stage::RunsFilter::Active,
             talk_focus: false,
@@ -1315,7 +1317,7 @@ impl Shell {
                 self.goal_reset();
                 if self.factory_on() {
                     self.cmd(Cmd::Ask { tag: "task.events", req: tessel_proto::Request::TaskEvents { since: None, task: None, limit: 600 } });
-                    self.ask_foreman(String::new());
+                    self.ask_chats();
                     self.ask_teams();
                     self.cmd(Cmd::Ask { tag: "connections.quiet", req: tessel_proto::Request::Connections });
                 }
@@ -1606,7 +1608,8 @@ impl Shell {
             UiEvent::Answer { tag: "shot", result } => self.shot_answer(result),
             UiEvent::Answer { tag: "stage.diff", result } => self.stage_diff_answer(result, cx),
             UiEvent::Answer { tag: "checkup", result } => self.checkup_answer(result),
-            UiEvent::Answer { tag: "foreman", result } => self.foreman_answer(result),
+            UiEvent::Answer { tag: "foreman", result } => self.foreman_answer(true, result),
+            UiEvent::Answer { tag: "foreman.chats", result } => self.foreman_answer(false, result),
             UiEvent::Answer { tag: "task.events", result } => {
                 if let Ok(tessel_proto::Response::TaskEvents { events }) = result {
                     self.task_events = events.into_iter().collect();
@@ -3067,6 +3070,9 @@ impl Render for Shell {
 
 impl Shell {
     fn render_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(back) = self.talk.back.take().filter(|_| self.talk_input.read(cx).value().is_empty()) {
+            self.talk_input.update(cx, |s, cx| s.set_value(back, window, cx));
+        }
         if std::mem::take(&mut self.talk_focus) && self.stage_pick.as_deref() == Some("talk") {
             self.talk_input.update(cx, |s, cx| s.focus(window, cx));
         }

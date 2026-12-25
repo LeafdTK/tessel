@@ -3494,9 +3494,11 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     rig.click(cx, "stage-now");
     rig.click(cx, "task-choose-t5-1");
     assert_eq!(acted(&mut rig), Some(("t5".into(), TaskAct::Choose { index: 1 })), "an option is an answer, from Now itself");
-    rig.click(cx, "stage-all");
-    rig.click(cx, "runs-new");
-
+    rig.shell.update(cx, |s, cx| {
+        s.stage_pick_now(Some("new".into()));
+        cx.notify();
+    });
+    rig.settle(cx);
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_title.update(cx, |i, cx| i.set_value("Add dark mode", window, cx)))).unwrap();
     rig.click(cx, "task-draft");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskCreate { repo, title, ready: false, .. } } if repo == "/work/api" && title == "Add dark mode")));
@@ -3563,7 +3565,96 @@ fn escher_is_one_agent_for_every_project(cx: &mut TestAppContext) {
     let (repo, text) = said(&mut rig).unwrap();
     assert_eq!(repo, "");
     assert!(text.contains("The project selected on screen: lantern (") && text.contains("The task selected on screen: gb05 ("), "{text}");
-    assert_eq!(crate::shell::stage::foreman_plain(&text), "why is this slow?", "what goes along isn't shown");
+    assert_eq!(crate::shell::escher::plain(&text), "why is this slow?", "what goes along isn't shown");
+}
+
+fn say_to_escher(rig: &mut Rig, cx: &mut TestAppContext, text: &str) -> tessel_proto::Request {
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.talk_input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx)))).unwrap();
+    rig.asked();
+    rig.click(cx, "talk-send");
+    rig.asked().into_iter().find_map(|c| if let Cmd::Ask { tag: "foreman", req } = c { Some(req) } else { None }).expect("it's sent")
+}
+
+fn escher_answers(rig: &mut Rig, cx: &mut TestAppContext, tag: &'static str, session: Option<SessionId>, chats: Vec<SessionId>) {
+    rig.feed(cx, vec![UiEvent::Answer { tag, result: Ok(Response::Foreman { session, chats }) }]);
+}
+
+#[gpui_kit::test]
+fn escher_has_as_many_chats_as_you_start(cx: &mut TestAppContext) {
+    use tessel_proto::Request;
+    let mut rig = watching(cx, "busy");
+    let (old, new) = (session(7, "Weekly plan", RunState::Idle, None), session(8, "Notes on the search", RunState::Idle, None));
+    let (a, b) = (old.id, new.id);
+    rig.feed(cx, vec![UiEvent::Session(old)]);
+    escher_answers(&mut rig, cx, "foreman.chats", Some(a), vec![a]);
+    assert!(rig.exists(cx, format!("escher-chat-{a}")), "its chats are under it");
+    rig.click(cx, "stage-escher");
+    let Request::Foreman { session, fresh, .. } = say_to_escher(&mut rig, cx, "and tomorrow?") else { panic!() };
+    assert_eq!((session, fresh), (Some(a), false), "a chat goes on where it was");
+    rig.click(cx, "stage-escher-new");
+    assert!(rig.exists(cx, "escher-hello"));
+    escher_answers(&mut rig, cx, "foreman.chats", Some(a), vec![a]);
+    assert!(rig.exists(cx, "escher-hello"), "a list that arrives doesn't take the new chat away");
+    let Request::Foreman { session, fresh, .. } = say_to_escher(&mut rig, cx, "look at the search") else { panic!() };
+    assert_eq!((session, fresh), (None, true));
+    assert!(!rig.exists(cx, "escher-hello") && rig.exists(cx, "talk-doing"), "what you said shows at once");
+    rig.feed(cx, vec![UiEvent::Session(new)]);
+    escher_answers(&mut rig, cx, "foreman", Some(b), vec![b, a]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.foreman), Some(b));
+    rig.click(cx, format!("escher-chat-{a}"));
+    assert_eq!(rig.shell.read_with(cx, |s, _| (s.foreman, s.run_chats().filter(|x| x.id == a || x.id == b).count())), (Some(a), 0), "and none of them is work on a board");
+}
+
+#[gpui_kit::test]
+fn a_message_that_did_not_arrive_comes_back(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    rig.click(cx, "stage-escher-new");
+    say_to_escher(&mut rig, cx, "build me a kiosk");
+    rig.feed(cx, vec![UiEvent::Answer { tag: "foreman", result: Err("no room".into()) }]);
+    assert_eq!(rig.shell.read_with(cx, |s, cx| s.talk_input.read(cx).value().to_string()), "build me a kiosk");
+}
+
+#[gpui_kit::test]
+fn asking_from_home_opens_the_new_chat(cx: &mut TestAppContext) {
+    use tessel_proto::Request;
+    let mut rig = watching(cx, "busy");
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
+    let Request::Foreman { fresh, .. } = say_to_escher(&mut rig, cx, "what needs me?") else { panic!() };
+    assert!(fresh && rig.exists(cx, "talk") && !rig.exists(cx, "now"));
+}
+
+#[gpui_kit::test]
+fn work_escher_starts_is_a_card_that_opens_it(cx: &mut TestAppContext) {
+    use tessel_proto::ItemId;
+    use tessel_proto::item::{Item, ItemBody, ToolStatus};
+    let mut rig = watching(cx, "busy");
+    let chat = session(7, "Search", RunState::Idle, None);
+    let id = chat.id;
+    rig.feed(cx, vec![UiEvent::Session(chat.clone())]);
+    escher_answers(&mut rig, cx, "foreman.chats", Some(id), vec![id]);
+    rig.click(cx, "stage-escher");
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("e{k}").as_str()), parent: None, seq: k, order: k, created_ms: k * 1000, body };
+    let step = |title: &str| ItemBody::Tool { tool: "mcp__tessel__tessel_task".into(), input: serde_json::json!({"op": "add", "title": title}), status: ToolStatus::Ok, output: None, started_ms: None, finished_ms: None };
+    let items = vec![
+        item(1, ItemBody::User { text: "hello".into(), attachments: vec![] }),
+        item(2, ItemBody::Text { text: "Hi.".into(), streaming: false }),
+        item(3, ItemBody::User { text: "search every pod".into(), attachments: vec![] }),
+        item(4, step("Search across every pod")),
+        item(5, ItemBody::Text { text: "Started.".into(), streaming: false }),
+    ];
+    rig.feed(cx, vec![UiEvent::Snapshot(Box::new(tessel_proto::SessionSnapshot { summary: chat, items, has_more: false, pending: vec![] }))]);
+    assert!(!rig.exists(cx, "talk-task-gb05"));
+    rig.shell.update(cx, |s, cx| {
+        for t in s.tasks.iter_mut().filter(|t| t.id == "gb05" || t.id == "gb06") {
+            t.filed_by = Some(id);
+            t.created_ms = if t.id == "gb05" { 4100 } else { 500 };
+        }
+        cx.notify();
+    });
+    rig.settle(cx);
+    assert!(rig.exists(cx, "talk-task-gb05") && !rig.exists(cx, "talk-task-gb06"), "work from before what's shown has no card here");
+    rig.click(cx, "talk-task-gb05");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).as_deref(), Some("gb05"));
 }
 
 #[gpui_kit::test]
@@ -4400,9 +4491,7 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
         assert_eq!((sum.working, sum.checking), (2, 1));
     });
     rig.click(cx, "work-new");
-    assert!(!rig.exists(cx, "team-page"));
-    rig.click(cx, "work-back");
-    assert!(rig.exists(cx, "team-page"), "a new task leads back to its project");
+    assert!(rig.exists(cx, "talk") && rig.exists(cx, "escher-hello") && rig.exists(cx, "talk-about-clear"), "work starts in a new chat that knows the project");
 }
 
 #[gpui_kit::test]
@@ -5009,7 +5098,7 @@ fn a_room_talks_to_the_main_agent_about_its_team(cx: &mut TestAppContext) {
     });
     let sent = sent.unwrap();
     assert!(sent.starts_with("find us a queue\n\nThe team selected on screen: ") && sent.ends_with(" (general)"), "{sent}");
-    assert_eq!(crate::shell::stage::foreman_plain(&sent), "find us a queue");
+    assert_eq!(crate::shell::escher::plain(&sent), "find us a queue");
     assert!(rig.exists(cx, "room-talk") && rig.exists(cx, "goal-board"), "what's said is beside the work");
     widen(&mut rig, cx, 1000.);
     rig.click(cx, "room-chat");

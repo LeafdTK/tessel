@@ -170,6 +170,16 @@ impl Shell {
         took
     }
 
+    pub(crate) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        super::outside();
+        let pick = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = pick.await else { return };
+            let _ = this.update(cx, |this, cx| this.board_attach_paths(paths, cx));
+        })
+        .detach();
+    }
+
     pub(crate) fn board_attach_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         use base64::Engine as _;
         for path in paths {
@@ -339,15 +349,7 @@ impl Shell {
             .cursor_pointer()
             .text_color(p.secondary)
             .hover(|d| d.bg(p.hover).text_color(p.label))
-            .on_click(cx.listener(|_, _, window, cx| {
-                super::outside();
-                let pick = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
-                cx.spawn_in(window, async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = pick.await else { return };
-                    let _ = this.update(cx, |this, cx| this.board_attach_paths(paths, cx));
-                })
-                .detach();
-            }))
+            .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)))
             .test_support()
             .child(Icon::empty().path("icons/paperclip.svg").size(theme::z(16.)));
         let empty = self.task_title.read(cx).value().trim().is_empty() && self.board_attachments.is_empty();
@@ -787,7 +789,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn board_chip(&self, p: &Palette, id: String, icon: &str, name: String, remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    pub(crate) fn board_chip(&self, p: &Palette, id: String, icon: &str, name: String, remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
         h_flex()
             .h(theme::z(32.))
             .pl(theme::z(10.))
@@ -798,7 +800,7 @@ impl Shell {
             .bg(p.fill)
             .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(14.)).text_color(p.secondary))
             .child(div().max_w(theme::z(220.)).truncate().text_size(theme::z(13.)).text_color(p.label).child(name))
-            .child(h_flex().id(SharedString::from(id)).size(theme::z(24.)).justify_center().rounded_full().cursor_pointer().text_color(p.secondary).hover(|d| d.bg(p.hover)).on_click(remove).child(Icon::empty().path("icons/x.svg").size(theme::z(12.))))
+            .child(h_flex().id(SharedString::from(id)).test_support().aria_label("Remove").size(theme::z(24.)).justify_center().rounded_full().cursor_pointer().text_color(p.secondary).hover(|d| d.bg(p.hover)).on_click(remove).child(Icon::empty().path("icons/x.svg").size(theme::z(12.))))
             .into_any_element()
     }
 

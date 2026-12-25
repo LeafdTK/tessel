@@ -106,67 +106,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn ask_el(&self, cx: &mut Context<Self>) -> AnyElement {
-        use tessel_proto::item::ItemBody;
-        let p = self.palette.get();
-        let field = h_flex()
-            .w_full()
-            .h(theme::z(48.))
-            .pl(theme::z(7.))
-            .pr(theme::z(7.))
-            .gap(theme::z(8.))
-            .items_center()
-            .rounded(theme::z(theme::by_height(48.)))
-            .border_1()
-            .border_color(p.separator)
-            .bg(p.raised)
-            .shadow_sm()
-            .child(div().flex_1().min_w_0().text_size(theme::z(15.)).child(Input::new(&self.talk_input).id("talk-input").appearance(false)))
-            .child(super::composer::submit(&p, "talk-send", "Send", !self.talk_input.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx))).test_support());
-        let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
-        let busy = self.escher_busy();
-        let asked = items.iter().rposition(|it| matches!(it.body, ItemBody::User { .. }));
-        let mut col = v_flex().w_full().gap(theme::z(12.)).child(field);
-        if let Some(at) = asked {
-            let question = match &items[at].body {
-                ItemBody::User { text, .. } => self.by_name(&super::stage::foreman_plain(text)),
-                _ => String::new(),
-            };
-            let reply = items[at + 1..].iter().rev().find_map(|it| match &it.body {
-                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => Some(self.by_name(text.trim())),
-                _ => None,
-            });
-            let mut ex = v_flex()
-                .id("now-exchange")
-                .test_support()
-                .w_full()
-                .px(theme::z(18.))
-                .py(theme::z(14.))
-                .gap(theme::z(8.))
-                .rounded(theme::z(theme::R_CARD))
-                .bg(p.fill)
-                .child(div().set(Type::Subheadline).text_color(p.secondary).truncate().child(question));
-            ex = match reply {
-                Some(r) => ex.child(div().set(Type::Body).text_color(p.label).line_clamp(6).text_ellipsis().child(inline(&r, &p))),
-                None if busy => ex.child(h_flex().gap(theme::z(8.)).items_center().child(super::frame::mark(super::frame::Mark::Working, true, &p)).child(div().set(Type::Body).text_color(p.secondary).child("Working on it"))),
-                None => ex,
-            };
-            ex = ex.child(
-                h_flex().child(self.act_button(
-                    "now-conversation".into(),
-                    "Open chat",
-                    |this, _, cx| {
-                        this.stage_pick_now(Some("talk".into()));
-                        cx.notify();
-                    },
-                    cx,
-                )),
-            );
-            col = col.child(ex);
-        }
-        col.into_any_element()
-    }
-
     pub(crate) fn need_row(&self, key: String, who: AnyElement, title: &str, lead: &str, mono: bool, roomy: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
         let p = self.palette.get();
         let lead = lead.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -480,7 +419,7 @@ impl Shell {
                     .child("All runs"),
             ));
 
-        let mut col = v_flex().id("now").test_support().w_full().pb(theme::z(32.)).child(div().w_full().p(theme::z(frame::GUTTER)).child(self.ask_el(cx))).children(self.today_el());
+        let mut col = v_flex().id("now").test_support().w_full().pb(theme::z(32.)).child(div().w_full().p(theme::z(frame::GUTTER)).child(self.talk_box(cx))).children(self.today_el());
         let held = self.factory_paused();
         let under_plan = |t: &Task| t.parent.as_ref().is_some_and(|g| tasks.iter().any(|x| &x.id == g && matches!(self.mark_of(x), Mark::Working | Mark::Paused)));
         let stopped: Vec<&Task> = tasks.iter().copied().filter(|t| held && self.mark_of(t) == Mark::Paused && !under_plan(t)).collect();

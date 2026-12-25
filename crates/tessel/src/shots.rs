@@ -458,12 +458,17 @@ fn talk_snapshot() -> UiEvent {
         item(1, ItemBody::User { text: "What's stuck right now, and why?".into(), attachments: vec![] }),
         item(2, tool("Bash", serde_json::json!({"command": "tesselctl task ls --json"}))),
         item(3, ItemBody::Text { text: "Five things wait on you, the longest first:\n\n- **Move billing webhooks to the queue** needs a Stripe test key in `.env`.\n- **Coupons at checkout** asks if a coupon should apply on top of a sale price.\n- **Find why X-Access-Token bypass fails in production** needs an Orchard API token or a kubeconfig, and the reporter's domain.\n- **Test bypass headers** still fails its checks after 2 tries.\n- **Debug: PVC alert on msw** wants to restart `deploy/msw-api`.\n\nThe webhook retries aren't stuck: they wait for the checks of pull request #47.".into(), streaming: false }),
-        item(4, ItemBody::User { text: "@t3c4d use the cached stock count, not a new query\n\nTasks mentioned: t3c4d (Show stock left on the product page, Running)".into(), attachments: vec![] }),
-        item(5, tool("Bash", serde_json::json!({"command": "tesselctl task change t3c4d \"use the cached stock count\""}))),
-        item(6, ItemBody::Text { text: "Told t3c4d. Its agent picks it up after the step it's on.".into(), streaming: false }),
+        item(4, ItemBody::User { text: "The product page should say how many are left, and failed webhooks should retry by themselves. Look at how the other pages do it first.\n\nThe project selected on screen: shop (/Users/you/code/shop)".into(), attachments: vec!["stock-badge.png".into()] }),
+        item(5, tool("Read", serde_json::json!({"file_path": "/Users/you/code/shop/src/product/view.rs"}))),
+        item(6, tool("Grep", serde_json::json!({"pattern": "stock_count"}))),
+        item(7, tool("Read", serde_json::json!({"file_path": "/Users/you/code/shop/src/hooks/send.rs"}))),
+        item(8, tool("mcp__tessel__tessel_task", serde_json::json!({"op": "list"}))),
+        item(9, tool("mcp__tessel__tessel_task", serde_json::json!({"op": "add", "title": "Show stock left on the product page"}))),
+        item(10, tool("mcp__tessel__tessel_task", serde_json::json!({"op": "add", "title": "Retry failed webhooks"}))),
+        item(11, ItemBody::Text { text: "Two tasks, one engineer each. The badge uses the count the cart already keeps, so the page makes no new query.".into(), streaming: false }),
     ];
     let mut summary = sessions(None).into_iter().find(|s| s.id == sid(4)).expect("a demo session");
-    summary.goal = "Factory agent".into();
+    summary.goal = "Stock badge and webhook retries".into();
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
 }
 
@@ -631,6 +636,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-zoom", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-fresh", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-decided", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1298,16 +1304,34 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             drag_queued(cx, &window);
         }
     }
+    if screen.name == "board-fresh" {
+        let _ = window.update(cx, |s, _, cx| {
+            s.talk.chats = [4, 5, 6].map(sid).to_vec();
+            let about = s.board_projects().first().map(|r| format!("{}{r}", crate::shell::map::TEAM));
+            s.talk_new(about, cx);
+            s.board_attachments = vec![tessel_proto::Attachment { name: "stock-badge.png".into(), media_type: "image/png".into(), data: String::new(), element: None }];
+        });
+    }
     if screen.name == "board-talk" || screen.name == "board-asked" {
         let talk = screen.name == "board-talk";
         let _ = window.update(cx, |s, _, _| {
             s.foreman = Some(sid(4));
             if talk {
                 s.stage_pick = Some("talk".into());
+                s.talk.chats = [4, 5, 6, 1, 2, 3].map(sid).to_vec();
             }
         });
         settle(cx, &window);
         let _ = events.send(talk_snapshot());
+        settle(cx, &window);
+        let _ = window.update(cx, |s, _, cx| {
+            let from = s.items_of(sid(4)).and_then(|i| i.iter().find(|i| i.seq == 8)).map_or(0, |i| i.created_ms);
+            for t in s.tasks.iter_mut().filter(|t| t.id == "t3c4d" || t.title.contains("webhooks")) {
+                t.filed_by = Some(sid(4));
+                t.created_ms = from;
+            }
+            cx.notify();
+        });
     }
     if screen.name == "board-map" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("map".into()));

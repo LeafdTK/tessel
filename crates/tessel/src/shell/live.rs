@@ -29,10 +29,11 @@ impl Shell {
         let mut talks: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.archived_ms.is_none() && matches!(s.run_state, tessel_proto::RunState::Working | tessel_proto::RunState::Starting) && !out.contains(&s.id)).collect();
         talks.sort_by_key(|s| std::cmp::Reverse(s.updated_ms));
         out.extend(talks.into_iter().map(|s| s.id).take(MOST_FOLLOWED.saturating_sub(out.len())).collect::<Vec<_>>());
-        if let Some(f) = self.foreman
-            && !out.contains(&f)
-        {
-            out.push(f);
+        let picked = self.stage_pick.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id));
+        for f in self.foreman.into_iter().chain(picked.and_then(|t| self.chat_behind(t))) {
+            if !out.contains(&f) {
+                out.push(f);
+            }
         }
         if let Some(s) = self.stage_pick.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).and_then(|t| t.session)
             && !out.contains(&s)

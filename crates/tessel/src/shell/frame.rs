@@ -392,7 +392,7 @@ impl Shell {
                 Some(going) => *going && part_asks(s),
                 None => !asked.contains(&s.id) || s.asking.is_some(),
             })
-            .filter(|s| self.foreman != Some(s.id) || s.asking.is_some())
+            .filter(|s| !self.is_escher(s.id) || s.asking.is_some())
             .filter(|s| !self.tasks.iter().any(|t| t.session == Some(s.id)))
             .filter(move |s| !matches!(self.chat_mark(s), Mark::Done | Mark::Fix) || super::goal::days_apart(s.updated_ms, now) == 0)
     }
@@ -498,12 +498,8 @@ impl Shell {
             .aria_label("New task")
             .when(tight, |b| b.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("New task").build(w, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(r) = repo.clone() {
-                    this.board_project = Some(r);
-                    this.board_issues = None;
-                }
-                this.stage_pick_now(Some("new".into()));
-                cx.notify();
+                let about = repo.clone().or_else(|| this.board_project.clone()).map(|r| format!("{}{r}", super::map::TEAM));
+                this.talk_new(about, cx);
             }))
             .test_support()
             .into_any_element()
@@ -566,7 +562,7 @@ impl Shell {
             Focus::Issues => Place { acts: vec![self.scope(cx)], ..Place::named("Issues") },
             Focus::Rules => Place { acts: vec![self.scope(cx)], ..Place::named("Rules") },
             Focus::New => Place { crumbs: vec![self.board_repo().map_or_else(|| Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }, |r| self.team_crumb("work-back", &r))], ..Place::named("New task") },
-            Focus::Talk => Place { lead: Some(super::face::face(super::escher::NAME, theme::z(18.), self.escher_mood(), &p).into_any_element()), side: self.talk_said(), ..Place::named(super::escher::NAME) },
+            Focus::Talk => Place { lead: Some(super::face::face(super::escher::NAME, theme::z(18.), self.talk_mood(), &p).into_any_element()), side: self.talk_said(), acts: self.talk_acts(cx), ..Place::named(&self.talk_title()) },
             Focus::Teams => Place { side: self.teams_said(), acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Teams") },
             Focus::Room(t) => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Teams".into(), go: to("teams") }], lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
             Focus::Team(repo) => {

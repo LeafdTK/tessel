@@ -183,8 +183,8 @@ impl Shell {
         t.at.clone()
     }
 
-    fn escher_said(&self, what: &str, id: &str) -> Vec<Said> {
-        let Some(items) = self.foreman.and_then(|s| self.items_of(s)) else { return Vec::new() };
+    fn escher_said(&self, chat: Option<SessionId>, what: &str, id: &str) -> Vec<Said> {
+        let Some(items) = chat.and_then(|s| self.items_of(s)) else { return Vec::new() };
         let (what, here) = (format!("\n\nThe {what} selected on screen: "), format!(" ({id})"));
         let mut mine = false;
         let mut out = Vec::new();
@@ -193,7 +193,7 @@ impl Shell {
                 ItemBody::User { text, .. } => {
                     mine = text.split(what.as_str()).nth(1).is_some_and(|r| r.lines().next().unwrap_or(r).ends_with(&here));
                     if mine {
-                        out.push(Said { at_ms: it.created_ms, who: Who::You, to: Some(Who::Escher), text: self.by_name(&super::stage::foreman_plain(text)), about: None, back: 0, task: None, sour: false });
+                        out.push(Said { at_ms: it.created_ms, who: Who::You, to: Some(Who::Escher), text: self.by_name(&super::escher::plain(text)), about: None, back: 0, task: None, sour: false });
                     }
                 }
                 ItemBody::Text { text, .. } if mine && it.parent.is_none() && !text.trim().is_empty() => {
@@ -207,7 +207,7 @@ impl Shell {
 
     pub(crate) fn goal_said(&self, goal: &Task) -> Vec<Said> {
         let mut all = said(self.goal.log(), |id| if id == goal.id { self.tasks.iter().find(|t| t.id == id).map(|t| (t, true)) } else { self.tasks.iter().find(|t| t.id == id && t.parent.as_deref() == Some(goal.id.as_str())).map(|t| (t, false)) });
-        all.extend(self.escher_said("project", &goal.repo).into_iter().filter(|s| s.at_ms >= goal.created_ms));
+        all.extend(self.escher_said(self.chat_behind(goal).or(self.foreman), "project", &goal.repo).into_iter().filter(|s| s.at_ms >= goal.created_ms));
         all.sort_by_key(|s| s.at_ms);
         all
     }
@@ -215,7 +215,7 @@ impl Shell {
     pub(crate) fn repo_said(&self, repo: &str) -> Vec<Said> {
         let mine: HashMap<&str, (&Task, bool)> = self.tasks.iter().filter(|t| t.repo == repo).map(|t| (t.id.as_str(), (t, self.is_goal(t)))).collect();
         let mut all = said(self.task_events.iter(), |id| mine.get(id).copied());
-        all.extend(self.escher_said("project", repo));
+        all.extend(self.escher_said(self.foreman, "project", repo));
         all.sort_by_key(|s| s.at_ms);
         all
     }
@@ -226,7 +226,7 @@ impl Shell {
         items
             .iter()
             .filter_map(|it| match &it.body {
-                ItemBody::User { text, .. } if engine_told(text).is_none() => Some(Said { at_ms: it.created_ms, who: Who::You, to: Some(lead()), text: self.by_name(&super::stage::foreman_plain(text)), about: None, back: 0, task: None, sour: false }),
+                ItemBody::User { text, .. } if engine_told(text).is_none() => Some(Said { at_ms: it.created_ms, who: Who::You, to: Some(lead()), text: self.by_name(&super::escher::plain(text)), about: None, back: 0, task: None, sour: false }),
                 ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => Some(Said { at_ms: it.created_ms, who: lead(), to: Some(Who::You), text: self.by_name(text.trim()), about: None, back: 0, task: None, sour: false }),
                 _ => None,
             })
@@ -262,7 +262,7 @@ impl Shell {
         let mine: HashMap<&str, (&Task, bool)> = self.tasks.iter().filter(|x| repos.contains(&x.repo)).map(|x| (x.id.as_str(), (x, self.is_goal(x)))).collect();
         let mut all = said(self.task_events.iter(), |id| mine.get(id).copied());
         all.extend(self.lead_said(t));
-        all.extend(self.escher_said("team", &t.id));
+        all.extend(self.escher_said(self.foreman, "team", &t.id));
         for j in &s.jobs {
             if let super::teams::Doing::Run(id) = &j.does
                 && let Some(x) = self.model.summary(*id)
@@ -375,11 +375,8 @@ impl Shell {
     pub(crate) fn talk_field(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let line = |input: AnyElement, send: AnyElement| h_flex().w_full().h(theme::z(42.)).px(theme::z(6.)).gap(theme::z(6.)).items_center().child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(input)).child(send);
+        let Some(t) = self.answering() else { return self.talk_box(cx) };
         let shell = v_flex().w_full().rounded(theme::z(theme::by_height(44.))).border_1().border_color(p.separator).bg(p.raised);
-        let Some(t) = self.answering() else {
-            let send = super::composer::submit(&p, "talk-send", "Send", !self.talk_input.read(cx).value().trim().is_empty()).on_click(cx.listener(|this, _, window, cx| this.talk_send(window, cx))).test_support();
-            return shell.child(line(Input::new(&self.talk_input).id("talk-input").appearance(false).into_any_element(), send.into_any_element())).into_any_element();
-        };
         let changing = self.changing_task.as_deref() == Some(t.id.as_str());
         let dropping = changing && self.dropping_task;
         let agent = self.agent_of(t);

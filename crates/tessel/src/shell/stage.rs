@@ -35,7 +35,11 @@ fn said_el(text: String, code: bool, window: &Window) -> Div {
 
 impl Shell {
     pub(crate) fn stage_focus(&self) -> Focus<'_> {
-        match self.stage_pick.as_deref() {
+        self.focus_of(self.stage_pick.as_deref())
+    }
+
+    pub(crate) fn focus_of<'a>(&'a self, pick: Option<&'a str>) -> Focus<'a> {
+        match pick {
             Some("now") => return Focus::Now,
             Some("map") => return Focus::Map,
             Some("new") => return Focus::New,
@@ -824,28 +828,6 @@ pub(crate) fn width_of(seen: std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElem
     .size_full()
 }
 
-fn own_command(cmd: &str) -> Option<&'static str> {
-    let mut words = cmd.split_whitespace().skip_while(|w| !w.ends_with("tesselctl")).skip(1).filter(|w| !w.starts_with('-'));
-    let what = words.next()?;
-    Some(match (what, words.next().unwrap_or_default()) {
-        ("task", "ls" | "show" | "events" | "time" | "tree") => "Looked at the tasks",
-        ("task", "add" | "new" | "create" | "split") => "Started a task",
-        ("task", "change") => "Sent a change to the task",
-        ("task", "land") => "Merged the task",
-        ("task", _) => "Updated a task",
-        ("slack", _) => "Looked in Slack",
-        ("rule" | "rules", _) => "Looked at the rules",
-        ("settings", _) => "Changed a setting",
-        _ => "Checked on tessel",
-    })
-}
-
-pub(crate) fn foreman_plain(text: &str) -> String {
-    let text = ["\n\nTasks mentioned:", "\n\nThe project selected on screen", "\n\nThe task selected on screen", "\n\nThe team selected on screen"].iter().fold(text, |t, end| t.split(end).next().unwrap_or(t));
-    let text = if text.starts_with(&format!("Your name is {}. You run the software factory", tessel_proto::MAIN_AGENT)) || text.starts_with("You run the software factory") { text.rsplit("\n\n").next().unwrap_or(text) } else { text };
-    text.trim().to_owned()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunsFilter {
     Active,
@@ -1182,70 +1164,6 @@ impl Shell {
         div().id("board-list").test_support().relative().size_full().child(width_of(self.runs_w.clone())).child(body).into_any_element()
     }
 
-    pub(crate) fn talk_log(&self, items: &[tessel_proto::Item]) -> Div {
-        use tessel_proto::item::ItemBody;
-        let p = self.palette.get();
-        let plain = foreman_plain;
-        let t = self.transcript_opts;
-        let mut log = v_flex().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).py(theme::z(20.)).gap(theme::z(16.));
-        let start = items.len().saturating_sub(80);
-        for it in &items[start..] {
-            match &it.body {
-                ItemBody::User { text, .. } if super::feed::engine_told(text).is_some() => {
-                    log = log.child(h_flex().w_full().justify_center().set(Type::Subheadline).text_color(p.secondary).children(super::feed::engine_told(text)));
-                }
-                ItemBody::User { text, .. } => {
-                    log = log.child(h_flex().w_full().justify_end().child(div().max_w(relative(0.8)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(p.fill).set(Type::Prose).text_color(p.label).child(self.by_name(&plain(text)))));
-                }
-                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => {
-                    let said = gpui_kit::component::text::TextView::markdown(SharedString::from(format!("talk-{}", it.id)), self.by_name(text.trim()));
-                    log = log.child(div().w_full().set(Type::Prose).text_color(p.label).child(said.selectable(true).style(theme::prose(&p))));
-                }
-                ItemBody::Tool { tool, input, .. } if it.parent.is_none() => {
-                    if let Some(did) = input.get("command").and_then(|c| c.as_str()).and_then(own_command) {
-                        log = log.child(div().w_full().truncate().set(Type::Subheadline).text_color(p.tertiary).child(did));
-                        continue;
-                    }
-                    let (_, verb, what, _) = super::tool_parts(tool, input);
-                    let (verb, what) = self.handed(input).unwrap_or((verb, what));
-                    log = log.child(h_flex().w_full().gap(theme::z(8.)).items_center().child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(verb)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(what)));
-                }
-                _ => {}
-            }
-        }
-        log
-    }
-
-    fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
-        let items = self.foreman.and_then(|s| self.items_of(s)).map(|i| i.to_vec()).unwrap_or_default();
-        let t = self.transcript_opts;
-        let drafts = self.draft_cards(cx);
-        let log = if items.is_empty() && drafts.is_none() { self.escher_hello(cx) } else { self.talk_log(&items).children(drafts).into_any_element() };
-        let field = self.talk_field(cx);
-        let at = self.tail("talk", items.len());
-        v_flex()
-            .id("talk")
-            .test_support()
-            .size_full()
-            .min_w_0()
-            .child(div().id("talk-log").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().track_scroll(&at).child(v_flex().w_full().min_h(relative(1.)).justify_end().child(log)))
-            .child(div().flex_shrink_0().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.talk_focus = true;
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
-    pub(crate) fn talk_said(&self) -> Option<AnyElement> {
-        let p = self.palette.get();
-        if self.escher_busy() {
-            return Some(h_flex().gap(theme::z(8.)).items_center().child(super::frame::mark(super::frame::Mark::Working, true, &p)).child(div().set(Type::Subheadline).text_color(p.secondary).child("Working")).into_any_element());
-        }
-        let (ok, said) = self.factory_said.clone().filter(|(_, s)| !s.is_empty())?;
-        Some(div().max_w(theme::z(420.)).truncate().set(Type::Subheadline).text_color(if ok { p.secondary } else { p.failed }).child(said).into_any_element())
-    }
-
     pub(crate) fn by_name(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
@@ -1277,37 +1195,6 @@ impl Shell {
         out.push_str(rest);
         out
     }
-
-    pub(crate) fn talk_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.talk_input.read(cx).value().trim().to_owned();
-        if typed.is_empty() {
-            return;
-        }
-        let mut text = typed.clone();
-        let refs: Vec<String> = typed.split_whitespace().filter(|w| w.starts_with('@')).filter_map(|w| self.find_task(w.trim_end_matches([',', '.', ':', ';', '?', '!']))).collect();
-        if !refs.is_empty() {
-            let named: Vec<String> = refs.iter().filter_map(|id| self.tasks.iter().find(|t| &t.id == id)).map(|t| format!("{} ({}, {:?})", t.id, t.title, t.state)).collect();
-            text.push_str(&format!("\n\nTasks mentioned: {}", named.join("; ")));
-        }
-        self.ask_foreman(text);
-        self.talk_input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.factory_said = None;
-        cx.notify();
-    }
-
-    pub(crate) fn foreman_answer(&mut self, result: Result<tessel_proto::Response, String>) {
-        match result {
-            Ok(tessel_proto::Response::Foreman { session, .. }) => {
-                self.foreman = session;
-                if self.factory_said.as_ref().is_some_and(|(ok, _)| !ok) {
-                    self.factory_said = None;
-                }
-            }
-            Ok(_) => {}
-            Err(e) => self.factory_said = Some((false, e)),
-        }
-    }
-
 }
 
 #[cfg(test)]
