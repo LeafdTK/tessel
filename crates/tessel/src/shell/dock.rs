@@ -143,7 +143,7 @@ impl Shell {
                 }))
             })
             .test_support();
-        let tiles = open.then(|| div().id("computers-scroll").w_full().overflow_x_scroll().px(theme::z(super::frame::GUTTER)).pb(theme::z(14.)).child(self.computers(&seats, false, cx)));
+        let tiles = open.then(|| h_flex().id("computers-scroll").test_support().w_full().overflow_x_scroll().pb(theme::z(14.)).child(div().min_w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).child(self.computers(&seats, false, cx))));
         Some(v_flex().id("dock").test_support().w_full().flex_shrink_0().border_t_1().border_color(p.separator).child(head).children(tiles).into_any_element())
     }
 

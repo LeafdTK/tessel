@@ -3730,6 +3730,28 @@ fn tall(rig: &mut Rig, cx: &mut TestAppContext, id: &'static str) -> f32 {
 }
 
 #[gpui_kit::test]
+fn computers_past_the_edge_scroll_into_view(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    answer_goal(&mut rig, cx);
+    cx.simulate_window_resize(rig.window, gpui_kit::size(gpui_kit::px(760.), gpui_kit::px(700.)));
+    rig.settle(cx);
+    let right = |rig: &mut Rig, cx: &mut TestAppContext, id: &'static str| cx.update_window(rig.window, |_, window, _| f32::from(window.find(id).bounds().right())).unwrap();
+    let edge = right(&mut rig, cx, "computers-scroll");
+    assert!(right(&mut rig, cx, "computer-gb08") > edge, "the last one starts past the edge");
+    cx.update_window(rig.window, |_, window, cx| window.scroll("computers-scroll", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(-5000.), gpui_kit::px(0.))), cx)).unwrap();
+    rig.settle(cx);
+    let end = right(&mut rig, cx, "computers");
+    let ids: Vec<&'static str> = (1..=20).map(|n| &*format!("computer-gb{n:02}").leak()).collect();
+    let mut last = 0f32;
+    for id in ids {
+        if rig.exists(cx, id) {
+            last = last.max(right(&mut rig, cx, id));
+        }
+    }
+    assert!(end < edge && end > edge - 60. && (last - end).abs() < 2., "and it stops at the last one: {last}, {end} of {edge}");
+}
+
+#[gpui_kit::test]
 fn computers_keep_one_height_and_one_that_finished_stays_a_moment(cx: &mut TestAppContext) {
     use tessel_proto::task::TaskState;
     let mut rig = watching(cx, "busy");
