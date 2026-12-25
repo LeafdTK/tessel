@@ -177,6 +177,7 @@ impl Hub {
     fn mirror(&mut self, id: &str, r: Task) {
         let Some(at) = self.placed.get(id).cloned() else { return };
         let Some(t) = self.tasks.get_mut(id) else { return };
+        let was = t.clone();
         let (from, had_pr, had_landed) = (t.state, t.pr.clone(), t.landed.clone());
         let (repo, before) = (t.repo.clone(), t.tokens);
         t.notes = both_notes(&t.notes, &r.notes, at.notes_before);
@@ -202,7 +203,7 @@ impl Hub {
             t.branch = r.branch;
         }
         t.state = r.state;
-        let (to, tokens) = (t.state, t.tokens);
+        let (to, tokens, moved) = (t.state, t.tokens, *t != was);
         let (pr, landed, parent, walk) = (t.pr.clone(), t.landed.clone(), t.parent.clone(), t.walk);
         self.meter_away(&repo, before, tokens);
         if to != from {
@@ -211,7 +212,7 @@ impl Hub {
                 Some(why) => self.record(id, Kind::SentBack, why),
                 None => self.record(id, mirrored_kind(to), format!("in its sandbox: {}", to.word())),
             }
-        } else {
+        } else if moved {
             self.task_saved(id);
         }
         if let Some(url) = pr.clone().filter(|_| had_pr.is_none()) {
