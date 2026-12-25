@@ -470,7 +470,7 @@ impl Hub {
                 if t.state == TaskState::Landed && !open_pr {
                     return refuse("it's merged already: file a new task for more");
                 }
-                let live = t.session.filter(|s| self.sessions.contains_key(s) && (open_pr || matches!(t.state, TaskState::Review | TaskState::Running)));
+                let live = t.session.filter(|s| self.sessions.contains_key(s) && (open_pr || matches!(t.state, TaskState::Review | TaskState::Running | TaskState::Proving)));
                 if open_pr && live.is_none() {
                     return refuse("its workspace is gone: file a new task for more");
                 }
@@ -485,6 +485,9 @@ impl Hub {
                     }
                 }
                 self.stop_swatches(id);
+                if let Some(s) = live.filter(|_| t.state == TaskState::Proving) {
+                    self.stop_checking(id, s);
+                }
                 self.note(id, "you", text.clone());
                 moved(self.advance(id, to, Kind::Changed, format!("you asked for a change: {}", text.trim())))?;
                 match live {
@@ -768,17 +771,19 @@ impl Hub {
             resume = Some(b);
         }
         if let Some(t) = self.tasks.get_mut(id) {
+            t.session = None;
             t.branch = Some(format!("tessel/{}", crate::worktree::slug(&name)));
         }
         self.make_worktrees(NOBODY, 0, create, WorktreeSpec { base, resume, lands, name: Some(name), ..Default::default() }, also);
     }
 
     fn free_name(&self, id: &str, title: &str, repo: &str) -> String {
-        let base = format!("{id}-{}", crate::workflow::slug(title).chars().take(30).collect::<String>());
+        let base = crate::worktree::slug(&format!("{id}-{}", crate::workflow::slug(title)));
+        let short = base.chars().take(29).collect::<String>().trim_end_matches('-').to_owned();
         let repo = std::path::Path::new(repo);
         let dir = self.cfg.paths.workspaces.join(repo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into()));
         let taken = |n: &str| dir.join(n).exists() || board::git(repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/tessel/{n}")]).is_some();
-        (1..20).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|n| !taken(n)).unwrap_or_else(|| format!("{base}-{}", now_ms()))
+        (1..20).map(|n| if n == 1 { base.clone() } else { format!("{short}-{n}") }).find(|n| !taken(n)).unwrap_or_else(|| format!("{id}-{}", now_ms()))
     }
 
     fn start_planner(&mut self, id: &str) {
@@ -1348,6 +1353,19 @@ Then stop."
         self.tasks.get(id).is_some_and(|t| t.notes.iter().any(|n| n.by == "tessel" && n.text.starts_with(TIE)))
     }
 
+    fn stop_checking(&mut self, id: &str, session: SessionId) {
+        self.proof_floor.insert(session, now_ms() + 1);
+        self.cancel_proof(session);
+        self.reviewing.remove(id);
+        self.retries.remove(id);
+    }
+
+    fn review_begins(&mut self, id: &str) -> Uuid {
+        let round = Uuid::new_v4();
+        self.reviewing.insert(id.to_owned(), round);
+        round
+    }
+
     pub(super) fn tiebreak(&mut self, id: &str, why: &str) -> bool {
         let Some(t) = self.tasks.get(id).cloned() else { return false };
         let Some(session) = t.session.filter(|s| self.sessions.contains_key(s)) else { return false };
@@ -1370,6 +1388,7 @@ Then stop."
         let deadlock = if self.commands_fail(id) { format!("{why} Its check commands fail, so it can't land until they pass: find why from their output and the code, and say exactly what to change.") } else { why.to_owned() };
         let (tx, backend, model, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("tough"), id.to_owned(), self.asks_as(&t), self.settings.bother.clone());
         let lean = self.settings.lean_for("review");
+        let round = self.review_begins(id);
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
@@ -1378,7 +1397,7 @@ Then stop."
             job.lean = lean;
             job.dirs = dirs;
             let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
-            let _ = tx.send(HubMsg::Reviewed { task, result });
+            let _ = tx.send(HubMsg::Reviewed { task, round, result });
         });
         true
     }
@@ -1411,6 +1430,7 @@ Then stop."
         bar.trail = self.sessions.get(&session).map(|l| board::trail(l.state.items(), 80)).unwrap_or_default();
         let dirs = self.shot_dirs(session, &shots);
         let lean = self.settings.lean_for("review");
+        let round = self.review_begins(id);
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
@@ -1419,7 +1439,7 @@ Then stop."
             job.lean = lean;
             job.dirs = dirs;
             let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
-            let _ = tx.send(HubMsg::Reviewed { task, result });
+            let _ = tx.send(HubMsg::Reviewed { task, round, result });
         });
     }
 
@@ -1443,7 +1463,11 @@ Then stop."
         dirs
     }
 
-    pub(super) fn task_reviewed(&mut self, id: String, result: Result<(board::Decision, f64, tessel_proto::TurnUsage), String>) {
+    pub(super) fn task_reviewed(&mut self, id: String, round: Uuid, result: Result<(board::Decision, f64, tessel_proto::TurnUsage), String>) {
+        if self.reviewing.get(&id) != Some(&round) {
+            return;
+        }
+        self.reviewing.remove(&id);
         let Some(t) = self.tasks.get(&id).cloned() else { return };
         if t.state != TaskState::Proving {
             return;

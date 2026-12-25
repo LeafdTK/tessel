@@ -4476,6 +4476,50 @@ async fn a_change_to_work_whose_workspace_is_gone_carries_on_from_its_branch() {
 }
 
 #[tokio::test]
+async fn work_with_a_long_title_starts_again_beside_what_is_already_there() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"; 2]).await;
+    let repo = auto_repo(&d);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Build the shared UI library foundation package", vec![], None)).await.unwrap() else { panic!() };
+    let first = task_until(&c, &task.id, "a workspace", |t| t.state == TaskState::Review && t.session.is_some()).await;
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop { why: "not now".into() } }).await.unwrap();
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "make the card calmer".into() } }).await.unwrap();
+    let again = task_until(&c, &task.id, "a new workspace", |t| t.session.is_some_and(|s| Some(s) != first.session)).await;
+    assert_ne!(again.branch, first.branch, "a name of its own, not one that's cut back to the same");
+}
+
+#[tokio::test]
+async fn a_change_while_work_is_being_checked_goes_to_the_agent_that_has_it() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"sleep 2\"\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Build the shared UI library foundation package", vec![], None)).await.unwrap() else { panic!() };
+    let first = task_until(&c, &task.id, "a workspace", |t| t.state == TaskState::Review && t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == first.session).unwrap().cwd);
+    std::fs::write(ws.join("n.txt"), "x\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: add n"]);
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
+    task_until(&c, &task.id, "being checked", |t| t.state == TaskState::Proving).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "make the badge calmer".into() } }).await.unwrap();
+    let by = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("make the badge calmer")) {
+        assert!(tokio::time::Instant::now() < by, "its agent never heard the change");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let again = task_until(&c, &task.id, "checked again", |t| t.state == TaskState::Proving).await;
+    assert_eq!(again.session, first.session, "its own agent, in its own workspace");
+    assert_eq!(again.branch, first.branch);
+    let log = task_log(&c, Some(&task.id), None).await;
+    assert!(!log.iter().any(|e| format!("{e:?}").contains("already exists")), "{log:#?}");
+    assert_eq!(log.iter().filter(|e| e.kind == tessel_proto::task::TaskEventKind::Dispatched).count(), 1, "started once: {log:#?}");
+}
+
+#[tokio::test]
 async fn a_task_whose_branch_never_reached_github_starts_fresh_instead_of_failing() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;

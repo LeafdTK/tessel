@@ -132,7 +132,7 @@ pub enum HubMsg {
     DesignAdded { client: ClientId, id: u64, result: Result<String, String> },
     DesignPut { client: ClientId, id: u64, result: Result<(), String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
-    Reviewed { task: String, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
+    Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
     Issue { repo: String, result: Result<crate::issues::Issue, String>, ready: bool, reply: Option<(ClientId, u64)> },
@@ -381,6 +381,7 @@ pub struct Hub {
     redo: HashSet<String>,
     relanding: HashSet<String>,
     proof_floor: HashMap<SessionId, Millis>,
+    reviewing: HashMap<String, Uuid>,
     shooting: HashSet<String>,
     checkups: HashSet<String>,
     slack_reads: HashSet<String>,
@@ -572,6 +573,7 @@ impl Hub {
             redo: HashSet::new(),
             relanding: HashSet::new(),
             proof_floor: HashMap::new(),
+            reviewing: HashMap::new(),
             shooting: Default::default(),
             checkups: Default::default(),
             slack_reads: Default::default(),
@@ -1073,7 +1075,7 @@ impl Hub {
                 self.respond(client, id, result);
             }
             HubMsg::RepoMade { client, id, name, result } => self.repo_made(client, id, name, result),
-            HubMsg::Reviewed { task, result } => self.task_reviewed(task, result),
+            HubMsg::Reviewed { task, round, result } => self.task_reviewed(task, round, result),
             HubMsg::OutcomeChecked { task, result } => self.outcome_checked(task, result),
             HubMsg::Swatch { task, index, result } => self.swatch_shot(task, index, result),
             HubMsg::Issue { repo, result, ready, reply } => self.issue_fetched(repo, result, ready, reply),
