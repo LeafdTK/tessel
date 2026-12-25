@@ -934,6 +934,11 @@ pub(crate) fn asked(ask: &str) -> (String, String) {
         let more = head[at + 2..].trim();
         return (head[..=at].to_owned(), [more, rest.as_str()].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n"));
     }
+    if head.chars().count() > 160
+        && let Some((lead, more)) = head.split_once(": ").filter(|(l, _)| l.chars().count() <= 110 && !l.contains(['`', '\n']) && !l.contains(". "))
+    {
+        return (lead.to_owned(), [sentence(more).as_str(), rest.as_str()].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n"));
+    }
     let lead = first_sentences(&head, 160);
     let more = head.strip_prefix(lead.trim_end_matches('…')).filter(|_| !lead.ends_with('…')).map_or_else(|| if lead.ends_with('…') { head.clone() } else { String::new() }, |m| m.trim().to_owned());
     let why = [more, rest].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
@@ -1113,6 +1118,13 @@ fn told(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_question_isnt_said_twice() {
+        let (lead, why) = super::asked("It couldn't be checked: no check command ran on it, so nothing tested it: give the repository its test commands as `verify` under [proof] in .tessel/settings.toml");
+        assert_eq!(lead, "It couldn't be checked");
+        assert_eq!(why, "No check command ran on it, so nothing tested it: give the repository its test commands as `verify` under [proof] in .tessel/settings.toml");
+    }
+
     #[test]
     fn a_step_is_only_said_when_it_adds_something() {
         assert_eq!(super::status_line("Working", "Building"), "Working · Building");
