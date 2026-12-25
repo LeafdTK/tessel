@@ -1076,12 +1076,18 @@ impl Hub {
             Next::Review(why) => {
                 let (failure, why) = match why {
                     Some(w) if proof.verdict == tessel_proto::proof::Verdict::Failed => (Some(FailureClass::VerifyFailed), format!("It still fails its checks after {} tries: {}", t.attempts, first_problem(proof).unwrap_or(w))),
+                    Some(w) if w == board::UNTESTED => (Some(FailureClass::EnvBlocked), w),
                     Some(w) => (Some(FailureClass::EnvBlocked), format!("It couldn't be checked: {w}")),
                     None => (None, word),
                 };
                 self.escalate(&id, failure, why);
             }
-            Next::Land => self.final_review(&id, session, proof),
+            Next::Land => {
+                if board::untested(proof) {
+                    self.note(&id, "tessel", board::UNTESTED);
+                }
+                self.final_review(&id, session, proof);
+            }
         }
         self.task_saved(&id);
         self.dispatch();

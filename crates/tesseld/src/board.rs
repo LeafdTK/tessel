@@ -261,7 +261,19 @@ pub fn review_rounds(t: &Task) -> u32 {
     t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with(SENT_BACK)).count() as u32
 }
 
-pub const UNTESTED: &str = "no check command ran on it, so nothing tested it: give the repository its test commands as `verify` under [proof] in .tessel/settings.toml";
+pub const UNTESTED: &str = "No tests ran on this, because the project has no test command yet";
+
+pub fn untested(p: &Proof) -> bool {
+    p.files > 0 && !p.verify.iter().any(|v| v.ok)
+}
+
+fn stays_on_its_branch(task: &Task, f: &Factory) -> bool {
+    match task.land.as_deref().map(parse_land).or_else(|| f.land.clone()) {
+        Some(Land::Keep) => true,
+        Some(Land::Branch(b)) => b.starts_with("tessel/") && !f.decides_itself && !f.merge_auto,
+        _ => false,
+    }
+}
 
 pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
     let _ = fresh;
@@ -284,7 +296,7 @@ pub fn after_proof(task: &Task, p: &Proof, f: &Factory, fresh: bool) -> Next {
         )),
         Verdict::Failed => Next::Review(Some(format!("still failing after {} fix rounds", task.attempts))),
         Verdict::Broken => Next::Review(Some(p.problem.clone().unwrap_or_else(|| "it couldn't be checked".into()))),
-        _ if p.files > 0 && !p.verify.iter().any(|v| v.ok) => Next::Review(Some(UNTESTED.into())),
+        _ if untested(p) && !stays_on_its_branch(task, f) => Next::Review(Some(UNTESTED.into())),
         _ => Next::Land,
     }
 }
@@ -1082,6 +1094,12 @@ mod tests {
         assert_eq!(after_proof(&t, &clean, &f, true), Next::Land, "a passing proof goes on to the final review");
         let untested = Proof { verify: Vec::new(), ..clean.clone() };
         assert_eq!(after_proof(&t, &untested, &f, true), Next::Review(Some(UNTESTED.into())), "reviewers alone never send a change on to land");
+        let to = |land: &str| Task { land: Some(land.into()), ..t.clone() };
+        for (land, by_itself, goes_on) in [("keep", false, true), ("keep", true, true), ("branch:tessel/t1-x", false, true), ("branch:tessel/t1-x", true, false), ("branch:staging", false, false), ("pr", false, false), ("main", false, false)] {
+            for f in [Factory { decides_itself: by_itself, ..f.clone() }, Factory { merge_auto: by_itself, ..f.clone() }] {
+                assert_eq!(after_proof(&to(land), &untested, &f, true) == Next::Land, goes_on, "{land} {by_itself}");
+            }
+        }
         let near_auth = Proof { risky: true, ..clean.clone() };
         assert_eq!(risk(&near_auth), Risk::High);
         let warned = Proof { findings: vec![Finding { lens: "scope".into(), rule: None, file: None, line: None, severity: Severity::Warn, title: "x".into(), why: String::new(), confirmed: None }], ..clean.clone() };
