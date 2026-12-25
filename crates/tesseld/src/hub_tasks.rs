@@ -1044,7 +1044,8 @@ impl Hub {
             self.wait_to_prove(&id, session);
             return;
         }
-        let f = board::factory(std::path::Path::new(&t.repo));
+        let mut f = board::factory(std::path::Path::new(&t.repo));
+        f.land.get_or_insert_with(|| board::parse_land(&self.settings.land));
         let unchanged = !proof.fingerprint.is_empty() && self.seen_heads.insert(id.clone(), proof.fingerprint.clone()).is_some_and(|h| h == proof.fingerprint);
         let seen = board::problems(proof);
         let fresh = self.seen_problems.get(&id).is_none_or(|s| *s != seen);
