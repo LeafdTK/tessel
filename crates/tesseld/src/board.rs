@@ -117,7 +117,7 @@ pub struct Shape {
 }
 
 pub const LONGEST_CHAIN: usize = 4;
-pub const PLAN_AT_ONCE: usize = 5;
+pub const PLAN_AT_ONCE: usize = 8;
 
 pub fn shape(plan: &[&Task]) -> Option<Shape> {
     let ids: std::collections::HashSet<&str> = plan.iter().map(|t| t.id.as_str()).collect();
@@ -154,7 +154,7 @@ pub fn reshape_prompt(s: Option<Shape>) -> String {
         Some(s) => format!("Your plan has {} tasks, but its longest chain is {} in a row and at most {} can run at once: nearly everything waits on something, so it'll take {} rounds of build, review and merge.", s.tasks, s.chain, s.widest, s.chain),
     };
     format!(
-        "{what} Nothing has started. Reshape it so most tasks run at the same time, the way a team splits work: the first task lays down what the others share (the types, the interfaces between parts, and a fake that stands in for what isn't built yet), and every other task waits only on what it truly can't be built without, usually just that first one. Aim for a longest chain of {LONGEST_CHAIN} or fewer. Change what a task waits for with tessel_task op note (id, text: why, after: the ids it should wait for, empty for none). Then stop."
+        "{what} Nothing has started. Reshape it so most tasks run at the same time, the way a team splits work: the first task lays down only what the others can't start without (the types, the interfaces between parts, and a fake that stands in for what isn't built yet), in about 15 minutes, and every other task waits only on what it truly can't be built without, usually just that first one. Aim for a longest chain of {LONGEST_CHAIN} or fewer. Change what a task waits for with tessel_task op note (id, text: why, after: the ids it should wait for, empty for none). Then stop."
     )
 }
 
@@ -501,15 +501,18 @@ pub fn plan_prompt(t: &Task) -> String {
     let mut p = format!(
         "Plan this task, don't do it: split it into as many small tasks as it takes (usually 2 to 8, at most 15), each making one change that can be checked on its own. If it's already a list of separate things, file one task per item. Read only what you need to plan well. \
 The tasks run at the same time, each in its own copy of the repository, like a team. Shape the plan for that: \
-when several tasks share code, the first task lays it down: the types, the interfaces between the parts, a stand-in the tests can use for what isn't built yet (never shown in the app itself), and the acceptance checks each later task will have to pass, so the others build against it instead of waiting on each other. \
+when several tasks share code, the first task lays down only what the others can't start without: the folders and empty files each will fill, the types and interfaces between the parts, and a stand-in the tests can use for what isn't built yet (never shown in the app itself). \
+Everyone waits for that first task, so keep it to what a builder finishes in about 15 minutes. Anything others can start without is a task of its own beside them, even when it sounds like groundwork: research, documentation, a docs or demo app, lint rules and scanners, extra test helpers, screenshots, filling in the shared parts. Say in each spec what its author may assume about the parts still being built. \
+A task that needs nothing from the first one waits on nothing. \
 Up to {PLAN_AT_ONCE} of a plan's tasks run at once. \
 Split by feature, not by layer, and give each task files of its own so no two tasks edit the same file: end each spec with a line `Owns:` and the files or folders it changes, in backticks. Two tasks that own the same files never run at once. \
 A task waits only on what it truly can't be built without; keep the longest chain to {LONGEST_CHAIN} or fewer (shared base, features, then whatever joins them up). \
-If the goal has a user interface, design comes before features: the first tasks write a short design brief (what each screen is for, what's on it and where, how it looks and feels, in the person's taste below when there is one), build the design system every other screen uses (from the project's own design, when it has one below), and set up a way to take screenshots of the real app, as `look` under [proof] in .tessel/settings.toml: one command that saves pictures of every screen into $TESSEL_SHOTS at three sizes (the smallest the app allows, its usual size, and a wide 1440x900, where the content has to use the room), and which later tasks add their screens to; every task that changes the interface ends with screenshots of what it changed, which its review checks against the brief. \
-Every task costs about 40 minutes before any work (a fresh sandbox, a build, review, CI and merge), so don't file one smaller than about an hour of work: fold small ones together. \
+If the goal has a user interface, design comes before the screens: write the design brief into the specs yourself, as you plan (what each screen is for, what's on it and where, how it looks and feels, in the person's taste below when there is one). The tasks before the screens build the design system every screen uses (from the project's own design, when it has one below), and set up a way to take screenshots of the real app, as `look` under [proof] in .tessel/settings.toml: one command that saves pictures of every screen into $TESSEL_SHOTS at three sizes (the smallest the app allows, its usual size, and a wide 1440x900, where the content has to use the room), and which later tasks add their screens to; every task that changes the interface ends with screenshots of what it changed, which its review checks against the brief. \
+Every task costs about 10 minutes on top of its work (its sandbox, checks, review and merge), so fold tiny ones together, but split anything that would take a builder over 40 minutes. \
+When a task is truly hard to get right (a race, a live migration, security design, a tricky algorithm), add a line `Tough:` with the reason to its spec: a stronger, slower model builds it. Most tasks aren't. \
 The tasks can't talk to each other, only build on what's merged: if one needs the shared interfaces changed, that's a task of its own. \
 File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like and ends with its Owns line. \
-If the repository has no checks yet (no `verify` under [proof] in .tessel/settings.toml), the first task sets them up: a test runner, `verify` commands that run it, and a passing test of what exists then; every other task comes after it and adds the tests for what it builds, which fail without its code. \
+If the repository has no checks yet (no `verify` under [proof] in .tessel/settings.toml), the first task sets them up with as little as possible: a test runner, `verify` commands that run it, and one passing test; every task that changes code comes after it and adds the tests for what it builds, which fail without its code. \
 Don't change any files. Then stop with one line listing what you filed.\n\n{}",
         t.title
     );
@@ -709,7 +712,10 @@ pub fn steering(home: &std::path::Path) -> String {
 
 const OWN_IT: &str = "You own this change from start to finish. When the answer isn't in the code (how a library works, what a version changed, a known issue), look it up on the web instead of guessing. \
 Hand wide reading or a part that stands on its own to a subagent when that saves time or keeps your own context clean, not for what takes a few calls. No two of them edit the same files, and what they bring back is yours to check. \
-A reviewer who hasn't seen any of this reads the whole change afterwards.";
+A reviewer who hasn't seen any of this reads the whole change afterwards.\n\n\
+Your time goes on waiting for commands, so don't wait for nothing. Run anything that takes over a minute in the background and carry on with something else; you're told when it ends. Never sleep to wait for it: when there's nothing else left to do, wait on the thing itself. \
+Give each command a timeout close to what it should take, so one that hangs costs you a minute and not ten. Run checks that don't touch each other at the same time. \
+While you work, run only the checks for what you just changed; run every check your change can break once, at the end. After that tessel runs the whole set again itself, with the screenshots.";
 
 const JUST_ACTS: [&str; 2] = ["land it", "take it as it is"];
 
@@ -1008,7 +1014,7 @@ mod tests {
         assert!(bar.rubric.contains("for every repository") && bar.rubric.contains("No walls of text"), "the reviewer holds work to it");
         assert!(taste_brief(&home).contains("Look like Linear") && taste_brief(&home).contains("shouldn't have to say it again"), "and builders are told it");
         let plan = plan_prompt(&task("p", TaskState::Ready, &[], 0));
-        assert!(plan.contains("design comes before features") && plan.contains("screenshots"), "an app with a face is designed first");
+        assert!(plan.contains("design comes before the screens") && plan.contains("screenshots"), "an app with a face is designed first");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1128,6 +1134,17 @@ mod tests {
         let warned = Proof { findings: vec![Finding { lens: "scope".into(), rule: None, file: None, line: None, severity: Severity::Warn, title: "x".into(), why: String::new(), confirmed: None }], ..clean.clone() };
         assert_eq!(risk(&warned), Risk::Medium);
         assert_eq!(risk(&Proof { files: 30, ..clean }), Risk::Medium);
+    }
+
+    #[test]
+    fn a_spec_says_its_tough_with_a_line_and_a_reason() {
+        use tessel_proto::task::tough;
+        assert!(tough("Move the rows.\nTough: two writers race on the same row\nOwns: `a.rs`"));
+        assert!(tough("- **Tough:** a live migration"));
+        for no in ["This one is tough: be careful", "Tough:", "tough", ""] {
+            assert!(!tough(no), "{no}");
+        }
+        assert!(plan_prompt(&task("a", TaskState::Ready, &[], 0)).contains("`Tough:`"), "and planners know the line");
     }
 
     #[test]

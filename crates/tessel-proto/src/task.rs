@@ -493,6 +493,10 @@ pub fn owns(spec: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn tough(spec: &str) -> bool {
+    spec.lines().any(|l| l.trim().trim_start_matches(['-', '*', ' ']).split_once(':').is_some_and(|(head, why)| head.trim_matches(['*', ' ']).eq_ignore_ascii_case("tough") && !why.trim_matches(['*', ' ']).is_empty()))
+}
+
 fn root(pattern: &str) -> &str {
     let cut = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
     pattern[..cut].trim_end_matches('/')
