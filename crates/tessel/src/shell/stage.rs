@@ -14,8 +14,6 @@ pub(crate) enum Focus<'a> {
     Team(&'a str),
     All,
     New,
-    Issues,
-    Rules,
     Talk,
     Teams,
     Room(&'a tessel_proto::team::Team),
@@ -44,8 +42,6 @@ impl Shell {
             Some("map") => return Focus::Map,
             Some("new") => return Focus::New,
             Some("all") => return Focus::All,
-            Some("issues") => return Focus::Issues,
-            Some("rules") => return Focus::Rules,
             Some("talk") => return Focus::Talk,
             Some("teams") => return Focus::Teams,
             Some(id) if id.starts_with(super::teams::CREW) => return self.crew(&id[super::teams::CREW.len()..]).map_or(Focus::Teams, Focus::Room),
@@ -122,7 +118,7 @@ impl Shell {
             let me = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = me.update(cx, |this, cx| {
-                    this.ask_issues();
+                    this.ask_issues(&repo);
                     cx.notify();
                 });
             });
@@ -139,7 +135,7 @@ impl Shell {
             });
         }
         let bar = self.place_bar(cx);
-        let bare = matches!(self.stage_focus(), Focus::All | Focus::Issues | Focus::Talk);
+        let bare = matches!(self.stage_focus(), Focus::All | Focus::Talk | Focus::Team(_));
         let notice = self.notice_at(super::notice::Home::Stage, cx).map(|d| if bare { d } else { d.pt(theme::z(super::frame::GUTTER)).pb(px(0.)) });
         let (above, whole, page) = match self.stage_focus() {
             Focus::Talk => (None, true, self.talk_el(cx)),
@@ -149,7 +145,7 @@ impl Shell {
                 (None, true, self.stage_whole(page, cx))
             }
             Focus::Team(repo) => {
-                let page = self.team_page(repo, cx);
+                let page = self.project_page(repo, cx);
                 (None, true, self.stage_whole(page, cx))
             }
             Focus::Task(t) if self.is_goal(t) => {
@@ -159,8 +155,6 @@ impl Shell {
             Focus::Task(t) => (None, true, self.stage_task(t, cx)),
             Focus::All => (Some(self.runs_view(cx)), true, self.board_table(cx)),
             Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(px(self.transcript_opts.width - 2. * self.transcript_opts.gutter)).mx_auto().gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
-            Focus::Issues => (None, false, self.issues_tab(cx)),
-            Focus::Rules => (None, false, self.rules_tab(cx)),
             Focus::Teams => (None, false, self.teams_el(cx)),
             Focus::Room(t) => {
                 let page = self.room_el(t, cx);
@@ -238,8 +232,6 @@ impl Shell {
             Focus::Task(_) => "team".to_owned(),
             Focus::All => "all".into(),
             Focus::New => if self.board_repo().is_some() { "team" } else { "all" }.into(),
-            Focus::Issues => "issues".into(),
-            Focus::Rules => "rules".into(),
             Focus::Talk => "talk".into(),
             Focus::Teams => "teams".into(),
             Focus::Room(_) => "room".into(),
@@ -247,11 +239,8 @@ impl Shell {
         let pick = |pick: &'static str, cx: &mut Context<Self>| -> Click {
             Box::new(cx.listener(move |this: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
                 this.stage_pick_now(Some(pick.to_owned()));
-                match pick {
-                    "issues" => this.ask_issues(),
-                    "rules" => this.ask_rules(),
-                    "teams" => this.ask_teams(),
-                    _ => {}
+                if pick == "teams" {
+                    this.ask_teams();
                 }
                 cx.notify();
             }))
@@ -271,10 +260,7 @@ impl Shell {
             .child(nav_row("stage-now", "clock", "Now".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
             .child(nav_row("stage-all", "list", "Runs".into(), focus_id == "all").on_click(pick("all", cx)).test_support())
             .child(nav_row("stage-teams", "users", "Teams".into(), focus_id == "teams").on_click(pick("teams", cx)).test_support())
-            .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support())
-            .child(nav_row("board-tab-issues", "circle-dot", "Issues".into(), focus_id == "issues").on_click(pick("issues", cx)).test_support())
-            .child(nav_row("board-tab-rules", "book-open", "Rules".into(), focus_id == "rules").on_click(pick("rules", cx)).test_support())
-            ;
+            .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support());
         let on = match self.stage_focus() {
             Focus::Team(repo) => Some(repo.to_owned()),
             Focus::Task(t) => Some(t.repo.clone()),
@@ -539,7 +525,9 @@ impl Shell {
                 cx.notify();
             }))));
         }
-        if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) && !t.cleared {
+        if t.cleared {
+            out.push(small(format!("task-restore-{id}"), "Restore", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Restore, cx)))));
+        } else if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) {
             out.push(small(format!("task-clear-{id}"), "Archive", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
         }
         out

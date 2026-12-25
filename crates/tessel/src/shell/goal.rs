@@ -37,6 +37,7 @@ pub(crate) struct GoalView {
     drawn: Cell<Option<Instant>>,
     old: Vec<Arc<RenderImage>>,
     width: Rc<Cell<f32>>,
+    pub(super) lanes_w: Rc<Cell<f32>>,
 }
 
 impl GoalView {
@@ -789,8 +790,8 @@ impl Shell {
             );
         }
         match goal.state {
-            TaskState::Landed if goal.cleared => {}
-            TaskState::Landed => out.push(act("clear", "Remove from list", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
+            _ if goal.cleared => out.push(act("restore", "Restore", theme::ButtonKind::Secondary, TaskAct::Restore, cx)),
+            TaskState::Landed => out.push(act("clear", "Archive", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
             TaskState::Dropped => out.push(act("revive", "Start again", theme::ButtonKind::Secondary, TaskAct::Ready, cx)),
             _ => {}
         }

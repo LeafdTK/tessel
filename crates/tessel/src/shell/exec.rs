@@ -407,8 +407,14 @@ impl Shell {
             }
             "factory.show" => {
                 let view = need(args, "view", cmd)?;
+                let tab = match view {
+                    "issues" => Some(super::project::Tab::Issues),
+                    "rules" => Some(super::project::Tab::Rules),
+                    _ => None,
+                };
                 let pick = match view {
-                    "now" | "map" | "all" | "new" | "talk" | "issues" | "rules" | "teams" => view.to_owned(),
+                    "issues" | "rules" => self.board_repo().or_else(|| self.board_projects().into_iter().next()).map(|r| format!("{}{r}", super::map::TEAM)).ok_or("there's no project yet")?,
+                    "now" | "map" | "all" | "new" | "talk" | "teams" => view.to_owned(),
                     other => self
                         .find_task(other)
                         .or_else(|| self.crews().iter().find(|t| t.id == other || t.name.eq_ignore_ascii_case(other)).map(|t| format!("{}{}", super::teams::CREW, t.id)))
@@ -421,13 +427,14 @@ impl Shell {
                 self.factory_view = true;
                 self.leave_overview();
                 match pick.as_str() {
-                    "issues" => self.ask_issues(),
-                    "rules" => self.ask_rules(),
                     "teams" => self.ask_teams(),
                     "talk" => self.talk_focus = true,
                     _ => {}
                 }
-                self.stage_pick_now(Some(pick));
+                match pick.strip_prefix(super::map::TEAM) {
+                    Some(repo) => self.open_project(repo, tab.unwrap_or_default(), cx),
+                    None => self.stage_pick_now(Some(pick)),
+                }
                 cx.notify();
                 done
             }

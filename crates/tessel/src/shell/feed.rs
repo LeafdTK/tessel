@@ -9,7 +9,6 @@ use tessel_proto::team::Team as Crew;
 use tessel_proto::task::{Task, TaskEvent, TaskEventKind as Kind};
 
 const MOST: usize = 80;
-const BRIEF: usize = 6;
 const TOGETHER_MS: u64 = 10 * 60_000;
 pub(crate) const TALK_W: f32 = 312.;
 
@@ -208,14 +207,6 @@ impl Shell {
     pub(crate) fn goal_said(&self, goal: &Task) -> Vec<Said> {
         let mut all = said(self.goal.log(), |id| if id == goal.id { self.tasks.iter().find(|t| t.id == id).map(|t| (t, true)) } else { self.tasks.iter().find(|t| t.id == id && t.parent.as_deref() == Some(goal.id.as_str())).map(|t| (t, false)) });
         all.extend(self.escher_said(self.chat_behind(goal).or(self.foreman), "project", &goal.repo).into_iter().filter(|s| s.at_ms >= goal.created_ms));
-        all.sort_by_key(|s| s.at_ms);
-        all
-    }
-
-    pub(crate) fn repo_said(&self, repo: &str) -> Vec<Said> {
-        let mine: HashMap<&str, (&Task, bool)> = self.tasks.iter().filter(|t| t.repo == repo).map(|t| (t.id.as_str(), (t, self.is_goal(t)))).collect();
-        let mut all = said(self.task_events.iter(), |id| mine.get(id).copied());
-        all.extend(self.escher_said(self.foreman, "project", repo));
         all.sort_by_key(|s| s.at_ms);
         all
     }
@@ -452,10 +443,5 @@ impl Shell {
             .child(div().id("conversation-log").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().track_scroll(&at).child(div().w_full().px(theme::z(super::frame::GUTTER)).pb(theme::z(12.)).child(log)))
             .child(div().flex_shrink_0().w_full().px(theme::z(12.)).pt(theme::z(8.)).pb(theme::z(14.)).child(field))
             .into_any_element()
-    }
-
-    pub(crate) fn conversation_brief(&self, all: &[Said], cx: &mut Context<Self>) -> Option<AnyElement> {
-        let from = all.len().saturating_sub(BRIEF);
-        (!all.is_empty()).then(|| super::team::rail_part(&self.palette.get(), "Conversation", None, [self.feed(&all[from..], cx).into_any_element()]))
     }
 }

@@ -61,6 +61,7 @@ mod keys;
 mod profile;
 mod cards;
 mod now;
+pub(crate) mod project;
 pub(crate) mod task_page;
 mod notice;
 mod notify;
@@ -371,6 +372,7 @@ pub struct Shell {
     pub(crate) board_attachments: Vec<Attachment>,
     pub(crate) board_files: Vec<String>,
     pub(crate) board_project: Option<String>,
+    pub(crate) project_tab: (String, project::Tab),
     pub(crate) stage_pick: Option<String>,
     pub(crate) factory_view: bool,
     pub(crate) stage_diff_for: Option<String>,
@@ -1067,6 +1069,7 @@ impl Shell {
             dropping_task: false,
             metrics: None,
             board_project: None,
+            project_tab: Default::default(),
             stage_pick: None,
             factory_view: false,
             stage_diff_for: None,

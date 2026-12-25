@@ -470,7 +470,7 @@ impl Shell {
     pub(crate) fn crew_has(&self, t: &Crew, repos: &[String], x: &Thing<'_>) -> bool {
         match x {
             Thing::Task(k) => repos.contains(&k.repo),
-            Thing::Chat(s) => repos.iter().any(|r| r == super::map::chat_repo(s)) || self.crew_of_chat(s).is_some_and(|c| c.id == t.id),
+            Thing::Chat(s) => self.crew_of_chat(s).is_some_and(|c| c.id == t.id),
             Thing::Team(c) => c.id == t.id,
         }
     }

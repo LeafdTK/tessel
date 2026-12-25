@@ -59,7 +59,7 @@ impl Shell {
     pub(super) fn seats(&self) -> Option<Seats<'_>> {
         let (tasks, chats): (Vec<&Task>, Vec<&SessionSummary>) = match self.stage_focus() {
             Focus::Now => (self.tasks.iter().filter(|t| self.in_board(&t.repo)).collect(), self.run_chats().filter(|s| self.chat_on_board(s)).collect()),
-            Focus::Team(repo) => (self.tasks.iter().filter(|t| t.repo == repo).collect(), self.run_chats().filter(|s| super::map::chat_repo(s) == repo).collect()),
+            Focus::Team(repo) if self.tab_of(repo) == super::project::Tab::Board => (self.tasks.iter().filter(|t| t.repo == repo).collect(), Vec::new()),
             Focus::Task(t) if self.is_goal(t) && !t.state.finished() => (std::iter::once(t).chain(self.plan_steps(t)).collect(), Vec::new()),
             Focus::Room(crew) => {
                 let repos = self.crew_repos(crew);
@@ -113,8 +113,10 @@ impl Shell {
         let p = self.palette.get();
         let seats = self.seats()?;
         let on = seats.awake.len();
-        let idle = on == 0 && seats.asleep.is_empty();
-        let open = !idle && self.dock_open(on);
+        if on == 0 && seats.asleep.is_empty() {
+            return None;
+        }
+        let open = self.dock_open(on);
         if open {
             self.goal_watching();
         }
@@ -128,7 +130,7 @@ impl Shell {
             .child(div().set(Type::Headline).text_color(p.label).child("Computers"))
             .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(if on == 0 { "None on".to_owned() } else { format!("{} on", seats.awake.iter().filter(|x| self.at_work(x)).count()) }))
             .child(div().flex_1())
-            .when(!idle, |d| {
+            .map(|d| {
                 d.cursor_pointer().child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-up.svg" }).size(theme::z(14.)).text_color(p.secondary)).on_click(cx.listener(move |this, _, _, cx| {
                     let (add, drop) = if open { (SHUT, OPEN) } else { (OPEN, SHUT) };
                     this.stage_open.remove(drop);

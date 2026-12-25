@@ -563,6 +563,7 @@ struct Screen {
 const SCREENS: &[Screen] = &[
     Screen { name: "goal-busy", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-busy-screen", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "goal-busy-project", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-busy-activity", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-busy-terminal", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-busy-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1054,6 +1055,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         if let Some(id) = match screen.name {
             "goal-busy-screen" => Some("gb05"),
             "goal-busy-terminal" => Some("gb06"),
+            "goal-busy-project" => Some("team:/Users/you/code/lantern"),
             _ => None,
         } {
             let _ = window.update(cx, |s, _, cx| {

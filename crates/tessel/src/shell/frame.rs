@@ -1,4 +1,5 @@
 use super::goal::Lane;
+use super::project::Tab;
 use super::stage::Focus;
 use super::*;
 use gpui_kit::component::Icon;
@@ -447,8 +448,7 @@ impl Shell {
     pub(crate) fn repo_tally(&self, repo: &str) -> super::map::Tally {
         self.tally(|x| match x {
             Thing::Task(t) => t.repo == repo,
-            Thing::Chat(s) => super::map::chat_repo(s) == repo,
-            Thing::Team(_) => false,
+            _ => false,
         })
     }
 
@@ -506,22 +506,14 @@ impl Shell {
     }
 
     fn scope(&self, cx: &mut Context<Self>) -> AnyElement {
-        let one = matches!(self.stage_focus(), Focus::Issues | Focus::Rules);
-        let mut projects = if one { Vec::new() } else { vec![(String::new(), "All projects".to_owned())] };
+        let mut projects = vec![(String::new(), "All projects".to_owned())];
         projects.extend(self.board_projects().into_iter().map(|f| (f.clone(), super::projects::folder_name(&f))));
-        let project = if one { self.board_repo() } else { self.board_project.clone() }.unwrap_or_default();
-        let label = projects.iter().find(|(v, _)| *v == project).map_or_else(|| if one { "Pick a project".to_owned() } else { "All projects".to_owned() }, |(_, l)| l.clone());
+        let project = self.board_project.clone().unwrap_or_default();
+        let label = projects.iter().find(|(v, _)| *v == project).map_or_else(|| "All projects".to_owned(), |(_, l)| l.clone());
         let pick = self.select(
             super::select::Select { id: "board-project".into(), label, options: projects, current: project, width: None, height: theme::CONTROL_H, up: false },
             std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| {
                 this.board_project = (!value.is_empty()).then(|| value.to_owned());
-                this.board_issues = None;
-                this.board_rules = None;
-                match this.stage_pick.as_deref() {
-                    Some("issues") => this.ask_issues(),
-                    Some("rules") => this.ask_rules(),
-                    _ => {}
-                }
             }),
             cx,
         );
@@ -529,17 +521,13 @@ impl Shell {
     }
 
     fn team_crumb(&self, id: &str, repo: &str) -> Crumb {
-        let team = format!("{}{repo}", super::map::TEAM);
+        let repo = repo.to_owned();
         Crumb {
             id: id.into(),
             project: true,
             long: false,
-            label: super::projects::folder_name(repo),
-            go: Box::new(move |this, cx| {
-                this.ask_team_rules(&team);
-                this.stage_pick_now(Some(team.clone()));
-                cx.notify();
-            }),
+            label: super::projects::folder_name(&repo),
+            go: Box::new(move |this, cx| this.open_project(&repo, this.tab_of(&repo), cx)),
         }
     }
 
@@ -559,8 +547,6 @@ impl Shell {
                 Place { acts: vec![self.scope(cx), pause, self.new_task("runs-new", None, cx)], ..Place::named("Runs") }
             }
             Focus::Map => Place { side: Some(self.map_counts()), acts: vec![self.scope(cx), self.new_task("map-new", None, cx)], ..Place::named("Map") },
-            Focus::Issues => Place { acts: vec![self.scope(cx)], ..Place::named("Issues") },
-            Focus::Rules => Place { acts: vec![self.scope(cx)], ..Place::named("Rules") },
             Focus::New => Place { crumbs: vec![self.board_repo().map_or_else(|| Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }, |r| self.team_crumb("work-back", &r))], ..Place::named("New task") },
             Focus::Talk => Place { lead: Some(super::face::face(super::escher::NAME, theme::z(18.), self.talk_mood(), &p).into_any_element()), side: self.talk_said(), acts: self.talk_acts(cx), ..Place::named(&self.talk_title()) },
             Focus::Teams => Place { side: self.teams_said(), acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Teams") },
@@ -568,7 +554,7 @@ impl Shell {
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);
                 let lead = super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p).into_any_element();
-                Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Map".into(), go: Box::new(|this, cx| this.zoom_out(cx)) }], lead: Some(lead), side: None, acts: vec![self.new_task("work-new", Some(repo.to_owned()), cx)], title: name }
+                Place { crumbs: Vec::new(), lead: Some(lead), side: None, acts: vec![self.new_task("work-new", Some(repo.to_owned()), cx)], title: name }
             }
             Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
             Focus::Task(t) => {
@@ -672,7 +658,6 @@ impl Shell {
                 let name = super::projects::folder_name(&repo);
                 let sum = self.repo_tally(&repo);
                 let (needs, live) = (sum.asking, sum.busy() > 0);
-                let team = format!("{}{repo}", super::map::TEAM);
                 let here = on == Some(repo.as_str());
                 theme::side_row(&p, SharedString::from(format!("stage-project-{name}")), here, theme::SIDE_ROW_H)
                     .test_support()
@@ -681,11 +666,7 @@ impl Shell {
                     .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
                     .when(needs > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(needs.to_string())))
                     .when(needs == 0 && live, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ask_team_rules(&team);
-                        this.stage_pick_now(Some(team.clone()));
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_project(&repo, Tab::Board, cx)))
                     .into_any_element()
             })
             .collect();

@@ -420,41 +420,16 @@ impl Shell {
                 );
             }
             if issues.len() > 5 {
+                let all = repo.clone();
                 group = group.child(
                     row(SharedString::from("start-issues-all"))
                         .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.stage_pick = Some("issues".into());
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_project(&all, super::project::Tab::Issues, cx)))
                         .child(div().flex_1().set(Type::Body).text_color(p.secondary).child(format!("All {} issues", issues.len()))),
                 );
             }
             col = col.child(group);
         }
-        let checking = self.checkup.as_ref().filter(|(r, _)| *r == repo).map(|(_, got)| got.clone());
-        let (line, action) = match &checking {
-            Some(None) => (format!("Looking through {name} for bugs and rough edges"), None),
-            Some(Some(Ok(0))) => (format!("Looked through {name} and found nothing to fix"), Some("Check again")),
-            Some(Some(Ok(n))) => (format!("Looked through {name} and filed {n} task{}", if *n == 1 { "" } else { "s" }), Some("Check again")),
-            Some(Some(Err(e))) => (e.clone(), Some("Try again")),
-            None => (format!("Look through {name} for bugs and rough edges"), Some("Check")),
-        };
-        let r = repo.clone();
-        col = col.child(
-            v_flex().w_full().child(heading("Find work".into())).child(
-                row(SharedString::from("start-checkup"))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(if matches!(checking, Some(Some(Err(_)))) { p.failed } else { p.label }).child(line))
-                    .when(matches!(checking, Some(None)), |d| d.child(super::live_dot(p.info, &p)))
-                    .when_some(action, |d, a| {
-                        d.child(small_button(&p, "start-checkup-go", a, cx.listener(move |this, _, _, cx| {
-                            this.checkup = Some((r.clone(), None));
-                            this.cmd(Cmd::Ask { tag: "checkup", req: Request::Checkup { repo: r.clone() } });
-                            cx.notify();
-                        })))
-                    }),
-            ),
-        );
         if matches!(&self.slack_channels, Some(Ok(c)) if !c.is_empty()) {
             col = col.child(v_flex().w_full().gap(theme::z(4.)).child(heading("Slack".into())).child(div().px(theme::z(theme::SIDE_PAD)).child(self.slack_card(&repo, cx))));
         }
@@ -564,11 +539,11 @@ impl Shell {
         }
     }
 
-    pub(crate) fn issues_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn issues_tab(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
         use super::frame;
         let p = self.palette.get();
         let quiet = |t: String| page_note(&p, t);
-        let Some((repo, got)) = self.board_issues.clone() else { return quiet("Pick a project to see its issues".into()) };
+        let Some((repo, got)) = self.board_issues.clone().filter(|(r, _)| r == repo) else { return quiet("Asking GitHub…".into()) };
         let issues = match got {
             Err(e) => return quiet(e),
             Ok(issues) if issues.is_empty() => return quiet(if self.issues_loading { "Asking GitHub…" } else { "No open issues" }.into()),
@@ -618,22 +593,22 @@ impl Shell {
         list.into_any_element()
     }
 
-    pub(crate) fn ask_rules(&mut self) {
-        if let Some(repo) = self.board_repo() {
-            self.board_rules = Some((repo.clone(), None));
+    pub(crate) fn ask_rules(&mut self, repo: &str) {
+        if self.board_rules.as_ref().is_none_or(|(r, got)| r != repo || !matches!(got, Some(Ok(_)))) {
+            self.board_rules = Some((repo.to_owned(), None));
             self.board_lessons.clear();
-            self.cmd(Cmd::Ask { tag: "board.rules", req: Request::RulesFor { repo } });
-            self.ask_lessons();
         }
+        self.cmd(Cmd::Ask { tag: "board.rules", req: Request::RulesFor { repo: repo.to_owned() } });
+        self.ask_lessons();
     }
 
     pub(crate) fn ask_lessons(&mut self) {
-        if let Some(repo) = self.board_repo() {
+        if let Some((repo, _)) = self.board_rules.clone() {
             self.cmd(Cmd::Ask { tag: "board.lessons", req: Request::Learned { repo: Some(repo) } });
         }
     }
 
-    pub(crate) fn rules_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn rules_tab(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let quiet = |t: String| page_note(&p, t);
         let typed = !self.board_teach.read(cx).value().trim().is_empty();
@@ -654,14 +629,13 @@ impl Shell {
                     .on_click(cx.listener(|this, _, window, cx| this.add_rule(window, cx)))
                     .test_support(),
             );
-        let Some((_, got)) = self.board_rules.clone() else { return quiet("Pick a project to see its rules".into()) };
+        let got = self.board_rules.clone().filter(|(r, _)| r == repo).and_then(|(_, got)| got);
         let mut page = v_flex().w_full().child(div().w_full().p(theme::z(super::frame::GUTTER)).child(teach));
         let book = match got {
             None => return page.child(quiet("Reading the rules…".into())).into_any_element(),
             Some(Err(e)) => return page.child(quiet(e)).into_any_element(),
             Some(Ok(book)) => book,
         };
-        let repo = self.board_rules.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
         let how = |c: &tessel_proto::proof::Check| match c {
             tessel_proto::proof::Check::Judge => "Checked by a reviewer",
             tessel_proto::proof::Check::Run { .. } => "Checked by a command",
@@ -680,7 +654,7 @@ impl Shell {
                     0 | 1 => "Came up once".to_owned(),
                     n => format!("Came up {n} times"),
                 };
-                (l.lesson.clone(), if l.here { format!("Only in {} · {}", super::projects::folder_name(&repo), times.to_lowercase()) } else { times }, String::new(), format!("When {}.", l.when.trim_start_matches("When ").trim_start_matches("when ").trim_end_matches('.')))
+                (l.lesson.clone(), if l.here { format!("Only in {} · {}", super::projects::folder_name(repo), times.to_lowercase()) } else { times }, String::new(), format!("When {}.", l.when.trim_start_matches("When ").trim_start_matches("when ").trim_end_matches('.')))
             })
             .collect();
         if rules.is_empty() && knowledge.is_empty() && scenarios.is_empty() && lessons.is_empty() {
@@ -692,7 +666,7 @@ impl Shell {
             }
             page = page.child(super::frame::band(&p, None, title, Some(rows.len())));
             for (i, (name, how, path, body)) in rows.into_iter().enumerate() {
-                let at = (title != "Lessons" && !self.on_host()).then(|| rule_file(&self.hosts.home, &repo, &path)).flatten();
+                let at = (title != "Lessons" && !self.on_host()).then(|| rule_file(&self.hosts.home, repo, &path)).flatten();
                 let file = path.rsplit('/').next().unwrap_or(&path).to_owned();
                 let key = format!("rule-{title}-{i}");
                 let body = body.trim().to_owned();
@@ -753,11 +727,12 @@ impl Shell {
         }
     }
 
-    pub(crate) fn ask_issues(&mut self) {
-        let Some(repo) = self.board_repo() else { return };
-        self.board_issues = Some((repo.clone(), Ok(Vec::new())));
+    pub(crate) fn ask_issues(&mut self, repo: &str) {
+        if self.board_issues.as_ref().is_none_or(|(r, got)| r != repo || got.is_err()) {
+            self.board_issues = Some((repo.to_owned(), Ok(Vec::new())));
+        }
         self.issues_loading = true;
-        self.cmd(Cmd::Ask { tag: "issues", req: Request::IssueList { repo } });
+        self.cmd(Cmd::Ask { tag: "issues", req: Request::IssueList { repo: repo.to_owned() } });
     }
 
     pub(crate) fn board_rules_answer(&mut self, result: Result<Response, String>) {
@@ -776,12 +751,14 @@ impl Shell {
             return;
         }
         self.teach_board(window, cx);
-        self.ask_rules();
+        if let Some((repo, _)) = self.board_rules.clone() {
+            self.ask_rules(&repo);
+        }
     }
 
     pub(crate) fn teach_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.board_teach.read(cx).value().trim().to_owned();
-        let Some(repo) = self.board_repo() else { return };
+        let Some((repo, _)) = self.board_rules.clone() else { return };
         if text.is_empty() {
             return;
         }

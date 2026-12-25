@@ -3508,7 +3508,9 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_title.update(cx, |i, cx| i.set_value("#42", window, cx)))).unwrap();
     rig.click(cx, "task-start");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskFromIssue { issue, ready: true, .. } } if issue == "#42")), "an issue number brings that issue in");
-    rig.click(cx, "board-tab-issues");
+    rig.shell.update(cx, |s, cx| s.open_project("/work/api", crate::shell::project::Tab::Issues, cx));
+    rig.settle(cx);
+    assert!(rig.exists(cx, "project-page"), "issues live on the project's page");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "issues", req: tessel_proto::Request::IssueList { repo } } if repo == "/work/api")), "opening Issues asks for the project's open ones");
     let issue = |n: u64, title: &str| tessel_proto::task::IssueInfo { number: n, title: title.into(), url: format!("https://github.com/o/api/issues/{n}"), labels: vec![] };
     rig.feed(cx, vec![UiEvent::Answer { tag: "issues", result: Ok(Response::IssueList { issues: vec![issue(7, "Login button is cut off"), issue(9, "Export to CSV")] }) }]);
@@ -3677,9 +3679,7 @@ fn what_agents_say_is_beside_the_board_when_there_is_room(cx: &mut TestAppContex
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { req: tessel_proto::Request::Foreman { text, .. }, .. } if text.starts_with("why is this slow?"))));
     assert!(rig.exists(cx, "conversation") && rig.exists(cx, "goal-board"), "you stay on the page you asked from");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "lantern"})).unwrap();
-    assert!(rig.exists(cx, "conversation") && rig.exists(cx, "goal-board"), "a project has it too");
-    widen(&mut rig, cx, 1000.);
-    assert!(!rig.exists(cx, "conversation"));
+    assert!(!rig.exists(cx, "conversation") && rig.exists(cx, "goal-board"), "a project's board has the whole width");
 }
 
 #[gpui_kit::test]
@@ -4465,6 +4465,72 @@ fn a_goal_s_card_opens_its_task_and_its_task_leads_back(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_project_keeps_its_board_issues_and_rules_together(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let repo = rig.shell.read_with(cx, |s, _| s.tasks[0].repo.clone());
+    rig.click(cx, "stage-project-lantern");
+    assert!(rig.exists(cx, "goal-board") && rig.exists(cx, "project-goals"));
+    rig.asked();
+    rig.click(cx, "project-tab-issues");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "issues", req: tessel_proto::Request::IssueList { repo: r } } if *r == repo)));
+    assert!(!rig.exists(cx, "goal-board"));
+    rig.click(cx, "project-checkup-go");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "checkup", req: tessel_proto::Request::Checkup { repo: r } } if *r == repo)));
+    rig.click(cx, "project-tab-rules");
+    let asked = rig.asked();
+    assert!(asked.iter().any(|c| matches!(c, Cmd::Ask { tag: "board.rules", req: tessel_proto::Request::RulesFor { repo: r } } if *r == repo)));
+    assert!(asked.iter().any(|c| matches!(c, Cmd::Ask { tag: "board.lessons", req: tessel_proto::Request::Learned { repo: Some(r) } } if *r == repo)));
+    rig.click(cx, "stage-project-lantern");
+    assert!(rig.exists(cx, "goal-board"), "the sidebar opens the board");
+}
+
+#[gpui_kit::test]
+fn done_work_is_archived_one_by_one_or_all_at_once(cx: &mut TestAppContext) {
+    use tessel_proto::task::{Task, TaskAct, TaskState};
+    let mut rig = watching(cx, "busy");
+    let now = crate::shell::now_ms();
+    let (done, old): (Vec<Task>, Task) = rig.shell.read_with(cx, |s, _| {
+        let base = s.tasks.iter().find(|t| t.id == "gb05").unwrap().clone();
+        let made = |id: &str, days: u64| Task { id: id.into(), title: id.into(), parent: None, state: TaskState::Landed, pr: None, landed: Some("abcdef1234".into()), session: None, worker: None, cleared: false, updated_ms: now - days * 86_400_000, ..base.clone() };
+        (vec![made("d1", 0), made("d2", 2)], made("d3", 4))
+    });
+    let mut over = done[0].clone();
+    (over.id, over.parent, over.plan) = ("over".into(), None, true);
+    let step = Task { id: "step".into(), parent: Some("over".into()), ..done[0].clone() };
+    rig.feed(cx, done.iter().cloned().chain([old, over, step]).map(UiEvent::Task).collect());
+    rig.click(cx, "stage-project-lantern");
+    rig.shell.update(cx, |s, cx| {
+        s.stage_open.insert("goal-lane-done".into());
+        cx.notify();
+    });
+    rig.settle(cx);
+    assert!(rig.exists(cx, "goal-card-d1") && rig.exists(cx, "goal-card-d2") && !rig.exists(cx, "goal-card-d3"), "finished work stays for three days");
+    assert!(rig.exists(cx, "project-goal-over") && !rig.exists(cx, "goal-card-step"), "a finished goal speaks for its steps");
+    let cleared = |rig: &mut Rig| -> std::collections::BTreeSet<String> {
+        rig.asked().into_iter().filter_map(|c| match c {
+            Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act: TaskAct::Clear } } => Some(id),
+            _ => None,
+        }).collect()
+    };
+    rig.asked();
+    rig.click(cx, "goal-card-d1-away");
+    assert_eq!(cleared(&mut rig).into_iter().collect::<Vec<_>>(), ["d1"]);
+    assert!(rig.exists(cx, "project-page"), "archiving a card doesn't open it");
+    rig.click(cx, "lane-archive-all");
+    let all = cleared(&mut rig);
+    assert!(all.contains("d1") && all.contains("d2"));
+    let unfinished = rig.shell.read_with(cx, |s, _| s.tasks.iter().any(|t| all.contains(&t.id) && !t.state.finished()));
+    assert!(!unfinished, "only finished work goes");
+    let gone: Vec<Task> = done.into_iter().map(|t| Task { cleared: true, ..t }).collect();
+    rig.feed(cx, gone.into_iter().map(UiEvent::Task).collect());
+    assert!(!rig.exists(cx, "goal-card-d1") && !rig.exists(cx, "goal-card-d2"));
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "d1"})).unwrap();
+    rig.asked();
+    rig.click(cx, "task-restore-d1");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act: TaskAct::Restore } } if id == "d1")));
+}
+
+#[gpui_kit::test]
 fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     let pick = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).unwrap_or_default();
@@ -4473,18 +4539,14 @@ fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
     rig.click(cx, "map-team-lantern");
     std::thread::sleep(Duration::from_millis(900));
     rig.settle(cx);
-    assert!(rig.exists(cx, "team-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-card-gb05"));
+    assert!(rig.exists(cx, "project-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-card-gb05"));
     assert!(!rig.exists(cx, "agent-gb05"), "a card is said once");
-    rig.click(cx, "work-goal-goal-busy");
+    rig.click(cx, "project-goal-goal-busy");
     assert!(rig.exists(cx, "goal-page"));
     rig.click(cx, "work-back");
-    assert!(rig.exists(cx, "team-page"));
-    rig.click(cx, "work-back");
-    std::thread::sleep(Duration::from_millis(900));
-    rig.settle(cx);
-    assert!(rig.exists(cx, "map-you"), "{}", pick(&rig, cx));
+    assert!(rig.exists(cx, "project-page"), "{}", pick(&rig, cx));
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "lantern"})).unwrap();
-    assert!(rig.exists(cx, "team-page"));
+    assert!(rig.exists(cx, "project-page"));
     rig.shell.read_with(cx, |s, _| {
         let sum = s.repo_tally(&s.tasks[0].repo);
         assert_eq!((sum.working, sum.checking, sum.asking), (2, 1, 1), "as many as its columns hold");
@@ -5271,7 +5333,7 @@ fn the_map_has_teams_with_their_work_under_them(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_team_counts_what_hangs_under_it_once(cx: &mut TestAppContext) {
-    use crate::shell::frame::Mark;
+    use crate::shell::frame::{Mark, Thing};
     use crate::shell::map::Tally;
     let mut rig = with_teams(cx, "map-teams");
     let mut sessions = crate::shots::teams::sessions("map-teams");
@@ -5295,7 +5357,8 @@ fn a_team_counts_what_hangs_under_it_once(cx: &mut TestAppContext) {
                 all = add(all, state.tally);
             }
             let free = s.board_projects().into_iter().filter(|r| !s.crews().iter().any(|t| s.crew_repos(t).contains(r))).fold(all, |sum, r| add(sum, s.repo_tally(&r)));
-            assert_eq!(s.tally(|_| true), free, "the whole is its teams and the projects without one");
+            let loose = s.tally(|x| matches!(x, Thing::Chat(c) if s.crew_of_chat(c).is_none()));
+            assert_eq!(s.tally(|_| true), add(free, loose), "the whole is its teams, the projects without one and your own chats");
             (s.crew_state(s.crew("engineering").unwrap()).tally, s.crew_state(s.crew("general").unwrap()).tally)
         })
     };

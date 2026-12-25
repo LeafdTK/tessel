@@ -1,24 +1,18 @@
 use super::board::limit_wait;
 use super::face::{Mood, face};
 use super::goal::Lane;
-use super::map::TEAM;
+use super::project::{Gone, Tab};
 use super::stage::{asks, blocked, lacks, stuck};
 use super::*;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 
-const UNDER: f32 = 520.;
 const LANES_H: f32 = 240.;
+const SLIM: f32 = 130.;
+const NAMED: f32 = 168.;
 const LONG_WORD: usize = 14;
 const CARDS: usize = 5;
 const DONE: usize = 4;
 const MEMORY: usize = 5;
-
-pub(crate) struct Work<'a> {
-    pub under: Vec<AnyElement>,
-    pub kids: Vec<&'a Task>,
-    pub chats: Vec<&'a SessionSummary>,
-    pub quiet: Option<AnyElement>,
-}
 
 pub(crate) fn rail_part(p: &Palette, title: impl Into<SharedString>, side: Option<AnyElement>, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     v_flex()
@@ -57,30 +51,6 @@ fn breakable(title: &str) -> String {
 }
 
 impl Shell {
-    pub(crate) fn work_page(&self, id: &'static str, work: Work<'_>, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let Work { under, kids, chats, quiet } = work;
-        let board = (!kids.is_empty() || !chats.is_empty()).then(|| self.lanes(&kids, &chats, None, false, cx));
-        div()
-            .id(id)
-            .test_support()
-            .size_full()
-            .child(
-                div().id("work-scroll").size_full().overflow_x_hidden().overflow_y_scroll().child(
-                    v_flex()
-                        .w_full()
-                        .px(theme::z(super::frame::GUTTER))
-                        .pt(theme::z(20.))
-                        .pb(theme::z(48.))
-                        .gap(theme::z(24.))
-                        .children(board)
-                        .children(quiet)
-                        .when(!under.is_empty(), |d| d.child(h_flex().w_full().pt(theme::z(24.)).border_t_1().border_color(p.separator).items_start().gap(theme::z(40.)).children(under.into_iter().map(|part| div().flex_1().min_w_0().max_w(theme::z(UNDER)).child(part))))),
-                ),
-            )
-            .into_any_element()
-    }
-
     pub(crate) fn with_talk(&self, page: AnyElement, talk: AnyElement) -> AnyElement {
         let p = self.palette.get();
         h_flex()
@@ -94,7 +64,11 @@ impl Shell {
     pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], led: Option<&str>, plan: bool, cx: &mut Context<Self>) -> AnyElement {
         use super::frame::Thing;
         let p = self.palette.get();
-        let mut row = h_flex().id("goal-board").test_support().relative().w_full().min_h(theme::z(LANES_H)).items_stretch().gap(theme::z(10.)).child(self.glides.board(self.stage_pick.clone().unwrap_or_default()));
+        let mut row = h_flex().id("goal-board").test_support().relative().w_full().min_h(theme::z(LANES_H)).child(super::stage::width_of(self.goal.lanes_w.clone())).items_stretch().gap(theme::z(10.)).child(self.glides.board(self.stage_pick.clone().unwrap_or_default()));
+        let across = if kids.iter().any(|t| Lane::of(t) == Lane::Snoozed) || chats.iter().any(|s| self.chat_lane(s) == Lane::Snoozed) { 6. } else { 5. };
+        let seen = self.goal.lanes_w.get();
+        let each = if seen > 0. { (seen / f32::from(theme::z(1.)) - 10. * (across - 1.)) / across } else { f32::MAX };
+        let slim = each < SLIM;
         for (column, lane) in Lane::ALL.into_iter().enumerate() {
             let mine = kids.iter().copied().filter(|t| t.state != TaskState::Dropped && Lane::of(t) == lane).map(Thing::Task);
             let talks = chats.iter().copied().filter(|s| self.chat_lane(s) == lane).map(Thing::Chat);
@@ -113,6 +87,8 @@ impl Shell {
             }
             let hot = lane == Lane::Needs && !all.is_empty();
             let total = all.len();
+            let gone: Vec<Gone> = if plan || lane != Lane::Done { Vec::new() } else { all.iter().filter_map(|x| self.can_go(x)).collect() };
+            let away = self.away_all("lane-archive-all", gone, each < NAMED, cx);
             let key = format!("goal-lane-{}", lane.id());
             let open = self.stage_open.contains(&key);
             let most = if lane == Lane::Done { DONE } else { CARDS };
@@ -121,7 +97,7 @@ impl Shell {
             let mut cards: Vec<AnyElement> = Vec::new();
             for x in all.into_iter().take(shown) {
                 match x {
-                    Thing::Task(t) => cards.push(self.glides.card(t.id.clone(), column, self.lane_card(t, lane, led == Some(t.id.as_str()), cx)).into_any_element()),
+                    Thing::Task(t) => cards.push(self.glides.card(t.id.clone(), column, self.lane_card(t, lane, led == Some(t.id.as_str()), plan, cx)).into_any_element()),
                     Thing::Chat(s) => cards.push(self.glides.card(s.id.to_string(), column, self.chat_card(s, lane, cx)).into_any_element()),
                     Thing::Team(_) => {}
                 }
@@ -140,12 +116,13 @@ impl Shell {
                         h_flex()
                             .flex_shrink_0()
                             .h(theme::z(38.))
-                            .px(theme::z(12.))
-                            .gap(theme::z(8.))
+                            .px(theme::z(if slim { 8. } else { 12. }))
+                            .gap(theme::z(if slim { 6. } else { 8. }))
                             .items_center()
                             .child(super::frame::mark(kind, false, &p))
                             .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(lane.name()))
-                            .when(total > 0, |d| d.child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(total.to_string()))),
+                            .when(total > 0 && !slim && away.is_none(), |d| d.child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(total.to_string())))
+                            .children(away),
                     )
                     .child(
                         v_flex()
@@ -161,6 +138,15 @@ impl Shell {
         row.child(self.glides.keep_going()).into_any_element()
     }
 
+    fn can_go(&self, x: &super::frame::Thing<'_>) -> Option<Gone> {
+        use super::frame::Thing;
+        match x {
+            Thing::Task(t) if t.state.finished() => Some(Gone::Task(t.id.clone())),
+            Thing::Chat(s) if self.why_not_archive(s).is_none() => Some(Gone::Chat(s.id)),
+            _ => None,
+        }
+    }
+
     fn chat_lane(&self, s: &SessionSummary) -> Lane {
         use super::frame::Mark;
         match self.chat_mark(s) {
@@ -171,8 +157,10 @@ impl Shell {
         }
     }
 
-    fn card_shell(&self, id: String, title: String, who: &str, mood: Mood, role: String, time: Option<String>) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    fn card_shell(&self, id: String, title: String, who: &str, mood: Mood, role: String, time: Option<String>, away: Option<AnyElement>) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
         let p = self.palette.get();
+        let seen = self.goal.lanes_w.get();
+        let short = time.is_some() && seen > 0. && seen < f32::from(theme::z(SLIM * 5.));
         v_flex()
             .id(SharedString::from(id))
             .test_support()
@@ -193,8 +181,9 @@ impl Shell {
                     .gap(theme::z(6.))
                     .items_center()
                     .child(face(who, theme::z(16.), mood, &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(role))
-                    .children(time.map(|t| div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(t))),
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).when(!short, |d| d.child(role)))
+                    .children(time.map(|t| div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.tertiary).child(t)))
+                    .children(away.map(|a| div().flex_shrink_0().my(theme::z(-4.)).mr(theme::z(-4.)).child(a))),
             )
     }
 
@@ -215,7 +204,8 @@ impl Shell {
             _ => (Mood::Done, None),
         };
         let (key, role) = self.chat_who(s);
-        self.card_shell(format!("work-chat-{id}"), title, &key, mood, role, (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())))
+        let away = (lane == Lane::Done).then(|| self.can_go(&super::frame::Thing::Chat(s))).flatten().map(|g| self.away_icon(format!("work-chat-{id}-away"), g, cx));
+        self.card_shell(format!("work-chat-{id}"), title, &key, mood, role, (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())), away)
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
             .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if code { Type::Code } else { Type::Subheadline }).text_color(if failed.is_some() { p.failed } else if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
             .when(s.asking.is_some() && !super::asks::told_whole(s), |d| {
@@ -273,17 +263,18 @@ impl Shell {
         Some((said.to_owned(), false))
     }
 
-    pub(crate) fn lane_card(&self, t: &Task, lane: Lane, led: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn lane_card(&self, t: &Task, lane: Lane, led: bool, plan: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let id = t.id.clone();
         let agent = self.agent_of(t);
+        let away = (lane == Lane::Done && !plan).then(|| self.can_go(&super::frame::Thing::Task(t))).flatten().map(|g| self.away_icon(format!("goal-card-{}-away", t.id), g, cx));
         let ask = (t.state == TaskState::Review && !led).then(|| sentence(&self.need_lead(t, false)));
         let line = match lane {
             Lane::Needs => None,
             _ if limit_wait(t).is_some() => limit_wait(t),
             _ => Some(self.goal_card_line(t)).filter(|l| !l.is_empty()),
         };
-        self.card_shell(format!("goal-card-{}", t.id), t.title.clone(), &agent.key, agent.mood, agent.role, self.goal_card_time(t, now_ms()))
+        self.card_shell(format!("goal-card-{}", t.id), t.title.clone(), &agent.key, agent.mood, agent.role, self.goal_card_time(t, now_ms()), away)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.stage_pick_now(Some(id.clone()));
                 cx.notify();
@@ -353,12 +344,7 @@ impl Shell {
                 .px(theme::z(6.))
                 .mr(theme::z(-6.))
                 .text_color(p.secondary)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.stage_pick_now(Some("rules".into()));
-                    this.board_rules = None;
-                    this.ask_team_rules(&format!("{TEAM}{place}"));
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_project(&place, Tab::Rules, cx)))
                 .test_support()
                 .into_any_element()
         });
@@ -371,56 +357,6 @@ impl Shell {
                 .into_any_element()
         });
         Some(rail_part(&p, "Memory", side, rows))
-    }
-
-    fn rail_goals(&self, goals: &[&Task], cx: &mut Context<Self>) -> Option<AnyElement> {
-        if goals.is_empty() {
-            return None;
-        }
-        let p = self.palette.get();
-        let rows: Vec<AnyElement> = goals
-            .iter()
-            .map(|g| {
-                let id = g.id.clone();
-                let kids = self.plan_steps(g);
-                let word = self.goal_state(g, &kids).0.name();
-                let steps = kids.iter().filter(|k| k.state != TaskState::Dropped);
-                let (all, done) = (steps.clone().count(), steps.filter(|k| Lane::of(k) == Lane::Done).count());
-                v_flex()
-                    .id(SharedString::from(format!("work-goal-{}", g.id)))
-                    .test_support()
-                    .aria_label(SharedString::from(g.title.clone()))
-                    .w_full()
-                    .gap(theme::z(2.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.stage_pick_now(Some(id.clone()));
-                        cx.notify();
-                    }))
-                    .child(div().w_full().line_clamp(3).text_ellipsis().set(Type::Headline).text_color(p.label).child(g.title.clone()))
-                    .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(if all == 0 { word.to_owned() } else { format!("{word} · {done} of {all}") }))
-                    .into_any_element()
-            })
-            .collect();
-        Some(rail_part(&p, if goals.len() == 1 { "Goal" } else { "Goals" }, None, rows))
-    }
-
-    pub(crate) fn team_page(&self, repo: &str, cx: &mut Context<Self>) -> AnyElement {
-        let team = self.team_named(repo);
-        let said = self.repo_said(repo);
-        let beside = self.room_beside();
-        let brief = if beside { None } else { self.conversation_brief(&said, cx) };
-        let under = [brief, self.rail_goals(&team.goals, cx), self.rail_memory(repo, Vec::new(), cx)].into_iter().flatten().collect();
-        let quiet = (team.tasks.is_empty() && team.chats.is_empty()).then(|| {
-            let past: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.walk && !self.is_goal(t) && t.state.finished()).collect();
-            self.goal_tasks("Earlier", &past, cx).map(|x| super::task_page::pieces(&self.palette.get(), vec![x]).into_any_element()).unwrap_or_else(|| super::board::page_note(&self.palette.get(), "No tasks yet".into()))
-        });
-        let page = self.work_page("team-page", Work { under, kids: self.planners(&team).chain(team.tasks.iter().copied()).collect(), chats: team.chats.clone(), quiet }, cx);
-        if !beside {
-            return page;
-        }
-        let talk = self.conversation(repo, &said, None, cx);
-        self.with_talk(page, talk)
     }
 }
 

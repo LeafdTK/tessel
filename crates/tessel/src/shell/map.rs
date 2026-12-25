@@ -1,7 +1,7 @@
 use super::board::limit_wait;
 use super::face::{Mood, face};
 use super::frame::Mark;
-use super::goal::{Lane, days_apart};
+use super::goal::Lane;
 use super::*;
 use gpui_kit::component::Icon;
 use std::cell::RefCell;
@@ -136,12 +136,10 @@ pub(crate) fn placed(places: Places, key: String) -> impl IntoElement {
 impl Shell {
     pub(crate) fn team_named(&self, repo: &str) -> Team<'_> {
         let now = now_ms();
-        let today = |t: &Task| days_apart(t.updated_ms, now) == 0;
-        let mine: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && !t.cleared && t.state != TaskState::Dropped).collect();
-        let going = |id: &str| self.tasks.iter().any(|g| g.id == id && !g.state.finished());
-        let mut goals: Vec<&Task> = mine.iter().copied().filter(|t| self.is_goal(t) && (!t.state.finished() || today(t))).collect();
+        let mine: Vec<&Task> = self.tasks.iter().filter(|t| t.repo == repo && super::project::on_the_board(t, now)).collect();
+        let mut goals: Vec<&Task> = mine.iter().copied().filter(|t| self.is_goal(t)).collect();
         goals.sort_by_key(|t| (t.state.finished(), t.created_ms, t.id.clone()));
-        let mut tasks: Vec<&Task> = mine.iter().copied().filter(|t| !self.is_goal(t) && (!t.state.finished() || today(t) || t.parent.as_deref().is_some_and(going))).collect();
+        let mut tasks: Vec<&Task> = mine.iter().copied().filter(|t| !self.is_goal(t)).collect();
         tasks.sort_by_key(|t| (t.created_ms, t.id.clone()));
         let mut chats: Vec<&SessionSummary> = self.run_chats().filter(|s| chat_repo(s) == repo).collect();
         chats.sort_by_key(|s| (s.created_ms, s.id.0));
@@ -241,6 +239,7 @@ impl Shell {
     }
 
     pub(crate) fn zoom_in(&mut self, key: &str, pick: String, cx: &mut Context<Self>) {
+        self.project_tab = Default::default();
         let from = self.map_places.borrow().get(key).copied();
         self.ask_team_rules(&pick);
         self.zoom = from.map(|from| {
@@ -258,16 +257,6 @@ impl Shell {
             z.way = crate::motion::Spring::unit(0.62);
             z.way.to(1., crate::motion::PANEL);
         }
-    }
-
-    pub(crate) fn zoom_out(&mut self, cx: &mut Context<Self>) {
-        let pick = self.stage_pick.clone().unwrap_or_default();
-        match self.zoom.as_mut().filter(|z| z.pick == pick) {
-            Some(z) => z.way.to(0., crate::motion::PANEL),
-            None => self.zoom = None,
-        }
-        self.stage_pick_now(Some("map".into()));
-        cx.notify();
     }
 
     pub(crate) fn ask_team_rules(&mut self, pick: &str) {
@@ -800,7 +789,7 @@ impl Shell {
                 return Some(self.room_el(t, cx));
             }
             match (z.pick.strip_prefix(TEAM), t) {
-                (Some(repo), _) => Some(self.team_page(repo, cx)),
+                (Some(repo), _) => Some(self.project_page(repo, cx)),
                 (_, Some(t)) => Some(self.goal_page(t, cx)),
                 _ => None,
             }
