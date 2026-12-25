@@ -3,9 +3,7 @@ use super::face::{Mood, face};
 use super::goal::{plain, sent_back, walked, when};
 use super::*;
 use std::cell::Cell;
-use tessel_proto::StepState;
 use tessel_proto::item::ItemBody;
-use tessel_proto::team::Team as Crew;
 use tessel_proto::task::{Task, TaskEvent, TaskEventKind as Kind};
 
 const MOST: usize = 80;
@@ -19,8 +17,6 @@ pub(crate) enum Who {
     Planner(String),
     Builder(String),
     Tester(String),
-    Lead(String),
-    Member(String, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -211,60 +207,6 @@ impl Shell {
         all
     }
 
-    fn lead_said(&self, t: &Crew) -> Vec<Said> {
-        let lead = || Who::Lead(t.id.clone());
-        let items = t.lead.and_then(|s| self.items_of(s)).unwrap_or_default();
-        items
-            .iter()
-            .filter_map(|it| match &it.body {
-                ItemBody::User { text, .. } if engine_told(text).is_none() => Some(Said { at_ms: it.created_ms, who: Who::You, to: Some(lead()), text: self.by_name(&super::escher::plain(text)), about: None, back: 0, task: None, sour: false }),
-                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => Some(Said { at_ms: it.created_ms, who: lead(), to: Some(Who::You), text: self.by_name(text.trim()), about: None, back: 0, task: None, sour: false }),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn run_said(&self, t: &Crew, s: &SessionSummary) -> Vec<Said> {
-        let Some(run) = &s.run else { return Vec::new() };
-        let Some(flow) = t.workflows.iter().find(|w| w.id == run.workflow) else { return Vec::new() };
-        let by = |i: usize| flow.steps.get(i).and_then(|x| x.by.as_deref()).and_then(|n| t.member(n)).map(|m| Who::Member(super::teams::face_key(t, m), m.name.clone()));
-        let title = self.chat_title(s);
-        let line = |at_ms: u64, who: Who, to: Option<Who>, text: String, sour: bool| Said { at_ms, who, to, text, about: None, back: 0, task: None, sour };
-        let mut out = vec![line(run.started_ms, Who::Escher, None, format!("Started “{title}”"), false)];
-        let ended = |step: &tessel_proto::RunStep| step.finished_ms.or(run.finished_ms).unwrap_or(run.started_ms);
-        for (i, step) in run.steps.iter().enumerate() {
-            let state = if s.asking.is_some() && i == run.at { StepState::Asking } else { step.state };
-            match state {
-                StepState::Done if i + 1 == run.steps.len() => out.push(line(ended(step), Who::Escher, None, format!("Finished “{title}”"), false)),
-                StepState::Failed => out.push(line(ended(step), Who::Escher, None, format!("“{title}” stopped. {}", sentence(run.failed.as_deref().unwrap_or("it ended early"))), true)),
-                StepState::Asking => {
-                    let asks = super::request(s).map(|(what, _)| what).or_else(|| s.attention.as_ref().and_then(|a| a.note.clone())).unwrap_or_else(|| "Has a question for you".to_owned());
-                    let since = s.attention.as_ref().map(|a| a.since_ms).or(step.started_ms).unwrap_or(run.started_ms);
-                    out.push(line(since, by(i).unwrap_or_else(|| Who::Lead(t.id.clone())), Some(Who::You), asks, true));
-                }
-                _ => {}
-            }
-        }
-        out
-    }
-
-    pub(crate) fn crew_said(&self, t: &Crew, s: &super::teams::State) -> Vec<Said> {
-        let repos = self.crew_repos(t);
-        let mine: HashMap<&str, (&Task, bool)> = self.tasks.iter().filter(|x| repos.contains(&x.repo)).map(|x| (x.id.as_str(), (x, self.is_goal(x)))).collect();
-        let mut all = said(self.task_events.iter(), |id| mine.get(id).copied());
-        all.extend(self.lead_said(t));
-        all.extend(self.escher_said(self.foreman, "team", &t.id));
-        for j in &s.jobs {
-            if let super::teams::Doing::Run(id) = &j.does
-                && let Some(x) = self.model.summary(*id)
-            {
-                all.extend(self.run_said(t, x));
-            }
-        }
-        all.sort_by_key(|x| x.at_ms);
-        all
-    }
-
     fn who_is(&self, who: &Who) -> (String, String) {
         let role = |id: &str| self.tasks.iter().find(|t| t.id == id).map_or_else(|| "Engineer".to_owned(), |t| self.agent_of(t).role);
         match who {
@@ -273,8 +215,6 @@ impl Shell {
             Who::Planner(id) => (id.clone(), "Planner".into()),
             Who::Builder(id) => (id.clone(), role(id)),
             Who::Tester(id) => (format!("tester-{id}"), "Tester".into()),
-            Who::Lead(id) => (format!("{id}/lead"), "Lead".into()),
-            Who::Member(key, name) => (key.clone(), name.clone()),
         }
     }
 
@@ -298,7 +238,7 @@ impl Shell {
                 .when(before.is_some(), |d| d.pt(theme::z(if !same { 16. } else if near { 6. } else { 11. })))
                 .when_some(open, |d, id| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx))));
             let said = div().min_w_0().set(Type::Body).line_height(theme::z(18.)).text_color(p.label).map(|d| match s.who {
-                Who::Escher | Who::Lead(_) if s.about.is_none() && !s.text.starts_with("Decided: ") => d.child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("said-text-{i}")), s.text.clone()).style(theme::prose(&p))),
+                Who::Escher if s.about.is_none() && !s.text.starts_with("Decided: ") => d.child(gpui_kit::component::text::TextView::markdown(SharedString::from(format!("said-text-{i}")), s.text.clone()).style(theme::prose(&p))),
                 _ => d.child(super::now::inline(&s.text, &p)),
             });
             let said = match &s.about {
@@ -318,7 +258,7 @@ impl Shell {
             };
             let small = |text: String| div().set(Type::Subheadline).text_color(p.secondary).child(text);
             col = col.child(if s.who == Who::You {
-                let named = to.filter(|_| !same && !matches!(s.to, Some(Who::Escher | Who::Lead(_)))).map(|n| small(format!("To {n}")));
+                let named = to.filter(|_| !same && !matches!(s.to, Some(Who::Escher))).map(|n| small(format!("To {n}")));
                 line.child(v_flex().w_full().items_end().gap(theme::z(4.)).children(named).child(div().max_w(relative(0.9)).px(theme::z(12.)).py(theme::z(7.)).rounded(theme::z(theme::R_CARD)).bg(p.fill).child(said)))
             } else {
                 let head = (!same).then(|| {
@@ -350,12 +290,7 @@ impl Shell {
     pub(crate) fn in_thread(&self, id: &str) -> bool {
         use super::stage::Focus;
         let Some(t) = self.tasks.iter().find(|t| t.id == id).filter(|_| self.room_beside()) else { return false };
-        match self.stage_focus() {
-            Focus::Task(g) => self.is_goal(g) && (g.id == t.id || t.parent.as_ref() == Some(&g.id)),
-            Focus::Team(repo) => t.repo == repo,
-            Focus::Room(c) => c.problems.is_empty() && self.crew_repos(c).contains(&t.repo),
-            _ => false,
-        }
+        matches!(self.stage_focus(), Focus::Task(g) if self.is_goal(g) && (g.id == t.id || t.parent.as_ref() == Some(&g.id)))
     }
 
     pub(crate) fn answering(&self) -> Option<&Task> {

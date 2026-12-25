@@ -51,16 +51,6 @@ fn breakable(title: &str) -> String {
 }
 
 impl Shell {
-    pub(crate) fn with_talk(&self, page: AnyElement, talk: AnyElement) -> AnyElement {
-        let p = self.palette.get();
-        h_flex()
-            .size_full()
-            .items_stretch()
-            .child(div().flex_1().min_w_0().h_full().child(page))
-            .child(div().w(theme::z(super::feed::TALK_W)).flex_shrink_0().h_full().border_l_1().border_color(p.separator).child(talk))
-            .into_any_element()
-    }
-
     pub(crate) fn lanes(&self, kids: &[&Task], chats: &[&SessionSummary], led: Option<&str>, plan: bool, cx: &mut Context<Self>) -> AnyElement {
         use super::frame::Thing;
         let p = self.palette.get();
@@ -138,7 +128,7 @@ impl Shell {
         row.child(self.glides.keep_going()).into_any_element()
     }
 
-    fn can_go(&self, x: &super::frame::Thing<'_>) -> Option<Gone> {
+    pub(super) fn can_go(&self, x: &super::frame::Thing<'_>) -> Option<Gone> {
         use super::frame::Thing;
         match x {
             Thing::Task(t) if t.state.finished() => Some(Gone::Task(t.id.clone())),

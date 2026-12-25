@@ -491,14 +491,14 @@ impl Shell {
         self.stage_w.get() < f32::from(theme::z(TIGHT))
     }
 
-    fn new_task(&self, id: &'static str, repo: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn new_task(&self, id: &'static str, about: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let tight = self.bar_tight();
         theme::button(&p, id, if tight { "" } else { "New task" }, Some("plus"), theme::ButtonKind::Secondary)
             .aria_label("New task")
             .when(tight, |b| b.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("New task").build(w, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                let about = repo.clone().or_else(|| this.board_project.clone()).map(|r| format!("{}{r}", super::map::TEAM));
+                let about = about.clone().or_else(|| this.board_project.as_ref().map(|r| format!("{}{r}", super::map::TEAM)));
                 this.talk_new(about, cx);
             }))
             .test_support()
@@ -541,7 +541,7 @@ impl Shell {
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);
                 let lead = super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p).into_any_element();
-                Place { crumbs: Vec::new(), lead: Some(lead), side: None, acts: vec![self.new_task("work-new", Some(repo.to_owned()), cx)], title: name }
+                Place { crumbs: Vec::new(), lead: Some(lead), side: None, acts: vec![self.new_task("work-new", Some(format!("{}{repo}", super::map::TEAM)), cx)], title: name }
             }
             Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
             Focus::Task(t) => {

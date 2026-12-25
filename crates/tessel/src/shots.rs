@@ -621,7 +621,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "room-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-private", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-idle", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
-    Screen { name: "room-chat", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
+    Screen { name: "room-about", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-unconnected", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-broken", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
@@ -1010,8 +1010,8 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             let _ = events.send(UiEvent::Snapshot(Box::new(teams::lead())));
             let _ = window.update(cx, |s, _, cx| {
                 s.open_room(room, cx);
-                if screen.name == "room-chat" {
-                    s.teams_page.room = crate::shell::teams::Room::Chat;
+                if screen.name == "room-about" {
+                    s.teams_page.room = crate::shell::teams::Room::About;
                 }
             });
         }

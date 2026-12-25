@@ -61,7 +61,7 @@ impl Shell {
             Focus::Now => (self.tasks.iter().filter(|t| self.in_board(&t.repo)).collect(), self.run_chats().filter(|s| self.chat_on_board(s) && self.crew_of_chat(s).is_some()).collect()),
             Focus::Team(repo) if self.tab_of(repo) == super::project::Tab::Board => (self.tasks.iter().filter(|t| t.repo == repo).collect(), Vec::new()),
             Focus::Task(t) if self.is_goal(t) && !t.state.finished() => (std::iter::once(t).chain(self.plan_steps(t)).collect(), Vec::new()),
-            Focus::Room(crew) => {
+            Focus::Room(crew) if self.teams_page.room == super::teams::Room::Board => {
                 let repos = self.crew_repos(crew);
                 (self.tasks.iter().filter(|t| repos.contains(&t.repo)).collect(), self.run_chats().filter(|s| self.crew_has(crew, &repos, &Thing::Chat(s))).collect())
             }

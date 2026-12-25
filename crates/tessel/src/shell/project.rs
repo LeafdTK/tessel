@@ -1,5 +1,5 @@
 use super::board::{page_card, page_note, small_button};
-use super::frame::Mark;
+use super::frame::{Mark, Thing};
 use super::goal::Lane;
 use super::map::TEAM;
 use super::*;
@@ -9,6 +9,7 @@ use tessel_proto::task::{Task, TaskAct, TaskState};
 
 const GOAL_H: f32 = 34.;
 const ASKS_H: f32 = 42.;
+const DONE_ROWS: usize = 8;
 pub(crate) const STAYS_MS: u64 = 3 * 86_400_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -186,35 +187,55 @@ impl Shell {
         Some(page_card(&p).id("project-goals").test_support().children(rows).into_any_element())
     }
 
-    fn done_list(&self, done: &[&Task], cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn done_list(&self, mut done: Vec<Thing<'_>>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let mut done = done.to_vec();
-        done.sort_by_cached_key(|t| super::frame::newest(self.goal_since(t), t.created_ms, &t.id));
-        let away = self.away_all("lane-archive-all", done.iter().map(|t| Gone::Task(t.id.clone())).collect(), false, cx);
-        let rows: Vec<AnyElement> = done
+        done.sort_by_cached_key(|x| match x {
+            Thing::Chat(s) => super::frame::newest(super::frame::chat_since(s), s.created_ms, s.id.to_string()),
+            Thing::Task(t) => super::frame::newest(self.goal_since(t), t.created_ms, &t.id),
+            Thing::Team(t) => super::frame::newest(0, 0, &t.id),
+        });
+        let away = self.away_all("lane-archive-all", done.iter().filter_map(|x| self.can_go(x)).collect(), false, cx);
+        let (key, over) = ("done-list", done.len().saturating_sub(DONE_ROWS));
+        let open = self.stage_open.contains(key);
+        let mut rows: Vec<AnyElement> = done
             .into_iter()
+            .take(if open || over < 2 { usize::MAX } else { DONE_ROWS })
             .enumerate()
-            .map(|(i, t)| {
-                let id = t.id.clone();
-                let agent = self.agent_of(t);
-                h_flex()
-                    .id(SharedString::from(format!("goal-card-{}", t.id)))
-                    .test_support()
-                    .aria_label(SharedString::from(t.title.clone()))
-                    .w_full()
-                    .h(theme::z(GOAL_H))
-                    .gap(theme::z(10.))
-                    .items_center()
-                    .when(i > 0, |d| d.border_t_1().border_color(p.separator))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_task(id.clone(), cx)))
-                    .child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(t.title.clone()))
-                    .children(self.goal_card_time(t, now_ms()).map(|at| super::frame::time(&p, at)))
-                    .child(self.away_icon(format!("goal-card-{}-away", t.id), Gone::Task(t.id.clone()), cx))
-                    .into_any_element()
+            .filter_map(|(i, x)| {
+                let (id, title, who, mood, at, opens) = match x {
+                    Thing::Task(t) => {
+                        let agent = self.agent_of(t);
+                        (format!("goal-card-{}", t.id), t.title.clone(), agent.key, agent.mood, self.goal_card_time(t, now_ms()), super::map::Opens::Task(t.id.clone()))
+                    }
+                    Thing::Chat(s) => (format!("work-chat-{}", s.id), self.chat_title(s), self.chat_who(s).0, super::face::Mood::Done, Some(super::stage::age_of(super::frame::chat_since(s), now_ms())), super::map::Opens::Chat(s.id)),
+                    Thing::Team(_) => return None,
+                };
+                let failed = matches!(&x, Thing::Chat(s) if self.crew_of_chat(s).is_some_and(|t| self.chat_job(t, s, self.chat_mark(s)).mark == Mark::Failed));
+                let gone = self.can_go(&x).map(|g| self.away_icon(format!("{id}-away"), g, cx));
+                Some(
+                    h_flex()
+                        .id(SharedString::from(id))
+                        .test_support()
+                        .aria_label(SharedString::from(title.clone()))
+                        .w_full()
+                        .h(theme::z(GOAL_H))
+                        .gap(theme::z(10.))
+                        .items_center()
+                        .when(i > 0, |d| d.border_t_1().border_color(p.separator))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_agent(opens.clone(), cx)))
+                        .child(super::face::face(&who, theme::z(18.), mood, &p))
+                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(title))
+                        .when(failed, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).text_color(p.failed).child(Mark::Failed.name())))
+                        .children(at.map(|at| super::frame::time(&p, at)))
+                        .children(gone)
+                        .into_any_element(),
+                )
             })
             .collect();
+        if over >= 2 {
+            rows.push(self.goal_more(key.into(), open, format!("Show {over} more"), "Show fewer", cx));
+        }
         super::team::rail_part(&p, "Done", away, [page_card(&p).children(rows).into_any_element()])
     }
 
@@ -225,7 +246,7 @@ impl Shell {
         let kids: Vec<&Task> = team.tasks.iter().copied().filter(|t| !t.state.finished() || !t.parent.as_deref().is_some_and(over)).collect();
         let goals = self.goal_lines(&team.goals, cx);
         let empty = kids.is_empty() && goals.is_none();
-        let board = (!kids.is_empty()).then(|| if kids.iter().all(|t| self.mark_of(t) == Mark::Done) { self.done_list(&kids, cx) } else { self.lanes(&kids, &[], None, false, cx) });
+        let board = (!kids.is_empty()).then(|| if kids.iter().all(|t| self.mark_of(t) == Mark::Done) { self.done_list(kids.iter().copied().map(Thing::Task).collect(), cx) } else { self.lanes(&kids, &[], None, false, cx) });
         let page = v_flex().w_full().px(theme::z(super::frame::GUTTER)).pt(theme::z(16.)).pb(theme::z(48.)).gap(theme::z(16.)).children(goals).children(board);
         if !empty {
             return page.into_any_element();

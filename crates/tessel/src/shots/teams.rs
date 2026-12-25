@@ -17,7 +17,7 @@ pub fn room(name: &str) -> Option<&'static str> {
         "room-needs" | "room-private" => "gdpr",
         "room-unconnected" => "invoices",
         "room-idle" => "deadlines",
-        "room-chat" => "general",
+        "room-about" => "engineering",
         "room-broken" => "partners",
         "room-long" => "renewals",
         "room-menu" => "engineering",
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn every_team_scene_has_its_teams() {
-        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-chat", "room-unconnected", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long", "map-teams", "map-teams-over", "map-teams-long"] {
+        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-about", "room-unconnected", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long", "map-teams", "map-teams-over", "map-teams-long"] {
             assert!(super::scene(name));
             let tessel_proto::Response::Teams { teams, .. } = super::answer(name) else { panic!("teams") };
             assert!(super::room(name).is_none_or(|r| teams.iter().any(|t| t.id == r)), "{name}");

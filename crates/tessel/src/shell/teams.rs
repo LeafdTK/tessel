@@ -2,7 +2,7 @@ use super::board::page;
 use super::face::{Mood, face};
 use super::frame::{Mark, Thing, mark};
 use super::map::{Tally, plural};
-use super::task_page::{Body, Head, detail_tab, pieces};
+use super::task_page::{detail_tab, pieces};
 use super::team::rail_part;
 use super::*;
 use gpui_kit::component::Icon;
@@ -10,7 +10,6 @@ use tessel_proto::task::{Task, TaskState};
 use tessel_proto::team::{Member, Team as Crew};
 use tessel_proto::{Request, Response, Trigger, Workflow};
 
-const ACROSS: usize = 3;
 const PERSON: f32 = 140.;
 pub(crate) const CREW: &str = "crew:";
 const CARD_W: f32 = 300.;
@@ -19,13 +18,15 @@ const FACES: usize = 6;
 const LISTED: usize = 6;
 const SEARCH_FROM: usize = 9;
 const REMEMBERED: usize = 6;
+const ABOUT_WIDE: f32 = 720.;
+const ABOUT_SIDE: f32 = 300.;
 const WEEK_MS: u64 = 7 * 86_400_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Room {
     #[default]
-    Work,
-    Chat,
+    Board,
+    About,
 }
 
 pub(crate) struct Teams {
@@ -52,7 +53,7 @@ impl Teams {
             kind: None,
             adding: None,
             removing: None,
-            room: Room::Work,
+            room: Room::Board,
             wrong: None,
             form: None,
             under: None,
@@ -404,7 +405,7 @@ impl Shell {
     }
 
     fn fresh_room(&mut self) {
-        self.teams_page.room = Room::Work;
+        self.teams_page.room = Room::Board;
         self.teams_page.removing = None;
         self.teams_page.wrong = None;
         self.ask_teams();
@@ -768,8 +769,11 @@ impl Shell {
         let p = self.palette.get();
         let id = t.id.clone();
         if self.teams_page.removing.as_deref() != Some(t.id.as_str()) {
-            let edit = super::team_form::may_edit(t).then(|| theme::button(&p, "team-form-open", "Edit", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.open_team_form(Some(&id), window, cx))).test_support().into_any_element());
-            return edit.into_iter().chain([self.team_menu(t, cx)]).collect();
+            let lead = match self.teams_page.room {
+                Room::Board => t.problems.is_empty().then(|| self.new_task("work-new", Some(format!("{CREW}{id}")), cx)),
+                Room::About => super::team_form::may_edit(t).then(|| theme::button(&p, "team-form-open", "Edit", None, theme::ButtonKind::Secondary).on_click(cx.listener(move |this, _, window, cx| this.open_team_form(Some(&id), window, cx))).test_support().into_any_element()),
+            };
+            return lead.into_iter().chain([self.team_menu(t, cx)]).collect();
         }
         vec![
             theme::button(&p, "team-keep", "Keep it", None, theme::ButtonKind::Ghost)
@@ -873,17 +877,6 @@ impl Shell {
     pub(crate) fn room_el(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let s = self.crew_state(t);
-        if !t.problems.is_empty() {
-            let under = self.teams_page.wrong.as_ref().map(|w| self.notice_line(sentence(w))).into_iter().chain([self.broken(t, cx)]).collect();
-            let head = Head { mark: mark(Mark::Needs, false, &p), word: "Needs fixing".into(), urgent: true, big: true, says: String::new(), under, tabs: None };
-            return self.detail(format!("room-{}", t.id), head, None, Body::Scrolls(self.room_board(&s, cx)), self.room_rail(t, true, &s, cx), None);
-        }
-        let room = div().id(SharedString::from(format!("room-{}", t.id))).test_support().size_full();
-        if self.room_beside() {
-            let page = self.room_work(t, &s, cx);
-            let talk = self.room_chat(t, &s, cx);
-            return room.child(self.with_talk(page, talk)).into_any_element();
-        }
         let on = self.teams_page.room;
         let tab = |id: &'static str, name: &'static str, to: Room, cx: &mut Context<Self>| {
             detail_tab(&p, id, name, None, on == to).on_click(cx.listener(move |this, _, _, cx| {
@@ -891,47 +884,97 @@ impl Shell {
                 cx.notify();
             }))
         };
-        let tabs = h_flex().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(6.)).gap(theme::z(20.)).border_b_1().border_color(p.separator).child(tab("room-work", "Work", Room::Work, cx)).child(tab("room-chat", super::escher::NAME, Room::Chat, cx));
-        let body = if on == Room::Chat { self.room_chat(t, &s, cx) } else { self.room_work(t, &s, cx) };
-        room.child(v_flex().size_full().child(tabs).child(div().flex_1().min_h_0().w_full().child(body))).into_any_element()
-    }
-
-    fn room_board(&self, s: &State, cx: &mut Context<Self>) -> AnyElement {
-        let kids: Vec<&Task> = s.jobs.iter().filter_map(|j| if let Doing::Task(id) = &j.does { self.tasks.iter().find(|x| x.id == *id) } else { None }).collect();
-        let chats: Vec<&SessionSummary> = s.jobs.iter().filter_map(|j| if let Doing::Run(id) = &j.does { self.model.summary(*id) } else { None }).collect();
-        if kids.is_empty() && chats.is_empty() { super::board::page_note(&self.palette.get(), "No work yet".into()) } else { self.lanes(&kids, &chats, None, false, cx) }
-    }
-
-    fn room_work(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let about = in_rows(self.room_rail(t, false, s, cx), ACROSS, 40.);
-        div()
-            .id("room-scroll")
+        let tabs = h_flex().w_full().flex_shrink_0().px(theme::z(super::frame::GUTTER)).gap(theme::z(20.)).border_b_1().border_color(p.separator).child(tab("room-board", "Board", Room::Board, cx)).child(tab("room-about", "About", Room::About, cx));
+        let (key, body) = match on {
+            Room::Board => ("room-scroll-board", self.room_work(t, &s, cx)),
+            Room::About => ("room-scroll-about", self.room_about(t, &s, cx)),
+        };
+        v_flex()
+            .id(SharedString::from(format!("room-{}", t.id)))
+            .test_support()
             .size_full()
-            .overflow_x_hidden()
-            .overflow_y_scroll()
+            .child(tabs)
             .child(
-                v_flex()
-                    .w_full()
-                    .px(theme::z(super::frame::GUTTER))
-                    .pt(theme::z(20.))
-                    .pb(theme::z(48.))
-                    .gap(theme::z(20.))
-                    .children(self.teams_page.wrong.as_ref().map(|w| self.notice_line(sentence(w))))
-                    .children((!t.members.is_empty()).then(|| self.people(t, s)))
-                    .children(self.start_buttons(t, cx))
-                    .child(self.room_board(s, cx))
-                    .child(v_flex().w_full().pt(theme::z(24.)).gap(theme::z(28.)).border_t_1().border_color(p.separator).children(about)),
+                div().id(key).flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().child(
+                    v_flex()
+                        .w_full()
+                        .px(theme::z(super::frame::GUTTER))
+                        .pt(theme::z(20.))
+                        .pb(theme::z(48.))
+                        .gap(theme::z(20.))
+                        .children(self.teams_page.wrong.as_ref().map(|w| self.notice_line(sentence(w))))
+                        .child(body),
+                ),
             )
             .into_any_element()
     }
 
-    fn room_chat(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {
+    fn room_work(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let said = self.crew_said(t, s);
-        let log = if said.is_empty() { div().w_full().set(Type::Body).text_color(p.secondary).child("Nothing said yet") } else { self.feed(&said, cx) };
-        let talk = self.talking(&format!("{CREW}{}", t.id), said.len(), log.into_any_element(), self.talk_field(cx));
-        div().id("room-talk").test_support().size_full().child(talk).into_any_element()
+        let broken = !t.problems.is_empty();
+        let all: Vec<Thing<'_>> = s
+            .jobs
+            .iter()
+            .filter_map(|j| match &j.does {
+                Doing::Task(id) => self.tasks.iter().find(|x| x.id == *id).map(Thing::Task),
+                Doing::Run(id) => self.model.summary(*id).map(Thing::Chat),
+            })
+            .collect();
+        let going = s.jobs.iter().any(|j| !matches!(j.mark, Mark::Done | Mark::Failed | Mark::Dropped));
+        let next = (!going && !broken).then(|| self.next_up(t)).flatten();
+        let work = if going {
+            let kids: Vec<&Task> = all.iter().filter_map(|x| if let Thing::Task(k) = x { Some(*k) } else { None }).collect();
+            let chats: Vec<&SessionSummary> = all.iter().filter_map(|x| if let Thing::Chat(c) = x { Some(*c) } else { None }).collect();
+            Some(self.lanes(&kids, &chats, None, false, cx))
+        } else if !all.is_empty() {
+            Some(self.done_list(all, cx))
+        } else {
+            (next.is_none() && !broken).then(|| super::board::page_note(&p, "No work yet".into()))
+        };
+        v_flex()
+            .w_full()
+            .gap(theme::z(20.))
+            .children(broken.then(|| self.broken(t, cx)))
+            .children((!t.members.is_empty()).then(|| self.people(t, s)))
+            .children((!broken).then(|| self.start_buttons(t, cx)).flatten())
+            .children(next)
+            .children(work)
+            .into_any_element()
+    }
+
+    fn next_up(&self, t: &Crew) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let timed = |w: &&Workflow| w.on.iter().any(|on| matches!(on, Trigger::Cron { .. }));
+        let flow = t.workflows.iter().find(timed).or_else(|| t.workflows.iter().find(|w| !w.on.is_empty()))?;
+        let on = flow.on.iter().find(|on| matches!(on, Trigger::Cron { .. })).or(flow.on.first())?;
+        Some(rail_part(
+            &p,
+            "Next",
+            None,
+            [super::board::page_card(&p)
+                .id("room-next")
+                .test_support()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .h(theme::z(34.))
+                        .gap(theme::z(10.))
+                        .items_center()
+                        .child(Icon::empty().path("icons/clock.svg").size(theme::z(14.)).flex_shrink_0().text_color(p.secondary))
+                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(flow.name.clone()))
+                        .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(self.starts(on))),
+                )
+                .into_any_element()],
+        ))
+    }
+
+    fn room_about(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> AnyElement {
+        let (main, side) = self.room_rail(t, s, cx);
+        let part = |all: Vec<AnyElement>| v_flex().min_w_0().gap(theme::z(28.)).children(all);
+        if self.stage_w.get() < f32::from(theme::z(ABOUT_WIDE)) {
+            return part(main.into_iter().chain(side).collect()).w_full().into_any_element();
+        }
+        h_flex().w_full().items_start().gap(theme::z(48.)).child(part(main).flex_1()).child(part(side).w(theme::z(ABOUT_SIDE)).flex_shrink_0()).into_any_element()
     }
 
     fn people(&self, t: &Crew, s: &State) -> AnyElement {
@@ -962,46 +1005,42 @@ impl Shell {
             })
             .collect();
         let gap = f32::from(theme::z(16.));
-        let talk = if self.room_beside() { super::feed::TALK_W } else { 0. };
-        let room = self.stage_w.get() - f32::from(theme::z(super::frame::GUTTER * 2. + talk)) + gap;
+        let room = self.stage_w.get() - f32::from(theme::z(super::frame::GUTTER * 2.)) + gap;
         let fit = ((room / (f32::from(theme::z(PERSON)) + gap)) as usize).clamp(1, 5).min(t.members.len().max(4));
         v_flex().id("room-people").test_support().w_full().gap(theme::z(12.)).children(in_rows(all, fit, 16.)).into_any_element()
     }
 
-    fn room_rail(&self, t: &Crew, members: bool, s: &State, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn room_rail(&self, t: &Crew, s: &State, cx: &mut Context<Self>) -> (Vec<AnyElement>, Vec<AnyElement>) {
         let p = self.palette.get();
-        let mut out: Vec<AnyElement> = Vec::new();
+        let (mut out, mut main): (Vec<AnyElement>, Vec<AnyElement>) = Default::default();
         let purpose = if t.goal.is_empty() { &t.about } else { &t.goal };
         if !purpose.is_empty() {
-            out.push(rail_part(&p, "What it's for", None, [div().id("room-purpose").test_support().w_full().set(Type::Body).text_color(p.label).child(purpose.clone()).into_any_element()]));
+            main.push(rail_part(&p, "What it's for", None, [div().id("room-purpose").test_support().w_full().set(Type::Body).text_color(p.label).child(purpose.clone()).into_any_element()]));
         }
         let missing = self.connect_rows(t, "room", cx);
         if !missing.is_empty() {
-            out.push(rail_part(&p, "To connect", None, missing));
+            main.push(rail_part(&p, "To connect", None, missing));
         }
-        if members && !t.members.is_empty() {
+        if !t.members.is_empty() {
             let rows = t.members.iter().map(|m| {
                 let mood = self.mood_of(m, s);
-                let on = s.jobs.iter().find(|j| j.who.as_deref().is_some_and(|w| w.eq_ignore_ascii_case(&m.name)) && job_order(j.mark) <= 1);
-                let tip = SharedString::from(m.does.clone());
                 h_flex()
                     .id(SharedString::from(format!("member-{}", m.name)))
                     .w_full()
                     .py(theme::z(4.))
                     .gap(theme::z(10.))
                     .items_start()
-                    .when(!m.does.is_empty(), |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)))
                     .child(face(&face_key(t, m), theme::z(26.), mood, &p))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .child(div().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(m.name.clone()))
-                            .child(div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(on.map_or_else(|| m.does.clone(), |j| j.title.clone()))),
+                            .child(div().w_full().line_clamp(2).text_ellipsis().set(Type::Subheadline).text_color(p.secondary).child(m.does.clone())),
                     )
                     .into_any_element()
             });
-            out.push(rail_part(&p, "Members", None, rows));
+            main.push(rail_part(&p, "Members", None, rows));
         }
         let when: Vec<AnyElement> = t
             .workflows
@@ -1095,9 +1134,9 @@ impl Shell {
             if over >= 2 {
                 rows.push(self.goal_more(key, open, format!("Show {over} more"), "Show fewer", cx));
             }
-            out.push(rail_part(&p, "Memory", None, rows));
+            main.push(rail_part(&p, "Memory", None, rows));
         }
-        out
+        (main, out)
     }
 
     fn rail_projects(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {

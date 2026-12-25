@@ -5175,10 +5175,11 @@ fn a_team_that_wont_add_says_why(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_room_talks_to_the_main_agent_about_its_team(cx: &mut TestAppContext) {
+fn work_for_a_team_starts_in_a_chat_that_names_it(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     rig.click(cx, "stage-team-general");
-    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Follow(ids) if ids.contains(&crate::shots::sid(91)))), "the lead's chat is loaded while its room is open");
+    rig.click(cx, "work-new");
+    assert!(rig.exists(cx, "talk") && rig.exists(cx, "talk-about-clear"));
     type_for_team(&mut rig, cx, "find us a queue");
     rig.asked();
     rig.click(cx, "talk-send");
@@ -5189,12 +5190,6 @@ fn a_room_talks_to_the_main_agent_about_its_team(cx: &mut TestAppContext) {
     let sent = sent.unwrap();
     assert!(sent.starts_with("find us a queue\n\nThe team selected on screen: ") && sent.ends_with(" (general)"), "{sent}");
     assert_eq!(crate::shell::escher::plain(&sent), "find us a queue");
-    assert!(rig.exists(cx, "room-talk") && rig.exists(cx, "goal-board"), "what's said is beside the work");
-    widen(&mut rig, cx, 1000.);
-    rig.click(cx, "room-chat");
-    assert!(rig.exists(cx, "room-talk") && !rig.exists(cx, "goal-board"), "one at a time when there's no room for both");
-    rig.click(cx, "room-work");
-    assert!(!rig.exists(cx, "room-talk") && rig.exists(cx, "goal-board"));
 }
 
 #[gpui_kit::test]
@@ -5258,8 +5253,6 @@ fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
     rig.click(cx, "team-gdpr");
     assert!(rig.exists(cx, SharedString::from(format!("work-chat-{s}"))));
     rig.asked();
-    let room = rig.shell.read_with(cx, |x, _| { let t = x.crew("gdpr").unwrap(); x.crew_said(t, &x.crew_state(t)) });
-    assert!(room.iter().any(|l| matches!(&l.who, crate::shell::feed::Who::Member(_, name) if name == "Checker") && l.to == Some(crate::shell::feed::Who::You) && l.text.starts_with("Send reply")), "{room:?}");
     assert!(!rig.exists(cx, SharedString::from(format!("work-allow-{s}"))), "a reply isn't sent before it could be read");
     assert!(rig.exists(cx, SharedString::from(format!("work-read-{s}"))));
     let mut runs = crate::shots::teams::sessions("teams").into_iter().find(|x| x.id == s).unwrap();
@@ -5272,10 +5265,39 @@ fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_quiet_team_says_when_it_works_next(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    rig.click(cx, "stage-team-deadlines");
+    assert!(rig.exists(cx, "room-next") && !rig.exists(cx, "goal-board"), "a line and what it did, not five empty columns");
+    assert!(rig.exists(cx, SharedString::from(format!("work-chat-{}", crate::shots::sid(75)))));
+    rig.click(cx, "stage-team-engineering");
+    assert!(!rig.exists(cx, "room-next") && rig.exists(cx, "goal-board"));
+}
+
+#[gpui_kit::test]
+fn answering_from_a_board_opens_where_you_write(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    widen(&mut rig, cx, 1600.);
+    let (id, repo) = rig.shell.read_with(cx, |s, _| s.tasks.iter().find(|t| t.state == tessel_proto::task::TaskState::Review && t.options.is_empty() && !s.is_goal(t)).map(|t| (t.id.clone(), t.repo.clone())).unwrap());
+    for board in ["crew:engineering".to_owned(), format!("team:{repo}")] {
+        rig.shell.update(cx, |s, cx| {
+            s.changing_task = None;
+            s.stage_pick_now(Some(board.clone()));
+            cx.notify();
+        });
+        rig.settle(cx);
+        rig.click(cx, SharedString::from(format!("task-change-{id}")));
+        assert_eq!(picked(&rig, cx), id, "from {board}");
+        assert!(rig.exists(cx, "task-change"), "from {board}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_room_changes_what_its_team_has(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     rig.click(cx, "stage-team-engineering");
-    rig.click(cx, "computers-head");
+    rig.click(cx, "room-about");
+    assert!(!rig.exists(cx, "computers"), "About is about the team, not what it's doing");
     team_asks(&mut rig);
     rig.click(cx, "team-forget-0");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamRemember { id, text, forget: true }] if id == "engineering" && text.starts_with("Migrations")));
@@ -5304,11 +5326,13 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
     let mut rig = with_teams(cx, "teams-broken");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "partners"})).unwrap();
     assert!(rig.exists(cx, "team-problems") && rig.exists(cx, "team-edit") && !rig.exists(cx, "talk-send"));
+    rig.click(cx, "room-about");
     assert!(rig.exists(cx, "team-form-open"), "the workflow is what's wrong, so who is in it can still be changed");
     assert!(rig.exists(cx, "team-calls-none"), "who it can call is what's missing");
     let said = rig.shell.read_with(cx, |s, _| s.crew("partners").unwrap().problems.iter().map(|x| s.problem_text(x)).collect::<Vec<_>>());
     assert_eq!(said[1], "Welcome a partner calls \"Write something\" from General, but this team can't call it");
     assert!(rig.shell.read_with(cx, |s, _| s.crew_file(s.crew("partners").unwrap()).ends_with("teams/partners/TEAM.yaml")), "who is in it and who it calls are in the team's own file");
+    rig.click(cx, "room-board");
     team_asks(&mut rig);
     rig.click(cx, "team-reload");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]));
@@ -5428,7 +5452,7 @@ fn a_team_of_your_own_is_made_and_its_room_opens(cx: &mut TestAppContext) {
     let Response::Teams { mut teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
     teams.push(tessel_proto::team::Team { id: "gdpr-2".into(), name: "GDPR".into(), ..Default::default() });
     rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Ok(Response::Teams { teams, shelf: vec![], added: None, drafts: vec![] }) }]);
-    assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr-2") && rig.exists(cx, "talk-send"));
+    assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr-2") && rig.exists(cx, "work-new"));
 }
 
 #[gpui_kit::test]
@@ -5582,12 +5606,15 @@ fn runs_with_the_same_name_are_told_apart_by_their_day(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn a_room_says_what_it_is_for_beside_its_work(cx: &mut TestAppContext) {
+fn about_says_what_a_team_is_for(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "deadlines"})).unwrap();
+    assert!(!rig.exists(cx, "room-purpose"));
+    rig.click(cx, "room-about");
     assert!(rig.exists(cx, "room-purpose"));
     rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams: vec![tessel_proto::team::Team { id: "bare".into(), name: "Bare".into(), ..Default::default() }], shelf: vec![], added: None, drafts: vec![] }) }]);
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "bare"})).unwrap();
+    rig.click(cx, "room-about");
     assert!(rig.exists(cx, "room-bare") && !rig.exists(cx, "room-purpose"), "a team that never said has no empty heading");
 }
 
@@ -5745,6 +5772,7 @@ fn editing_a_team_keeps_what_the_form_doesnt_show(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     rig.click(cx, "stage-team-gdpr");
     team_asks(&mut rig);
+    rig.click(cx, "room-about");
     rig.click(cx, "team-form-open");
     rig.click(cx, "team-form-save");
     let Response::Teams { teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
@@ -5752,6 +5780,7 @@ fn editing_a_team_keeps_what_the_form_doesnt_show(cx: &mut TestAppContext) {
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamSave { id, yaml }] if id == "gdpr" && *yaml == crate::shell::teams::as_yaml(was)), "saving without a change writes the same team");
     rig.feed(cx, vec![UiEvent::Answer { tag: "crew.save", result: Ok(crate::shots::teams::answer("teams")) }]);
     assert!(!rig.exists(cx, "team-form") && rig.exists(cx, "room-gdpr"));
+    rig.click(cx, "room-about");
     rig.click(cx, "team-form-open");
     rig.click(cx, "member-out-0");
     rig.click(cx, "team-form-save");
