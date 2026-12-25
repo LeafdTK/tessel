@@ -271,9 +271,23 @@ fn someone_merges_it(task: &Task, f: &Factory) -> bool {
     match task.land.as_deref().map(parse_land).or_else(|| f.land.clone()) {
         Some(Land::Keep) => true,
         Some(Land::PullRequest) => !f.decides_itself,
-        Some(Land::Branch(b)) => b.starts_with("tessel/") && !f.decides_itself && !f.merge_auto,
+        Some(Land::Branch(b)) => own_branch(&b) && !f.decides_itself && !f.merge_auto && !is_default(&task.repo, &b),
         _ => false,
     }
+}
+
+const SHARED: [&str; 14] = ["main", "master", "trunk", "dev", "develop", "staging", "stage", "production", "prod", "release", "releases", "deploy", "env", "hotfix"];
+
+fn own_branch(b: &str) -> bool {
+    b.split_once('/').is_some_and(|(first, rest)| !rest.is_empty() && !SHARED.contains(&first.to_lowercase().as_str()))
+}
+
+fn is_default(repo: &str, b: &str) -> bool {
+    git(Path::new(repo), &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).is_some_and(|d| d.trim().strip_prefix("origin/") == Some(b))
+}
+
+pub fn merged_by_someone_later(task: &Task, f: &Factory) -> bool {
+    someone_merges_it(task, f) && !f.decides_itself && !f.merge_auto
 }
 
 pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
@@ -1101,7 +1115,7 @@ mod tests {
         let untested = Proof { verify: Vec::new(), ..clean.clone() };
         assert_eq!(after_proof(&t, &untested, &f, true), Next::Review(Some(UNTESTED.into())), "reviewers alone never send a change on to land");
         let to = |land: &str| Task { land: Some(land.into()), ..t.clone() };
-        for (land, by_itself, goes_on) in [("keep", false, true), ("keep", true, true), ("branch:tessel/t1-x", false, true), ("branch:tessel/t1-x", true, false), ("branch:staging", false, false), ("main", false, false)] {
+        for (land, by_itself, goes_on) in [("keep", false, true), ("keep", true, true), ("branch:tessel/t1-x", false, true), ("branch:tessel/t1-x", true, false), ("branch:feat/ui-library", false, true), ("branch:feat/ui-library", true, false), ("branch:release/2.0", false, false), ("branch:staging", false, false), ("main", false, false)] {
             for f in [Factory { decides_itself: by_itself, ..f.clone() }, Factory { merge_auto: by_itself, ..f.clone() }] {
                 assert_eq!(after_proof(&to(land), &untested, &f, true) == Next::Land, goes_on, "{land} {by_itself}");
             }

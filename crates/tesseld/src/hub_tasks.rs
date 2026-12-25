@@ -46,6 +46,8 @@ const STOPPED: &str = "stopped it to report what it found: ";
 
 const DRAFTED: &str = "shipping it as a draft pull request with what's still open: ";
 
+const RISKY_LATER: &str = "It touches risky code (auth, secrets, migrations or infra): look at that part before you merge";
+
 const OWN_PROOF: &str = "GitHub runs no checks here, and this repository makes its own calls: tessel's own proof is the gate, so it merges";
 
 fn own_proof_merges(t: &Task, everywhere: bool) -> bool {
@@ -1442,9 +1444,12 @@ Then stop."
         if t.state != TaskState::Proving {
             return;
         }
-        let f = board::factory(std::path::Path::new(&t.repo));
+        let mut f = board::factory(std::path::Path::new(&t.repo));
+        f.land.get_or_insert_with(|| board::parse_land(&self.settings.land));
         let tie = t.notes.iter().rev().find(|n| n.by == "tessel").is_some_and(|n| n.text.starts_with(TIE));
-        let theirs = board::theirs_to_land(&f, t.risk) && matches!(self.mode(), "me" | "agent");
+        let risky = board::theirs_to_land(&f, t.risk);
+        let later = risky && self.mode() != "me" && board::merged_by_someone_later(&t, &f);
+        let theirs = risky && !later && matches!(self.mode(), "me" | "agent");
         match result {
             Err(e) => {
                 let why = format!("The final review couldn't finish: {e}");
@@ -1472,7 +1477,12 @@ Then stop."
                         self.tasks.get_mut(&id).unwrap().review = Some(why.clone());
                         self.escalate(&id, None, format!("It touches risky code (auth, secrets, migrations or infra), so it's yours to merge. The reviewer says: {why}"));
                     }
-                    board::Decision::Land(why) => self.approve(&id, why),
+                    board::Decision::Land(why) => {
+                        if later {
+                            self.note(&id, "tessel", RISKY_LATER);
+                        }
+                        self.approve(&id, why);
+                    }
                     board::Decision::Ask { why, .. } if f.decides_itself && !theirs && !t.changes.is_empty() => {
                         self.note(&id, "decided", format!("Merged with this still open: {why}"));
                         self.approve(&id, why);

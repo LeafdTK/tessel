@@ -2721,6 +2721,25 @@ async fn risky_work_lands_by_itself_only_where_the_repo_says_so() {
 }
 
 #[tokio::test]
+async fn risky_work_on_a_branch_someone_merges_later_goes_on_and_says_so() {
+    use tessel_proto::task::TaskState;
+    for (land, autonomy, goes_on) in [("branch:feat/kit", "agent", true), ("branch:staging", "agent", false), ("branch:feat/kit", "me", false)] {
+        let d = Daemon::start(&["plain+"]).await;
+        let repo = task_repo(&d, "repo", "[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\nrisk = [\"release.txt\"]\n[scripts]\nsetup = \"sleep 2\"\n");
+        let (c, _) = d.client().await;
+        c.request(Request::SetSettings { patch: serde_json::json!({"autonomy": autonomy}) }).await.unwrap();
+        d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+        let Response::Task { task } = c.request(new_task(&repo, "Package it", vec![], Some(land))).await.unwrap() else { panic!() };
+        let first = task_until(&c, &task.id, "gets a session", |t| t.session.is_some()).await;
+        let ws = PathBuf::from(list(&c).await.into_iter().find(|x| Some(x.id) == first.session).unwrap().cwd);
+        std::fs::write(ws.join("release.txt"), "package it\n").unwrap();
+        let done = task_until(&c, &task.id, "is decided", |t| t.state.finished() || matches!(t.state, TaskState::Review | TaskState::Landing)).await;
+        assert_eq!(done.notes.iter().any(|n| n.text.starts_with("It touches risky code") && n.text.ends_with("before you merge")), goes_on, "{land} {autonomy}: {:?}", done.notes);
+        assert_eq!(done.state != TaskState::Review, goes_on, "{land} {autonomy}: {:?}", done.ask);
+    }
+}
+
+#[tokio::test]
 async fn finished_work_its_agent_calls_already_done_is_landed_not_dropped() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;
