@@ -18,6 +18,7 @@ const SHOT_WIDE: f32 = 520.;
 const SHOT_LEAVES: f32 = 430.;
 const SHOT_LEAST: f32 = 240.;
 const SHOT_MOST: f32 = 620.;
+const SHOT_BUSY: f32 = 360.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Part {
@@ -337,7 +338,8 @@ impl Shell {
             _ => {
                 let said: Vec<(u64, String)> = t.notes.iter().filter(|n| n.by == "you").map(|n| (n.at_ms, n.text.clone())).collect();
                 let steps = super::screen::latest(&look, &said, LATEST, super::now_ms(), &p);
-                let el = v_flex().w_full().gap(theme::z(16.)).children(self.big_screen(t)).children(steps).into_any_element();
+                let looks = self.stage_pictures(t, &t.shots, None, &p, cx).map(|x| pieces(&p, vec![x]));
+                let el = v_flex().w_full().gap(theme::z(16.)).children(self.big_screen(t)).children(looks).children(steps).into_any_element();
                 match self.steering().is_some() {
                     true => Body::Steers(el, self.steer_box(t, cx)),
                     false => Body::Scrolls(el),
@@ -600,15 +602,19 @@ impl Shell {
         let checks = self.stage_checks(t, &p);
         let (first, checks) = if t.state == TaskState::Review { (checks, None) } else { (None, checks) };
         all.extend(first);
+        let looks = self.stage_pictures(t, &pictures, swatched.then(|| t.options[shown].label.as_str()), &p, cx);
+        let busy = super::live::busy(t.state);
+        let (looks, later) = if busy { (None, looks) } else { (looks, None) };
+        all.extend(looks);
         let why = why_of(t).unwrap_or_default();
         let led = !why.is_empty();
         all.extend(self.long_why(t, cx));
-        let busy = super::live::busy(t.state);
         if busy && let Some(view) = self.big_screen(t) {
             all.push(("Its computer".into(), None, view));
         } else if busy && let Some(feed) = t.session.and_then(|s| self.feed_el(s, 14)) {
             all.push(("Latest steps".into(), None, page_card(&p).py(theme::z(12.)).child(feed).into_any_element()));
         }
+        all.extend(later);
         let did = self.told_result(t);
         let same = led && did.trim().starts_with(why.trim().chars().take(60).collect::<String>().as_str());
         if !did.trim().is_empty() && !same && !busy && !matches!(t.state, TaskState::Draft | TaskState::Ready) {
@@ -616,12 +622,8 @@ impl Shell {
             let (side, body) = self.told_long(t, "found", &did, brief, cx);
             all.push((if t.changes.is_empty() { "What it found" } else { "What it did" }.into(), side, body));
         }
-        let looks = self.stage_pictures(t, &pictures, swatched.then(|| t.options[shown].label.as_str()), &p, cx);
-        let (first, last) = if t.state.finished() || swatched { (looks, None) } else { (None, looks) };
-        all.extend(first);
         all.extend(self.stage_review(t, &p, cx));
         all.extend(checks);
-        all.extend(last);
         let spec = super::goal::purpose(&t.spec);
         let spec = spec.as_str();
         if !t.walk && !spec.is_empty() && spec != t.title.trim() {
@@ -924,18 +926,25 @@ impl Shell {
         let shot = self.shot_src(&pictures[at]);
         let (screen, _) = picture_of(&pictures[at]);
         let name = caption.map_or(screen, str::to_owned);
-        let pick = |this: &mut Self, i: usize, _: &mut Window, cx: &mut Context<Self>| {
-            this.stage_shot = Some(i);
-            cx.notify();
+        let turned = pictures.clone();
+        let pick = move |this: &mut Self, i: usize, _: &mut Window, cx: &mut Context<Self>| {
+            let Focus::Task(_) = this.stage_focus() else { return };
+            this.turn_page(&turned, at, i, if i < at { -1. } else { 1. }, cx);
         };
         let marked = self.viewer.of(&t.id).len();
         let (copied, id, all) = (pictures[at].clone(), t.id.clone(), pictures.clone());
         let (big, every) = (t.id.clone(), pictures.clone());
+        let filled = (t.id.clone(), pictures.clone());
         let side = h_flex()
             .flex_shrink_0()
             .gap(theme::z(4.))
             .items_center()
-            .children(self.picture_sizes("stage", &pictures, at, pick, cx))
+            .children(super::viewer::count_of(&pictures, at).map(|n| div().pr(theme::z(6.)).set(Type::Body).font_features(theme::tabular()).text_color(p.secondary).child(n)))
+            .children(self.picture_sizes("stage", &pictures, at, pick.clone(), cx))
+            .child(super::cards::icon_button(p, "stage-fill".into(), "maximize-2").aria_label("Maximize").tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Maximize").build(w, cx)).on_click(cx.listener(move |this, _, _, cx| {
+                this.open_viewer(filled.0.clone(), filled.1.clone(), at, cx);
+                this.fill_viewer(true, cx);
+            })))
             .child(super::cards::icon_button(p, "stage-copy".into(), "copy").aria_label("Copy picture").tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Copy picture").build(w, cx)).on_click(cx.listener(move |this, _, _, cx| this.copy_picture(&copied, cx))))
             .child(
                 theme::button(p, "stage-comment", if marked > 0 { format!("Comment, {marked} unsent") } else { "Comment".to_owned() }, None, theme::ButtonKind::Secondary)
@@ -943,28 +952,72 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(id.clone(), all.clone(), at, cx))),
             )
             .into_any_element();
+        self.viewer.page_shows.set(true);
+        let busy = super::live::busy(t.state);
         let wide = Some(self.viewer.page_w.get() / f32::from(theme::z(1.))).filter(|w| *w > 0.).unwrap_or(SHOT_WIDE);
-        let tall = (self.viewport.1 / f32::from(theme::z(1.)) - SHOT_LEAVES).clamp(SHOT_LEAST, SHOT_MOST);
-        let (w, h) = super::viewer::fit(self.shot_shape(&pictures[at]).unwrap_or((1440, 900)), (wide - MAT_PAD * 2., tall - MAT_PAD * 2.));
-        let body = v_flex().relative().w_full().gap(theme::z(10.)).child(super::stage::width_of(self.viewer.page_w.clone())).children(self.picture_strip("stage", Some(&t.id), &pictures, at, pick, cx)).child(
-            div()
-                .id("stage-shot")
-                .test_support()
-                .aria_label("Open the picture")
-                .w_full()
-                .h(theme::z(h + MAT_PAD * 2.))
-                .relative()
-                .rounded(theme::z(MAT))
-                .overflow_hidden()
-                .bg(p.fill)
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(big.clone(), every.clone(), at, cx)))
-                .when(shot.is_none(), |d| d.flex().items_center().justify_center().set(Type::Subheadline).text_color(p.secondary).child("Loading…"))
-                .when(shot.is_some(), |d| d.child(div().absolute().inset_0().child(self.mat_el(MAT, cx))))
-                .children(shot.map(|src| {
-                    div().absolute().inset_0().flex().items_center().justify_center().child(div().w(theme::z(w)).h(theme::z(h)).rounded(theme::z(theme::nested(MAT, MAT_PAD))).overflow_hidden().bg(p.window).shadow_md().child(img(src).size_full().object_fit(ObjectFit::Contain)))
-                })),
-        );
+        let tall = (self.viewport.1 / f32::from(theme::z(1.)) - SHOT_LEAVES).clamp(SHOT_LEAST, if busy { SHOT_BUSY } else { SHOT_MOST });
+        let leaf = |path: &str| {
+            let (w, h) = super::viewer::fit(self.shot_shape(path).unwrap_or((1440, 900)), (wide - MAT_PAD * 2., tall - MAT_PAD * 2.));
+            let el = match self.shot_src(path) {
+                Some(src) => div().w(theme::z(w)).h(theme::z(h)).rounded(theme::z(theme::nested(MAT, MAT_PAD))).overflow_hidden().bg(p.window).shadow_md().child(img(src).size_full().object_fit(ObjectFit::Contain)),
+                None => div().set(Type::Subheadline).text_color(p.secondary).child("Loading…"),
+            };
+            (div().absolute().top_0().size_full().flex().items_center().justify_center().child(el), h)
+        };
+        let (coming, h) = leaf(&pictures[at]);
+        let slide = self.viewer.slide.leaving().filter(|(from, ..)| pictures.iter().any(|p| p == from));
+        let across = |by: f32| px(by * wide * f32::from(theme::z(1.)));
+        let tall = slide.map_or(h, |(from, ..)| h.max(leaf(from).1));
+        let leaving = slide.map(|(from, _, out)| leaf(from).0.left(across(out)));
+        let coming = coming.left(across(slide.map_or(0., |(_, to, _)| to)));
+        let many = screens.len() > 1;
+        let step = |by: isize| {
+            let pictures = pictures.clone();
+            move |this: &mut Self, cx: &mut Context<Self>| {
+                let to = super::viewer::along(&pictures, at, by);
+                this.turn_page(&pictures, at, to, by as f32, cx);
+            }
+        };
+        let (back, on, left, right) = (step(-1), step(1), step(-1), step(1));
+        let focus = self.viewer.page_focus.clone();
+        let body = v_flex()
+            .relative()
+            .w_full()
+            .gap(theme::z(10.))
+            .track_focus(&self.viewer.page_focus)
+            .key_context("Pictures")
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+            .on_action(cx.listener(move |this, _: &crate::PicturePrevious, _, cx| left(this, cx)))
+            .on_action(cx.listener(move |this, _: &crate::PictureNext, _, cx| right(this, cx)))
+            .child(super::stage::width_of(self.viewer.page_w.clone()))
+            .children(self.picture_strip("stage", Some(&t.id), &pictures, at, pick, cx))
+            .child(
+                div()
+                    .id("stage-shot")
+                    .test_support()
+                    .aria_label("Open the picture")
+                    .w_full()
+                    .h(theme::z(tall + MAT_PAD * 2.))
+                    .relative()
+                    .rounded(theme::z(MAT))
+                    .overflow_hidden()
+                    .bg(p.fill)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_viewer(big.clone(), every.clone(), at, cx)))
+                    .when(shot.is_some(), |d| d.child(div().absolute().inset_0().child(self.mat_el(MAT, cx))))
+                    .children(leaving)
+                    .child(coming)
+                    .when(many, |d| {
+                        d.child(div().absolute().left(theme::z(8.)).top_0().bottom_0().flex().items_center().child(super::viewer::turn(p, "stage-before", false).on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            back(this, cx);
+                        }))))
+                        .child(div().absolute().right(theme::z(8.)).top_0().bottom_0().flex().items_center().child(super::viewer::turn(p, "stage-next", true).on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            on(this, cx);
+                        }))))
+                    }),
+            );
         Some((name.into(), Some(side), body.into_any_element()))
     }
 }

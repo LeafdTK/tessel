@@ -1,13 +1,15 @@
 use super::stage::Focus;
 use super::task_page::{picture_of, screens_of};
 use super::*;
+use crate::motion::{PANEL, Spring};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 
 const BAR_H: f32 = 52.;
-const BAR_WIDE: f32 = 700.;
+const BAR_WIDE: f32 = 860.;
+const BAR_COUNTS: f32 = 660.;
 const STRIP_H: f32 = 74.;
 const SIDE_W: f32 = 300.;
 const AROUND: f32 = 20.;
@@ -15,6 +17,12 @@ const PIN: f32 = 22.;
 const LIGHTS_W: f32 = 64.;
 const THUMB_LEAST: f32 = 44.;
 const THUMB_MOST: f32 = 88.;
+const AROUND_FULL: f32 = 8.;
+const NUDGE: f32 = 48.;
+const PAN_FROM: f32 = 4.;
+const CLICK_WAIT: std::time::Duration = std::time::Duration::from_millis(280);
+const CLOSEST: f32 = 4.;
+const STEPS: [f32; 13] = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1., 1.25, 1.5, 2., 2.5, 3., CLOSEST];
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Spot {
@@ -29,7 +37,62 @@ struct Open {
     task: String,
     pictures: Vec<String>,
     at: usize,
-    whole: bool,
+    zoom: Option<f32>,
+    full: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    shape: (f32, f32),
+    fitted: f32,
+    scale: f32,
+    pad: f32,
+}
+
+struct Pan {
+    from: Point<Pixels>,
+    offset: Point<Pixels>,
+    moved: bool,
+}
+
+pub(crate) struct Slide {
+    from: Option<String>,
+    way: f32,
+    along: Spring,
+}
+
+impl Slide {
+    fn begin(&mut self, from: String, way: f32) {
+        self.from = Some(from);
+        self.way = way;
+        self.along = Spring::unit(0.);
+        self.along.to(1., PANEL);
+    }
+
+    fn stop(&mut self) {
+        self.from = None;
+        self.along.snap(1.);
+    }
+
+    pub(crate) fn is_moving(&self) -> bool {
+        self.from.is_some()
+    }
+
+    pub(crate) fn step(&mut self, dt: f32, reduced: bool) -> bool {
+        if self.from.is_none() {
+            return false;
+        }
+        let still = self.along.step(dt, reduced);
+        if !still {
+            self.from = None;
+        }
+        still
+    }
+
+    pub(crate) fn leaving(&self) -> Option<(&str, f32, f32)> {
+        let left = 1. - self.along.value().clamp(0., 1.);
+        self.from.as_deref().map(|f| (f, self.way * left, self.way * (left - 1.)))
+    }
 }
 
 struct Writing {
@@ -49,6 +112,15 @@ pub(crate) struct Viewer {
     refocus: bool,
     shown: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) page_w: Rc<Cell<f32>>,
+    pub(crate) slide: Slide,
+    room: gpui_kit::ScrollHandle,
+    strips: [gpui_kit::ScrollHandle; 2],
+    seen: Cell<Seen>,
+    pan: Option<Pan>,
+    clicks: u64,
+    pub(crate) page_focus: FocusHandle,
+    page_wants: bool,
+    pub(crate) page_shows: Cell<bool>,
 }
 
 fn across(x: f32) -> &'static str {
@@ -93,6 +165,54 @@ pub(crate) fn fit(shape: (u32, u32), room: (f32, f32)) -> (f32, f32) {
     (w * by, h * by)
 }
 
+pub(crate) fn along(pictures: &[String], at: usize, by: isize) -> usize {
+    let screens = screens_of(pictures);
+    let (name, wide) = picture_of(&pictures[at]);
+    let here = screens.iter().position(|i| picture_of(&pictures[*i]).0 == name).unwrap_or(0);
+    let to = (here as isize + by).rem_euclid(screens.len().max(1) as isize) as usize;
+    let next = screens.get(to).copied().unwrap_or(0);
+    let called = picture_of(&pictures[next]).0;
+    pictures.iter().position(|p| picture_of(p) == (called.clone(), wide)).unwrap_or(next)
+}
+
+pub(crate) fn count_of(pictures: &[String], at: usize) -> Option<String> {
+    let screens = screens_of(pictures);
+    let name = picture_of(&pictures[at]).0;
+    let nth = screens.iter().position(|i| picture_of(&pictures[*i]).0 == name)? + 1;
+    (screens.len() > 1).then(|| format!("{nth} of {}", screens.len()))
+}
+
+fn way(from: usize, to: usize) -> f32 {
+    if to < from { -1. } else { 1. }
+}
+
+fn stepped(scale: f32, fitted: f32, closer: bool) -> Option<f32> {
+    let next = if closer { STEPS.iter().copied().find(|s| *s > scale * 1.01).unwrap_or(CLOSEST) } else { STEPS.iter().rev().copied().find(|s| *s < scale * 0.99).unwrap_or(0.) };
+    zoomed(next, fitted)
+}
+
+fn zoomed(to: f32, fitted: f32) -> Option<f32> {
+    (to > fitted * 1.001).then(|| to.min(CLOSEST.max(fitted)))
+}
+
+fn held(at: f32, offset: f32, view: f32, was: f32, now: f32, pad: f32) -> f32 {
+    let whole = |img: f32| (img + pad * 2.).max(view);
+    let start = |img: f32| (whole(img) - img) / 2.;
+    let on = (at - offset - start(was)) / was.max(1.);
+    (at - start(now) - on * now).clamp(view - whole(now), 0.)
+}
+
+pub(crate) fn turn(p: &Palette, id: &'static str, next: bool) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
+    let (glyph, name) = if next { ("chevron-right", "Next picture") } else { ("chevron-left", "Previous picture") };
+    super::cards::icon_button(p, id.to_owned(), glyph)
+        .aria_label(name)
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.separator)
+        .shadow_sm()
+        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx))
+}
+
 impl Viewer {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         Self {
@@ -105,6 +225,15 @@ impl Viewer {
             refocus: false,
             shown: Default::default(),
             page_w: Default::default(),
+            slide: Slide { from: None, way: 1., along: Spring::unit(1.) },
+            room: Default::default(),
+            strips: Default::default(),
+            seen: Default::default(),
+            pan: None,
+            clicks: 0,
+            page_focus: cx.focus_handle(),
+            page_wants: false,
+            page_shows: Default::default(),
         }
     }
 
@@ -132,6 +261,45 @@ impl Viewer {
         if std::mem::take(&mut self.refocus) && self.open.is_some() {
             window.focus(&self.focus, cx);
         }
+        if self.page_wants && self.page_shows.get() && self.open.is_none() {
+            self.page_wants = false;
+            window.focus(&self.page_focus, cx);
+        }
+    }
+
+    pub(crate) fn leave_page(&mut self) {
+        self.page_shows.set(false);
+        self.page_wants = true;
+        self.slide.stop();
+    }
+
+    pub(crate) fn strip_shows(&self, id: &str, pictures: &[String], at: usize) {
+        let name = picture_of(&pictures[at]).0;
+        if let Some(i) = screens_of(pictures).iter().position(|i| picture_of(&pictures[*i]).0 == name) {
+            self.strips[usize::from(id == "viewer")].scroll_to_item(i);
+        }
+    }
+
+    fn fit_again(&mut self) {
+        if let Some(o) = self.open.as_mut() {
+            o.zoom = None;
+        }
+        self.pan = None;
+        self.room.set_offset(Point::default());
+    }
+
+    fn zoom_to(&mut self, to: Option<f32>, at: Option<Point<Pixels>>) {
+        let seen = self.seen.get();
+        let b = self.room.bounds();
+        let now = to.unwrap_or(seen.fitted);
+        let at = at.map_or_else(|| point(b.size.width / 2., b.size.height / 2.), |at| at - b.origin);
+        let off = self.room.offset();
+        let one = |at: Pixels, off: Pixels, view: Pixels, len: f32| px(held(f32::from(at), f32::from(off), f32::from(view), len * seen.scale, len * now, seen.pad));
+        self.room.set_offset(point(one(at.x, off.x, b.size.width, seen.shape.0), one(at.y, off.y, b.size.height, seen.shape.1)));
+        self.seen.set(Seen { scale: now, ..seen });
+        if let Some(o) = self.open.as_mut() {
+            o.zoom = to;
+        }
     }
 }
 
@@ -145,15 +313,116 @@ impl Shell {
         if pictures.is_empty() {
             return;
         }
-        self.viewer.open = Some(Open { task, at: at.min(pictures.len() - 1), pictures, whole: true });
+        self.viewer.open = Some(Open { task, at: at.min(pictures.len() - 1), pictures, zoom: None, full: false });
         self.viewer.writing = None;
         self.viewer.refocus = true;
+        self.viewer.slide.stop();
+        self.viewer.fit_again();
+        if let Some(o) = self.viewer.open.as_ref() {
+            self.viewer.strip_shows("viewer", &o.pictures, o.at);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn fill_viewer(&mut self, full: bool, cx: &mut Context<Self>) {
+        if let Some(o) = self.viewer.open.as_mut() {
+            o.full = full;
+        }
+        self.viewer.fit_again();
+        self.viewer.refocus = true;
+        cx.notify();
+    }
+
+    fn viewer_full(&self) -> bool {
+        self.viewer.open.as_ref().is_some_and(|o| o.full)
+    }
+
+    pub(crate) fn zoom_step(&mut self, closer: bool, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let seen = self.viewer.seen.get();
+        self.viewer.zoom_to(stepped(seen.scale, seen.fitted, closer), at);
+        cx.notify();
+    }
+
+    fn zoom_by(&mut self, by: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let seen = self.viewer.seen.get();
+        self.viewer.zoom_to(zoomed(seen.scale * by, seen.fitted), Some(at));
+        cx.notify();
+    }
+
+    pub(crate) fn zoom_fit(&mut self, cx: &mut Context<Self>) {
+        self.viewer.fit_again();
+        cx.notify();
+    }
+
+    fn zoom_toggle(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let seen = self.viewer.seen.get();
+        let to = if self.viewer.open.as_ref().is_some_and(|o| o.zoom.is_some()) { None } else { zoomed(1., seen.fitted).or(Some(2.)) };
+        self.viewer.zoom_to(to, Some(at));
+        cx.notify();
+    }
+
+    fn picture_clicked(&mut self, ev: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewer.clicks += 1;
+        if self.viewer.pan.take().is_some_and(|p| p.moved) {
+            return;
+        }
+        if ev.click_count() > 1 {
+            if self.viewer.writing.as_ref().is_some_and(|w| w.id.is_none()) && self.viewer.input.read(cx).value().trim().is_empty() {
+                self.stop_spot(window, cx);
+            }
+            if ev.click_count() == 2 {
+                self.zoom_toggle(ev.position(), cx);
+            }
+            return;
+        }
+        let b = self.viewer.shown.get();
+        let at = ev.position() - b.origin;
+        let (x, y) = (f32::from(at.x) / f32::from(b.size.width).max(1.), f32::from(at.y) / f32::from(b.size.height).max(1.));
+        if !self.viewer_full() {
+            return self.mark_spot(x, y, window, cx);
+        }
+        let click = self.viewer.clicks;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(CLICK_WAIT).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.viewer.clicks == click && this.viewer_full() {
+                    this.mark_spot(x, y, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn pan_starts(&mut self, at: Point<Pixels>) {
+        let zoomed = self.viewer.open.as_ref().is_some_and(|o| o.zoom.is_some());
+        self.viewer.pan = zoomed.then(|| Pan { from: at, offset: self.viewer.room.offset(), moved: false });
+    }
+
+    fn pan_moves(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(pan) = self.viewer.pan.as_mut() else { return };
+        let by = at - pan.from;
+        pan.moved |= f32::from(by.x).hypot(f32::from(by.y)) > PAN_FROM;
+        if pan.moved {
+            let (max, to) = (self.viewer.room.max_offset(), pan.offset + by);
+            self.viewer.room.set_offset(point(to.x.clamp(-max.x, px(0.)), to.y.clamp(-max.y, px(0.))));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn turn_page(&mut self, pictures: &[String], from: usize, to: usize, way: f32, cx: &mut Context<Self>) {
+        self.stage_shot = Some(to);
+        if from != to {
+            self.viewer.slide.begin(pictures[from].clone(), way);
+            self.viewer.strip_shows("stage", pictures, to);
+        }
         cx.notify();
     }
 
     pub(crate) fn viewer_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.viewer.writing.is_some() {
             self.stop_spot(window, cx);
+        } else if self.viewer_full() {
+            self.fill_viewer(false, cx);
         } else {
             self.close_viewer(cx);
         }
@@ -165,28 +434,31 @@ impl Shell {
             && t.id == o.task
         {
             self.stage_shot = Some(o.at);
+            self.viewer.page_wants = true;
         }
+        self.viewer.slide.stop();
         cx.notify();
     }
 
-    fn show_picture(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_picture(&mut self, at: usize, turned: Option<f32>, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_spot(window, cx);
-        if let Some(o) = self.viewer.open.as_mut() {
-            o.at = at.min(o.pictures.len().saturating_sub(1));
+        self.viewer.clicks += 1;
+        let Some(o) = self.viewer.open.as_mut() else { return };
+        let was = std::mem::replace(&mut o.at, at.min(o.pictures.len().saturating_sub(1)));
+        let (from, to) = (o.pictures[was].clone(), o.at);
+        if was != to {
+            self.viewer.slide.begin(from, turned.unwrap_or_else(|| way(was, to)));
+            self.viewer.fit_again();
+        }
+        if let Some(o) = self.viewer.open.as_ref() {
+            self.viewer.strip_shows("viewer", &o.pictures, to);
         }
         cx.notify();
     }
 
     pub(crate) fn step_picture(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(o) = self.viewer.open.as_ref() else { return };
-        let screens = screens_of(&o.pictures);
-        let (name, wide) = picture_of(&o.pictures[o.at]);
-        let here = screens.iter().position(|i| picture_of(&o.pictures[*i]).0 == name).unwrap_or(0);
-        let to = (here as isize + by).rem_euclid(screens.len().max(1) as isize) as usize;
-        let next = screens.get(to).copied().unwrap_or(0);
-        let called = picture_of(&o.pictures[next]).0;
-        let same = o.pictures.iter().position(|p| picture_of(p) == (called.clone(), wide)).unwrap_or(next);
-        self.show_picture(same, window, cx);
+        let Some(to) = self.viewer.open.as_ref().map(|o| along(&o.pictures, o.at, by)) else { return };
+        self.show_picture(to, Some(by as f32), window, cx);
     }
 
     pub(crate) fn copy_picture(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -203,7 +475,8 @@ impl Shell {
 
     pub(crate) fn mark_spot(&mut self, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_spot(window, cx);
-        let Some(o) = self.viewer.open.as_ref() else { return };
+        let Some(o) = self.viewer.open.as_mut() else { return };
+        o.full = false;
         self.viewer.writing = Some(Writing { path: o.pictures[o.at].clone(), x: x.clamp(0., 1.), y: y.clamp(0., 1.), id: None });
         self.viewer.input.update(cx, |s, cx| {
             s.set_value("", window, cx);
@@ -219,7 +492,11 @@ impl Shell {
         if let Some(at) = pictures.iter().position(|p| *p == s.path)
             && let Some(o) = self.viewer.open.as_mut()
         {
-            o.at = at;
+            o.full = false;
+            if std::mem::replace(&mut o.at, at) != at {
+                self.viewer.slide.stop();
+                self.viewer.fit_again();
+            }
         }
         self.viewer.writing = Some(Writing { path: s.path, x: s.x, y: s.y, id: Some(id) });
         self.viewer.input.update(cx, |i, cx| {
@@ -326,7 +603,7 @@ impl Shell {
         }
         let screen = picture_of(&pictures[at]).0;
         let spots = task.map_or(&[][..], |t| self.viewer.of(t));
-        let mut strip = h_flex().id(SharedString::from(format!("{id}-strip"))).test_support().w_full().gap(theme::z(6.)).items_start().overflow_x_scroll();
+        let mut strip = h_flex().id(SharedString::from(format!("{id}-strip"))).test_support().w_full().gap(theme::z(6.)).items_start().overflow_x_scroll().track_scroll(&self.viewer.strips[usize::from(id == "viewer")]);
         for i in screens {
             let path = &pictures[i];
             let called = picture_of(path).0;
@@ -366,14 +643,17 @@ impl Shell {
         let shape = self.shot_shape(&path).unwrap_or((1440, 900));
         let screens = screens_of(&o.pictures);
         let screen = picture_of(&path).0;
-        let nth = screens.iter().position(|i| picture_of(&o.pictures[*i]).0 == screen).unwrap_or(0) + 1;
         let view = window.viewport_size();
         let z = |v: f32| f32::from(theme::z(v));
-        let strip_h = if screens.len() > 1 { STRIP_H } else { AROUND };
-        let room = (f32::from(view.width) - z(SIDE_W + AROUND * 2.), f32::from(view.height) - z(BAR_H + strip_h + AROUND));
-        let fitted = fit(shape, room);
-        let smaller = fitted.0 + 1. < shape.0 as f32;
-        let (w, h) = if o.whole { fitted } else { (shape.0 as f32, shape.1 as f32) };
+        let (side_w, around) = if o.full { (0., AROUND_FULL) } else { (SIDE_W, AROUND) };
+        let strip_h = if screens.len() > 1 && !o.full { STRIP_H } else { around };
+        let room = (f32::from(view.width) - z(side_w + around * 2.), f32::from(view.height) - z(BAR_H + strip_h + around));
+        let whole = (shape.0 as f32, shape.1 as f32);
+        let fitted = fit(shape, room).0 / whole.0.max(1.);
+        let scale = o.zoom.map_or(fitted, |s| s.max(fitted));
+        self.viewer.seen.set(Seen { shape: whole, fitted, scale, pad: z(around) });
+        let (w, h) = (whole.0 * scale, whole.1 * scale);
+        let coming = self.viewer.slide.leaving().map(|(_, off, _)| off);
         let spots = self.viewer.of(&o.task);
         let total = spots.len();
         let writing = self.viewer.writing.as_ref();
@@ -396,10 +676,9 @@ impl Shell {
             .when_some(self.shot_src(&path), |d, src| d.child(div().absolute().inset_0().child(img(src).size_full().object_fit(ObjectFit::Contain))))
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let b = this.viewer.shown.get();
-                let at = ev.position() - b.origin;
-                this.mark_spot(f32::from(at.x) / f32::from(b.size.width).max(1.), f32::from(at.y) / f32::from(b.size.height).max(1.), window, cx);
+                this.picture_clicked(ev, window, cx);
             }))
+            .when_some(coming, |d, off| d.left(px(off * z(NUDGE))).opacity(1. - off.abs()))
             .children(spots.iter().filter(|s| s.path == path).map(|s| {
                 let id = s.id;
                 let on = writing.is_some_and(|w| w.id == Some(id));
@@ -410,7 +689,7 @@ impl Shell {
             }))
             .children(writing.filter(|w| w.id.is_none() && w.path == path).map(|w| at_spot(w.x, w.y).child(pin(&p, (total + 1).to_string(), true))));
         let icon = |id: &str, icon: &str, name: &'static str| super::cards::icon_button(&p, id.to_owned(), icon).aria_label(name).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx));
-        let tight = f32::from(view.width) - z(SIDE_W) < z(BAR_WIDE);
+        let tight = f32::from(view.width) - z(side_w) < z(BAR_WIDE);
         let tool = |id: &'static str, glyph: &str, name: &'static str| if tight { icon(id, glyph, name) } else { theme::button(&p, id, name, None, theme::ButtonKind::Ghost).test_support() };
         let refer = reference(&path);
         let copied = path.clone();
@@ -423,28 +702,62 @@ impl Shell {
             .gap(theme::z(10.))
             .items_center()
             .child(div().min_w_0().truncate().set(Type::Headline).text_color(p.label).child(screen))
-            .when(screens.len() > 1, |d| {
-                d.child(div().flex_shrink_0().set(Type::Body).font_features(theme::tabular()).text_color(p.secondary).child(format!("{nth} of {}", screens.len())))
-                    .child(h_flex().flex_shrink_0().child(icon("viewer-before", "chevron-left", "Previous screen").on_click(cx.listener(|this, _, window, cx| this.step_picture(-1, window, cx)))).child(icon("viewer-next", "chevron-right", "Next screen").on_click(cx.listener(|this, _, window, cx| this.step_picture(1, window, cx)))))
+            .when_some(count_of(&o.pictures, o.at), |d, count| {
+                d.when(f32::from(view.width) - z(side_w) >= z(BAR_COUNTS), |d| d.child(div().flex_shrink_0().set(Type::Body).font_features(theme::tabular()).text_color(p.secondary).child(count)))
+                    .child(h_flex().flex_shrink_0().child(icon("viewer-before", "chevron-left", "Previous picture").on_click(cx.listener(|this, _, window, cx| this.step_picture(-1, window, cx)))).child(icon("viewer-next", "chevron-right", "Next picture").on_click(cx.listener(|this, _, window, cx| this.step_picture(1, window, cx)))))
             })
             .child(div().flex_1())
-            .children(self.picture_sizes("viewer", &o.pictures, o.at, |this, i, window, cx| this.show_picture(i, window, cx), cx))
-            .when(smaller || !o.whole, |d| {
-                d.child(theme::button(&p, "viewer-zoom", if o.whole { "Full size" } else { "Fit" }, None, theme::ButtonKind::Ghost).test_support().on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(o) = this.viewer.open.as_mut() {
-                        o.whole = !o.whole;
-                    }
-                    cx.notify();
-                })))
-            })
+            .children(self.picture_sizes("viewer", &o.pictures, o.at, |this, i, window, cx| this.show_picture(i, None, window, cx), cx))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .child(icon("viewer-farther", "zoom-out", "Zoom out").on_click(cx.listener(|this, _, _, cx| this.zoom_step(false, None, cx))))
+                    .child(theme::button(&p, "viewer-fit", format!("{:.0}%", scale * 100.), None, theme::ButtonKind::Ghost).w(theme::z(52.)).px_0().font_features(theme::tabular()).tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Fit").build(w, cx)).on_click(cx.listener(|this, _, _, cx| this.zoom_fit(cx))).test_support())
+                    .child(icon("viewer-closer", "zoom-in", "Zoom in").on_click(cx.listener(|this, _, _, cx| this.zoom_step(true, None, cx)))),
+            )
             .child(tool("viewer-copy", "copy", "Copy picture").on_click(cx.listener(move |this, _, _, cx| this.copy_picture(&copied, cx))))
             .child(tool("viewer-copy-reference", "link", "Copy reference").on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(refer.clone()))));
+        let full = o.full;
+        let bar = bar.child(icon("viewer-fill", if full { "minimize-2" } else { "maximize-2" }, if full { "Minimize" } else { "Maximize" }).on_click(cx.listener(move |this, _, window, cx| {
+            this.keep_spot(window, cx);
+            this.fill_viewer(!full, cx);
+        })));
         let close = icon("viewer-close", "x", "Close").on_click(cx.listener(|this, _, window, cx| {
             this.keep_spot(window, cx);
             this.close_viewer(cx);
         }));
-        let stage = div().id("viewer-room").flex_1().min_h_0().w_full().overflow_scroll().child(div().min_w_full().min_h_full().flex().items_center().justify_center().when(!o.whole, |d| d.w(px(w + z(AROUND * 2.))).h(px(h + z(AROUND * 2.)))).child(picture));
-        let strip = self.picture_strip("viewer", Some(&o.task), &o.pictures, o.at, |this, i, window, cx| this.show_picture(i, window, cx), cx);
+        let (bar, close) = if full { (bar.child(close), None) } else { (bar, Some(close)) };
+        let pad = z(around) * 2.;
+        let stage = div().id("viewer-room").test_support().flex_1().min_h_0().w_full().overflow_scroll().track_scroll(&self.viewer.room).child(
+            div()
+                .id("viewer-ground")
+                .min_w_full()
+                .min_h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(o.zoom.is_some(), |d| d.w(px(w + pad)).h(px(h + pad)))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, _| this.pan_starts(ev.position)))
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        this.pan_moves(ev.position, cx);
+                    }
+                }))
+                .on_pinch(cx.listener(|this, ev: &gpui_kit::PinchEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.zoom_by((1. + ev.delta).clamp(0.5, 2.), ev.position, cx);
+                }))
+                .on_scroll(cx.listener(|this, ev: &gpui_kit::ScrollEvent, window, cx| {
+                    if ev.modifiers.platform {
+                        cx.stop_propagation();
+                        let by = f32::from(ev.delta.pixel_delta(window.line_height()).y);
+                        this.zoom_by((by / 200.).clamp(-0.5, 0.5).exp(), ev.position, cx);
+                    }
+                }))
+                .child(picture),
+        );
+        let strip = self.picture_strip("viewer", Some(&o.task), &o.pictures, o.at, |this, i, window, cx| this.show_picture(i, None, window, cx), cx);
         let mut notes = v_flex().id("viewer-notes").flex_1().min_h_0().w_full().overflow_y_scroll().px(theme::z(16.)).pb(theme::z(16.)).gap(theme::z(4.));
         for s in spots {
             notes = notes.child(if writing.is_some_and(|w| w.id == Some(s.id)) { self.writing_spot(number(s), true, cx) } else { self.spot_row(s, number(s), cx) });
@@ -468,7 +781,7 @@ impl Shell {
             .bg(p.window)
             .border_l_1()
             .border_color(p.separator)
-            .child(h_flex().h(theme::z(BAR_H)).flex_shrink_0().pl(theme::z(16.)).pr(theme::z(10.)).items_center().child(div().flex_1().set(Type::Headline).text_color(p.label).child("Changes")).child(close))
+            .child(h_flex().h(theme::z(BAR_H)).flex_shrink_0().pl(theme::z(16.)).pr(theme::z(10.)).items_center().child(div().flex_1().set(Type::Headline).text_color(p.label).child("Changes")).children(close))
             .child(notes)
             .child(div().flex_shrink_0().p(theme::z(16.)).border_t_1().border_color(p.separator).child(theme::button(&p, "viewer-send", send, None, theme::when(unsent > 0, theme::ButtonKind::Primary)).w_full().test_support().on_click(cx.listener(|this, _, window, cx| this.send_spots(window, cx)))));
         Some(
@@ -487,8 +800,15 @@ impl Shell {
                 .on_action(cx.listener(|this, _: &crate::ViewerPrevious, window, cx| this.step_picture(-1, window, cx)))
                 .on_action(cx.listener(|this, _: &crate::ViewerNext, window, cx| this.step_picture(1, window, cx)))
                 .on_action(cx.listener(|this, _: &crate::ViewerCopy, _, cx| this.copy_shown(cx)))
-                .child(v_flex().flex_1().min_w_0().h_full().child(div().w_full().pl(px(LIGHTS_W)).child(bar)).child(stage).child(div().w_full().flex_shrink_0().h(theme::z(strip_h)).px(theme::z(AROUND)).pt(theme::z(14.)).children(strip)))
-                .child(side)
+                .on_action(cx.listener(|this, _: &crate::ViewerCloser, _, cx| this.zoom_step(true, None, cx)))
+                .on_action(cx.listener(|this, _: &crate::ViewerFarther, _, cx| this.zoom_step(false, None, cx)))
+                .on_action(cx.listener(|this, _: &crate::ViewerFit, _, cx| this.zoom_fit(cx)))
+                .on_action(cx.listener(|this, _: &crate::ViewerFill, window, cx| {
+                    this.keep_spot(window, cx);
+                    this.fill_viewer(!this.viewer_full(), cx);
+                }))
+                .child(v_flex().flex_1().min_w_0().h_full().child(div().w_full().pl(px(LIGHTS_W)).child(bar)).child(stage).child(div().w_full().flex_shrink_0().h(theme::z(strip_h)).px(theme::z(AROUND)).pt(theme::z(14.)).children(strip.filter(|_| !full))))
+                .children((!full).then_some(side))
                 .into_any_element(),
         )
     }
@@ -596,5 +916,56 @@ mod tests {
         assert_eq!(fit((1440, 900), (720., 900.)), (720., 450.));
         assert_eq!(fit((1440, 900), (2000., 450.)), (720., 450.));
         assert_eq!(fit((400, 300), (2000., 2000.)), (400., 300.));
+    }
+
+    #[test]
+    fn zooming_goes_by_steps_from_the_fit_up_and_back_to_it() {
+        assert_eq!(stepped(0.6, 0.6, true), Some(0.67));
+        assert_eq!(stepped(1., 0.6, true), Some(1.25));
+        assert_eq!(stepped(4., 0.6, true), Some(4.));
+        assert_eq!(stepped(0.75, 0.6, false), Some(0.67));
+        assert_eq!(stepped(0.67, 0.6, false), None, "never smaller than the fit");
+        assert_eq!(stepped(1., 1., false), None);
+        assert_eq!(zoomed(0.2, 0.6), None);
+        assert_eq!(zoomed(9., 0.6), Some(4.));
+    }
+
+    #[test]
+    fn what_is_under_the_pointer_stays_there_while_zooming() {
+        let (view, pad, len) = (800., 20., 1440.);
+        let place = |on: f32, offset: f32, img: f32| offset + ((img + pad * 2.).max(view) - img) / 2. + on * img;
+        let (mut offset, mut was) = (0., len * 0.5);
+        for scale in [1., 2., 3., 1.5] {
+            let at = 400.;
+            let on = (at - offset - ((was + pad * 2.).max(view) - was) / 2.) / was;
+            let now = len * scale;
+            offset = held(at, offset, view, was, now, pad);
+            assert!((place(on, offset, now) - at).abs() < 0.01, "at {scale}");
+            was = now;
+        }
+        assert_eq!(held(400., offset, view, was, len * 0.5, pad), 0., "a picture that fits is centred");
+        assert_eq!(held(0., 0., view, len * 0.5, len, pad), 0., "never past its edge");
+        assert_eq!(held(view, 0., view, len * 0.5, len, pad), view - (len + pad * 2.));
+    }
+
+    #[test]
+    fn stepping_goes_round_and_keeps_the_size_picked() {
+        let all: Vec<String> = ["a@1100", "a@1440", "b@1100", "b@1440", "c@1440"].map(|n| format!("/s/{n}.png")).to_vec();
+        assert_eq!((along(&all, 0, 1), along(&all, 1, 1)), (2, 3));
+        assert_eq!(along(&all, 2, 1), 4, "the size it has when it has only one");
+        assert_eq!((along(&all, 4, 1), along(&all, 1, -1)), (1, 4));
+        assert_eq!(count_of(&all, 3).as_deref(), Some("2 of 3"));
+        assert_eq!((along(&all[..1], 0, 1), count_of(&all[..2], 0)), (0, None));
+    }
+
+    #[test]
+    fn a_turned_picture_slides_in_from_where_it_went_and_arrives_at_once_without_motion() {
+        let mut slide = Slide { from: None, way: 1., along: Spring::unit(1.) };
+        slide.begin("a".into(), -1.);
+        assert_eq!(slide.leaving(), Some(("a", -1., 0.)));
+        while slide.step(1. / 30., false) {}
+        assert!(!slide.is_moving() && slide.leaving().is_none());
+        slide.begin("a".into(), 1.);
+        assert!(!slide.step(1. / 30., true) && slide.leaving().is_none());
     }
 }

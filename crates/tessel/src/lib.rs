@@ -44,6 +44,12 @@ actions!(
         ViewerPrevious,
         ViewerNext,
         ViewerCopy,
+        ViewerCloser,
+        ViewerFarther,
+        ViewerFit,
+        ViewerFill,
+        PicturePrevious,
+        PictureNext,
         CloseSheet,
         ConfirmSheet,
         OpenPalette,
@@ -111,6 +117,13 @@ pub fn bind_shortcuts(shortcuts: &shortcuts::Shortcuts, cx: &mut App) {
         KeyBinding::new("left", ViewerPrevious, Some("Viewer")),
         KeyBinding::new("right", ViewerNext, Some("Viewer")),
         KeyBinding::new("cmd-c", ViewerCopy, Some("Viewer")),
+        KeyBinding::new("cmd-=", ViewerCloser, Some("Viewer")),
+        KeyBinding::new("cmd-+", ViewerCloser, Some("Viewer")),
+        KeyBinding::new("cmd--", ViewerFarther, Some("Viewer")),
+        KeyBinding::new("cmd-0", ViewerFit, Some("Viewer")),
+        KeyBinding::new("cmd-shift-enter", ViewerFill, Some("Viewer")),
+        KeyBinding::new("left", PicturePrevious, Some("Pictures")),
+        KeyBinding::new("right", PictureNext, Some("Pictures")),
     ]);
     if cx.get_menus().is_some_and(|m| !m.is_empty()) {
         set_menus(cx);

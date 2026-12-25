@@ -59,6 +59,7 @@ impl Shell {
     pub(crate) fn stage_pick_now(&mut self, pick: Option<String>) {
         self.stage_pick = pick;
         self.stage_shot = None;
+        self.viewer.leave_page();
         self.stage_swatch = None;
         self.stage_part = Default::default();
         self.changing_task = None;

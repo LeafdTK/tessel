@@ -221,6 +221,11 @@ pub(crate) fn tasks(swatches: bool) -> Vec<Task> {
         failing(),
         limited(),
     ];
+    if let Some(dir) = std::env::var_os("TESSEL_DEMO_PICTURES") {
+        let mut found: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path().to_string_lossy().into_owned()).filter(|f| f.ends_with(".png")).collect();
+        found.sort();
+        all.iter_mut().filter(|t| matches!(t.id.as_str(), "t1a2b" | "t3c4d" | "tab12")).for_each(|t| t.shots = found.clone());
+    }
     for t in all.iter_mut().filter(|t| t.state == TaskState::Review) {
         t.notes.extend(t.ask.clone().map(|text| TaskNote { at_ms: now() - 25_000, by: "tessel".into(), text }));
     }
@@ -592,6 +597,8 @@ const SCREENS: &[Screen] = &[
     Screen { name: "goal-done", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "viewer", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "viewer-notes", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "viewer-zoomed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "viewer-full", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "goal-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "new", launch: Launch::default, calls: &[] },
@@ -660,6 +667,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-blocked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-task-busy", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task-changes", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task-activity", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task-draft", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1102,6 +1110,12 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         });
         settle(cx, &window);
         fill(cx, &window, &mut cmds, &events);
+        settle(cx, &window);
+        let _ = window.update(cx, |s, _, cx| match screen.name {
+            "viewer-zoomed" => (0..3).for_each(|_| s.zoom_step(true, None, cx)),
+            "viewer-full" => s.fill_viewer(true, cx),
+            _ => {}
+        });
         if screen.name == "viewer-notes" {
             let _ = window.update(cx, |s, window, cx| {
                 for (x, y, text) in [(0.93, 0.08, "Hide UDP looks disabled. Make it a toggle that shows whether it's on"), (0.86, 0.32, "Say which user can stop it, and keep a Stop button here that explains why it's off"), (0.3, 0.6, "Lots of empty room: use bigger rows")] {
@@ -1125,6 +1139,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         _ => None,
     } {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some(id.into()));
+    }
+    if screen.name == "board-task-busy" {
+        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("t3c4d".into()));
     }
     if screen.name == "board-blocked" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tc8a5".into()));

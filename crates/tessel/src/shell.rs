@@ -2994,7 +2994,7 @@ impl Shell {
     /// advance everything that is moving. returns true while anything still is.
     fn animate(&mut self, cx: &App) -> bool {
         let drawers_moving = self.drawers.iter().any(|d| d.w.is_moving()) || self.panes_moving();
-        let moving = drawers_moving || self.row_fx.is_moving() || self.prompt_open.is_moving() || self.overview_fade.is_moving();
+        let moving = drawers_moving || self.row_fx.is_moving() || self.prompt_open.is_moving() || self.overview_fade.is_moving() || self.viewer.slide.is_moving();
         if !moving {
             self.ticker.rest();
             return false;
@@ -3009,6 +3009,7 @@ impl Shell {
         still |= self.row_fx.step(dt, reduced);
         still |= self.prompt_open.step(dt, reduced);
         still |= self.overview_fade.step(dt, reduced);
+        still |= self.viewer.slide.step(dt, reduced);
         if !self.prompt_open.is_moving() && self.prompt_open.value() == 0.0 {
             self.prompt_ghost.clear();
         }

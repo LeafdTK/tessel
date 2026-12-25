@@ -16,6 +16,7 @@ const BAR: f32 = 30.;
 const GLASS: f32 = 132.;
 const BIG_LEAVES: f32 = 470.;
 const BIG_LEAST: f32 = 201.;
+const BIG_BESIDE: f32 = 220.;
 const BIG_MOST: f32 = 300.;
 const BIG_PICTURE: f32 = 460.;
 const GAP: f32 = 12.;
@@ -276,6 +277,7 @@ impl Shell {
         let p = self.palette.get();
         let (screen, _) = self.screen_for(t);
         let most = if matches!(screen.show, super::screen::Show::Picture(_)) { BIG_PICTURE } else { BIG_MOST };
+        let most = if t.shots.iter().any(|s| !self.shots_gone.contains(s)) { BIG_BESIDE.min(most) } else { most };
         let big = (self.viewport.1 / f32::from(theme::z(1.)) - BIG_LEAVES).clamp(BIG_LEAST, most);
         Some(
             v_flex()

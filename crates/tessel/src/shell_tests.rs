@@ -4133,6 +4133,101 @@ fn a_picture_opens_big_and_what_is_marked_on_it_becomes_a_change(cx: &mut TestAp
     assert!(told.starts_with("“A port list” (t1) is finished, and I want this changed:\n\nBigger rows"), "merged work can't be changed, so the main agent takes it: {told}");
 }
 
+fn png(w: u32, h: u32) -> String {
+    use base64::Engine as _;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+}
+
+#[gpui_kit::test]
+fn pictures_turn_zoom_pan_and_fill_the_window_and_a_mark_lands_where_it_was_clicked(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Pixels, Point, point, px};
+    use serde_json::json;
+    use tessel_proto::task::{Task, TaskState};
+    let mut rig = watching(cx, "busy");
+    let shot = |n: &str| format!("/home/vercel-sandbox/.tessel/shots/t1/{n}@1440.png");
+    let names = ["list", "detail", "empty"].map(shot);
+    let task: Task = serde_json::from_value(json!({"id": "t1", "title": "A port list", "spec": "", "repo": "/work/api", "state": TaskState::Review, "created_ms": 1, "updated_ms": 1, "shots": names})).unwrap();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks: vec![task.clone()] }) }]);
+    rig.shell.update(cx, |s, cx| s.open_task("t1".into(), cx));
+    rig.settle(cx);
+    rig.feed(cx, names.iter().map(|n| UiEvent::Answer { tag: "shot", result: Ok(Response::Shot { path: n.clone(), png: png(1440, 900) }) }).collect());
+    let at = |rig: &Rig, cx: &mut TestAppContext| rig.shell.read_with(cx, |s, _| s.stage_shot.unwrap_or(0));
+    rig.press(cx, "right");
+    assert_eq!(at(&rig, cx), 1, "the arrow keys turn them as soon as the task is open");
+    rig.click(cx, "stage-next");
+    assert_eq!(at(&rig, cx), 2);
+    rig.press(cx, "right");
+    assert_eq!(at(&rig, cx), 0);
+    rig.click(cx, "stage-before");
+    assert!(at(&rig, cx) == 2 && !rig.exists(cx, "viewer"), "turning doesn't open it");
+
+    rig.click(cx, "stage-shot");
+    let bounds = |rig: &mut Rig, cx: &mut TestAppContext, id: &'static str| cx.update_window(rig.window, |_, window, _| window.find(id).bounds()).unwrap();
+    let hit = |rig: &mut Rig, cx: &mut TestAppContext, from: Point<Pixels>, to: Point<Pixels>, count: usize| {
+        cx.update_window(rig.window, |_, window, cx| {
+            let left = gpui_kit::MouseButton::Left;
+            window.dispatch_event(gpui_kit::MouseMoveEvent { position: from, pressed_button: None, modifiers: Default::default() }.to_platform_input(), cx);
+            window.dispatch_event(gpui_kit::MouseDownEvent { button: left, position: from, modifiers: Default::default(), click_count: count, first_mouse: false }.to_platform_input(), cx);
+            if from != to {
+                window.dispatch_event(gpui_kit::MouseMoveEvent { position: to, pressed_button: Some(left), modifiers: Default::default() }.to_platform_input(), cx);
+            }
+            window.dispatch_event(gpui_kit::MouseUpEvent { button: left, position: to, modifiers: Default::default(), click_count: count }.to_platform_input(), cx);
+        })
+        .unwrap();
+        rig.settle(cx);
+    };
+    let fitted = bounds(&mut rig, cx, "viewer-picture");
+    rig.press(cx, "cmd-=");
+    let closer = bounds(&mut rig, cx, "viewer-picture");
+    assert!(closer.size.width > fitted.size.width, "{fitted:?} {closer:?}");
+    rig.press(cx, "cmd-0");
+    assert_eq!(bounds(&mut rig, cx, "viewer-picture"), fitted);
+
+    let room = bounds(&mut rig, cx, "viewer-room");
+    let spot = fitted.origin + point(fitted.size.width * 0.4, fitted.size.height * 0.5);
+    hit(&mut rig, cx, spot, spot, 1);
+    hit(&mut rig, cx, spot, spot, 2);
+    let big = bounds(&mut rig, cx, "viewer-picture");
+    assert_eq!(big.size.width, px(1440.), "twice shows it at its own size");
+    assert!(!rig.exists(cx, "viewer-writing"), "and leaves no note behind");
+    let under = |b: gpui_kit::Bounds<Pixels>, p: Point<Pixels>| ((p.x - b.origin.x) / b.size.width, (p.y - b.origin.y) / b.size.height);
+    let (x, y) = under(big, spot);
+    assert!((x - 0.4).abs() < 0.02 && (y - 0.5).abs() < 0.1, "what was clicked stays put: {x} {y}");
+
+    let middle = room.center();
+    hit(&mut rig, cx, middle, middle + point(px(-60.), px(0.)), 1);
+    let panned = bounds(&mut rig, cx, "viewer-picture");
+    assert!(panned.origin.x < big.origin.x && !rig.exists(cx, "viewer-writing"), "dragging moves it and marks nothing");
+    let (x, y) = under(panned, middle);
+    hit(&mut rig, cx, middle, middle, 1);
+    rig.typed(cx, "Bigger rows");
+    rig.press(cx, "enter");
+    let pin = bounds(&mut rig, cx, "viewer-pin-1").center();
+    assert!((f32::from(pin.x - middle.x)).abs() < 1.5 && (f32::from(pin.y - middle.y)).abs() < 1.5, "{pin:?} {middle:?}");
+    rig.press(cx, "cmd-0");
+    let whole = bounds(&mut rig, cx, "viewer-picture");
+    let (px_, py) = under(whole, bounds(&mut rig, cx, "viewer-pin-1").center());
+    assert!((px_ - x).abs() < 0.01 && (py - y).abs() < 0.01, "the same place at another size");
+
+    rig.click(cx, "viewer-fill");
+    let full = bounds(&mut rig, cx, "viewer-picture");
+    assert!(full.size.width > fitted.size.width && !rig.exists(cx, "viewer-send") && rig.exists(cx, "viewer-close"));
+    let spot = full.origin + point(full.size.width * 0.2, full.size.height * 0.2);
+    hit(&mut rig, cx, spot, spot, 1);
+    assert!(rig.exists(cx, "viewer-writing") && rig.exists(cx, "viewer-send"), "a click there marks it, beside its note");
+    rig.press(cx, "escape");
+    rig.press(cx, "cmd-shift-enter");
+    assert!(!rig.exists(cx, "viewer-send"));
+    rig.press(cx, "escape");
+    assert!(rig.exists(cx, "viewer-send"), "escape makes it small again first");
+    rig.press(cx, "escape");
+    assert!(!rig.exists(cx, "viewer"));
+    rig.press(cx, "left");
+    assert_eq!(at(&rig, cx), 1, "and the page has the keys again");
+}
+
 #[gpui_kit::test]
 fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut TestAppContext) {
     use tessel_proto::task::{Task, TaskAct, TaskState};
