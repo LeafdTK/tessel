@@ -682,22 +682,7 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
     }
     let (code, out) = acct.run(&session.id, "sh", &["-c", &script(MAKE_WORKER)], &env).await?;
     anyhow::ensure!(code == 0, "getting {name} ready: {}", out.trim().lines().last().unwrap_or("it failed"));
-    let create = Request::TaskCreate {
-        repo: task.repo.clone(),
-        title: task.title.clone(),
-        spec: task.spec.clone(),
-        deps: Vec::new(),
-        parent: None,
-        ready: task.resume.is_none(),
-        budget_usd: task.budget_usd,
-        plan: false,
-        from: None,
-        attachments: Vec::new(),
-        land: task.land.clone(),
-        accept: task.accept.clone(),
-        walk: task.walk,
-        about: task.about.clone().unwrap_or_default(),
-    };
+    let create = handed(home, task);
     let mut last = String::new();
     for _ in 0..6 {
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -721,6 +706,25 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         }
     }
     anyhow::bail!("{name} didn't take the task: {last}")
+}
+
+fn handed(home: &Path, task: &Task) -> Request {
+    Request::TaskCreate {
+        repo: task.repo.clone(),
+        title: task.title.clone(),
+        spec: task.spec.clone(),
+        deps: Vec::new(),
+        parent: None,
+        ready: task.resume.is_none(),
+        budget_usd: task.budget_usd,
+        plan: false,
+        from: None,
+        attachments: crate::board::load_attachments(home, task),
+        land: task.land.clone(),
+        accept: task.accept.clone(),
+        walk: task.walk,
+        about: task.about.clone().unwrap_or_default(),
+    }
 }
 
 async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
@@ -886,6 +890,17 @@ mod tests {
         let mut later = c();
         later.from.insert("warm-old-3".into(), "base-00000000".into());
         assert_eq!(later.image_for("/r/old"), Some(base));
+    }
+
+    #[test]
+    fn a_tasks_pictures_go_with_it_to_its_sandbox() {
+        let home = tempfile::tempdir().unwrap();
+        let mut t: Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "land": "branch:feat/x", "created_ms": 1, "updated_ms": 1})).unwrap();
+        let shot = tessel_proto::Attachment { name: "shot.png".into(), media_type: "image/png".into(), data: "b25l".into(), element: None };
+        t.attachments = crate::board::save_attachments(home.path(), "t1", &[shot]).unwrap();
+        let Request::TaskCreate { attachments, land, ready, .. } = handed(home.path(), &t) else { panic!() };
+        assert_eq!(attachments.iter().map(|a| (a.name.as_str(), a.data.as_str())).collect::<Vec<_>>(), [("shot.png", "b25l")]);
+        assert_eq!((land.as_deref(), ready), (Some("branch:feat/x"), true));
     }
 
     #[tokio::test]
