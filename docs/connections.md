@@ -43,7 +43,7 @@ can't get around the mode. Calls are written down without what was said in them:
 `tesselctl connection uses` has the last hundred.
 
 A team with `access` gets a connection only when `access.servers` names it.
-Sealed chats, and the agents that answer in Slack, get none.
+Sealed chats, and the support agent that answers in Slack, get none.
 
 Keys and sign-ins are in the keychain on a Mac, and in a file only you can read
 elsewhere. They go to the connection's own address and nowhere else.

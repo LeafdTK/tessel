@@ -157,5 +157,19 @@ tesselctl team accept invoices
 tesselctl team decline invoices
 ```
 
+### From Slack
+
+Pick your own account under "Escher DMs" in Settings › Agents, then message
+tessel's app in Slack. Each message you send starts a chat with your main agent,
+and its thread is that chat: replies carry it on, and it shows up in the app too.
+Links to pull requests and merges are posted in the thread they came from.
+
+Anything that needs your yes asks in the thread, with Approve and Deny. Only the
+account you picked gets your main agent. Everyone else you let ask, and every
+channel, keeps the support agent. Whoever gets into that Slack account can give
+your main agent orders, so keep it signed in only where you trust.
+
+Pictures and files sent in Slack aren't read yet.
+
 What a team buys you over one agent, and what it costs, is measured in
 [benchmark.md](benchmark.md).
