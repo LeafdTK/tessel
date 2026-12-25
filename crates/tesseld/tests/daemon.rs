@@ -2720,7 +2720,7 @@ async fn risky_work_lands_by_itself_only_where_the_repo_says_so() {
 async fn finished_work_its_agent_calls_already_done_is_landed_not_dropped() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;
-    let repo = task_repo(&d, "repo", "[factory]\ndecide = \"self\"\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 2\"\n");
+    let repo = task_repo(&d, "repo", "[factory]\ndecide = \"self\"\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 6\"\n");
     let (c, _) = d.client().await;
     c.request(Request::SetSettings { patch: serde_json::json!({"autonomy": "full"}) }).await.unwrap();
     d.backend.reviews.lock().unwrap().extend([
@@ -5537,12 +5537,10 @@ async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
         assert!(said.contains(refused), "{what}: {said}");
     }
     let theirs = home.join("made-by-the-person");
-    for i in 0..600 {
+    c.request(Request::TermInput { term: info.id, text: format!("touch '{}'\r", theirs.display()) }).await.unwrap();
+    for _ in 0..600 {
         if theirs.exists() {
             break;
-        }
-        if i % 100 == 0 {
-            c.request(Request::TermInput { term: info.id, text: format!("touch '{}'\r", theirs.display()) }).await.unwrap();
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -6645,8 +6643,8 @@ async fn nobody_elses_agent_reads_a_private_teams_chats() {
     ];
     let hidden: Vec<String> = l.secret.iter().chain([&l.deleted]).map(SessionId::to_string).collect();
     let shows = |v: &str| hidden.iter().any(|h| v.contains(h.as_str()));
-    let out = l.w.starts_asking(l.outsiders[0], &lists.iter().map(|r| r.1.clone()).collect::<Vec<_>>(), 3000);
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let out = l.w.starts_asking(l.outsiders[0], &lists.iter().map(|r| r.1.clone()).collect::<Vec<_>>(), 9000);
+    tokio::time::sleep(Duration::from_millis(4000)).await;
     l.c.request(Request::SessionSetGoal { cmd_id: Uuid::new_v4(), session: l.secret[0], goal: "The ledger is short".into() }).await.unwrap();
     l.c.request(Request::SessionSetGoal { cmd_id: Uuid::new_v4(), session: l.kept[0], goal: "Kept is seen".into() }).await.unwrap();
     l.c.request(Request::TermOpen { session: Some(l.secret[0]), cwd: Some("/tmp".into()), command: vec!["echo ledger".into()], cols: 80, rows: 24, agent: false }).await.unwrap();
