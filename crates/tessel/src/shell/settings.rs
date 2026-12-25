@@ -654,7 +654,7 @@ impl Shell {
             };
             (value.to_owned(), label)
         };
-        let known = [named("haiku", "Haiku"), named("sonnet", "Sonnet"), named("opus", "Opus"), named("claude-fable-5-2", "Fable")];
+        let known = [named("haiku", "Haiku"), named(tessel_proto::MEDIUM, "Sonnet"), named(tessel_proto::CODING, "Opus"), named(tessel_proto::TOUGH, "Fable")];
         let mut models = v_flex();
         for ((job, name, _), id) in tessel_proto::ROLES.into_iter().zip(role_menus()) {
             let current = d.role(job);

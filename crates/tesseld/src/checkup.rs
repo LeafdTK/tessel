@@ -99,7 +99,7 @@ pub async fn run(backend: Arc<dyn Backend>, root: PathBuf, places: Places, room:
     if tight {
         p.skipped = true;
     } else {
-        let model = if matches!(cfg.model.as_str(), "auto" | "haiku") { "sonnet".to_owned() } else { cfg.model.clone() };
+        let model = if matches!(cfg.model.as_str(), "auto" | "haiku") { tessel_proto::MEDIUM.to_owned() } else { cfg.model.clone() };
         if !shots.is_empty() {
             let rules: Vec<&tessel_proto::proof::Rule> = book.rules.iter().filter(|r| r.check == tessel_proto::proof::Check::Look).collect();
             let mut job = tessel_agent::backend::Job::review(crate::proof::look_prompt(&ask, &change, &shots, &[], &rules, places.taste.as_deref()), scratch.clone(), &model);

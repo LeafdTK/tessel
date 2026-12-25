@@ -1025,7 +1025,7 @@ pub struct LeanSetup {
 pub fn lean_default(role: &str) -> LeanSetup {
     let effort = |e: &str| Some(e.to_owned());
     match role {
-        "build" | "plan" => LeanSetup { effort: None, web: true, subagents: true, talks: false },
+        "build" | "tough" | "plan" => LeanSetup { effort: None, web: true, subagents: true, talks: false },
         "test" => LeanSetup { effort: effort("medium"), web: true, subagents: false, talks: false },
         "look" => LeanSetup { effort: effort("medium"), web: false, subagents: false, talks: false },
         "triage" => LeanSetup { effort: effort("low"), web: false, subagents: false, talks: false },
@@ -1057,15 +1057,20 @@ fn pull_request() -> String {
     "pr".into()
 }
 
-pub const ROLES: [(&str, &str, &str); 8] = [
-    ("build", "Building", "sonnet"),
-    ("plan", "Planning and research", "opus"),
+pub const MEDIUM: &str = "claude-sonnet-5-6";
+pub const CODING: &str = "claude-opus-5-6";
+pub const TOUGH: &str = "claude-fable-5-2";
+
+pub const ROLES: [(&str, &str, &str); 9] = [
+    ("build", "Building", CODING),
+    ("tough", "Tough work", TOUGH),
+    ("plan", "Escher and research", CODING),
     ("check", "Checking changes", "auto"),
-    ("look", "Judging screenshots", "opus"),
-    ("test", "Trying scenarios", "sonnet"),
-    ("review", "Final review", "opus"),
-    ("triage", "Reading Slack", "sonnet"),
-    ("support", "Answering in Slack", "opus"),
+    ("look", "Judging screenshots", CODING),
+    ("test", "Trying scenarios", MEDIUM),
+    ("review", "Final review", CODING),
+    ("triage", "Reading Slack", MEDIUM),
+    ("support", "Answering in Slack", CODING),
 ];
 
 impl DaemonSettings {
@@ -1089,7 +1094,14 @@ impl DaemonSettings {
     }
 
     pub fn role(&self, job: &str) -> String {
-        self.roles.get(job).cloned().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| ROLES.iter().find(|r| r.0 == job).map_or("sonnet", |r| r.2).to_owned())
+        let default = ROLES.iter().find(|r| r.0 == job).map_or(MEDIUM, |r| r.2);
+        match self.roles.get(job).map(|m| m.trim()).filter(|m| !m.is_empty()).unwrap_or(default) {
+            "opus" => CODING,
+            "sonnet" => MEDIUM,
+            "fable" => TOUGH,
+            m => m,
+        }
+        .to_owned()
     }
 }
 
@@ -1110,7 +1122,7 @@ pub const MAX_FAVORITES: usize = 5;
 impl Default for DaemonSettings {
     fn default() -> Self {
         let fav = |m: &str, effort: &str| FavoriteModel { model: m.into(), effort: Some(effort.into()), fast: false };
-        Self { agent_tools: true, models: vec![fav("opus", "high"), fav("claude-fable-5-2", "high"), fav("sonnet", "high"), fav("haiku", "medium")], projects: Some(Vec::new()), groups: Vec::new(), auto_merge: false, parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default(), week_cap: None, notify: Some(crate::Notify::default()) }
+        Self { agent_tools: true, models: vec![fav(CODING, "high"), fav(TOUGH, "high"), fav(MEDIUM, "high"), fav("haiku", "medium")], projects: Some(Vec::new()), groups: Vec::new(), auto_merge: false, parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default(), week_cap: None, notify: Some(crate::Notify::default()) }
     }
 }
 

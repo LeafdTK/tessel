@@ -1879,7 +1879,7 @@ impl Shell {
         let teaching = self.teaching;
         let worktree = !authoring && !teaching && self.new_worktree && self.folder_is_git(&cwd) != Some(false);
         let prompt = self.authoring_prompt(prompt);
-        let model = if teaching { Some("sonnet".to_owned()) } else { self.new_model.clone() };
+        let model = if teaching { Some(tessel_proto::MEDIUM.to_owned()) } else { self.new_model.clone() };
         // what was written and attached stays until the session exists, so a
         // failure to make it loses nothing.
         let from = if worktree { self.starting_from().map(|f| Box::new(f.spec())) } else { None };

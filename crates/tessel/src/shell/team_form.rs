@@ -219,7 +219,7 @@ impl Shell {
 
     fn member_models(&self, current: &str) -> (String, Vec<(String, String)>) {
         let mut all = vec![(String::new(), "Default model".to_owned())];
-        all.extend([("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")].map(|(v, l)| (v.to_owned(), l.to_owned())));
+        all.extend([(tessel_proto::TOUGH, "Fable 5.2"), (tessel_proto::CODING, "Opus 5.6"), (tessel_proto::MEDIUM, "Sonnet 5.6"), ("haiku", "Haiku")].map(|(v, l)| (v.to_owned(), l.to_owned())));
         if !all.iter().any(|(v, _)| v == current) {
             all.push((current.to_owned(), super::settings::model_name(current)));
         }

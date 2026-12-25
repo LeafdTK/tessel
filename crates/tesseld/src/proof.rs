@@ -596,8 +596,8 @@ pub fn room(windows: &[tessel_proto::UsageWindow], now_secs: i64, anyway: bool) 
 pub fn model_for(cfg: &str, room: Room) -> &'static str {
     match cfg {
         "haiku" => "haiku",
-        "opus" if room.used < 0.8 || room.anyway => "opus",
-        _ => "sonnet",
+        "opus" | tessel_proto::CODING if room.used < 0.8 || room.anyway => tessel_proto::CODING,
+        _ => tessel_proto::MEDIUM,
     }
 }
 
@@ -1115,7 +1115,7 @@ async fn use_it(w: &Work<'_>, applying: &[Rule], testing: &[Scenario], mut shots
     if places.strict && places.screen && shots.is_empty() && !items.iter().any(|a| a.needs.iter().any(|n| n == "screen")) && crate::tryout::visible(w.ws, &w.change.paths) {
         items.push(crate::tryout::eyes());
     }
-    let model = judge(&places.test_model, w.cfg, "sonnet");
+    let model = judge(&places.test_model, w.cfg, tessel_proto::MEDIUM);
     if !items.is_empty() {
         let dir = places.shots.clone().unwrap_or_else(|| w.ws.join(".tessel/shots"));
         if shots.is_empty() {
@@ -1146,7 +1146,7 @@ pub async fn sort_out(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, places
     if found.len() < 2 {
         return (found, 0.0, Default::default());
     }
-    let mut job = tessel_agent::backend::Job::review(crate::tryout::sort_prompt(goal, &found), ws.to_path_buf(), &judge(&places.look_model, &crate::rules::config(root), "opus"));
+    let mut job = tessel_agent::backend::Job::review(crate::tryout::sort_prompt(goal, &found), ws.to_path_buf(), &judge(&places.look_model, &crate::rules::config(root), tessel_proto::CODING));
     job.tools = String::new();
     job.system = "You turn many people's notes about an app into one short list. Be precise and brief.".into();
     job.lean = places.look_lean.clone();
@@ -1168,7 +1168,7 @@ pub async fn look_over(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, place
 }
 
 async fn look_at(w: &Work<'_>, shots: &[PathBuf], rules: &[&Rule], out: &mut Part) {
-    let model = judge(&w.places.look_model, w.cfg, "opus");
+    let model = judge(&w.places.look_model, w.cfg, tessel_proto::CODING);
     let ids: Vec<String> = rules.iter().map(|r| r.id.clone()).collect();
     let screens = crate::tryout::screens(shots);
     for few in screens.chunks(LOOKS_AT_ONCE) {
@@ -1256,7 +1256,7 @@ async fn read_it(w: &Work<'_>, applying: &[Rule], knowledge: &[Knowledge], guida
     };
     let chosen = if cfg.model == "auto" && !places.check_model.is_empty() { places.check_model.clone() } else { cfg.model.clone() };
     let model = match chosen.as_str() {
-        "haiku" | "sonnet" | "opus" | "auto" => model_for(&chosen, w.room).to_owned(),
+        "haiku" | "sonnet" | "opus" | "auto" | tessel_proto::MEDIUM | tessel_proto::CODING => model_for(&chosen, w.room).to_owned(),
         custom => custom.to_owned(),
     };
     let order: Vec<String> = calls.iter().flatten().cloned().collect();
@@ -1492,13 +1492,13 @@ mod tests {
     #[test]
     fn the_reviewer_s_model_follows_the_change_and_how_much_is_left() {
         let free = Room::default();
-        assert_eq!(model_for("auto", free), "sonnet", "no change is small enough to be reviewed by the smallest model");
-        assert_eq!(model_for("opus", free), "opus", "a repository that asks for one gets it");
+        assert_eq!(model_for("auto", free), tessel_proto::MEDIUM, "no change is small enough to be reviewed by the smallest model");
+        assert_eq!(model_for("opus", free), tessel_proto::CODING, "a repository that asks for one gets it");
         assert_eq!(model_for("haiku", free), "haiku");
         let tight = Room { used: 0.85, anyway: false };
-        assert_eq!(model_for("opus", tight), "sonnet", "near the limit it steps down, never below sonnet");
-        assert_eq!(model_for("auto", tight), "sonnet");
-        assert_eq!(model_for("opus", Room { anyway: true, ..tight }), "opus");
+        assert_eq!(model_for("opus", tight), tessel_proto::MEDIUM, "near the limit it steps down, never below sonnet");
+        assert_eq!(model_for("auto", tight), tessel_proto::MEDIUM);
+        assert_eq!(model_for("opus", Room { anyway: true, ..tight }), tessel_proto::CODING);
         let w = |name: &str, used: f64, resets_at: Option<i64>| tessel_proto::UsageWindow { name: name.into(), used, resets_at, status: String::new() };
         assert_eq!(room(&[w("five_hour", 0.4, Some(100)), w("seven_day", 0.9, Some(50))], 60, false).used, 0.4, "a window that has started over doesn't count");
     }

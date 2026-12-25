@@ -3355,7 +3355,7 @@ fn house_rules_are_listed_set_up_and_taught_in_small_chats_of_their_own(cx: &mut
         _ => None,
     });
     let (cwd, worktree, prompt, model) = created(&mut rig).expect("a chat to set them up");
-    assert_eq!((cwd.as_str(), worktree, model.as_deref()), ("/work/api", false, Some("sonnet")), "in the main checkout, on a smaller model");
+    assert_eq!((cwd.as_str(), worktree, model.as_deref()), ("/work/api", false, Some(tessel_proto::MEDIUM)), "in the main checkout, on a smaller model");
     assert!(prompt.contains("Set up house rules") && prompt.contains("House rules live in"));
 
     let own = Rule { id: "k8s".into(), title: "Kubernetes through the reconciler".into(), path: ".tessel/rules/k8s.md".into(), builtin: false, ..builtin };
@@ -3378,7 +3378,7 @@ fn house_rules_are_listed_set_up_and_taught_in_small_chats_of_their_own(cx: &mut
     rig.asked();
     rig.click(cx, "create");
     let (cwd, worktree, prompt, model) = created(&mut rig).expect("a chat to teach it");
-    assert_eq!((cwd.as_str(), worktree, model.as_deref()), ("/work/api", false, Some("sonnet")));
+    assert_eq!((cwd.as_str(), worktree, model.as_deref()), ("/work/api", false, Some(tessel_proto::MEDIUM)));
     assert!(prompt.contains("every query is scoped to a tenant") && prompt.contains("House rules live in"));
     assert!(!rig.exists(cx, "teaching-chip"));
 }

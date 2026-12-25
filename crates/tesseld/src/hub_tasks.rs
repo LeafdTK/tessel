@@ -741,7 +741,7 @@ impl Hub {
             goal: Some(title.clone()),
             prompt: Some(prompt),
             attachments,
-            model: Some(if t.walk { self.settings.role("review") } else { f.model.clone().unwrap_or_else(|| self.settings.role("build")) }),
+            model: Some(if t.walk { self.settings.role("review") } else { f.model.clone().unwrap_or_else(|| self.settings.role(if tessel_proto::task::tough(&t.spec) { "tough" } else { "build" })) }),
             parent: None,
             fork: None,
             task: Some(id.to_owned()),
@@ -794,7 +794,7 @@ impl Hub {
             goal: Some(format!("Plan: {title}")),
             prompt: Some(prompt),
             attachments: Vec::new(),
-            model: Some(f.model.clone().unwrap_or_else(|| self.settings.role("plan"))),
+            model: Some(f.model.clone().unwrap_or_else(|| self.settings.role("tough"))),
             parent: None,
             fork: None,
             task: Some(id.to_owned()),
@@ -1368,7 +1368,7 @@ Then stop."
         self.note(id, "tessel", format!("{TIE}: {}", lower_first(why)));
         self.record(id, Kind::Reviewing, format!("{TIE}: {}", lower_first(why)));
         let deadlock = if self.commands_fail(id) { format!("{why} Its check commands fail, so it can't land until they pass: find why from their output and the code, and say exactly what to change.") } else { why.to_owned() };
-        let (tx, backend, model, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), id.to_owned(), self.asks_as(&t), self.settings.bother.clone());
+        let (tx, backend, model, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("tough"), id.to_owned(), self.asks_as(&t), self.settings.bother.clone());
         let lean = self.settings.lean_for("review");
         tokio::spawn(async move {
             let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
@@ -1453,7 +1453,7 @@ Then stop."
         let tie = t.notes.iter().rev().find(|n| n.by == "tessel").is_some_and(|n| n.text.starts_with(TIE));
         let risky = board::theirs_to_land(&f, t.risk);
         let later = risky && self.mode() != "me" && board::merged_by_someone_later(&t, &f);
-        let theirs = risky && !later && matches!(self.mode(), "me" | "agent");
+        let theirs = risky && !later && matches!(self.mode(), "me" | "agent" | "ui");
         match result {
             Err(e) => {
                 let why = format!("The final review couldn't finish: {e}");
@@ -1473,7 +1473,7 @@ Then stop."
                 self.record_fact(&id, Fact::new(Kind::Review, said).cost(cost));
                 let decision = match decision {
                     board::Decision::Land(why) if self.commands_fail(&id) => board::Decision::Change(why, "Make the failing check commands pass.".into()),
-                    board::Decision::Ask { why, .. } if self.asks_as(&t) == "full" && self.commands_fail(&id) => board::Decision::Change(why, "Make the failing check commands pass.".into()),
+                    board::Decision::Ask { why, visual, .. } if (self.asks_as(&t) == "full" || (self.mode() == "ui" && !visual)) && self.commands_fail(&id) => board::Decision::Change(why, "Decide this yourself, the most proven way, and make the failing check commands pass.".into()),
                     d => d,
                 };
                 match decision {

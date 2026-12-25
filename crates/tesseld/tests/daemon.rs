@@ -915,10 +915,10 @@ async fn a_new_session_starts_on_tessels_default_model_not_the_agents() {
     let (c, _ev) = d.client().await;
     let s = create(&c, &d.cwd(), None).await;
     // the loadout's first, as it runs there.
-    assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some("opus"), Some("high")));
+    assert_eq!((s.model.as_deref(), s.effort.as_deref()), (Some(tessel_proto::CODING), Some("high")));
     c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "go".into(), attachments: vec![], queue: false }).await.unwrap();
     let opts = d.backend.spawned.lock().unwrap()[0].clone();
-    assert_eq!((opts.model.as_deref(), opts.effort.as_deref()), (Some("opus"), Some("high")), "the agent is told, so it never falls back to its own");
+    assert_eq!((opts.model.as_deref(), opts.effort.as_deref()), (Some(tessel_proto::CODING), Some("high")), "the agent is told, so it never falls back to its own");
 }
 
 #[tokio::test]
@@ -2475,7 +2475,7 @@ async fn a_change_is_looked_at_and_tried_like_a_user_while_the_reviewers_read_it
     assert!(p.reviewers.iter().any(|r| r.lens == "correctness"), "the reviewers read it meanwhile, so one round brings back everything that's wrong");
     assert!(p.tried[1].said.contains("500"));
     let asked = d.backend.asked.lock().unwrap().clone();
-    assert!(asked.iter().any(|(q, m)| q.contains("judge how it looks") && q.contains("roomy") && q.contains("no walls of text") && m == "opus"), "the look rule and the person's taste go to a model that sees well");
+    assert!(asked.iter().any(|(q, m)| q.contains("judge how it looks") && q.contains("roomy") && q.contains("no walls of text") && m == tessel_proto::CODING), "the look rule and the person's taste go to a model that sees well");
     let jobs = d.backend.jobs.lock().unwrap().clone();
     let tester = jobs.iter().find(|j| j.0.contains("Bash")).expect("a tester");
     assert!(tester.1, "a tester acts without asking");
@@ -2571,7 +2571,7 @@ async fn a_finished_task_is_landed_sent_back_or_brought_to_you_by_the_final_revi
     assert!(done.ask.is_none(), "nobody had to look");
     assert_eq!(git(&repo, &["log", "-1", "--format=%s", "staging"]), "fix: count higher", "it went where this task said");
     assert_eq!(git(&repo, &["log", "-1", "--format=%s", "main"]), "feat: start");
-    assert!(d.backend.asked.lock().unwrap().iter().any(|(q, m)| q.contains("final reviewer") && m == "opus"), "on the review model");
+    assert!(d.backend.asked.lock().unwrap().iter().any(|(q, m)| q.contains("final reviewer") && m == tessel_proto::CODING), "on the review model");
 }
 
 #[tokio::test]
@@ -3007,7 +3007,7 @@ async fn a_slack_channel_becomes_tasks_and_nothing_is_filed_twice() {
     let Response::SlackRead { read: n, filed, skipped, channel } = c.request(read("#shop-bugs", None)).await.unwrap() else { panic!() };
     assert_eq!((n, filed.len(), skipped, channel.as_str()), (4, 2, 0, "#shop-bugs"));
     let asked = d.backend.asked.lock().unwrap().last().cloned().unwrap();
-    assert_eq!(asked.1, "sonnet", "triage reads the channel");
+    assert_eq!(asked.1, tessel_proto::MEDIUM, "triage reads the channel");
     assert!(asked.0.contains(&format!("[{safari}]")) && asked.0.contains(" ana: the checkout button") && asked.0.contains("same on @ana's firefox"), "{}", asked.0);
     assert!(asked.0.contains(&format!("    [{firefox}]")), "a reply sits under its message: {}", asked.0);
     assert!(!asked.0.contains("deploy finished") && !asked.0.contains("has joined"), "no bots, no joins");

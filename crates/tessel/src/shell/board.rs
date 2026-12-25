@@ -516,7 +516,7 @@ impl Shell {
             return;
         }
         self.board_teach.update(cx, |s, cx| s.set_value("", window, cx));
-        self.cmd(Cmd::Create { cwd: repo, worktree: false, from: None, prompt: super::proof::teach_prompt(&text), attachments: Vec::new(), model: Some("sonnet".into()) });
+        self.cmd(Cmd::Create { cwd: repo, worktree: false, from: None, prompt: super::proof::teach_prompt(&text), attachments: Vec::new(), model: Some(tessel_proto::MEDIUM.into()) });
         cx.notify();
     }
 
