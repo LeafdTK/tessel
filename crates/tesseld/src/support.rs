@@ -145,6 +145,8 @@ const READS: [&str; 52] = [
     "uniq", "cut", "tr", "head", "tail", "which", "true",
 ];
 
+const CAN_CHANGE: [&str; 9] = ["git log", "git show", "git diff", "git branch", "git grep", "rg", "date", "sort", "uniq"];
+
 const SECRET_PATHS: [&str; 8] = ["/.kube/", "/.ssh/", "/.tessel/", "/.aws/", "/.config/gcloud/", "/.gnupg/", "/.netrc", "/.env"];
 
 const TESSEL_KEPT: [&str; 3] = ["mcp__tessel__tessel_task", "mcp__tessel__tessel_ask", "mcp__tessel__tessel_surface"];
@@ -155,7 +157,7 @@ const TESSEL_DENIED: [&str; 8] = [
 
 pub fn allow() -> Vec<String> {
     let mut out: Vec<String> = ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite"].into_iter().map(str::to_owned).collect();
-    out.extend(READS.iter().filter(|c| !matches!(**c, "head" | "tail" | "echo")).map(|c| format!("Bash({c}:*)")));
+    out.extend(READS.iter().filter(|c| !matches!(**c, "head" | "tail" | "echo") && !CAN_CHANGE.contains(c)).map(|c| format!("Bash({c}:*)")));
     out.extend(TESSEL_KEPT.map(str::to_owned));
     out
 }
@@ -205,7 +207,33 @@ fn read_word(tool: &str) -> bool {
 }
 
 pub fn parts(command: &str) -> Vec<String> {
-    command.replace("&&", "\n").replace("||", "\n").replace([';', '|'], "\n").lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect()
+    command.replace([';', '|', '&'], "\n").lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect()
+}
+
+fn only_looks(command: &str) -> bool {
+    !command.contains(['>', '`', '\\']) && !command.contains("$(") && !command.contains("<(") && !parts(command).is_empty() && parts(command).iter().all(|p| looks(p))
+}
+
+fn looks(part: &str) -> bool {
+    let Some(read) = READS.iter().find(|r| part == **r || part.starts_with(&format!("{r} "))) else { return false };
+    let words: Vec<String> = part[read.len()..].split_whitespace().map(|w| w.replace(['"', '\''], "")).collect();
+    let has = |long: &[&str], letters: &str| {
+        words.iter().any(|w| match w.strip_prefix("--") {
+            Some(l) => long.iter().any(|x| l.split('=').next().is_some_and(|l| !l.is_empty() && x.starts_with(l))),
+            None => w.starts_with('-') && w.contains(|c| letters.contains(c)),
+        })
+    };
+    let named = words.iter().filter(|w| !w.starts_with('-')).count();
+    match *read {
+        "git log" | "git show" | "git diff" => !has(&["output", "ext-diff"], ""),
+        "git grep" => !has(&["open-files-in-pager"], "O"),
+        "git branch" => named == 0 && !has(&["delete", "move", "copy", "force", "edit-description", "set-upstream-to", "unset-upstream"], "dDmMcCfu"),
+        "rg" => !has(&["pre", "hostname-bin"], ""),
+        "sort" => !has(&["output", "compress-program"], "o"),
+        "uniq" => named < 2,
+        "date" => !has(&["set"], "s") && words.iter().all(|w| w.starts_with(['-', '+'])),
+        _ => true,
+    }
 }
 
 pub fn judge(tool: &str, input: &Value) -> Judged {
@@ -224,12 +252,7 @@ pub fn judge(tool: &str, input: &Value) -> Judged {
             if parts(command).iter().any(|p| p.split_whitespace().any(|w| matches!(w.trim_matches(['"', '\'']).rsplit('/').next(), Some("tesselctl" | "tesseld")))) {
                 return Judged::Deny("tessel isn't run from Slack: file a task instead.".into());
             }
-            let plain = !command.contains('>') && !command.contains("$(") && !command.contains('`');
-            if plain && parts(command).iter().all(|p| READS.iter().any(|r| p == r || p.starts_with(&format!("{r} ")))) {
-                Judged::Allow
-            } else {
-                Judged::Ask(format!("run `{}`", short(command, 300)))
-            }
+            if only_looks(command) { Judged::Allow } else { Judged::Ask(format!("run {}", whole(command))) }
         }
         "mcp__tessel__tessel_slack" => Judged::Deny("Answer from this thread, not from other channels.".into()),
         t if TESSEL_KEPT.contains(&t) => Judged::Allow,
@@ -243,6 +266,15 @@ pub fn judge(tool: &str, input: &Value) -> Judged {
         }
         t => Judged::Ask(format!("use {t} with `{}`", short(&input.to_string(), 300))),
     }
+}
+
+fn whole(command: &str) -> String {
+    const MOST: usize = 2_400;
+    let command = command.trim().replace("```", "` ` `");
+    let long = command.chars().count();
+    let shown: String = command.chars().take(MOST).collect();
+    let left = if long > MOST { format!("\n{} more characters aren't shown here", long - MOST) } else { String::new() };
+    if shown.contains('\n') || shown.contains('`') || long > MOST { format!("```\n{shown}\n```{left}\n") } else { format!("`{shown}`") }
 }
 
 pub fn approval(asker: &str, what: &str, value: &str) -> Value {
@@ -656,6 +688,14 @@ mod tests {
         assert!(matches!(bash("kubectl rollout restart deploy/api"), Judged::Ask(w) if w.contains("kubectl rollout restart")));
         assert!(matches!(bash("kubectl delete pod x"), Judged::Ask(_)));
         assert!(matches!(bash("ls > /tmp/x"), Judged::Ask(_)), "a redirect writes");
+        for c in ["ls & rm -rf /r", "ls\nrm -rf /r", "git branch -D main", "git branch --del main", "git branch new", "git log --output=/r/a", "git grep -Otouch x", "rg --pre=sh x", "sort -uo /r/a b", "uniq a b", "date -s 1", "cat <(rm a)", "ls \\\nrm", ""] {
+            assert!(matches!(bash(c), Judged::Ask(_)), "{c}");
+        }
+        for c in ["git branch -a", "git branch --show-current", "git log -p --stat", "sort -u a", "uniq -c", "date +%s", "rg -n 'fn main' src", "kubectl logs x -n y | grep -o err | sort | uniq -c"] {
+            assert_eq!(bash(c), Judged::Allow, "{c}");
+        }
+        assert!(matches!(bash("cd /r\nrm -rf a"), Judged::Ask(w) if w.contains("rm -rf a")), "every line of it is shown before it's approved");
+        assert!(matches!(bash(&"x".repeat(3000)), Judged::Ask(w) if w.contains("600 more characters aren't shown")));
         assert!(matches!(bash("kubectl get secret db -o yaml"), Judged::Deny(_)));
         assert!(matches!(bash("kubectl config view --raw"), Judged::Deny(_)));
         assert!(matches!(judge("Read", &json!({"file_path": "/Users/x/.kube/config"})), Judged::Deny(_)));
@@ -666,7 +706,7 @@ mod tests {
         assert!(matches!(judge("mcp__claude_ai_HC_ORCHARD__delete_database", &json!({})), Judged::Ask(_)));
         assert!(matches!(judge("Edit", &json!({"file_path": "/r/a.rs"})), Judged::Ask(_)));
         assert!(matches!(judge("mcp__tessel__tessel_slack", &json!({})), Judged::Deny(_)));
-        assert!(allow().contains(&"Bash(kubectl logs:*)".to_owned()) && !allow().iter().any(|a| a.contains("delete") || a == "Bash(cat:*)"));
+        assert!(allow().contains(&"Bash(kubectl logs:*)".to_owned()) && !allow().iter().any(|a| a.contains("delete") || ["Bash(cat:*)", "Bash(git branch:*)", "Bash(sort:*)"].contains(&a.as_str())));
         assert!(deny().contains(&"Read(~/.kube/**)".to_owned()) && deny().contains(&"Bash(cat:*)".to_owned()));
         assert!(ask().contains(&"Bash(kubectl delete:*)".to_owned()) && ask().contains(&"Bash(git push:*)".to_owned()) && ask().contains(&"Edit".to_owned()));
         assert!(!ask().iter().any(|a| a.starts_with("Bash(kubectl get") || a.starts_with("Bash(kubectl logs")), "reading never waits on anyone");
