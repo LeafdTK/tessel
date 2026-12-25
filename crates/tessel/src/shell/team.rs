@@ -196,7 +196,7 @@ impl Shell {
         let (key, role) = self.chat_who(s);
         let away = (lane == Lane::Done).then(|| self.can_go(&super::frame::Thing::Chat(s))).flatten().map(|g| self.away_icon(format!("work-chat-{id}-away"), g, cx));
         self.card_shell(format!("work-chat-{id}"), title, &key, mood, role, (lane != Lane::Snoozed).then(|| super::stage::age_of(super::frame::chat_since(s), now_ms())), away)
-            .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::agents::Opens::Chat(id), cx)))
             .children(line.map(|l| div().w_full().line_clamp(5).text_ellipsis().set(if code { Type::Code } else { Type::Subheadline }).text_color(if failed.is_some() { p.failed } else if lane == Lane::Needs { p.label } else { p.secondary }).child(l.replace('`', ""))))
             .when(s.asking.is_some() && !super::asks::told_whole(s), |d| {
                 d.child(v_flex().w_full().pt(theme::z(4.)).child(self.act_button(format!("work-read-{id}"), "Review", move |this, window, cx| this.open_chat(id, window, cx), cx)))

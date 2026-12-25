@@ -1,7 +1,7 @@
 use super::board::page;
 use super::face::{Mood, face};
 use super::frame::{Mark, Thing, mark};
-use super::map::{Tally, plural};
+use super::agents::{Tally, plural};
 use super::task_page::{detail_tab, pieces};
 use super::team::rail_part;
 use super::*;
@@ -20,7 +20,6 @@ const SEARCH_FROM: usize = 9;
 const REMEMBERED: usize = 6;
 const ABOUT_WIDE: f32 = 720.;
 const ABOUT_SIDE: f32 = 300.;
-const WEEK_MS: u64 = 7 * 86_400_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Room {
@@ -40,7 +39,6 @@ pub(crate) struct Teams {
     pub(crate) room: Room,
     pub(crate) wrong: Option<String>,
     pub(crate) form: Option<super::team_form::TeamForm>,
-    pub(crate) under: Option<String>,
 }
 
 impl Teams {
@@ -56,7 +54,6 @@ impl Teams {
             room: Room::Board,
             wrong: None,
             form: None,
-            under: None,
         }
     }
 }
@@ -72,12 +69,10 @@ pub(crate) struct Job {
     pub does: Doing,
     pub title: String,
     pub mark: Mark,
-    pub live: bool,
     pub who: Option<String>,
     pub line: String,
     pub at_ms: u64,
     pub made_ms: u64,
-    pub code: bool,
 }
 
 impl Job {
@@ -89,22 +84,9 @@ impl Job {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Call {
-    pub from: String,
-    pub to: String,
-    pub live: bool,
-}
-
-pub(crate) struct OnMap {
-    pub key: String,
-    pub line: bool,
-}
-
 pub(crate) struct State {
     pub jobs: Vec<Job>,
     pub tally: Tally,
-    pub done: usize,
 }
 
 fn clock(h: u32, m: u32) -> String {
@@ -316,7 +298,7 @@ impl Shell {
 
     pub(crate) fn crew_of_chat(&self, s: &SessionSummary) -> Option<&Crew> {
         let run = self.run_behind(s).and_then(|r| r.run.as_ref()).and_then(|r| r.team()).and_then(|id| self.crew(id));
-        run.or_else(|| self.crew_at(super::map::chat_repo(s)))
+        run.or_else(|| self.crew_at(super::agents::chat_repo(s)))
     }
 
     pub(crate) fn chat_member(&self, s: &SessionSummary) -> Option<(String, String)> {
@@ -325,42 +307,6 @@ impl Shell {
         let steps = &t.workflows.iter().find(|w| w.id == run.workflow)?.steps;
         let name = steps.get(run.at).and_then(|x| x.by.as_deref()).or_else(|| steps.iter().rev().find_map(|x| x.by.as_deref()))?;
         t.member(name).map(|m| (face_key(t, m), m.name.clone()))
-    }
-
-    fn crew_behind(&self, session: SessionId) -> Option<&Crew> {
-        let mut at = Some(session);
-        for _ in 0..4 {
-            let id = at?;
-            if let Some(t) = self.crews().iter().find(|t| t.lead == Some(id)) {
-                return Some(t);
-            }
-            let s = self.model.sessions.iter().find(|s| s.id == id)?;
-            if let Some(t) = s.run.as_ref().and_then(|r| r.team()).and_then(|id| self.crew(id)) {
-                return Some(t);
-            }
-            at = s.parent;
-        }
-        None
-    }
-
-    pub(crate) fn crew_calls(&self) -> Vec<Call> {
-        let mut out: Vec<Call> = Vec::new();
-        for t in self.crews() {
-            for to in t.calls_teams() {
-                if to != t.id && self.crew(to).is_some() {
-                    out.push(Call { from: t.id.clone(), to: to.to_owned(), live: false });
-                }
-            }
-        }
-        let going = self.model.sessions.iter().filter_map(|s| Some((s, s.run.as_ref()?))).filter(|(_, r)| !r.done() && r.failed.is_none());
-        for (from, to, live) in going.filter_map(|(s, r)| Some((self.crew_behind(r.caller?)?.id.clone(), r.team()?.to_owned(), self.chat_mark(s) == Mark::Working))) {
-            match out.iter_mut().find(|c| c.from == from && c.to == to) {
-                Some(c) => c.live |= live,
-                None if from != to && self.crew(&to).is_some() => out.push(Call { from, to, live }),
-                None => {}
-            }
-        }
-        out
     }
 
     pub(crate) fn ask_teams(&self) {
@@ -384,7 +330,7 @@ impl Shell {
                 }
                 let gone = self.stage_pick.as_deref().and_then(|p| p.strip_prefix(CREW)).is_some_and(|id| self.crew(id).is_none());
                 if gone {
-                    self.stage_pick_now(Some("teams".into()));
+                    self.stage_pick_now(Some("now".into()));
                 }
             }
             ("crew.save", Err(e)) => self.team_saved(Some(e), cx),
@@ -434,7 +380,6 @@ impl Shell {
         let who = run.filter(|r| !r.done()).and_then(|r| t.workflows.iter().find(|w| w.id == r.workflow).and_then(|w| w.steps.get(r.at)).and_then(|x| x.by.clone()));
         let note = || s.attention.as_ref().and_then(|a| a.note.clone());
         let asks = super::request(s);
-        let code = asks.as_ref().is_some_and(|(_, code)| *code);
         let line = match mark {
             Mark::Failed => run.and_then(|r| r.failed.clone()).unwrap_or_default(),
             Mark::Needs if asks.is_some() => asks.map(|(what, _)| what).unwrap_or_default(),
@@ -443,7 +388,7 @@ impl Shell {
             _ => String::new(),
         };
         let at_ms = run.and_then(|r| r.finished_ms).unwrap_or_else(|| super::frame::chat_since(s));
-        Job { does: Doing::Run(s.id), title: self.chat_title(s), mark, live: mark == Mark::Working, who, line, at_ms, made_ms: s.created_ms, code: mark == Mark::Needs && code }
+        Job { does: Doing::Run(s.id), title: self.chat_title(s), mark, who, line, at_ms, made_ms: s.created_ms }
     }
 
     fn task_job(&self, crew: &Crew, t: &Task) -> Job {
@@ -465,7 +410,7 @@ impl Shell {
             Mark::Working | Mark::Checking | Mark::Paused => self.goal_doing(t),
             _ => String::new(),
         };
-        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, live, who, line, at_ms: self.goal_since(t), made_ms: t.created_ms, code: false }
+        Job { does: Doing::Task(t.id.clone()), title: t.title.clone(), mark, who, line, at_ms: self.goal_since(t), made_ms: t.created_ms }
     }
 
     pub(crate) fn crew_has(&self, t: &Crew, repos: &[String], x: &Thing<'_>) -> bool {
@@ -477,12 +422,8 @@ impl Shell {
     }
 
     pub(crate) fn crew_state(&self, t: &Crew) -> State {
-        self.crew_work(t, |_| true)
-    }
-
-    pub(crate) fn crew_work(&self, t: &Crew, here: impl Fn(&Thing<'_>) -> bool) -> State {
         let repos = self.crew_repos(t);
-        let mine: Vec<(Thing<'_>, Mark)> = self.sorted(self.things().into_iter().filter(|(x, _)| here(x) && self.crew_has(t, &repos, x)).collect());
+        let mine: Vec<(Thing<'_>, Mark)> = self.sorted(self.things().into_iter().filter(|(x, _)| self.crew_has(t, &repos, x)).collect());
         let tally = Tally::of(mine.iter().map(|(_, m)| *m));
         let mut jobs: Vec<Job> = Vec::new();
         for (x, m) in &mine {
@@ -499,9 +440,7 @@ impl Shell {
             }
         }
         jobs.sort_by_cached_key(|j| (job_order(j.mark), (j.mark == Mark::Done).then(|| j.age())));
-        let since = now_ms().saturating_sub(WEEK_MS);
-        let done = jobs.iter().filter(|j| j.mark == Mark::Done && j.at_ms >= since).count();
-        State { tally, done, jobs }
+        State { tally, jobs }
     }
 
     fn mood_of(&self, m: &Member, s: &State) -> Mood {
@@ -523,27 +462,6 @@ impl Shell {
             .when(over > 0, |d| d.child(div().set(Type::Subheadline).text_color(p.secondary).child(format!("+{over}"))))
     }
 
-    fn crew_line(&self, t: &Crew, s: &State) -> (Option<(Mark, bool)>, String) {
-        if !t.problems.is_empty() {
-            return (Some((Mark::Needs, false)), "Needs fixing before it can run".into());
-        }
-        if let Some(j) = s.jobs.first().filter(|j| job_order(j.mark) <= 1) {
-            let said = match (&j.who, j.mark) {
-                (Some(w), Mark::Working | Mark::Checking) => format!("{w}: {}", j.title),
-                (_, Mark::Needs) if !j.line.is_empty() => j.line.replace('`', ""),
-                _ => j.title.clone(),
-            };
-            return (Some((j.mark, j.live)), said);
-        }
-        if let Some(on) = t.workflows.iter().flat_map(|w| &w.on).next() {
-            return (None, self.starts(on));
-        }
-        match s.jobs.iter().map(|j| j.at_ms).max() {
-            Some(at) => (None, format!("Last worked {} ago", super::stage::age_of(at, now_ms()))),
-            None => (None, "Nothing yet".into()),
-        }
-    }
-
     fn grid_across(&self) -> usize {
         let room = self.stage_w.get().max(f32::from(theme::z(CARD_W))) - f32::from(theme::z(super::frame::GUTTER * 2.));
         let (card, gap) = (f32::from(theme::z(CARD_W)), f32::from(theme::z(GAP)));
@@ -562,84 +480,6 @@ impl Shell {
             out = out.child(row);
         }
         out
-    }
-
-    pub(crate) fn crew_card(&self, t: &Crew, id: String, s: &State, map: Option<OnMap>, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let (lead, line) = self.crew_line(t, s);
-        let lined = map.as_ref().is_none_or(|m| m.line);
-        let code = t.problems.is_empty() && s.jobs.first().is_some_and(|j| j.code && j.mark == Mark::Needs);
-        let (needs, busy) = (s.tally.asking, s.tally.busy());
-        let tight = map.is_some();
-        let key = map.map(|m| m.key);
-        let zoom = key.clone();
-        let asks = needs > 0;
-        let open = t.id.clone();
-        v_flex()
-            .id(SharedString::from(id))
-            .test_support()
-            .aria_label(SharedString::from(t.name.clone()))
-            .relative()
-            .w_full()
-            .p(theme::z(14.))
-            .gap(theme::z(12.))
-            .rounded(theme::z(theme::R_CARD))
-            .bg(super::cards::card_bg(&p))
-            .border_1()
-            .border_color(if asks { theme::needs(&p).opacity(0.45) } else { p.separator })
-            .cursor_pointer()
-            .hover(|d| d.border_color(p.tertiary))
-            .on_click(cx.listener(move |this, _, _, cx| match &zoom {
-                Some(key) => {
-                    this.fresh_room();
-                    this.zoom_in(key, key.clone(), cx);
-                }
-                None => this.open_room(&open, cx),
-            }))
-            .children(key.map(|key| super::map::placed(self.map_places.clone(), key)))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(10.))
-                    .items_center()
-                    .child(tile(t, 28., &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Headline).text_color(p.label).child(t.name.clone()))
-                    .when(t.private(), |d| d.child(Icon::empty().path("icons/lock.svg").size(theme::z(13.)).flex_shrink_0().text_color(p.tertiary))),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(8.))
-                    .items_center()
-                    .child(self.crew_faces(t, Some(s), 22.).flex_1().min_w_0())
-                    .when(needs + busy > 0 && s.done > 0 && !tight, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("{} done in 7 days", s.done)))),
-            )
-            .when(lined, |d| d.child(
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(8.))
-                    .items_center()
-                    .children(lead.map(|(m, live)| mark(m, live, &p)))
-                    .child(div().flex_1().min_w_0().truncate().set(if code { Type::Code } else { Type::Body }).text_color(if asks { p.label } else { p.secondary }).child(line)),
-            ))
-            .child(
-                h_flex()
-                    .w_full()
-                    .mt_auto()
-                    .pt(theme::z(10.))
-                    .gap(theme::z(14.))
-                    .items_center()
-                    .border_t_1()
-                    .border_color(p.separator)
-                    .set(Type::Subheadline)
-                    .font_features(theme::tabular())
-                    .child(match (needs + busy, s.done) {
-                        (0, 0) => div().text_color(p.secondary).child("Nothing done in 7 days").into_any_element(),
-                        (0, n) => div().text_color(p.secondary).child(format!("{n} done in 7 days")).into_any_element(),
-                        _ => super::map::counts(s.tally, &p).into_any_element(),
-                    }),
-            )
-            .into_any_element()
     }
 
     fn shelf_card(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {
@@ -721,12 +561,11 @@ impl Shell {
         h_flex().id("teams-wrong").test_support().w_full().gap(theme::z(8.)).items_center().child(mark(Mark::Failed, false, &p)).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(text)).into_any_element()
     }
 
-    pub(crate) fn teams_el(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn shelf_el(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let Some(here) = &self.teams_page.here else { return super::board::page_note(&p, "Loading…".into()) };
-        let mut mine: Vec<(&Crew, State)> = here.iter().map(|t| (t, self.crew_state(t))).collect();
-        mine.sort_by_key(|(t, s)| (std::cmp::Reverse(s.tally.asking > 0), std::cmp::Reverse(s.tally.busy() > 0), t.name.to_lowercase()));
-        let cards: Vec<AnyElement> = mine.iter().map(|(t, s)| self.crew_card(t, format!("team-{}", t.id), s, None, cx)).collect();
+        if self.teams_page.here.is_none() {
+            return super::board::page_note(&p, "Loading…".into());
+        }
         let find = self.teams_page.search.read(cx).value().trim().to_lowercase();
         let many = self.teams_page.shelf.len() >= SEARCH_FROM;
         let shown: Vec<&Crew> = self
@@ -737,32 +576,21 @@ impl Shell {
             .collect();
         let shelf: Vec<AnyElement> = shown.into_iter().map(|t| self.shelf_card(t, cx)).collect();
         let mut all = Vec::new();
-        let alone = self.teams_page.shelf.is_empty() && self.teams_page.drafts.is_empty();
-        let mine = (!cards.is_empty()).then(|| self.grid(cards).into_any_element());
-        let (only, mine) = if alone { (mine, None) } else { (None, mine) };
         let drafts = self.draft_cards(cx);
         let proposed = drafts.is_some();
         all.extend(drafts.map(|d| (SharedString::from(format!("Proposed by {}", super::escher::NAME)), None, d)));
-        all.extend(mine.map(|m| ("Your teams".into(), None, m)));
         if !self.teams_page.shelf.is_empty() {
             let body = if shelf.is_empty() { div().set(Type::Body).text_color(p.secondary).child(format!("Nothing called “{find}”")).into_any_element() } else { self.grid(shelf).into_any_element() };
-            all.push(("Ready to add".into(), self.shelf_tools(cx), body));
+            all.push(("Ready-made".into(), self.shelf_tools(cx), body));
         }
-        let none = all.is_empty() && only.is_none();
+        let none = all.is_empty().then(|| if self.crews().is_empty() { "This machine's tessel is too old for teams" } else { "You have every ready-made team" });
         page()
             .id("teams")
             .test_support()
             .children(self.teams_page.wrong.clone().filter(|_| !proposed).map(|w| self.notice_line(w)))
-            .children(only)
             .child(pieces(&p, all))
-            .when(none, |d| d.child(super::board::page_note(&p, "This machine's tessel is too old for teams".into())))
+            .children(none.map(|n| super::board::page_note(&p, n.into())))
             .into_any_element()
-    }
-
-    pub(crate) fn teams_said(&self) -> Option<AnyElement> {
-        let p = self.palette.get();
-        let crews: Vec<(&Crew, Vec<String>)> = self.crews().iter().map(|t| (t, self.crew_repos(t))).collect();
-        (!crews.is_empty()).then(|| super::map::counts(self.tally(|x| crews.iter().any(|(t, repos)| self.crew_has(t, repos, x))), &p).into_any_element())
     }
 
     pub(crate) fn room_acts(&self, t: &Crew, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -817,13 +645,6 @@ impl Shell {
                 }))
                 .into_any_element()
         })
-    }
-
-    pub(crate) fn open_job(&mut self, does: &Doing, cx: &mut Context<Self>) {
-        match does {
-            Doing::Run(s) => self.open_agent(super::map::Opens::Chat(*s), cx),
-            Doing::Task(t) => self.open_agent(super::map::Opens::Task(t.clone()), cx),
-        }
     }
 
     fn broken(&self, t: &Crew, cx: &mut Context<Self>) -> AnyElement {
@@ -1200,46 +1021,37 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn crew_rows(&self, on: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn crew_rows(&self, on: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.crews().iter().map(|t| (on == Some(t.id.as_str()), Box::new(move |cx: &mut Context<Self>| self.crew_row(t, on, cx)) as super::frame::Row<'_>)).collect();
+        let add = self.side_plus("stage-teams", "Add a team", |this, window, cx| {
+            if this.teams_page.here.is_some() && this.teams_page.shelf.is_empty() && this.teams_page.drafts.is_empty() && !this.crews().is_empty() {
+                return this.open_team_form(None, window, cx);
+            }
+            this.open_shelf(cx);
+        }, cx);
+        self.side_group("Teams", "stage-teams-more", add, LISTED, rows, cx)
+    }
+
+    fn crew_row(&self, t: &Crew, on: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        if self.crews().is_empty() {
-            return None;
-        }
-        let over = self.crews().len().saturating_sub(LISTED);
-        let rows: Vec<AnyElement> = self
-            .crews()
-            .iter()
-            .take(LISTED)
-            .map(|t| {
-                let s = self.crew_state(t);
-                let id = t.id.clone();
-                theme::side_row(&p, SharedString::from(format!("stage-team-{}", t.id)), on == Some(t.id.as_str()), theme::SIDE_ROW_H)
-                    .test_support()
-                    .items_center()
-                    .child(tile(t, theme::SIDE_ICON, &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(t.name.clone()))
-                    .when(s.tally.asking > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(s.tally.asking.to_string())))
-                    .when(s.tally.asking == 0 && s.tally.busy() > 0, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        Some(
-            v_flex()
-                .w_full()
-                .flex_shrink_0()
-                .pt(theme::z(18.))
-                .gap(theme::z(1.))
-                .child(div().px(theme::z(theme::SIDE_INSET + theme::SIDE_PAD)).pb(theme::z(5.)).set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child("Your teams"))
-                .children(rows)
-                .when(over > 0, |d| {
-                    d.child(theme::side_row(&p, "stage-teams-more", false, theme::SIDE_ROW_H).test_support().items_center().child(div().set(Type::Body).text_color(p.secondary).child(format!("{over} more"))).on_click(cx.listener(|this, _, _, cx| {
-                        this.stage_pick_now(Some("teams".into()));
-                        cx.notify();
-                    })))
-                })
-                .into_any_element(),
-        )
+        let s = self.crew_state(t);
+        let id = t.id.clone();
+        theme::side_row(&p, SharedString::from(format!("stage-team-{}", t.id)), on == Some(t.id.as_str()), theme::SIDE_ROW_H)
+            .test_support()
+            .items_center()
+            .child(tile(t, theme::SIDE_ICON, &p))
+            .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(t.name.clone()))
+            .when(s.tally.asking > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(s.tally.asking.to_string())))
+            .when(s.tally.asking == 0 && s.tally.busy() > 0, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_room(&id, cx)))
+            .into_any_element()
+    }
+
+    pub(crate) fn open_shelf(&mut self, cx: &mut Context<Self>) {
+        self.teams_page.wrong = None;
+        self.stage_pick_now(Some("teams".into()));
+        self.ask_teams();
+        cx.notify();
     }
 }
 

@@ -136,7 +136,7 @@ impl Shell {
     }
 
     pub(crate) fn project_note(&self, repo: &str) -> Option<AnyElement> {
-        let several = self.board_project.is_none() && self.tasks.iter().filter(|t| !t.cleared).any(|t| t.repo != repo);
+        let several = self.tasks.iter().filter(|t| !t.cleared).any(|t| t.repo != repo);
         several.then(|| div().w(theme::z(112.)).flex_shrink_0().text_right().truncate().set(Type::Subheadline).text_color(self.palette.get().secondary).child(super::projects::folder_name(repo)).into_any_element())
     }
 
@@ -239,7 +239,7 @@ impl Shell {
             let a = s.attention.as_ref();
             (a.and_then(|a| a.note.clone()).unwrap_or_default(), false, a.map_or(s.created_ms, |a| a.since_ms))
         };
-        let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), &self.chat_title(s), &lead, code, roomy).children(self.project_note(super::map::chat_repo(s)));
+        let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), &self.chat_title(s), &lead, code, roomy).children(self.project_note(super::agents::chat_repo(s)));
         row.child(frame::acts(self.need_act(&frame::Thing::Chat(s), "now", false, cx)))
             .child(self.later_el(Later::Session(id), &id.to_string(), cx))
             .child(frame::time(&p, super::stage::age_of(since, now)))
@@ -308,15 +308,15 @@ impl Shell {
         let head = |text: &'static str, icon: AnyElement, n: Option<usize>| frame::band(&p, Some(lead(icon)), text, n);
         let most = self.at_most("now-more-needs", NEEDS_SHOWN);
 
-        let mut tasks: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).collect();
+        let mut tasks: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared).collect();
         tasks.sort_by_cached_key(|t| self.order_of(&frame::Thing::Task(t), self.mark_of(t)));
-        let mut chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.chat_on_board(s)).collect();
+        let mut chats: Vec<&SessionSummary> = self.run_chats().collect();
         chats.sort_by_cached_key(|s| self.order_of(&frame::Thing::Chat(s), self.chat_mark(s)));
         let asks: Vec<&Task> = tasks.iter().copied().filter(|t| self.wants_you(t)).collect();
         let talks: Vec<&SessionSummary> = chats.iter().copied().filter(|s| self.chat_wants(s)).collect();
-        let broken: Vec<&tessel_proto::team::Team> = self.crews().iter().filter(|t| !t.problems.is_empty() && self.on_board(&frame::Thing::Team(t))).collect();
-        let drafts: &[tessel_proto::team::TeamDraft] = if self.board_project.is_none() { &self.teams_page.drafts } else { &[] };
-        let cut_off = if self.board_project.is_none() { self.connections_waiting() } else { Vec::new() };
+        let broken: Vec<&tessel_proto::team::Team> = self.crews().iter().filter(|t| !t.problems.is_empty()).collect();
+        let drafts = &self.teams_page.drafts;
+        let cut_off = self.connections_waiting();
         let needs_total = drafts.len() + cut_off.len() + broken.len() + asks.len() + talks.len();
         let roomy = needs_total <= ROOMY_UNTIL;
         let mut needs: Vec<AnyElement> = drafts.iter().take(most).map(|d| self.draft_need(d, roomy, cx)).collect();
@@ -581,12 +581,6 @@ impl Shell {
     }
 }
 
-pub(crate) fn today_from(now: u64) -> u64 {
-    use chrono::TimeZone as _;
-    let day = chrono::Local.timestamp_millis_opt(now as i64).single().map(|t| t.date_naive());
-    day.and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).map_or(now, |t| t.timestamp_millis() as u64)
-}
-
 pub(crate) fn decision(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ").replace("**", "").replace('`', "");
     let own = ["so it decided: “", "decided for itself: “"].iter().find_map(|k| flat.split_once(k)).map(|(_, rest)| rest.split("”. Keep it").next().unwrap_or(rest).to_owned());
@@ -677,8 +671,7 @@ pub(crate) fn decision_key(task: &str, at_ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{decision_line, today_from};
-    use crate::shell::now_ms;
+    use super::decision_line;
 
     #[test]
     fn a_decision_reads_as_one_short_line() {
@@ -688,14 +681,5 @@ mod tests {
         assert_eq!(decision_line(away), "Couldn't merge: gh said no");
         assert_eq!(decision_line("UI in GPUI (Zed's framework): drawn natively. Chose it over iced."), "UI in GPUI (Zed's framework): drawn natively");
         assert_eq!(decision_line("Decisions:\n- **Proof is local only.** No Mac"), "Decisions: - Proof is local only");
-    }
-
-    #[test]
-    fn today_starts_at_midnight_here() {
-        use chrono::Timelike as _;
-        let at = today_from(now_ms());
-        let start = chrono::DateTime::from_timestamp_millis(at as i64).unwrap().with_timezone(&chrono::Local);
-        assert_eq!((start.hour(), start.minute(), start.second()), (0, 0, 0));
-        assert!(now_ms() - at < 25 * 3600 * 1000);
     }
 }

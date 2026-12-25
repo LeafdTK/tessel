@@ -146,7 +146,7 @@ pub static COMMANDS: &[Spec] = &[
     c("app.factory", "Turn Factory on or off", "factory", None, "{}", "on?: true|false (without it, the other way round). proving changes against the rules"),
     c("app.view", "Show Factory", "factory", None, r#"{"view":"factory"}"#, "view: chats|factory. the window shows your chats, or the factory's queue and what needs you"),
     c("app.view", "Switch to chats", "message-square", None, r#"{"view":"chats"}"#, ""),
-    q("factory.show", "Show the factory's work", "view: now, map, all, new, talk, issues, rules, a project's name, or a task's id (a prefix will do)"),
+    q("factory.show", "Show the factory's work", "view: now, all, new (a chat for new work), talk, issues, rules, teams (to add one), a project's or team's name, or a task's id (a prefix will do)"),
     q("task.act", "Act on a task", "act: land|decide|drop|start|plan|clear; task?: its id or a prefix (all, with decide: every task waiting on you); the task showing if left out"),
     q("task.change", "Ask a task for changes", "text?: what to change (without it, the box to write it opens); task?: its id or a prefix"),
     c("proof.run", "Check this change", "badge-check", None, "{}", "session? (the open one). runs the checks, rules and reviewers"),

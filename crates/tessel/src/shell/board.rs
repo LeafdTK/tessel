@@ -3,8 +3,6 @@ use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskAct, TaskState};
 use tessel_proto::{Request, Response};
 
-const CONTROL: f32 = theme::CONTROL_H;
-const ROW: f32 = 40.;
 
 pub(crate) fn clean_title(title: &str) -> String {
     let mut said = title.trim();
@@ -65,79 +63,6 @@ impl Shell {
 
     pub(crate) fn groups(&self) -> Vec<tessel_proto::Group> {
         self.daemon_settings.as_ref().map(|d| d.groups.clone()).unwrap_or_default()
-    }
-
-    pub(crate) fn board_group(&self) -> Option<tessel_proto::Group> {
-        let p = self.board_project.as_ref()?;
-        self.groups().into_iter().find(|g| &g.name == p)
-    }
-
-    pub(crate) fn in_board(&self, repo: &str) -> bool {
-        match (&self.board_project, self.board_group()) {
-            (None, _) => true,
-            (_, Some(g)) => g.repos.iter().any(|r| r == repo),
-            (Some(p), None) => p == repo,
-        }
-    }
-
-    pub(crate) fn board_repo(&self) -> Option<String> {
-        if let Some(g) = self.board_group() {
-            return g.repos.first().cloned();
-        }
-        if let Some(p) = &self.board_project {
-            return Some(p.clone());
-        }
-        self.model
-            .open_summary()
-            .map(|s| s.worktree.as_ref().map_or_else(|| s.cwd.clone(), |w| w.repo.clone()))
-            .or_else(|| self.new_folder())
-    }
-
-    pub(crate) fn add_task(&mut self, ready: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.task_title.read(cx).value().trim().to_owned();
-        if text.is_empty() && self.board_attachments.is_empty() {
-            return;
-        }
-        let Some(repo) = self.board_repo() else {
-            self.say("Open a chat in the repository the task is for.");
-            cx.notify();
-            return;
-        };
-        if let Some(channel) = self.slack_mention(&text) {
-            self.slack_channel = Some(channel.id.clone());
-            self.slack_run = Some(None);
-            let since = super::slack::since_in(&text, chrono::Local::now());
-            self.cmd(Cmd::Ask { tag: "slack.read", req: Request::SlackRead { repo, channel: channel.id, since, note: text, ready } });
-            self.task_title.update(cx, |s, cx| s.set_value("", window, cx));
-            cx.notify();
-            return;
-        }
-        let attachments = std::mem::take(&mut self.board_attachments);
-        let files = std::mem::take(&mut self.board_files);
-        let with_files = |mut spec: String| {
-            if !files.is_empty() {
-                if !spec.is_empty() {
-                    spec.push_str("\n\n");
-                }
-                spec.push_str(&format!("Look at: {}", files.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ")));
-            }
-            spec
-        };
-        let land = self.board_land.clone().map(|l| if l == "branch" { format!("branch:{}", self.board_branch.read(cx).value().trim()) } else { l }).filter(|l| l != "branch:");
-        let create = |title: String, spec: String, plan: bool, attachments: Vec<Attachment>| Request::TaskCreate { about: String::new(), repo: repo.clone(), title, spec, deps: Vec::new(), parent: None, ready, budget_usd: None, plan, from: None, attachments, land: land.clone(), accept: Vec::new(), walk: false };
-        match split_tasks(&text) {
-            Split::Issue(issue) => self.cmd(Cmd::Ask { tag: "task", req: Request::TaskFromIssue { repo: repo.clone(), issue, ready } }),
-            Split::One(title) => self.cmd(Cmd::Ask { tag: "task", req: create(if title.is_empty() { "Look at the attached".into() } else { title }, with_files(String::new()), false, attachments) }),
-            Split::Plan { title, spec } => self.cmd(Cmd::Ask { tag: "task", req: create(title, with_files(spec), true, attachments) }),
-            Split::List { context, items } => {
-                for (i, item) in items.into_iter().enumerate() {
-                    let spec = with_files(if context.is_empty() { String::new() } else { format!("Context for this and the tasks filed with it:\n{context}") });
-                    self.cmd(Cmd::Ask { tag: "task", req: create(item, spec, false, if i == 0 { attachments.clone() } else { Vec::new() }) });
-                }
-            }
-        }
-        self.task_title.update(cx, |s, cx| s.set_value("", window, cx));
-        cx.notify();
     }
 
     pub(crate) fn board_paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -263,178 +188,6 @@ impl Shell {
         t.proof_cost_usd + t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).map_or(0.0, |s| s.cost_usd)
     }
 
-
-    fn when_done(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let default = self.daemon_settings.as_ref().map_or_else(|| "main".to_owned(), |d| d.land.clone());
-        let chosen = self.board_land.clone().unwrap_or(default.clone());
-        let label = if chosen == "branch" { "Merge into a branch".to_owned() } else { tessel_proto::task::land_word(&chosen) };
-        let picker = self.select(
-            super::select::Select {
-                id: "board-land".into(),
-                label,
-                options: [("main", "Merge into main"), ("pr", "Open a pull request"), ("branch", "Merge into a branch"), ("keep", "Keep the branch")].iter().map(|(v, l)| ((*v).to_owned(), (*l).to_owned())).collect(),
-                current: chosen.clone(),
-                width: Some(176.),
-                height: CONTROL,
-                up: false,
-            },
-            std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| this.board_land = Some(value.to_owned())),
-            cx,
-        );
-        h_flex()
-            .gap(theme::z(8.))
-            .items_center()
-            .child(picker)
-            .when(chosen == "branch", |d| {
-                d.child(div().w(theme::z(180.)).h(theme::z(CONTROL)).flex().items_center().rounded(theme::z(theme::by_height(CONTROL))).border_1().border_color(p.separator).set(Type::Body).child(div().w_full().child(Input::new(&self.board_branch).id("board-branch").appearance(false))))
-            })
-            .into_any_element()
-    }
-
-    pub(crate) fn task_composer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let typed = self.task_title.read(cx).value().to_string();
-        let (start_label, draft_label) = match (self.slack_mention(&typed), split_tasks(&typed)) {
-            (Some(c), _) => (format!("Read #{}", c.name), "Read into drafts".to_owned()),
-            (None, split) => match split {
-            Split::List { items, .. } => (format!("Start {} tasks", items.len()), format!("Save {} as drafts", items.len())),
-            Split::Plan { .. } => ("Plan it".to_owned(), "Save as draft".to_owned()),
-            _ => ("Start".to_owned(), "Save as draft".to_owned()),
-            },
-        };
-        let mut chips = h_flex().flex_wrap().gap(theme::z(8.));
-        for (i, a) in self.board_attachments.iter().enumerate() {
-            chips = chips.child(self.board_chip(&p, format!("board-att-{i}"), "image", a.name.clone(), cx.listener(move |this, _, _, cx| {
-                if i < this.board_attachments.len() {
-                    this.board_attachments.remove(i);
-                }
-                cx.notify();
-            })));
-        }
-        for (i, f) in self.board_files.iter().enumerate() {
-            let name = std::path::Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
-            chips = chips.child(self.board_chip(&p, format!("board-file-{i}"), "file-text", name, cx.listener(move |this, _, _, cx| {
-                if i < this.board_files.len() {
-                    this.board_files.remove(i);
-                }
-                cx.notify();
-            })));
-        }
-        let has_chips = !self.board_attachments.is_empty() || !self.board_files.is_empty();
-        let repo = self.board_repo();
-        let projects: Vec<(String, String)> = self.board_projects().into_iter().map(|f| (f.clone(), super::projects::folder_name(&f))).collect();
-        let project = self.select(
-            super::select::Select {
-                id: "task-project".into(),
-                label: repo.as_deref().map(super::projects::folder_name).unwrap_or_else(|| "Choose a project".into()),
-                options: projects,
-                current: repo.clone().unwrap_or_default(),
-                width: Some(150.),
-                height: CONTROL,
-                up: false,
-            },
-            std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| {
-                this.board_project = Some(value.to_owned());
-                this.board_issues = None;
-                this.board_rules = None;
-            }),
-            cx,
-        );
-        let attach = h_flex()
-            .id("task-attach")
-            .size(theme::z(CONTROL))
-            .flex_shrink_0()
-            .justify_center()
-            .rounded(theme::z(theme::by_height(CONTROL)))
-            .cursor_pointer()
-            .text_color(p.secondary)
-            .hover(|d| d.bg(p.hover).text_color(p.label))
-            .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)))
-            .test_support()
-            .child(Icon::empty().path("icons/paperclip.svg").size(theme::z(16.)));
-        let empty = self.task_title.read(cx).value().trim().is_empty() && self.board_attachments.is_empty();
-        let composer = super::composer::message_box(&p)
-            .children(super::composer::box_glass())
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.board_attach_paths(paths.paths().to_vec(), cx)))
-            .child(div().w_full().min_h(theme::z(24.)).ml(theme::z(-12.)).text_size(theme::z(15.)).line_height(theme::z(22.)).child({
-                let me = cx.entity().downgrade();
-                gpui_kit::component::input::Textarea::new(&self.task_title).appearance(false).text_size(theme::z(15.)).line_height(theme::z(22.)).on_paste(move |item, window, cx| me.update(cx, |this, cx| this.board_paste(item, window, cx)).unwrap_or(false))
-            }))
-            .when(has_chips, |d| d.child(chips))
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(theme::z(8.))
-                    .items_center()
-                    .child(project)
-                    .child(self.when_done(cx))
-                    .child(attach)
-                    .child(div().flex_1())
-                    .child(big_button(&p, "task-draft", &draft_label, theme::when(!empty, theme::ButtonKind::Ghost), cx.listener(|this, _, window, cx| this.add_task(false, window, cx))))
-                    .child(big_button(&p, "task-start", &start_label, theme::when(!empty, theme::ButtonKind::Primary), cx.listener(|this, _, window, cx| this.add_task(true, window, cx)))),
-            )
-            .children(self.slack_status());
-        composer.into_any_element()
-    }
-
-    pub(crate) fn task_starts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.palette.get();
-        let repo = self.board_repo()?;
-        let name = super::projects::folder_name(&repo);
-        let heading = |text: String| super::frame::heading(&p, text).pb(theme::z(6.)).px(theme::z(theme::SIDE_PAD));
-        let row = |id: SharedString| {
-            h_flex()
-                .id(id)
-                .w_full()
-                .h(theme::z(ROW))
-                .px(theme::z(theme::SIDE_PAD))
-                .gap(theme::z(12.))
-                .items_center()
-                .rounded(theme::z(theme::by_height(ROW)))
-                .hover(|d| d.bg(p.hover))
-        };
-        let mut col = v_flex().w_full().gap(theme::z(28.));
-        if let Some((for_repo, Ok(issues))) = &self.board_issues
-            && *for_repo == repo
-            && !issues.is_empty()
-        {
-            let mut group = v_flex().w_full().child(heading(format!("Open issues in {name}")));
-            for (i, issue) in issues.iter().take(5).enumerate() {
-                let filed = self.tasks.iter().find(|t| t.issue.as_deref() == Some(issue.url.as_str()) && t.state != TaskState::Dropped);
-                let (url, r) = (issue.url.clone(), repo.clone());
-                group = group.child(
-                    row(SharedString::from(format!("start-issue-{i}")))
-                        .child(div().w(theme::z(40.)).flex_shrink_0().font_features(theme::tabular()).text_color(p.tertiary).set(Type::Body).child(format!("#{}", issue.number)))
-                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(issue.title.clone()))
-                        .child(if filed.is_some() {
-                            div().flex_shrink_0().set(Type::Subheadline).text_color(p.secondary).child(filed.map_or("", |t| self.mark_of(t).name())).into_any_element()
-                        } else {
-                            small_button(&p, format!("start-issue-go-{i}"), "Start", cx.listener(move |this, _, _, cx| {
-                                this.cmd(Cmd::Ask { tag: "task", req: Request::TaskFromIssue { repo: r.clone(), issue: url.clone(), ready: true } });
-                                cx.notify();
-                            }))
-                            .into_any_element()
-                        }),
-                );
-            }
-            if issues.len() > 5 {
-                let all = repo.clone();
-                group = group.child(
-                    row(SharedString::from("start-issues-all"))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_project(&all, super::project::Tab::Issues, cx)))
-                        .child(div().flex_1().set(Type::Body).text_color(p.secondary).child(format!("All {} issues", issues.len()))),
-                );
-            }
-            col = col.child(group);
-        }
-        if matches!(&self.slack_channels, Some(Ok(c)) if !c.is_empty()) {
-            col = col.child(v_flex().w_full().gap(theme::z(4.)).child(heading("Slack".into())).child(div().px(theme::z(theme::SIDE_PAD)).child(self.slack_card(&repo, cx))));
-        }
-        Some(col.into_any_element())
-    }
 
     pub(crate) fn checkup_answer(&mut self, result: Result<Response, String>) {
         let Some((_, got)) = self.checkup.as_mut() else { return };
@@ -810,56 +563,6 @@ impl Shell {
 
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Split {
-    Issue(String),
-    One(String),
-    Plan { title: String, spec: String },
-    List { context: String, items: Vec<String> },
-}
-
-#[cfg(test)]
-pub(crate) fn split_for_test(text: &str) -> Split {
-    split_tasks(text)
-}
-
-fn bullet(line: &str) -> Option<String> {
-    let t = line.trim_start();
-    let rest = ["- [ ] ", "- [x] ", "- ", "* ", "• "].iter().find_map(|m| t.strip_prefix(m)).or_else(|| {
-        let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
-        (digits > 0 && digits < 4).then(|| t[digits..].strip_prefix(". ").or_else(|| t[digits..].strip_prefix(") "))).flatten()
-    })?;
-    let item = rest.trim();
-    (!item.is_empty()).then(|| item.to_owned())
-}
-
-pub(crate) fn split_tasks(text: &str) -> Split {
-    let text = text.trim();
-    if is_issue(text) {
-        return Split::Issue(text.to_owned());
-    }
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    let items: Vec<String> = lines.iter().filter_map(|l| bullet(l)).collect();
-    if items.len() >= 2 {
-        let first = lines.iter().position(|l| bullet(l).is_some()).unwrap_or(0);
-        return Split::List { context: lines[..first].join("\n"), items };
-    }
-    if lines.len() >= 2 || text.chars().count() > 200 {
-        let head = lines.first().copied().unwrap_or(text).trim().trim_start_matches('#').trim();
-        let cut = head.find(". ").map_or(head, |i| &head[..i]);
-        let title: String = cut.chars().take(80).collect();
-        return Split::Plan { title, spec: text.to_owned() };
-    }
-    Split::One(text.to_owned())
-}
-
-fn is_issue(text: &str) -> bool {
-    let t = text.trim();
-    let number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
-    t.strip_prefix('#').is_some_and(number) || (t.contains("github.com/") && t.split('/').collect::<Vec<_>>().windows(2).any(|w| w[0] == "issues" && number(w[1].split(['?', '#']).next().unwrap_or(""))))
-}
-
-
 pub(crate) fn page() -> Div {
     v_flex().w_full().min_w_0().px(theme::z(super::frame::GUTTER)).pt(theme::z(20.)).pb(theme::z(48.)).gap(theme::z(16.))
 }
@@ -874,10 +577,6 @@ pub(super) fn page_row(p: &Palette, i: usize) -> Div {
 
 pub(super) fn page_note(p: &Palette, text: String) -> AnyElement {
     div().w_full().py(theme::z(32.)).flex().justify_center().set(Type::Body).text_color(p.secondary).child(text).into_any_element()
-}
-
-fn big_button(p: &Palette, id: impl Into<SharedString>, label: &str, kind: theme::ButtonKind, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    theme::button(p, id, label.to_owned(), None, kind).on_click(on_click).test_support()
 }
 
 pub(super) fn small_button(p: &Palette, id: impl Into<SharedString>, label: &str, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {

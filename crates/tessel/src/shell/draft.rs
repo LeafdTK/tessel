@@ -83,11 +83,7 @@ impl Shell {
 
     pub(crate) fn draft_need(&self, d: &TeamDraft, roomy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let see = |this: &mut Shell, cx: &mut Context<Shell>| {
-            this.stage_pick_now(Some("teams".into()));
-            this.ask_teams();
-            cx.notify();
-        };
+        let see = |this: &mut Shell, cx: &mut Context<Shell>| this.open_shelf(cx);
         self.need_row(format!("now-draft-{}", d.team.id), tile(&d.team, 22., &p).into_any_element(), &format!("New team: {}", d.team.name), if d.why.is_empty() { &d.team.about } else { &d.why }, false, roomy)
             .child(self.act_button(format!("now-draft-see-{}", d.team.id), "Review", move |this, _, cx| see(this, cx), cx))
             .child(div().w(theme::z(theme::CONTROL_H)).flex_shrink_0())

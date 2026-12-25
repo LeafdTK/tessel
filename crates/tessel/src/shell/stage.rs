@@ -9,14 +9,16 @@ const SAID_W: f32 = 200.;
 
 pub(crate) enum Focus<'a> {
     Now,
-    Map,
     Task(&'a Task),
     Team(&'a str),
     All,
-    New,
     Talk,
-    Teams,
+    Shelf,
     Room(&'a tessel_proto::team::Team),
+}
+
+fn stage_whole(page: AnyElement) -> AnyElement {
+    div().id("stage-whole").relative().size_full().min_w_0().overflow_hidden().child(page).into_any_element()
 }
 
 fn said_el(text: String, code: bool, window: &Window) -> Div {
@@ -39,13 +41,11 @@ impl Shell {
     pub(crate) fn focus_of<'a>(&'a self, pick: Option<&'a str>) -> Focus<'a> {
         match pick {
             Some("now") => return Focus::Now,
-            Some("map") => return Focus::Map,
-            Some("new") => return Focus::New,
             Some("all") => return Focus::All,
             Some("talk") => return Focus::Talk,
-            Some("teams") => return Focus::Teams,
-            Some(id) if id.starts_with(super::teams::CREW) => return self.crew(&id[super::teams::CREW.len()..]).map_or(Focus::Teams, Focus::Room),
-            Some(id) if id.starts_with(super::map::TEAM) => return Focus::Team(&id[super::map::TEAM.len()..]),
+            Some("teams") => return Focus::Shelf,
+            Some(id) if id.starts_with(super::teams::CREW) => return self.crew(&id[super::teams::CREW.len()..]).map_or(Focus::Now, Focus::Room),
+            Some(id) if id.starts_with(super::agents::TEAM) => return Focus::Team(&id[super::agents::TEAM.len()..]),
             Some(id) => {
                 if let Some(t) = self.tasks.iter().find(|t| t.id == id) {
                     return Focus::Task(t);
@@ -101,28 +101,6 @@ impl Shell {
     }
 
     pub(crate) fn stage_main(&self, cx: &mut Context<Self>) -> AnyElement {
-
-        if matches!(self.stage_focus(), Focus::New) && (self.slack_channels.is_none() || matches!(self.slack_channels, Some(Err(_))) && super::now_ms().saturating_sub(self.slack_asked_ms) > 30_000) {
-            let me = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = me.update(cx, |this, cx| {
-                    this.want_slack();
-                    cx.notify();
-                });
-            });
-        }
-        if matches!(self.stage_focus(), Focus::New)
-            && let Some(repo) = self.board_repo()
-            && self.board_issues.as_ref().is_none_or(|(r, _)| *r != repo)
-        {
-            let me = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = me.update(cx, |this, cx| {
-                    this.ask_issues(&repo);
-                    cx.notify();
-                });
-            });
-        }
         if let Focus::Task(t) = self.stage_focus()
             && self.stage_diff_for.as_deref() != Some(t.id.as_str())
         {
@@ -140,25 +118,20 @@ impl Shell {
         let (above, whole, page) = match self.stage_focus() {
             Focus::Talk => (None, true, self.talk_el(cx)),
             Focus::Now => (None, false, self.now_el(cx)),
-            Focus::Map => {
-                let page = self.map_el(cx);
-                (None, true, self.stage_whole(page, cx))
-            }
             Focus::Team(repo) => {
                 let page = self.project_page(repo, cx);
-                (None, true, self.stage_whole(page, cx))
+                (None, true, stage_whole(page))
             }
             Focus::Task(t) if self.is_goal(t) => {
                 let page = self.goal_page(t, cx);
-                (None, true, self.stage_whole(page, cx))
+                (None, true, stage_whole(page))
             }
             Focus::Task(t) => (None, true, self.stage_task(t, cx)),
             Focus::All => (Some(self.runs_view(cx)), true, self.board_table(cx)),
-            Focus::New => (None, false, super::board::page().child(v_flex().w_full().max_w(px(self.transcript_opts.width - 2. * self.transcript_opts.gutter)).mx_auto().gap(theme::z(28.)).child(self.task_composer(cx)).children(self.task_starts(cx).map(|s| div().mx(-theme::z(theme::SIDE_PAD)).child(s)))).into_any_element()),
-            Focus::Teams => (None, false, self.teams_el(cx)),
+            Focus::Shelf => (None, false, self.shelf_el(cx)),
             Focus::Room(t) => {
                 let page = self.room_el(t, cx);
-                (None, true, self.stage_whole(page, cx))
+                (None, true, stage_whole(page))
             }
         };
         let body = if whole {
@@ -167,10 +140,6 @@ impl Shell {
             div().id("stage-page").flex_1().min_h_0().w_full().min_w_0().overflow_x_hidden().overflow_y_scroll().child(page).into_any_element()
         };
         v_flex().id("stage").test_support().relative().size_full().min_w_0().child(width_of(self.stage_w.clone())).child(bar).children(notice).children(above).child(body).children(self.dock(cx)).into_any_element()
-    }
-
-    fn stage_whole(&self, page: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        div().id("stage-whole").relative().size_full().min_w_0().overflow_hidden().child(super::map::placed(self.map_places.clone(), "stage".into())).child(self.zoomed(page, cx)).into_any_element()
     }
 
     pub(crate) fn stage_cached(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -225,45 +194,24 @@ impl Shell {
 
     pub(crate) fn stage_rail_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let focus_id = match self.stage_focus() {
-            Focus::Now => "now".into(),
-            Focus::Map => "map".into(),
-            Focus::Team(_) => "team".into(),
-            Focus::Task(_) => "team".to_owned(),
-            Focus::All => "now".into(),
-            Focus::New => if self.board_repo().is_some() { "team" } else { "all" }.into(),
-            Focus::Talk => "talk".into(),
-            Focus::Teams => "teams".into(),
-            Focus::Room(_) => "room".into(),
-        };
-        let pick = |pick: &'static str, cx: &mut Context<Self>| -> Click {
-            Box::new(cx.listener(move |this: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
-                this.stage_pick_now(Some(pick.to_owned()));
-                if pick == "teams" {
-                    this.ask_teams();
-                }
-                cx.notify();
-            }))
-        };
+        let at = self.stage_focus();
+        let (talking, home) = (matches!(at, Focus::Talk), matches!(at, Focus::Now | Focus::All));
         let nav_row = |id: &'static str, icon: &str, label: String, on: bool| {
             theme::side_row(&p, id, on, theme::SIDE_ROW_H)
                 .items_center()
                 .child(theme::side_icon(&p, icon))
                 .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(label))
         };
-        let need_count = self.tally(|x| self.on_board(x)).asking + if self.board_project.is_none() { self.teams_page.drafts.len() + self.connections_waiting().len() } else { 0 };
+        let need_count = self.tally(|_| true).asking + self.teams_page.drafts.len() + self.connections_waiting().len();
         let nav = v_flex()
             .flex_shrink_0()
             .gap(theme::z(1.))
             .child(div().mx(theme::z(theme::SIDE_INSET)).mb(theme::z(6.)).child(self.host_picker(cx)))
-            .child(self.escher_row(focus_id == "talk", cx))
-            .child(nav_row("stage-now", "house", "Home".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
-            .child(nav_row("stage-teams", "users", "Teams".into(), focus_id == "teams").on_click(pick("teams", cx)).test_support())
-            .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support());
+            .child(self.escher_row(talking, cx))
+            .child(nav_row("stage-now", "house", "Home".into(), home).when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(cx.listener(|this, _, _, cx| this.open_task("now".into(), cx))).test_support());
         let on = match self.stage_focus() {
             Focus::Team(repo) => Some(repo.to_owned()),
             Focus::Task(t) => Some(t.repo.clone()),
-            Focus::New => self.board_repo(),
             _ => None,
         };
 
@@ -276,7 +224,7 @@ impl Shell {
             .id("stage-rail")
             .size_full()
             .child(nav)
-            .child(div().id("stage-places").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().children(self.crew_rows(room.as_deref(), cx)).children(self.project_rows(on.as_deref(), cx)))
+            .child(div().id("stage-places").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().child(self.project_rows(on.as_deref(), cx)).child(self.crew_rows(room.as_deref(), cx)))
             .children(self.usage_line(cx))
             .test_support()
             .into_any_element()
@@ -852,7 +800,7 @@ pub(crate) enum Listed {
 impl Shell {
     pub(crate) fn board_tasks(&self) -> Vec<&Task> {
         let now = super::now_ms();
-        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).filter(|t| t.state != TaskState::Dropped || now.saturating_sub(t.updated_ms) < 86_400_000).collect();
+        let mut v: Vec<&Task> = self.tasks.iter().filter(|t| !t.cleared).filter(|t| t.state != TaskState::Dropped || now.saturating_sub(t.updated_ms) < 86_400_000).collect();
         v.sort_by_cached_key(|t| self.order_of(&super::frame::Thing::Task(t), self.mark_of(t)));
         v
     }
@@ -949,7 +897,7 @@ impl Shell {
 
     fn runs_found(&self, cx: &App) -> Vec<&Task> {
         let query = self.runs_query.read(cx).value().trim().to_lowercase();
-        self.tasks.iter().filter(|t| self.in_board(&t.repo) && (query.is_empty() || t.title.to_lowercase().contains(&query) || t.id.to_lowercase().starts_with(&query) || super::projects::folder_name(&t.repo).to_lowercase().contains(&query))).collect()
+        self.tasks.iter().filter(|t| query.is_empty() || t.title.to_lowercase().contains(&query) || t.id.to_lowercase().starts_with(&query) || super::projects::folder_name(&t.repo).to_lowercase().contains(&query)).collect()
     }
 
     pub(crate) fn runs_rows(&self, cx: &App) -> Vec<Listed> {

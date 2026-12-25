@@ -51,10 +51,7 @@ mod goal;
 pub(crate) mod stage;
 pub(crate) mod part;
 mod select;
-mod slack;
 mod live;
-#[cfg(test)]
-pub(crate) use board::{Split, split_for_test as board_split_for_test};
 mod connections;
 mod designs;
 mod keys;
@@ -66,10 +63,10 @@ pub(crate) mod task_page;
 mod notice;
 mod notify;
 mod able;
+pub(crate) mod agents;
 mod archive;
 mod overview;
 pub(crate) mod later;
-pub(crate) mod map;
 mod workflows;
 mod panes;
 pub(crate) mod projects;
@@ -162,7 +159,6 @@ pub struct Shell {
     pub(crate) parts: std::cell::RefCell<HashMap<&'static str, Entity<part::Part>>>,
     pub(crate) runs_w: Rc<std::cell::Cell<f32>>,
     pub(crate) stage_w: Rc<std::cell::Cell<f32>>,
-    pub(crate) map_w: Rc<std::cell::Cell<f32>>,
     pub(crate) decisions_kept: HashSet<String>,
     pub(crate) snoozing: Option<later::Later>,
     pub(crate) show_snoozed: bool,
@@ -368,10 +364,8 @@ pub struct Shell {
     making: bool,
     project_name: Entity<InputState>,
     pub(crate) project_parent: Entity<InputState>,
-    pub(crate) task_title: Entity<gpui_kit::component::input::TextareaState>,
     pub(crate) board_attachments: Vec<Attachment>,
     pub(crate) board_files: Vec<String>,
-    pub(crate) board_project: Option<String>,
     pub(crate) project_tab: (String, project::Tab),
     pub(crate) stage_pick: Option<String>,
     pub(crate) factory_view: bool,
@@ -383,8 +377,6 @@ pub struct Shell {
     pub(crate) goal: goal::GoalView,
     pub(crate) left: dock::Left,
     pub(crate) stage_swatch: Option<usize>,
-    pub(crate) board_land: Option<String>,
-    pub(crate) board_branch: Entity<InputState>,
     pub(crate) board_issues: Option<(String, Result<Vec<tessel_proto::task::IssueInfo>, String>)>,
     pub(crate) issues_loading: bool,
     pub(crate) board_lessons: Vec<tessel_proto::task::Learned>,
@@ -401,8 +393,6 @@ pub struct Shell {
     pub(crate) profile_fill: Option<String>,
     pub(crate) profile_found: Option<Vec<tessel_proto::profile::FoundServer>>,
     pub(crate) settings_adding: Option<&'static str>,
-    pub(crate) map_places: map::Places,
-    pub(crate) zoom: Option<map::Zoom>,
     pub(crate) keys: Option<(Vec<tessel_proto::keys::KeyInfo>, Vec<tessel_proto::keys::KeyUse>)>,
     pub(crate) task_change: Entity<InputState>,
     pub(crate) checkup: Option<(String, Option<Result<usize, String>>)>,
@@ -417,12 +407,6 @@ pub struct Shell {
     pub(crate) factory_said: Option<(bool, String)>,
     pub(crate) foreman: Option<SessionId>,
     pub(crate) task_events: std::collections::VecDeque<tessel_proto::task::TaskEvent>,
-    pub(crate) slack_channels: Option<Result<Vec<tessel_proto::SlackChannel>, String>>,
-    pub(crate) slack_channel: Option<String>,
-    pub(crate) slack_asked_ms: u64,
-    pub(crate) slack_since: &'static str,
-    pub(crate) slack_note: Entity<InputState>,
-    pub(crate) slack_run: Option<Option<Result<slack::SlackRun, String>>>,
     pub(crate) select_w: std::cell::RefCell<std::collections::HashMap<SharedString, std::rc::Rc<std::cell::Cell<f32>>>>,
     pub(crate) tasks: Vec<tessel_proto::task::Task>,
     pub(crate) changing_task: Option<String>,
@@ -606,14 +590,12 @@ impl Shell {
         let project_parent = cx.new(|cx| InputState::new(window, cx).default_value(projects_home));
         let github_repo = cx.new(|cx| InputState::new(window, cx).placeholder("owner/repo"));
         let board_teach = cx.new(|cx| InputState::new(window, cx).placeholder("Something every change should follow, like \"use the design system in docs/design.md\"…"));
-        let task_title = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).placeholder("Describe a change, paste a list or a spec, or an issue like #42…"));
         let key_inputs = keys::KeyForm::new(window, cx);
         let design_page = designs::DesignPage::new(window, cx);
         let connection_page = connections::ConnectionPage::new(window, cx);
         let calendar_inputs = calendar::CalendarForm::new(window, cx);
         let profile_inputs = profile::ProfileForm::new(window, cx);
         let task_change = cx.new(|cx| InputState::new(window, cx).placeholder("What to change"));
-        let slack_note = cx.new(|cx| InputState::new(window, cx).placeholder("Anything to focus on, like only checkout bugs since Monday"));
         let teams_page = teams::Teams::new(window, cx);
         let talk_input = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder(format!("Tell {} what you want done", tessel_proto::MAIN_AGENT)));
         let runs_query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
@@ -653,14 +635,6 @@ impl Shell {
             }),
             cx.subscribe_in(&changes_search, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&task_title, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, secondary } = ev {
-                    this.add_task(*secondary, window, cx);
-                }
-                if let InputEvent::Change = ev {
                     cx.notify();
                 }
             }),
@@ -1024,7 +998,6 @@ impl Shell {
             making: false,
             project_name,
             project_parent,
-            task_title,
             board_attachments: Vec::new(),
             board_files: Vec::new(),
             key_inputs,
@@ -1037,8 +1010,6 @@ impl Shell {
             profile_fill: None,
             profile_found: None,
             settings_adding: None,
-            map_places: Default::default(),
-            zoom: None,
             keys: None,
             task_change,
             checkup: None,
@@ -1053,12 +1024,6 @@ impl Shell {
             factory_said: None,
             foreman: None,
             task_events: Default::default(),
-            slack_channels: None,
-            slack_channel: None,
-            slack_asked_ms: 0,
-            slack_since: "last",
-            slack_note,
-            slack_run: None,
             select_w: Default::default(),
             tasks: Vec::new(),
             changing_task: None,
@@ -1068,7 +1033,6 @@ impl Shell {
             stage_part: Default::default(),
             dropping_task: false,
             metrics: None,
-            board_project: None,
             project_tab: Default::default(),
             stage_pick: None,
             factory_view: false,
@@ -1080,8 +1044,6 @@ impl Shell {
             left: Default::default(),
             stage_shot: None,
             stage_swatch: None,
-            board_land: None,
-            board_branch: cx.new(|cx| InputState::new(window, cx).placeholder("Branch name")),
             board_issues: None,
             issues_loading: false,
             board_lessons: Vec::new(),
@@ -1174,7 +1136,6 @@ impl Shell {
             parts: Default::default(),
             runs_w: Rc::new(std::cell::Cell::new(f32::MAX)),
             stage_w: Rc::new(std::cell::Cell::new(f32::MAX)),
-            map_w: Rc::new(std::cell::Cell::new(1000.)),
             decisions_kept: now::load_kept(),
             snoozing: None,
             show_snoozed: false,
@@ -1572,7 +1533,7 @@ impl Shell {
                     self.folder_git.borrow_mut().insert(path, git);
                 }
             }
-            UiEvent::Answer { tag, result } if tag.starts_with("project.") => self.project_answer(tag, result),
+            UiEvent::Answer { tag, result } if tag.starts_with("project.") => self.project_answer(tag, result, cx),
             UiEvent::Answer { tag: "scripts", result } => self.scripts_answer(result),
             UiEvent::Answer { tag: "ship", result } => self.ship_answer(result),
             UiEvent::Answer { tag: "proof.run", result } => self.proof_answer(result),
@@ -1631,8 +1592,6 @@ impl Shell {
                     self.task_events.pop_front();
                 }
             }
-            UiEvent::Answer { tag: "slack.channels", result } => self.slack_channels_answer(result),
-            UiEvent::Answer { tag: "slack.read", result } => self.slack_read_answer(result),
             UiEvent::Answer { tag: "issues", result } => self.issues_answer(result),
             UiEvent::Answer { tag: "board.rules", result } => self.board_rules_answer(result),
             UiEvent::Answer { tag: "board.lessons", result } => {
@@ -3031,7 +2990,7 @@ impl Shell {
     /// advance everything that is moving. returns true while anything still is.
     fn animate(&mut self, cx: &App) -> bool {
         let drawers_moving = self.drawers.iter().any(|d| d.w.is_moving()) || self.panes_moving();
-        let moving = drawers_moving || self.zoom.as_ref().is_some_and(|z| z.way.is_moving()) || self.row_fx.is_moving() || self.prompt_open.is_moving() || self.overview_fade.is_moving();
+        let moving = drawers_moving || self.row_fx.is_moving() || self.prompt_open.is_moving() || self.overview_fade.is_moving();
         if !moving {
             self.ticker.rest();
             return false;
@@ -3046,9 +3005,6 @@ impl Shell {
         still |= self.row_fx.step(dt, reduced);
         still |= self.prompt_open.step(dt, reduced);
         still |= self.overview_fade.step(dt, reduced);
-        if let Some(z) = self.zoom.as_mut() {
-            still |= z.way.step(dt, reduced);
-        }
         if !self.prompt_open.is_moving() && self.prompt_open.value() == 0.0 {
             self.prompt_ghost.clear();
         }

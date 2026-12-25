@@ -8,7 +8,7 @@ const MIN: u64 = 60_000;
 const HOUR: u64 = 60 * MIN;
 
 pub fn scene(name: &str) -> bool {
-    name.starts_with("teams") || name.ends_with("-proposed") || name.starts_with("room-") || name.starts_with("map-teams")
+    name.starts_with("teams") || name.ends_with("-proposed") || name.starts_with("room-")
 }
 
 pub fn room(name: &str) -> Option<&'static str> {
@@ -181,11 +181,6 @@ pub fn sessions(name: &str) -> Vec<SessionSummary> {
         asks.activity = Some("wants to: send reply in mail: Re: Delete my account please".into());
         out.push(asks);
     }
-    if name == "map-teams"
-        && let Some(run) = out.iter_mut().find(|s| s.id == sid(78)).and_then(|s| s.run.as_mut())
-    {
-        run.caller = Some(sid(75));
-    }
     let mut lead = chat(91, "General", RunState::Idle, 0.1, None);
     lead.worktree = None;
     lead.attention = None;
@@ -226,7 +221,7 @@ mod tests {
 
     #[test]
     fn every_team_scene_has_its_teams() {
-        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-about", "room-unconnected", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long", "map-teams", "map-teams-over", "map-teams-long"] {
+        for name in ["teams", "teams-empty", "teams-many", "teams-few", "teams-broken", "room-working", "room-needs", "room-private", "room-idle", "room-about", "room-unconnected", "room-broken", "room-long", "room-menu", "teams-edit", "teams-new", "teams-new-filled", "teams-new-error", "teams-long"] {
             assert!(super::scene(name));
             let tessel_proto::Response::Teams { teams, .. } = super::answer(name) else { panic!("teams") };
             assert!(super::room(name).is_none_or(|r| teams.iter().any(|t| t.id == r)), "{name}");

@@ -12,6 +12,8 @@ pub(crate) const BAND_H: f32 = 40.;
 pub(crate) const ROW_H: f32 = 44.;
 pub(crate) const MARK: f32 = 14.;
 const PROJECTS: usize = 8;
+
+pub(crate) type Row<'a> = Box<dyn FnOnce(&mut Context<Shell>) -> AnyElement + 'a>;
 const TIGHT: f32 = 600.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -208,10 +210,6 @@ pub(crate) fn band(p: &Palette, lead: Option<Div>, title: impl Into<SharedString
                 .child(div().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(title.into()))
                 .children(n.map(|n| div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(n.to_string()))),
         )
-}
-
-pub(crate) fn heading(p: &Palette, text: impl Into<SharedString>) -> Div {
-    div().set(Type::Callout).font_weight(FontWeight::SEMIBOLD).text_color(p.secondary).child(text.into())
 }
 
 pub(crate) fn row(p: &Palette, id: impl Into<SharedString>) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
@@ -425,27 +423,11 @@ impl Shell {
         tasks.chain(chats).chain(broken).collect()
     }
 
-    fn covers(&self, t: &tessel_proto::team::Team) -> bool {
-        self.board_project.is_none() || self.crew_repos(t).iter().any(|r| self.in_board(r))
+    pub(crate) fn tally(&self, mine: impl Fn(&Thing<'_>) -> bool) -> super::agents::Tally {
+        super::agents::Tally::of(self.things().iter().filter(|(x, _)| mine(x)).map(|(_, m)| *m))
     }
 
-    pub(crate) fn chat_on_board(&self, s: &SessionSummary) -> bool {
-        self.in_board(super::map::chat_repo(s)) || self.crew_of_chat(s).is_some_and(|t| self.covers(t))
-    }
-
-    pub(crate) fn on_board(&self, x: &Thing<'_>) -> bool {
-        match x {
-            Thing::Task(t) => self.in_board(&t.repo),
-            Thing::Chat(s) => self.chat_on_board(s),
-            Thing::Team(t) => self.covers(t),
-        }
-    }
-
-    pub(crate) fn tally(&self, mine: impl Fn(&Thing<'_>) -> bool) -> super::map::Tally {
-        super::map::Tally::of(self.things().iter().filter(|(x, _)| mine(x)).map(|(_, m)| *m))
-    }
-
-    pub(crate) fn repo_tally(&self, repo: &str) -> super::map::Tally {
+    pub(crate) fn repo_tally(&self, repo: &str) -> super::agents::Tally {
         self.tally(|x| match x {
             Thing::Task(t) => t.repo == repo,
             _ => false,
@@ -498,8 +480,7 @@ impl Shell {
             .aria_label("New task")
             .when(tight, |b| b.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("New task").build(w, cx)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                let about = about.clone().or_else(|| this.board_project.as_ref().map(|r| format!("{}{r}", super::map::TEAM)));
-                this.talk_new(about, cx);
+                this.talk_new(about.clone(), cx);
             }))
             .test_support()
             .into_any_element()
@@ -533,15 +514,13 @@ impl Shell {
         match self.stage_focus() {
             Focus::Now => Place { acts: if self.factory_paused() && self.disk_left().is_none() { vec![] } else { vec![self.pause_button(cx)] }, ..Place::named("Home") },
             Focus::All => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Home".into(), go: to("now") }], ..Place::named("All tasks") },
-            Focus::Map => Place { side: Some(self.map_counts()), ..Place::named("Map") },
-            Focus::New => Place { crumbs: vec![self.board_repo().map_or_else(|| Crumb { id: "work-back".into(), project: false, long: false, label: "Home".into(), go: to("now") }, |r| self.team_crumb("work-back", &r))], ..Place::named("New task") },
             Focus::Talk => Place { lead: Some(super::face::face(super::escher::NAME, theme::z(18.), self.talk_mood(), &p).into_any_element()), side: self.talk_said(), acts: self.talk_acts(cx), ..Place::named(&self.talk_title()) },
-            Focus::Teams => Place { side: self.teams_said(), acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Teams") },
-            Focus::Room(t) => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Teams".into(), go: to("teams") }], lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
+            Focus::Shelf => Place { acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Add a team") },
+            Focus::Room(t) => Place { crumbs: Vec::new(), lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
             Focus::Team(repo) => {
                 let name = super::projects::folder_name(repo);
                 let lead = super::avatar::letter(&name, f32::from(theme::z(18.)), f32::from(theme::z(5.)), &p).into_any_element();
-                Place { crumbs: Vec::new(), lead: Some(lead), side: None, acts: vec![self.new_task("work-new", Some(format!("{}{repo}", super::map::TEAM)), cx)], title: name }
+                Place { crumbs: Vec::new(), lead: Some(lead), side: None, acts: vec![self.new_task("work-new", Some(format!("{}{repo}", super::agents::TEAM)), cx)], title: name }
             }
             Focus::Task(t) if self.is_goal(t) => Place { crumbs: vec![self.team_crumb("work-back", &t.repo)], lead: None, title: t.title.clone(), side: None, acts: self.goal_acts(t, cx) },
             Focus::Task(t) => {
@@ -630,53 +609,65 @@ impl Shell {
         h_flex().w_full().flex_shrink_0().h(theme::z(VIEW_H)).px(theme::z(GUTTER)).gap(theme::z(8.)).items_center().border_b_1().border_color(p.separator.opacity(0.7))
     }
 
-    pub(crate) fn project_rows(&self, on: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn side_group(&self, name: &'static str, more: &'static str, add: AnyElement, most: usize, rows: Vec<(bool, Row<'_>)>, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let mut repos = self.board_projects();
-        if repos.is_empty() {
-            return None;
-        }
-        repos.sort_by_key(|r| super::projects::folder_name(r).to_lowercase());
-        let over = repos.len().saturating_sub(PROJECTS);
-        let rows: Vec<AnyElement> = repos
-            .into_iter()
-            .take(PROJECTS)
-            .map(|repo| {
-                let name = super::projects::folder_name(&repo);
-                let sum = self.repo_tally(&repo);
-                let (needs, live) = (sum.asking, sum.busy() > 0);
-                let here = on == Some(repo.as_str());
-                theme::side_row(&p, SharedString::from(format!("stage-project-{name}")), here, theme::SIDE_ROW_H)
-                    .test_support()
+        let (all, count) = (self.stage_open.contains(more), rows.len());
+        let shown: Vec<AnyElement> = rows.into_iter().enumerate().filter(|(i, (on, _))| all || *on || *i < most).map(|(_, (_, row))| row(cx)).collect();
+        let hidden = count - shown.len();
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .pt(theme::z(18.))
+            .gap(theme::z(1.))
+            .child(
+                h_flex()
+                    .w_full()
+                    .pl(theme::z(theme::SIDE_INSET + theme::SIDE_PAD))
+                    .pr(theme::z(theme::SIDE_INSET + theme::SIDE_PAD))
+                    .pb(theme::z(3.))
                     .items_center()
-                    .child(super::avatar::letter(&name, f32::from(theme::z(theme::SIDE_ICON)), f32::from(theme::z(5.)), &p))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
-                    .when(needs > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(needs.to_string())))
-                    .when(needs == 0 && live, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_project(&repo, Tab::Board, cx)))
-                    .into_any_element()
+                    .child(div().flex_1().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(name))
+                    .child(add),
+            )
+            .children(shown)
+            .when(hidden > 0 || all && count > most, |d| {
+                d.child(
+                    theme::side_row(&p, more, false, theme::SIDE_ROW_H)
+                        .test_support()
+                        .items_center()
+                        .child(div().set(Type::Body).text_color(p.secondary).child(if all { "Show fewer".to_owned() } else { format!("{hidden} more") }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.stage_open.remove(more) {
+                                this.stage_open.insert(more.into());
+                            }
+                            cx.notify();
+                        })),
+                )
             })
-            .collect();
-        Some(
-            v_flex()
-                .w_full()
-                .pt(theme::z(18.))
-                .gap(theme::z(1.))
-                .child(div().px(theme::z(theme::SIDE_INSET + theme::SIDE_PAD)).pb(theme::z(5.)).set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child("Projects"))
-                .children(rows)
-                .when(over > 0, |d| {
-                    d.child(
-                        theme::side_row(&p, "stage-projects-more", false, theme::SIDE_ROW_H)
-                            .test_support()
-                            .items_center()
-                            .child(div().set(Type::Body).text_color(p.secondary).child(format!("{over} more")))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.stage_pick_now(Some("map".into()));
-                                cx.notify();
-                            })),
-                    )
-                })
-                .into_any_element(),
-        )
+            .into_any_element()
+    }
+
+    pub(crate) fn project_rows(&self, on: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let mut repos = self.board_projects();
+        repos.sort_by_key(|r| super::projects::folder_name(r).to_lowercase());
+        let rows = repos.into_iter().map(|repo| (on == Some(repo.as_str()), Box::new(move |cx: &mut Context<Self>| self.project_row(repo, on, cx)) as Row<'_>)).collect();
+        let add = self.project_plus(cx);
+        self.side_group("Projects", "stage-projects-more", add, PROJECTS, rows, cx)
+    }
+
+    fn project_row(&self, repo: String, on: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let name = super::projects::folder_name(&repo);
+        let sum = self.repo_tally(&repo);
+        let (needs, live) = (sum.asking, sum.busy() > 0);
+        theme::side_row(&p, SharedString::from(format!("stage-project-{name}")), on == Some(repo.as_str()), theme::SIDE_ROW_H)
+            .test_support()
+            .items_center()
+            .child(super::avatar::letter(&name, f32::from(theme::z(theme::SIDE_ICON)), f32::from(theme::z(5.)), &p))
+            .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(name))
+            .when(needs > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(theme::needs(&p)).child(needs.to_string())))
+            .when(needs == 0 && live, |d| d.child(div().size(theme::z(6.)).flex_shrink_0().rounded_full().bg(theme::working(&p))))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_project(&repo, Tab::Board, cx)))
+            .into_any_element()
     }
 }

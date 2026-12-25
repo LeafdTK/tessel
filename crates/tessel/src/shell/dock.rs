@@ -2,7 +2,7 @@ use super::face::{Mood, face};
 use super::frame::{Mark, Thing};
 use super::goal::Lane;
 use super::screen::{Screen, glass, latest, screen_of};
-use super::map::{Agent, Opens};
+use super::agents::{Agent, Opens};
 use super::stage::Focus;
 use super::team::on_a_machine;
 use super::*;
@@ -58,7 +58,7 @@ pub(super) struct Seats<'a> {
 impl Shell {
     pub(super) fn seats(&self) -> Option<Seats<'_>> {
         let (tasks, chats): (Vec<&Task>, Vec<&SessionSummary>) = match self.stage_focus() {
-            Focus::Now => (self.tasks.iter().filter(|t| self.in_board(&t.repo)).collect(), self.run_chats().filter(|s| self.chat_on_board(s) && self.crew_of_chat(s).is_some()).collect()),
+            Focus::Now => (self.tasks.iter().collect(), self.run_chats().filter(|s| self.crew_of_chat(s).is_some()).collect()),
             Focus::Team(repo) if self.tab_of(repo) == super::project::Tab::Board => (self.tasks.iter().filter(|t| t.repo == repo).collect(), Vec::new()),
             Focus::Task(t) if self.is_goal(t) && !t.state.finished() => (std::iter::once(t).chain(self.plan_steps(t)).collect(), Vec::new()),
             Focus::Room(crew) if self.teams_page.room == super::teams::Room::Board => {
@@ -211,7 +211,7 @@ impl Shell {
                 let (key, role) = self.chat_who(s);
                 let mood = if at_work { Mood::Working } else { Mood::Done };
                 let doing = s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence);
-                let agent = Agent { key, role, on: self.chat_title(s), doing: doing.clone(), mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms, made_ms: s.created_ms };
+                let agent = Agent { key, role, on: self.chat_title(s), doing: doing.clone(), mood, opens: Opens::Chat(s.id) };
                 let look = self.seat_look(x);
                 let mut screen = screen_of(&look, None).unwrap_or_else(|| Screen::plain(doing));
                 if !at_work {

@@ -12,6 +12,7 @@ use tessel_proto::{Item, Request, Response, RunState};
 pub(crate) const NAME: &str = tessel_proto::MAIN_AGENT;
 const STARTS: [&str; 3] = ["What needs me today?", "Build a new app", "Set up a team for work that repeats"];
 const LISTED: usize = 4;
+pub(crate) const PLUS_OUT: f32 = -7.5;
 const LOADED: usize = 80;
 const STEPS_SAID: usize = 2;
 const ON_SCREEN: [&str; 4] = ["\n\nTasks mentioned:", "\n\nThe project selected on screen", "\n\nThe task selected on screen", "\n\nThe team selected on screen"];
@@ -208,6 +209,7 @@ impl Shell {
             .test_support()
             .aria_label(label)
             .size(theme::z(24.))
+            .mr(theme::z(PLUS_OUT))
             .flex_shrink_0()
             .justify_center()
             .rounded(theme::z(theme::by_height(24.)))
@@ -561,7 +563,7 @@ impl Shell {
                 cx.notify();
             })));
         }
-        let projects: Vec<(String, String)> = self.board_projects().into_iter().map(|f| (format!("{}{f}", super::map::TEAM), super::projects::folder_name(&f))).collect();
+        let projects: Vec<(String, String)> = self.board_projects().into_iter().map(|f| (format!("{}{f}", super::agents::TEAM), super::projects::folder_name(&f))).collect();
         if projects.is_empty() || self.escher().is_some() && matches!(self.stage_focus(), Focus::Talk) {
             return None;
         }
@@ -645,15 +647,14 @@ impl Shell {
         let at = match self.stage_focus() {
             Focus::Talk => self.talk.about.as_deref().map(|a| self.focus_of(Some(a))),
             Focus::Now if self.talk.about.is_some() => self.talk.about.as_deref().map(|a| self.focus_of(Some(a))),
-            Focus::Now => self.board_project.as_deref().map(Focus::Team),
+            Focus::Now => None,
             at => Some(at),
         };
         let (repo, task) = match at {
             Some(Focus::Room(t)) => return format!("\n\nThe team selected on screen: {} ({})", t.name, t.id),
             Some(Focus::Team(repo)) => (Some(repo.to_owned()), None),
             Some(Focus::Task(t)) => (Some(t.repo.clone()), Some(t)),
-            Some(_) => (self.board_project.clone().or_else(|| self.board_group().and_then(|g| g.repos.first().cloned())), None),
-            None => (None, None),
+            _ => (None, None),
         };
         let mut out = String::new();
         if let Some(r) = repo {

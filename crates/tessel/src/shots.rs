@@ -608,15 +608,12 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-swatches", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
-    Screen { name: "board-map", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "teams", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-empty", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-proposed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "escher-proposed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "now-proposed", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "now"}"#)] },
-    Screen { name: "teams-few", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
-    Screen { name: "teams-broken", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-working", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-needs", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "room-private", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
@@ -630,11 +627,6 @@ const SCREENS: &[Screen] = &[
     Screen { name: "teams-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-new-filled", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "teams-new-error", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
-    Screen { name: "teams-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
-    Screen { name: "map-teams", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
-    Screen { name: "map-teams-over", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
-    Screen { name: "map-teams-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
-    Screen { name: "board-zoom", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "map"}"#)] },
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-fresh", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -642,7 +634,6 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-many-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-decided", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-asked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
-    Screen { name: "board-new", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-blocked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-task", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1018,9 +1009,6 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         if screen.name == "escher-proposed" {
             let _ = window.update(cx, |s, _, _| s.stage_pick = Some("talk".into()));
         }
-        if screen.name == "map-teams-over" {
-            let _ = window.update(cx, |s, _, _| s.map_under("deadlines", true));
-        }
         if screen.name == "teams-edit" || screen.name.starts_with("teams-new") {
             let _ = window.update(cx, |s, window, cx| {
                 s.open_team_form(teams::room(screen.name), window, cx);
@@ -1071,14 +1059,6 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     }
     if screen.name == "board-open" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("tab12".into()));
-    }
-    if let Some(id) = screen.name.strip_prefix("menu-") {
-        if id == "land" {
-            let _ = window.update(cx, |s, _, _| s.stage_pick = Some("new".into()));
-        }
-        settle(cx, &window);
-        let id: &'static str = if id == "bother" { "bother" } else { "board-land" };
-        let _ = cx.update_window(window.into(), |_, window, cx| window.click(id, cx));
     }
     if real_tasks().is_some()
         && let Ok(id) = std::env::var("TESSEL_SHOTS_PICK")
@@ -1309,7 +1289,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     if screen.name == "board-fresh" {
         let _ = window.update(cx, |s, _, cx| {
             s.talk.chats = [4, 5, 6].map(sid).to_vec();
-            let about = s.board_projects().first().map(|r| format!("{}{r}", crate::shell::map::TEAM));
+            let about = s.board_projects().first().map(|r| format!("{}{r}", crate::shell::agents::TEAM));
             s.talk_new(about, cx);
             s.board_attachments = vec![tessel_proto::Attachment { name: "stock-badge.png".into(), media_type: "image/png".into(), data: String::new(), element: None }];
         });
@@ -1335,9 +1315,6 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             cx.notify();
         });
     }
-    if screen.name == "board-map" {
-        let _ = window.update(cx, |s, _, _| s.stage_pick = Some("map".into()));
-    }
     if screen.name == "board-team" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("team:/Users/you/code/shop".into()));
     }
@@ -1350,15 +1327,6 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         for (n, steps) in [(2u128, vec![("Read", "src/product/stock.rs"), ("Edit", "src/product/stock.rs"), ("Grep", "low_stock"), ("Edit", "src/product/view.rs"), ("Bash", "cargo test -q stock")]), (3u128, vec![("Read", "src/hooks/retry.rs"), ("Edit", "src/hooks/retry.rs"), ("Write", "tests/retry_test.rs"), ("Bash", "cargo test -q -p hooks")])] {
             let _ = events.send(work_snapshot(n, &steps));
         }
-    }
-    if screen.name == "board-new" {
-        let _ = window.update(cx, |s, _, _| {
-            s.stage_pick = Some("new".into());
-            s.board_project = Some("/Users/you/code/shop".into());
-        });
-        settle(cx, &window);
-        let issue = |n: u64, title: &str| tessel_proto::task::IssueInfo { number: n, title: title.into(), url: format!("https://github.com/you/shop/issues/{n}"), labels: vec![] };
-        let _ = events.send(UiEvent::Answer { tag: "issues", result: Ok(Response::IssueList { issues: vec![issue(57, "Search field clips its placeholder"), issue(61, "Cart badge doesn't update after removing an item"), issue(64, "Add Apple Pay at checkout"), issue(66, "Product images load slowly on 3G")] }) });
     }
     if let Some(kind) = screen.name.strip_prefix("chat-").filter(|k| ["working", "permission", "reply", "question", "plan", "failed", "stalled"].contains(k)).or_else(|| screen.name.ends_with("-surfaces").then_some("surfaces")) {
         let snap = demo::busy(sessions(shot).remove(0), kind);
@@ -1472,14 +1440,11 @@ pub fn run(dir: &Path, dark: bool) -> Result<Vec<PathBuf>, String> {
         }
         let scene = open_scene(&mut cx, screen, saved.first().map(PathBuf::as_path), dark)?;
         gpui_apple::seen::watch();
-        if screen.name == "board-zoom" {
-            let _ = scene.window.update(&mut cx, |s, _, cx| s.zoom_half("team:/Users/you/code/shop", cx));
-        }
         let frame = cx.capture_screenshot(scene.window.into()).map_err(|e| format!("picturing {}: {e:#}", screen.name))?;
         let path = dir.join(format!("{}.png", screen.name));
         let scale = frame.width() as f32 / f32::from(shot_size().width);
         let parts = cx.update_window(scene.window.into(), |_, window, _| parts_of(window)).unwrap_or_default();
-        for p in problems(&gpui_apple::seen::take(), &parts, scale).into_iter().filter(|_| screen.name != "board-zoom") {
+        for p in problems(&gpui_apple::seen::take(), &parts, scale) {
             println!("{}\t{}\t{}\t{}\t{:.0},{:.0}", screen.name, p.kind, p.near, p.said, p.at.x, p.at.y);
         }
         save(frame, &path)?;
@@ -1741,7 +1706,7 @@ pub fn bench_render() -> Result<String, String> {
     }
     let ids: Vec<String> = window.update(&mut cx, |s, _, _| s.tasks.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
     let mut pages: Vec<(f64, String)> = Vec::new();
-    for page in ["now", "all", "map", "issues", "teams"].map(String::from).into_iter().chain(ids) {
+    for page in ["now", "all", "talk", "teams"].map(String::from).into_iter().chain(ids) {
         let _ = window.update(&mut cx, |s, _, cx| s.open_task(page.clone(), cx));
         pages.push((frame(&mut cx), page));
     }

@@ -1,7 +1,8 @@
 use super::board::{page_card, page_note, small_button};
 use super::frame::{Mark, Thing};
 use super::goal::Lane;
-use super::map::TEAM;
+use super::agents::TEAM;
+use super::stage::Focus;
 use super::*;
 use gpui_kit::component::Icon;
 use tessel_proto::Request;
@@ -51,6 +52,25 @@ pub(crate) fn on_the_board(t: &Task, now: u64) -> bool {
 }
 
 impl Shell {
+    pub(crate) fn about_here(&self) -> Option<String> {
+        match self.stage_focus() {
+            Focus::Team(repo) => Some(format!("{TEAM}{repo}")),
+            Focus::Task(t) => Some(format!("{TEAM}{}", t.repo)),
+            Focus::Room(t) => Some(format!("{}{}", super::teams::CREW, t.id)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn repo_here(&self) -> Option<String> {
+        let all = self.board_projects();
+        let here = match self.stage_focus() {
+            Focus::Team(repo) => Some(repo.to_owned()),
+            Focus::Task(t) => Some(t.repo.clone()),
+            _ => self.model.open_summary().map(|s| super::agents::chat_repo(s).to_owned()).or_else(|| self.new_folder()),
+        };
+        here.filter(|r| all.contains(r)).or_else(|| all.first().cloned())
+    }
+
     pub(crate) fn tab_of(&self, repo: &str) -> Tab {
         if self.project_tab.0 == repo { self.project_tab.1 } else { Tab::Board }
     }
@@ -205,9 +225,9 @@ impl Shell {
                 let (id, title, who, mood, at, opens) = match x {
                     Thing::Task(t) => {
                         let agent = self.agent_of(t);
-                        (format!("goal-card-{}", t.id), t.title.clone(), agent.key, agent.mood, self.goal_card_time(t, now_ms()), super::map::Opens::Task(t.id.clone()))
+                        (format!("goal-card-{}", t.id), t.title.clone(), agent.key, agent.mood, self.goal_card_time(t, now_ms()), super::agents::Opens::Task(t.id.clone()))
                     }
-                    Thing::Chat(s) => (format!("work-chat-{}", s.id), self.chat_title(s), self.chat_who(s).0, super::face::Mood::Done, Some(super::stage::age_of(super::frame::chat_since(s), now_ms())), super::map::Opens::Chat(s.id)),
+                    Thing::Chat(s) => (format!("work-chat-{}", s.id), self.chat_title(s), self.chat_who(s).0, super::face::Mood::Done, Some(super::stage::age_of(super::frame::chat_since(s), now_ms())), super::agents::Opens::Chat(s.id)),
                     Thing::Team(_) => return None,
                 };
                 let failed = matches!(&x, Thing::Chat(s) if self.crew_of_chat(s).is_some_and(|t| self.chat_job(t, s, self.chat_mark(s)).mark == Mark::Failed));
@@ -264,7 +284,7 @@ impl Shell {
         let (line, action) = match &checking {
             Some(None) => (format!("Looking through {name} for bugs and rough edges"), None),
             Some(Some(Ok(0))) => (format!("Looked through {name} and found nothing to fix"), Some("Look again")),
-            Some(Some(Ok(n))) => (format!("Looked through {name} and filed {}", super::map::plural(*n, "task")), Some("Look again")),
+            Some(Some(Ok(n))) => (format!("Looked through {name} and filed {}", super::agents::plural(*n, "task")), Some("Look again")),
             Some(Some(Err(e))) => (e.clone(), Some("Try again")),
             None => ("Look for bugs and rough edges".to_owned(), Some("Look")),
         };

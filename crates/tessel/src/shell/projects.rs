@@ -134,6 +134,9 @@ impl Shell {
             Some(rest) if !self.on_host() => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()),
             _ => folder,
         };
+        if self.factory_view {
+            return self.talk_new(Some(format!("{}{folder}", super::agents::TEAM)), cx);
+        }
         self.new_project = Some(folder);
         self.show_new = true;
         self.new_prompt.update(cx, |s, cx| s.focus(window, cx));
@@ -261,6 +264,9 @@ impl Shell {
             Sheet::Folder => {
                 // the folder itself is where it works (`~` is the dev box's home: its daemon works it out).
                 self.sheet = None;
+                if self.factory_view {
+                    return self.talk_new(Some(format!("{}{parent}", super::agents::TEAM)), cx);
+                }
                 self.new_project = Some(parent);
                 self.show_new = true;
                 cx.notify();
@@ -290,11 +296,16 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn project_answer(&mut self, tag: &'static str, result: Result<tessel_proto::Response, String>) {
+    pub(crate) fn project_answer(&mut self, tag: &'static str, result: Result<tessel_proto::Response, String>, cx: &mut Context<Self>) {
         match (tag, result) {
             ("project.make", Ok(tessel_proto::Response::ProjectMade { dir, prompt })) => {
                 self.making = false;
                 self.sheet = None;
+                if self.factory_view {
+                    self.talk_new(Some(format!("{}{dir}", super::agents::TEAM)), cx);
+                    self.talk.back = Some(prompt).filter(|p| !p.is_empty());
+                    return;
+                }
                 self.cmd(Cmd::Create { cwd: dir, worktree: false, from: None, prompt, attachments: Vec::new(), model: None });
             }
             ("project.make", Ok(_)) => {
@@ -400,6 +411,24 @@ impl Shell {
                 this.new_project_items(list, "new-project", &me, &popover).into_any_element()
             })
             .into_any_element()
+    }
+
+    pub(crate) fn project_plus(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let me = cx.entity().downgrade();
+        let pick = Popover::new("stage-projects-popover")
+            .rounded(theme::z(theme::R_FLOAT))
+            .p_0()
+            .anchor(Anchor::TopLeft)
+            .trigger(Button::new("stage-projects").ghost().xsmall().size(theme::z(24.)).child(Icon::empty().path("icons/plus.svg").size(theme::z(15.)).text_color(p.secondary)).tooltip("Add a project"))
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let Some(shell) = me.upgrade() else { return div().into_any_element() };
+                let this = shell.read(cx);
+                let p = this.palette.get();
+                this.new_project_items(theme::float_list(&p).w(theme::z(220.)), "project-add", &me, &popover).into_any_element()
+            });
+        div().flex_shrink_0().mr(theme::z(super::escher::PLUS_OUT)).child(pick).into_any_element()
     }
 
     /// the + menu: open a folder, clone, start a project, or go back to a recent folder.

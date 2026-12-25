@@ -413,13 +413,14 @@ impl Shell {
                     _ => None,
                 };
                 let pick = match view {
-                    "issues" | "rules" => self.board_repo().or_else(|| self.board_projects().into_iter().next()).map(|r| format!("{}{r}", super::map::TEAM)).ok_or("there's no project yet")?,
-                    "now" | "map" | "all" | "new" | "talk" | "teams" => view.to_owned(),
+                    "issues" | "rules" => self.repo_here().map(|r| format!("{}{r}", super::agents::TEAM)).ok_or("there's no project yet")?,
+                    "now" | "map" => "now".into(),
+                    "all" | "new" | "talk" | "teams" => view.to_owned(),
                     other => self
                         .find_task(other)
                         .or_else(|| self.crews().iter().find(|t| t.id == other || t.name.eq_ignore_ascii_case(other)).map(|t| format!("{}{}", super::teams::CREW, t.id)))
-                        .or_else(|| self.board_projects().into_iter().find(|r| r == other || super::projects::folder_name(r).eq_ignore_ascii_case(other)).map(|r| format!("{}{r}", super::map::TEAM)))
-                        .ok_or_else(|| format!("there's no task, team or project \"{other}\": give a task's id, a team's or project's name, or now, map, all, new, talk, issues, rules or teams"))?,
+                        .or_else(|| self.board_projects().into_iter().find(|r| r == other || super::projects::folder_name(r).eq_ignore_ascii_case(other)).map(|r| format!("{}{r}", super::agents::TEAM)))
+                        .ok_or_else(|| format!("there's no task, team or project \"{other}\": give a task's id, a team's or project's name, or now, all, new, talk, issues, rules or teams"))?,
                 };
                 if !self.factory_on() {
                     self.exec("app.factory", &json!({"on": true}), window, cx)?;
@@ -427,13 +428,15 @@ impl Shell {
                 self.factory_view = true;
                 self.leave_overview();
                 match pick.as_str() {
-                    "teams" => self.ask_teams(),
-                    "talk" => self.talk_focus = true,
-                    _ => {}
-                }
-                match pick.strip_prefix(super::map::TEAM) {
-                    Some(repo) => self.open_project(repo, tab.unwrap_or_default(), cx),
-                    None => self.stage_pick_now(Some(pick)),
+                    "teams" => self.open_shelf(cx),
+                    "new" => self.talk_new(self.about_here(), cx),
+                    _ => {
+                        self.talk_focus |= pick == "talk";
+                        match pick.strip_prefix(super::agents::TEAM) {
+                            Some(repo) => self.open_project(repo, tab.unwrap_or_default(), cx),
+                            None => self.stage_pick_now(Some(pick)),
+                        }
+                    }
                 }
                 cx.notify();
                 done

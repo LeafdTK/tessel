@@ -3498,20 +3498,6 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     rig.click(cx, "stage-now");
     rig.click(cx, "task-choose-t5-1");
     assert_eq!(acted(&mut rig), Some(("t5".into(), TaskAct::Choose { index: 1 })), "an option is an answer, from Now itself");
-    rig.shell.update(cx, |s, cx| {
-        s.stage_pick_now(Some("new".into()));
-        cx.notify();
-    });
-    rig.settle(cx);
-    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_title.update(cx, |i, cx| i.set_value("Add dark mode", window, cx)))).unwrap();
-    rig.click(cx, "task-draft");
-    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskCreate { repo, title, ready: false, .. } } if repo == "/work/api" && title == "Add dark mode")));
-    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_title.update(cx, |i, cx| i.set_value("Add light mode", window, cx)))).unwrap();
-    rig.click(cx, "task-start");
-    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskCreate { title, ready: true, .. } } if title == "Add light mode")), "Start hands it to an agent at once");
-    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_title.update(cx, |i, cx| i.set_value("#42", window, cx)))).unwrap();
-    rig.click(cx, "task-start");
-    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskFromIssue { issue, ready: true, .. } } if issue == "#42")), "an issue number brings that issue in");
     rig.shell.update(cx, |s, cx| s.open_project("/work/api", crate::shell::project::Tab::Issues, cx));
     rig.settle(cx);
     assert!(rig.exists(cx, "project-page"), "issues live on the project's page");
@@ -4158,24 +4144,6 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
     assert!(asked.iter().any(|c| matches!(c, Cmd::Create { cwd, prompt, worktree: false, .. } if cwd == "/work/api" && prompt.contains("never log tokens") && prompt.contains("House rules live in"))), "and may become a house rule: {asked:?}");
 }
 
-#[test]
-fn pasted_text_becomes_one_task_a_task_per_item_or_a_plan() {
-    use crate::shell::board_split_for_test as split;
-    use crate::shell::Split;
-    assert_eq!(split("Add dark mode"), Split::One("Add dark mode".into()));
-    assert_eq!(split("#12"), Split::Issue("#12".into()));
-    assert_eq!(
-        split("Before launch:\n- Fix the cart badge\n- [ ] Add a sitemap\n2. Cache the product images"),
-        Split::List { context: "Before launch:".into(), items: vec!["Fix the cart badge".into(), "Add a sitemap".into(), "Cache the product images".into()] }
-    );
-    match split("# Checkout v2\nCoupons, saved cards and a one-page flow. Keep the old flow behind a flag.") {
-        Split::Plan { title, spec } => assert!(title == "Checkout v2" && spec.contains("saved cards")),
-        other => panic!("{other:?}"),
-    }
-    assert!(matches!(split(&"word ".repeat(60)), Split::Plan { .. }), "a long paragraph is planned too");
-    assert_eq!(split("- just one"), Split::One("- just one".into()), "one bullet is just a task");
-}
-
 #[gpui_kit::test]
 fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
     let a = session(1, "Fix login", RunState::Idle, None);
@@ -4537,14 +4505,10 @@ fn done_work_is_archived_one_by_one_or_all_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_map_zooms_into_a_project_and_back_out(cx: &mut TestAppContext) {
+fn a_goal_goes_back_to_its_project(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     let pick = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.stage_pick.clone()).unwrap_or_default();
-    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
-    assert!(rig.exists(cx, "map-you") && rig.exists(cx, "map-team-lantern") && rig.exists(cx, "map-goal-goal-busy"));
-    rig.click(cx, "map-team-lantern");
-    std::thread::sleep(Duration::from_millis(900));
-    rig.settle(cx);
+    rig.click(cx, "stage-project-lantern");
     assert!(rig.exists(cx, "project-page") && rig.exists(cx, "goal-board") && rig.exists(cx, "goal-card-gb05"));
     assert!(!rig.exists(cx, "agent-gb05"), "a card is said once");
     rig.click(cx, "project-goal-goal-busy");
@@ -5139,7 +5103,7 @@ fn a_ready_made_team_is_added_and_its_room_opens(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams-few");
     rig.click(cx, "stage-teams");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::Teams]), "opening the page looks again");
-    assert!(rig.exists(cx, "team-engineering") && rig.exists(cx, "shelf-gdpr") && !rig.exists(cx, "shelf-search"));
+    assert!(!rig.exists(cx, "team-engineering") && rig.exists(cx, "shelf-gdpr") && !rig.exists(cx, "shelf-search"), "the teams you have are in the sidebar, not here again");
     rig.click(cx, "team-add-gdpr");
     rig.click(cx, "team-add-gdpr");
     assert!(matches!(team_asks(&mut rig).as_slice(), [Request::TeamAdd { id }] if id == "gdpr"), "a second click while it's being added does nothing");
@@ -5168,7 +5132,7 @@ fn a_team_that_wont_add_says_why(cx: &mut TestAppContext) {
     rig.click(cx, "stage-teams");
     rig.click(cx, "team-add-gdpr");
     rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Err("the disk is full".into()) }]);
-    assert!(rig.exists(cx, "teams-wrong") && rig.exists(cx, "team-engineering"), "what's here stays here");
+    assert!(rig.exists(cx, "teams-wrong") && rig.exists(cx, "shelf-gdpr"), "what's here stays here");
     team_asks(&mut rig);
     rig.click(cx, "team-add-gdpr");
     assert_eq!(team_asks(&mut rig).len(), 1, "and it can be tried again");
@@ -5249,8 +5213,7 @@ fn a_needs_you_row_has_the_same_action_on_every_page(cx: &mut TestAppContext) {
 fn a_teams_question_is_answered_in_its_room(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     let s = crate::shots::sid(78);
-    rig.click(cx, "stage-teams");
-    rig.click(cx, "team-gdpr");
+    rig.click(cx, "stage-team-gdpr");
     assert!(rig.exists(cx, SharedString::from(format!("work-chat-{s}"))));
     rig.asked();
     assert!(!rig.exists(cx, SharedString::from(format!("work-allow-{s}"))), "a reply isn't sent before it could be read");
@@ -5318,7 +5281,7 @@ fn a_room_changes_what_its_team_has(cx: &mut TestAppContext) {
     let Response::Teams { mut teams, .. } = crate::shots::teams::answer("teams") else { panic!() };
     teams.retain(|t| t.id != "general");
     rig.feed(cx, vec![UiEvent::Answer { tag: "teams", result: Ok(Response::Teams { teams, shelf: vec![], added: None, drafts: vec![] }) }]);
-    assert_eq!(picked(&rig, cx), "teams", "the room of a team that's gone closes");
+    assert_eq!(picked(&rig, cx), "now", "the room of a team that's gone closes");
 }
 
 #[gpui_kit::test]
@@ -5343,30 +5306,55 @@ fn a_broken_team_says_whats_wrong_instead_of_taking_work(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_map_has_teams_with_their_work_under_them(cx: &mut TestAppContext) {
-    let mut rig = with_teams(cx, "map-teams");
-    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
-    assert!(rig.exists(cx, "map-crew-general") && rig.exists(cx, "map-crew-engineering"));
-    assert!(!rig.exists(cx, "map-team-general") && !rig.exists(cx, "stage-project-general"), "a team's own folder isn't a project");
-    let calls = rig.shell.read_with(cx, |s, _| s.crew_calls());
-    let live = |from: &str, to: &str| calls.iter().find(|c| c.from == from && c.to == to).map(|c| c.live);
-    assert_eq!((live("deadlines", "gdpr"), live("deadlines", "general"), live("engineering", "general")), (Some(false), Some(false), Some(false)));
-    assert_eq!(live("general", "gdpr"), None);
-    rig.click(cx, SharedString::from("map-crew-general"));
-    std::thread::sleep(Duration::from_millis(900));
-    rig.settle(cx);
-    assert!(rig.exists(cx, "room-general") && !rig.exists(cx, "map-you"));
-    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "map"})).unwrap();
-    rig.click(cx, SharedString::from(format!("map-run-{}", crate::shots::sid(70))));
-    assert!(!rig.exists(cx, "map-you"), "a run opens");
+fn every_old_place_opens_its_new_one(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    let show = |rig: &mut Rig, cx: &mut TestAppContext, view: &str| run_command(rig, cx, "factory.show", serde_json::json!({"view": view})).unwrap();
+    for (view, place) in [("now", "now"), ("map", "now"), ("all", "runs-filter-done"), ("talk", "talk"), ("teams", "teams"), ("issues", "project-page"), ("rules", "project-page")] {
+        show(&mut rig, cx, view);
+        assert!(rig.exists(cx, place), "{view} opens {place}");
+    }
+    assert!(!rig.exists(cx, "stage-project-general"), "a team's own folder isn't a project");
+    show(&mut rig, cx, "engineering");
+    show(&mut rig, cx, "new");
+    assert!(rig.exists(cx, "talk") && rig.exists(cx, "talk-about-clear"), "new work starts in a chat about what's open");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.talk.about.clone()).as_deref(), Some("crew:engineering"));
+    assert!(!rig.exists(cx, "stage-map"));
+}
+
+#[gpui_kit::test]
+fn projects_past_the_first_few_open_in_place(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let tasks: Vec<tessel_proto::task::Task> = (0..10).map(|n| serde_json::from_value(serde_json::json!({"id": format!("t{n}"), "title": "x", "repo": format!("/w/p{n}"), "state": "draft", "created_ms": 1, "updated_ms": 1})).unwrap()).collect();
+    rig.feed(cx, vec![UiEvent::Answer { tag: "tasks", result: Ok(tessel_proto::Response::Tasks { tasks }) }]);
+    assert!(rig.exists(cx, "stage-project-p0") && !rig.exists(cx, "stage-project-p9"));
+    let at = rig.shell.read_with(cx, |s, _| s.stage_pick.clone());
+    rig.click(cx, "stage-projects-more");
+    assert!(rig.exists(cx, "stage-project-p9"));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.stage_pick.clone()), at, "the page stays");
+    rig.click(cx, "stage-project-p9");
+    rig.click(cx, "stage-projects-more");
+    assert!(rig.exists(cx, "stage-project-p9") && !rig.exists(cx, "stage-project-p8"), "the one that's open keeps its row");
+}
+
+#[gpui_kit::test]
+fn a_project_added_in_the_factory_starts_a_chat_about_it(cx: &mut TestAppContext) {
+    let mut rig = with_teams(cx, "teams");
+    rig.click(cx, "stage-projects");
+    assert!(rig.exists(cx, "project-add-open") && rig.exists(cx, "project-add-github") && rig.exists(cx, "project-add-create"));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "project.make", result: Ok(Response::ProjectMade { dir: "/w/ledger".into(), prompt: "Set up Next.js".into() }) }]);
+    assert!(rig.exists(cx, "talk") && rig.exists(cx, "talk-about-clear"));
+    rig.shell.read_with(cx, |s, cx| {
+        assert_eq!(s.talk.about.as_deref(), Some("team:/w/ledger"));
+        assert_eq!(s.talk_input.read(cx).value().as_ref(), "Set up Next.js", "what it still needs is ready to send");
+    });
 }
 
 #[gpui_kit::test]
 fn a_team_counts_what_hangs_under_it_once(cx: &mut TestAppContext) {
     use crate::shell::frame::{Mark, Thing};
-    use crate::shell::map::Tally;
-    let mut rig = with_teams(cx, "map-teams");
-    let mut sessions = crate::shots::teams::sessions("map-teams");
+    use crate::shell::agents::Tally;
+    let mut rig = with_teams(cx, "teams");
+    let mut sessions = crate::shots::teams::sessions("teams");
     sessions.extend(crate::shots::sessions(None));
     let mut part = sessions.iter().find(|s| s.id == crate::shots::sid(70)).unwrap().clone();
     (part.id, part.parent, part.run, part.goal) = (crate::shots::sid(170), Some(crate::shots::sid(70)), None, "Check".into());
@@ -5378,7 +5366,7 @@ fn a_team_counts_what_hangs_under_it_once(cx: &mut TestAppContext) {
             let mut all = Tally::default();
             for t in s.crews() {
                 let state = s.crew_state(t);
-                let own = Tally::of(s.jobs_apart(t, &state).iter().map(|j| j.mark));
+                let own = Tally::of(state.jobs.iter().filter(|j| matches!(j.does, crate::shell::teams::Doing::Run(_))).map(|j| j.mark));
                 let under = s.crew_repos(t).iter().fold(own, |sum, r| add(sum, s.repo_tally(r)));
                 let broken = Tally { asking: usize::from(!t.problems.is_empty()), ..Tally::default() };
                 assert_eq!(state.tally, add(under, broken), "{}", t.name);
@@ -5407,7 +5395,7 @@ fn a_team_counts_what_hangs_under_it_once(cx: &mut TestAppContext) {
 fn a_run_that_ended_early_on_purpose_is_finished(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     let mut sessions = crate::shots::teams::sessions("teams");
-    let state = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| { let c = s.crew_state(s.crew("general").unwrap()); (c.tally.busy(), c.done) });
+    let state = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| { let c = s.crew_state(s.crew("general").unwrap()); (c.tally.busy(), c.jobs.iter().filter(|j| j.mark == crate::shell::frame::Mark::Done).count()) });
     let before = state(&rig, cx);
     let run = sessions[0].run.as_mut().unwrap();
     run.steps[1].state = tessel_proto::StepState::Done;
@@ -5428,8 +5416,8 @@ fn fill_team(rig: &mut Rig, cx: &mut TestAppContext, name: &str, members: &[(&st
 fn a_team_of_your_own_is_made_and_its_room_opens(cx: &mut TestAppContext) {
     let mut rig = with_teams(cx, "teams");
     rig.click(cx, "stage-teams");
+    assert!(rig.exists(cx, "team-form") && !rig.exists(cx, "teams"), "with no ready-made team left, it's a new one straight away");
     team_asks(&mut rig);
-    rig.click(cx, "team-new");
     rig.click(cx, "team-form-save");
     assert!(team_asks(&mut rig).is_empty(), "a team needs a name first");
     fill_team(&mut rig, cx, "GDPR", &[("Finder", "Finds"), ("finder", "Also finds")]);
@@ -5543,19 +5531,6 @@ fn a_tasks_question_is_in_its_chat_and_opens_the_task(cx: &mut TestAppContext) {
     assert!(rig.exists(cx, "task-asks"));
     rig.click(cx, "task-asks-go");
     assert!(rig.shell.read_with(cx, |s, _| s.stage_pick.as_deref() == Some("t1")), "answered where every task is");
-}
-
-#[gpui_kit::test]
-fn a_link_is_live_only_while_the_call_runs(cx: &mut TestAppContext) {
-    let mut rig = with_teams(cx, "map-teams");
-    let mut sessions = crate::shots::teams::sessions("map-teams");
-    let live = |rig: &Rig, cx: &TestAppContext| rig.shell.read_with(cx, |s, _| s.crew_calls().iter().find(|c| c.from == "deadlines" && c.to == "gdpr").map(|c| c.live));
-    assert_eq!(live(&rig, cx), Some(false), "it waits for you");
-    let run = sessions.iter_mut().find(|s| s.id == crate::shots::sid(78)).unwrap();
-    run.asking = None;
-    run.run_state = RunState::Working;
-    rig.feed(cx, vec![UiEvent::Sessions(sessions)]);
-    assert_eq!(live(&rig, cx), Some(true));
 }
 
 #[gpui_kit::test]
