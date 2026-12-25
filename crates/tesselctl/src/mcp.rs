@@ -689,14 +689,30 @@ impl Server {
     }
 }
 
+fn beat_every() -> Duration {
+    Duration::from_millis(std::env::var("TESSEL_MCP_BEAT_MS").ok().and_then(|v| v.parse().ok()).filter(|ms| *ms > 0).unwrap_or(60_000))
+}
+
 /// serve until stdin closes.
 pub async fn serve() -> anyhow::Result<()> {
     let session = std::env::var("TESSEL_SESSION").ok().and_then(|s| s.parse().ok());
     let mut server = Server { client: None, session, image: None };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();
-    while let Some(line) = lines.next_line().await? {
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+    let mut later: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
+    let mut open = true;
+    loop {
+        let msg = match later.pop_front() {
+            Some(m) => m,
+            None if !open => break,
+            None => match lines.next_line().await? {
+                Some(line) => match serde_json::from_str::<Value>(&line) {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                },
+                None => break,
+            },
+        };
         // notifications have no id and want no answer.
         let Some(id) = msg.get("id").cloned() else { continue };
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
@@ -728,7 +744,45 @@ pub async fn serve() -> anyhow::Result<()> {
                 // waiting on a terminal may take as long as it was asked to.
                 let asked = args.get("timeout").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 3600.0);
                 let limit = if name == "tessel_prove" { Duration::from_secs(45 * 60) } else if name == "tessel_ask" { Duration::from_secs(24 * 3600) } else { Duration::from_secs_f64(150f64.max(asked + 30.0)) };
-                let done = match tokio::time::timeout(limit, server.call(&name, &args)).await {
+                let token = params.get("_meta").and_then(|m| m.get("progressToken")).cloned();
+                let waited = {
+                    let call = tokio::time::timeout(limit, server.call(&name, &args));
+                    tokio::pin!(call);
+                    let mut beat = tokio::time::interval(beat_every());
+                    beat.tick().await;
+                    let mut beats = 0u64;
+                    loop {
+                        tokio::select! {
+                            done = &mut call => break Some(done),
+                            _ = beat.tick(), if token.is_some() => {
+                                beats += 1;
+                                let still = json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": token, "progress": beats, "message": "still waiting"}});
+                                out.write_all(format!("{still}\n").as_bytes()).await?;
+                                out.flush().await?;
+                            }
+                            line = lines.next_line(), if open => match line? {
+                                None => {
+                                    open = false;
+                                    if name == "tessel_ask" {
+                                        break None;
+                                    }
+                                }
+                                Some(line) => {
+                                    let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+                                    if m["method"] == "notifications/cancelled" && m["params"]["requestId"] == id {
+                                        break None;
+                                    }
+                                    later.push_back(m);
+                                }
+                            },
+                        }
+                    }
+                };
+                let Some(waited) = waited else {
+                    server.client = None;
+                    continue;
+                };
+                let done = match waited {
                     Ok(done) => done,
                     Err(_) => {
                         // the connection it was waiting on may be the trouble: the next call makes a new one.

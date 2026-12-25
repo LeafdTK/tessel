@@ -134,3 +134,80 @@ fn a_connection_is_a_server_of_its_own_that_passes_everything_to_the_daemon() {
     assert!(child.wait().unwrap().success());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_question_nobody_answered_yet_says_its_still_waiting_and_one_given_up_on_lets_go() {
+    use std::io::Read as _;
+    use tessel_proto::{Envelope, Request, Response};
+    let home = std::path::PathBuf::from(format!("/tmp/tq-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(tessel_proto::local::socket(&home)).unwrap();
+    let (gone, went) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let gone = gone.clone();
+            std::thread::spawn(move || {
+                let (mut decoder, mut buf) = (tessel_proto::frame::Decoder::new(), [0u8; 4096]);
+                while let Ok(n @ 1..) = stream.read(&mut buf) {
+                    decoder.push(&buf[..n]);
+                    while let Ok(Some(f)) = decoder.next_frame() {
+                        let Ok(Envelope::Req { id, req }) = serde_json::from_slice(&f.payload) else { continue };
+                        let ok = match req {
+                            Request::Hello { proto_major, proto_minor, .. } => Response::Welcome { proto_major, proto_minor, build: "t".into(), daemon_pid: 1, capabilities: vec![], min_client_minor: 0 },
+                            Request::Ask { form, .. } if form["title"] == "slow" => {
+                                std::thread::sleep(std::time::Duration::from_millis(600));
+                                Response::Answered { answers: json!({"pick": "b"}) }
+                            }
+                            _ => continue,
+                        };
+                        let res = Envelope::Res { id, ok: Some(ok), err: None };
+                        stream.write_all(&tessel_proto::frame::encode(tessel_proto::frame::KIND_JSON, &serde_json::to_vec(&res).unwrap()).unwrap()).unwrap();
+                    }
+                }
+                let _ = gone.send(());
+            });
+        }
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tesselctl"))
+        .arg("mcp")
+        .env("TESSEL_HOME", &home)
+        .env("TESSEL_SESSION", "0191e0a0-0000-7000-8000-000000000001")
+        .env("TESSEL_MCP_BEAT_MS", "100")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap()).lines().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
+    let ask = |id: u32, title: &str| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "tessel_ask", "arguments": {"title": title, "fields": []}, "_meta": {"progressToken": id}}});
+    writeln!(stdin, "{}", ask(1, "slow")).unwrap();
+    writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "id": 2, "method": "ping"})).unwrap();
+    let mut beats = Vec::new();
+    let answer = loop {
+        let m = out.next().unwrap();
+        if m["method"] != "notifications/progress" {
+            break m;
+        }
+        assert_eq!(m["params"]["progressToken"], 1);
+        beats.push(m["params"]["progress"].as_u64().unwrap());
+    };
+    assert!(beats.len() >= 2 && beats.is_sorted(), "{beats:?}");
+    assert_eq!(answer["id"], 1);
+    assert!(answer["result"]["content"][0]["text"].as_str().unwrap().contains("\"pick\":\"b\""), "{answer}");
+    assert_eq!(out.next().unwrap()["id"], 2, "what came in meanwhile is answered after it");
+
+    writeln!(stdin, "{}", ask(3, "never")).unwrap();
+    assert_eq!(out.next().unwrap()["params"]["progressToken"], 3);
+    writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}})).unwrap();
+    writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "id": 4, "method": "ping"})).unwrap();
+    let next = out.find(|m| m["method"] != "notifications/progress").unwrap();
+    assert_eq!(next["id"], 4, "it isn't stuck on a question the agent gave up on");
+    went.recv_timeout(std::time::Duration::from_secs(5)).expect("and the daemon hears it's gone");
+
+    writeln!(stdin, "{}", ask(5, "never")).unwrap();
+    assert_eq!(out.next().unwrap()["params"]["progressToken"], 5);
+    drop(stdin);
+    assert!(child.wait().unwrap().success(), "nor does it outlive its agent");
+    let _ = std::fs::remove_dir_all(&home);
+}
