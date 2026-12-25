@@ -485,8 +485,16 @@ impl Hub {
                 self.stop_swatches(id);
                 self.note(id, "you", text.clone());
                 moved(self.advance(id, to, Kind::Changed, format!("you asked for a change: {}", text.trim())))?;
-                if let Some(s) = live {
-                    self.tell_agent(s, text);
+                match live {
+                    Some(s) => {
+                        self.tell_agent(s, text);
+                    }
+                    None => {
+                        if let Some(task) = self.tasks.get_mut(id) {
+                            task.resume = task.branch.clone();
+                            task.outcome = None;
+                        }
+                    }
                 }
             }
             TaskAct::Drop { why } => {
@@ -721,7 +729,7 @@ impl Hub {
         prompt.push_str("\n\n");
         prompt.push_str(&board::machines(std::path::Path::new(&repo)));
         if let Some(b) = &t.resume {
-            prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which broke. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
+            prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which is gone. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
         }
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
         let f = board::factory(std::path::Path::new(&repo));

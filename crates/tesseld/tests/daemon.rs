@@ -4388,6 +4388,41 @@ async fn a_task_started_again_carries_on_from_its_branch_under_the_same_name() {
 }
 
 #[tokio::test]
+async fn a_change_to_work_whose_workspace_is_gone_carries_on_from_its_branch() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"; 4]).await;
+    let repo = auto_repo(&d);
+    let origin = d.cfg.paths.home.join("origin.git");
+    git(&d.cfg.paths.home, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Add notes".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let first = task_until(&c, &task.id, "a workspace", |t| t.session.is_some() && t.state == TaskState::Review).await;
+    let (session, branch) = (first.session.unwrap(), first.branch.clone().unwrap());
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| s.id == session).unwrap().cwd);
+    std::fs::write(ws.join("notes.txt"), "notes\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: notes"]);
+    let done = git(&ws, &["rev-parse", "HEAD"]);
+    git(&ws, &["push", "-q", "origin", &branch]);
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop { why: "not now".into() } }).await.unwrap();
+    c.request(Request::SessionDelete { cmd_id: Uuid::new_v4(), session, remove_worktree: true }).await.unwrap();
+    if ws.exists() {
+        git(&repo, &["worktree", "remove", "--force", ws.to_str().unwrap()]);
+    }
+    git(&repo, &["worktree", "prune"]);
+    git(&repo, &["update-ref", "-d", &format!("refs/heads/{branch}")]);
+
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "make the card calmer".into() } }).await.unwrap();
+    let again = task_until(&c, &task.id, "a new workspace", |t| t.session.is_some_and(|s| s != session)).await;
+    assert_eq!(again.branch.as_deref(), Some(branch.as_str()), "the same branch, so it's the same pull request");
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == again.session).unwrap().cwd);
+    assert_eq!(git(&ws, &["rev-parse", "HEAD"]), done, "its work so far is there");
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("make the card calmer") && l.contains("don't start over")), "and its agent is told what to change");
+}
+
+#[tokio::test]
 async fn a_task_whose_branch_never_reached_github_starts_fresh_instead_of_failing() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;

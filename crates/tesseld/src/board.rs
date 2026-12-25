@@ -697,19 +697,24 @@ const OWN_IT: &str = "You own this change from start to finish. When the answer 
 Hand wide reading or a part that stands on its own to a subagent when that saves time or keeps your own context clean, not for what takes a few calls. No two of them edit the same files, and what they bring back is yours to check. \
 A reviewer who hasn't seen any of this reads the whole change afterwards.";
 
+const JUST_ACTS: [&str; 2] = ["land it", "take it as it is"];
+
+pub fn asked_since(t: &Task) -> String {
+    let asked: Vec<&str> = t.notes.iter().filter(|n| n.by == "you" && !n.text.contains(": sent to w-") && !JUST_ACTS.contains(&n.text.as_str())).map(|n| n.text.trim()).filter(|a| !a.is_empty()).collect();
+    if asked.is_empty() {
+        return String::new();
+    }
+    let asked: String = asked.iter().map(|a| format!("\n\n{a}")).collect();
+    format!("\n\nAsked for since then, the newest last. Do what isn't done yet:{asked}")
+}
+
 pub fn task_prompt(t: &Task) -> String {
     let mut p = t.title.clone();
     if !t.spec.trim().is_empty() {
         p.push_str("\n\n");
         p.push_str(t.spec.trim());
     }
-    let asked: Vec<&str> = t.notes.iter().filter(|n| n.by == "you").map(|n| n.text.as_str()).collect();
-    if !asked.is_empty() {
-        p.push_str("\n\nAlso:\n");
-        for a in asked {
-            p.push_str(&format!("- {a}\n"));
-        }
-    }
+    p.push_str(&asked_since(t));
     p.push_str(&format!("\n\n{OWN_IT}"));
     p.push_str("\n\nFor a bug, reproduce it first: with realistic data and load when the report says it errors or takes something down, and in the real runtime when the code runs inside a container. Find the cause before you change anything, and write a test that fails on the base commit and passes with your fix. A test that can't fail proves nothing; never delete or weaken a test to get past a check.\n\nYour last message becomes the pull request's description, for someone who wasn't here. Write it in plain sentences, in this order: what changed and why, in a short paragraph; then `How to try it:` with the steps someone follows to see it working (where to click or what to run, and what they should see). For a bug, end with one line starting `Root cause:` saying what it was.\n\nShow it working. When the change has anything to see (a web page, an app screen, a terminal UI, a chart, a generated file), run it the way a user would and save PNG screenshots of it working into the folder $TESSEL_SHOTS: they go in the pull request, and the reviewer looks at them before anything lands. Pick the tool that fits what you built: for a website, tessel_browser's screenshot saves there by itself, and take a phone-width one too (for example `npx -y playwright@1 screenshot --viewport-size=390,844 <url> \"$TESSEL_SHOTS/<name>-phone.png\"`); for anything else, a simulator, the app's own screenshot command, or a capture of the terminal. Name each file for what it shows. If nothing in the change can be seen, say so in one line.");
     p.push_str(&format!("\n\n{}", crate::tryout::NOT_YOURS));
@@ -1142,7 +1147,7 @@ mod tests {
         t.notes.push(tessel_proto::task::TaskNote { at_ms: 2, by: "tessel".into(), text: "proved: failed".into() });
         let p = task_prompt(&t);
         assert!(p.starts_with("do a\n\nUse the existing theme tokens."));
-        assert!(p.contains("- keep the old shortcut") && !p.contains("proved: failed"));
+        assert!(p.contains("Do what isn't done yet:\n\nkeep the old shortcut\n") && !p.contains("proved: failed"));
         assert!(p.contains("look it up on the web") && p.contains("to a subagent when") && p.contains("A reviewer who hasn't seen any of this"), "{p}");
         assert!(!p.contains("tessel_prove"), "how a task works is the agent's to know, not something shown as yours");
     }

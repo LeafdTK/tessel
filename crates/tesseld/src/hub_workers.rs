@@ -79,10 +79,9 @@ impl Hub {
         let Some(t) = self.tasks.get(id).cloned() else { return };
         self.task_saved(id);
         let mut sent = t.clone();
-        if let Some(goal) = t.parent.as_ref().and_then(|p| self.tasks.get(p)) {
-            let others: Vec<String> = self.tasks.values().filter(|o| !t.walk && o.parent == t.parent && o.id != t.id && !o.walk && !o.state.finished()).map(|o| o.title.clone()).collect();
-            sent.spec = crate::board::as_a_step(&t.spec, &goal.spec, &others);
-        }
+        let goal = t.parent.as_ref().and_then(|p| self.tasks.get(p));
+        let others: Vec<String> = goal.iter().flat_map(|_| self.tasks.values()).filter(|o| !t.walk && o.parent == t.parent && o.id != t.id && !o.walk && !o.state.finished()).map(|o| o.title.clone()).collect();
+        sent.spec = spec_to_send(&t, goal, &others);
         if !t.walk {
             sent.spec.push_str(&crate::lessons::brief(&self.cfg.paths.home, &t.repo));
             sent.spec.push_str(&crate::learned::brief(&self.cfg.paths.home, &t.repo, &format!("{} {}", t.title, t.spec)));
@@ -258,6 +257,14 @@ impl Hub {
     }
 }
 
+fn spec_to_send(t: &Task, goal: Option<&Task>, others: &[String]) -> String {
+    let own = if t.walk { t.spec.clone() } else { format!("{}{}", t.spec, crate::board::asked_since(t)) };
+    match goal {
+        Some(goal) => crate::board::as_a_step(&own, &goal.spec, others),
+        None => own,
+    }
+}
+
 fn fell_short(t: &Task) -> Option<String> {
     if !t.state.finished() && t.state != TaskState::Review {
         return None;
@@ -343,6 +350,21 @@ mod tests {
 
     fn said(t: &mut Task, by: &str, text: &str) {
         t.notes.push(tessel_proto::task::TaskNote { at_ms: 1, by: by.into(), text: text.into() });
+    }
+
+    #[test]
+    fn a_new_sandbox_is_told_what_you_asked_for_since() {
+        let mut t = task(TaskState::Ready);
+        t.spec = "Add notes.".into();
+        said(&mut t, "you", "a change: sent to w-t1");
+        said(&mut t, "you", "land it");
+        assert_eq!(spec_to_send(&t, None, &[]), "Add notes.", "only what's left to do");
+        said(&mut t, "you", "Polish it on the same pull request");
+        let mut goal = task(TaskState::Running);
+        goal.spec = "A calmer app.".into();
+        let sent = spec_to_send(&t, Some(&goal), &["Search".into()]);
+        let at = |part: &str| sent.find(part).unwrap_or_else(|| panic!("{part}: {sent}"));
+        assert!(at("Add notes.") < at("Polish it on the same pull request") && at("Polish it") < at("- Search") && at("- Search") < at("A calmer app."), "{sent}");
     }
 
     #[test]
