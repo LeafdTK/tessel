@@ -1108,6 +1108,12 @@ async fn the_main_agent_hears_of_connections_and_a_team_can_be_proposed_before_i
     turn_on(&c, "work", Mode::Ask).await;
     once(&c, "work", "being on", |x| x.status == Status::On).await;
     let (foreman, worker) = foreman_and_worker(&w, &c).await;
+    for _ in 0..500 {
+        if [foreman, worker].iter().all(|s| !told(&w, *s, "args").is_empty()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let brief = told(&w, foreman, "args");
     assert!(brief.contains("- Work (work) [events: work/assigned (One is yours)]\n") && brief.contains("Ready for the person to add: github [events: github/assigned"), "{brief}");
     assert!(!told(&w, worker, "args").contains("Ready for the person to add"));

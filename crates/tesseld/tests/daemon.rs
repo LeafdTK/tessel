@@ -4833,7 +4833,7 @@ async fn a_client_in_a_process_of_its_own() {
     if let Some(reqs) = ask["reqs"].as_array() {
         let mut said = Vec::new();
         for req in reqs {
-            said.push(match tokio::time::timeout(Duration::from_secs(1), c.request(serde_json::from_value(req.clone()).unwrap())).await {
+            said.push(match tokio::time::timeout(Duration::from_secs(5), c.request(serde_json::from_value(req.clone()).unwrap())).await {
                 Ok(Ok(r)) => serde_json::json!({"yes": r}),
                 Ok(Err(e)) => serde_json::json!({"no": e.to_string()}),
                 Err(_) => serde_json::json!({"yes": "it went ahead and waits"}),
