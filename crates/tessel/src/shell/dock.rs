@@ -1,6 +1,7 @@
 use super::face::{Mood, face};
 use super::frame::{Mark, Thing};
-use super::goal::{Lane, command, last_lines, rows};
+use super::goal::Lane;
+use super::screen::{Screen, glass, latest, screen_of};
 use super::map::{Agent, Opens};
 use super::stage::Focus;
 use super::team::on_a_machine;
@@ -8,24 +9,51 @@ use super::*;
 use gpui_kit::component::Icon;
 use tessel_proto::task::{Task, TaskState};
 
-const TILE: f32 = 228.;
-const WIDEST: f32 = 300.;
-const SCREEN: f32 = 124.;
-const BARE: f32 = 42.;
+const TILE: f32 = 252.;
+const WIDEST: f32 = 360.;
+const BESIDE: f32 = 280.;
+const BAR: f32 = 30.;
+const GLASS: f32 = 132.;
+const BIG: f32 = 300.;
 const GAP: f32 = 12.;
-const ROUND: f32 = 6.;
 const SHOWN: usize = 8;
+pub(super) const LINGER_MS: u64 = 45_000;
 const SHUT: &str = "computers-shut";
 const OPEN: &str = "computers-open";
 
 #[derive(Default)]
-struct Seats<'a> {
+pub(crate) struct Left {
+    at_work: HashSet<String>,
+    since: HashMap<String, u64>,
+}
+
+impl Left {
+    #[cfg(test)]
+    pub(crate) fn forget(&mut self) {
+        self.since.clear();
+    }
+}
+
+fn seat_id(x: &Thing<'_>) -> String {
+    match x {
+        Thing::Task(t) => t.id.clone(),
+        Thing::Chat(s) => s.id.to_string(),
+        Thing::Team(d) => d.id.clone(),
+    }
+}
+
+fn going(t: &Task) -> bool {
+    on_a_machine(t) && matches!(Lane::of(t), Lane::Working | Lane::Checking)
+}
+
+#[derive(Default)]
+pub(super) struct Seats<'a> {
     awake: Vec<Thing<'a>>,
     asleep: Vec<&'a Task>,
 }
 
 impl Shell {
-    fn seats(&self) -> Option<Seats<'_>> {
+    pub(super) fn seats(&self) -> Option<Seats<'_>> {
         let (tasks, chats): (Vec<&Task>, Vec<&SessionSummary>) = match self.stage_focus() {
             Focus::Now => (self.tasks.iter().filter(|t| self.in_board(&t.repo)).collect(), self.run_chats().filter(|s| self.chat_on_board(s)).collect()),
             Focus::Team(repo) => (self.tasks.iter().filter(|t| t.repo == repo).collect(), self.run_chats().filter(|s| super::map::chat_repo(s) == repo).collect()),
@@ -36,19 +64,38 @@ impl Shell {
             }
             _ => return None,
         };
-        let going = |t: &Task| on_a_machine(t) && matches!(Lane::of(t), Lane::Working | Lane::Checking);
-        let mut awake: Vec<&Task> = tasks.iter().copied().filter(|t| going(t)).collect();
+        let now = now_ms();
+        let stays = |id: &str| self.left.since.get(id).is_some_and(|at| now.saturating_sub(*at) < LINGER_MS);
+        let on = |t: &Task| going(t) || (stays(&t.id) && !t.cleared);
+        let mut awake: Vec<&Task> = tasks.iter().copied().filter(|t| on(t)).collect();
         awake.sort_by_key(|t| (t.created_ms, t.id.clone()));
         let crew = matches!(self.stage_focus(), Focus::Task(_));
-        let mut asleep: Vec<&Task> = tasks.into_iter().filter(|t| crew && !going(t) && !t.cleared && matches!(Lane::of(t), Lane::Todo | Lane::Needs) && t.state != TaskState::Draft && !t.state.finished()).collect();
+        let mut asleep: Vec<&Task> = tasks.into_iter().filter(|t| crew && !on(t) && !t.cleared && matches!(Lane::of(t), Lane::Todo | Lane::Needs) && t.state != TaskState::Draft && !t.state.finished()).collect();
         asleep.sort_by_key(|t| (Lane::of(t) != Lane::Needs, t.created_ms, t.id.clone()));
-        let mut talks: Vec<&SessionSummary> = chats.into_iter().filter(|s| self.chat_mark(s) == Mark::Working).collect();
+        let mut talks: Vec<&SessionSummary> = chats.into_iter().filter(|s| self.chat_mark(s) == Mark::Working || (stays(&s.id.to_string()) && s.archived_ms.is_none())).collect();
         talks.sort_by_key(|s| (s.created_ms, s.id.0));
         Some(Seats { awake: awake.into_iter().map(Thing::Task).chain(talks.into_iter().map(Thing::Chat)).collect(), asleep })
     }
 
+    pub(crate) fn seats_tick(&mut self) {
+        let now = now_ms();
+        let at_work: HashSet<String> = self.tasks.iter().filter(|t| going(t)).map(|t| t.id.clone()).chain(self.run_chats().filter(|s| self.chat_mark(s) == Mark::Working).map(|s| s.id.to_string())).collect();
+        let Left { at_work: before, since } = &mut self.left;
+        since.retain(|id, at| !at_work.contains(id) && now.saturating_sub(*at) < LINGER_MS);
+        since.extend(before.iter().filter(|id| !at_work.contains(*id)).map(|id| (id.clone(), now)));
+        *before = at_work;
+    }
+
     fn dock_open(&self, awake: usize) -> bool {
         if awake > 0 { !self.stage_open.contains(SHUT) } else { self.stage_open.contains(OPEN) }
+    }
+
+    fn at_work(&self, x: &Thing<'_>) -> bool {
+        match x {
+            Thing::Task(t) => going(t),
+            Thing::Chat(s) => self.chat_mark(s) == Mark::Working,
+            Thing::Team(_) => false,
+        }
     }
 
     pub(crate) fn docked(&self) -> Vec<&Task> {
@@ -76,7 +123,7 @@ impl Shell {
             .gap(theme::z(10.))
             .items_center()
             .child(div().set(Type::Headline).text_color(p.label).child("Computers"))
-            .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(if on == 0 { "None on".to_owned() } else { format!("{on} on") }))
+            .child(div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(if on == 0 { "None on".to_owned() } else { format!("{} on", seats.awake.iter().filter(|x| self.at_work(x)).count()) }))
             .child(div().flex_1())
             .when(!idle, |d| {
                 d.cursor_pointer().child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-up.svg" }).size(theme::z(14.)).text_color(p.secondary)).on_click(cx.listener(move |this, _, _, cx| {
@@ -87,128 +134,164 @@ impl Shell {
                 }))
             })
             .test_support();
-        let tiles = open.then(|| {
-            let tall = if seats.awake.iter().take(SHOWN).any(|x| self.shows(x)) { SCREEN } else { BARE };
-            let mut all: Vec<AnyElement> = seats.awake.iter().take(SHOWN).map(|x| match x {
-                Thing::Task(t) => self.computer(t, tall, cx),
-                Thing::Chat(s) => self.chat_computer(s, tall, cx),
-                Thing::Team(_) => div().into_any_element(),
-            }).collect();
-            let more = on.saturating_sub(SHOWN);
-            all.extend(seats.asleep.iter().take(SHOWN.saturating_sub(on)).map(|t| self.computer(t, tall, cx)));
-            h_flex()
-                .id("computers")
-                .test_support()
-                .w_full()
-                .overflow_x_scroll()
-                .items_start()
-                .px(theme::z(super::frame::GUTTER))
-                .pb(theme::z(14.))
-                .gap(theme::z(GAP))
-                .children(all)
-                .when(more > 0, |d| d.child(h_flex().flex_shrink_0().h(theme::z(tall)).px(theme::z(12.)).items_center().set(Type::Body).text_color(p.secondary).child(format!("{more} more"))))
-        });
+        let tiles = open.then(|| div().id("computers-scroll").w_full().overflow_x_scroll().px(theme::z(super::frame::GUTTER)).pb(theme::z(14.)).child(self.computers(&seats, false, cx)));
         Some(v_flex().id("dock").test_support().w_full().flex_shrink_0().border_t_1().border_color(p.separator).child(head).children(tiles).into_any_element())
     }
 
-    fn shows(&self, x: &Thing<'_>) -> bool {
-        match x {
-            Thing::Task(t) => self.goal.machines.get(&t.id).is_some_and(|m| m.frame.is_some() || (t.state == TaskState::Running && command(&m.look).is_some_and(|(_, code)| code || !m.look.output.is_empty()))),
-            Thing::Chat(s) => self.steps(s.id, 2).len() > 1,
-            Thing::Team(_) => false,
-        }
-    }
-
-    fn glass(&self, asleep: bool, tall: f32) -> Div {
+    pub(super) fn computers(&self, seats: &Seats<'_>, wrap: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        div().w_full().h(theme::z(tall)).flex_shrink_0().overflow_hidden().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(if asleep { p.fill } else { p.raised })
-    }
-
-    fn tile(&self, id: String, agent: &Agent, said: String, screen: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let opens = agent.opens.clone();
-        let asleep = matches!(agent.mood, Mood::Waiting | Mood::Done);
-        v_flex()
-            .id(SharedString::from(id))
+        let on = seats.awake.len();
+        let shown = on.min(SHOWN);
+        let count = shown + seats.asleep.len().min(SHOWN - shown);
+        let room = self.stage_w.get() - f32::from(theme::z(super::frame::GUTTER * 2.));
+        let steps = count > 0 && room / count as f32 >= f32::from(theme::z(TILE + BESIDE)) && seats.awake.iter().any(|x| !self.seat_look(x).steps.is_empty());
+        let mut tiles: Vec<AnyElement> = seats.awake.iter().take(shown).map(|x| self.computer(x, steps, cx)).collect();
+        tiles.extend(seats.asleep.iter().take(SHOWN - shown).map(|t| self.computer(&Thing::Task(t), steps, cx)));
+        let more = on.saturating_sub(SHOWN);
+        h_flex()
+            .id("computers")
             .test_support()
-            .aria_label(SharedString::from(format!("{}, {}", agent.role, agent.doing)))
-            .w(theme::z(TILE))
-            .max_w(theme::z(WIDEST))
-            .flex_grow(1.0)
-            .flex_shrink_0()
-            .gap(theme::z(8.))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.open_agent(opens.clone(), cx)))
-            .child(screen)
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(theme::z(8.))
-                    .items_center()
-                    .child(face(&agent.key, theme::z(18.), agent.mood, &p))
-                    .child(div().flex_shrink_0().max_w(theme::z(110.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(if asleep { p.secondary } else { p.label }).child(agent.role.clone()))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(said)),
-            )
+            .w_full()
+            .when(wrap, |d| d.flex_wrap())
+            .items_start()
+            .gap(theme::z(if steps { 24. } else { GAP }))
+            .children(tiles)
+            .when(more > 0, |d| d.child(h_flex().flex_shrink_0().h(theme::z(BAR + GLASS)).px(theme::z(12.)).items_center().set(Type::Body).text_color(p.secondary).child(format!("{more} more"))))
             .into_any_element()
     }
 
-    fn computer(&self, t: &Task, tall: f32, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let mut agent = self.agent_of(t);
-        if let Some(chat) = t.session.filter(|_| self.is_goal(t)) {
-            agent.opens = Opens::Chat(chat);
+    fn seat_look(&self, x: &Thing<'_>) -> tessel_proto::task::TaskLook {
+        let from = |s: SessionId| self.items_of(s).map(|items| tessel_proto::look::look_at("", items));
+        match x {
+            Thing::Task(t) => self.goal.machines.get(&t.id).map(|m| m.look.clone()).filter(|l| l.tool.is_some()).or_else(|| t.session.and_then(from)).unwrap_or_default(),
+            Thing::Chat(s) => from(s.id).unwrap_or_default(),
+            Thing::Team(_) => Default::default(),
         }
-        let asleep = !matches!(Lane::of(t), Lane::Working | Lane::Checking);
-        let m = self.goal.machines.get(&t.id).filter(|_| !asleep);
-        let screen = match m.and_then(|m| m.frame.clone()) {
-            Some(frame) => div()
-                .relative()
-                .w_full()
-                .h(theme::z(SCREEN))
-                .flex_shrink_0()
-                .child(div().size_full().overflow_hidden().child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Cover)))
-                .child(div().absolute().inset(theme::z(-ROUND)).border(theme::z(ROUND)).border_color(p.window).rounded(theme::z(theme::R_CARD + ROUND)))
-                .child(div().absolute().inset_0().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator)),
-            None if asleep => {
-                let waits = if Lane::of(t) == Lane::Needs { "Waiting for your answer".to_owned() } else { Some(self.goal_card_line(t)).filter(|l| !l.is_empty()).unwrap_or_else(|| "Up next".to_owned()) };
-                self.glass(true, tall).child(div().p(theme::z(12.)).child(div().w_full().line_clamp(if tall < SCREEN { 1 } else { 4 }).text_ellipsis().set(Type::Body).text_color(p.secondary).child(waits)))
-            }
-            None => {
-                let look = m.map(|m| &m.look).filter(|_| t.state == TaskState::Running);
-                let (said, code) = look.and_then(command).unwrap_or_else(|| (self.goal_doing(t), false));
-                self.typed(said, code, look.map(|l| l.output.as_slice()).unwrap_or_default(), tall)
-            }
+    }
+
+    pub(super) fn screen_for(&self, t: &Task) -> (Screen, tessel_proto::task::TaskLook) {
+        let look = self.seat_look(&Thing::Task(t));
+        let frame = self.goal.machines.get(&t.id).and_then(|m| m.frame.clone());
+        let screen = match t.state {
+            TaskState::Running | TaskState::Planned => screen_of(&look, frame),
+            _ => screen_of(&look, frame).map(|s| Screen { doing: self.goal_doing(t), ..s }),
         };
-        self.tile(format!("computer-{}", t.id), &agent, if self.is_goal(t) { agent.doing.clone() } else { t.title.clone() }, screen.into_any_element(), cx)
+        (screen.unwrap_or_else(|| Screen::plain(self.goal_doing(t))), look)
     }
 
-    fn chat_computer(&self, s: &SessionSummary, tall: f32, cx: &mut Context<Self>) -> AnyElement {
-        let (key, role) = self.chat_who(s);
-        let agent = Agent { key, role, on: self.chat_title(s), doing: s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence), mood: Mood::Working, opens: Opens::Chat(s.id), at_ms: s.updated_ms, made_ms: s.created_ms };
-        let steps = self.steps(s.id, 6);
-        let lines: Vec<String> = steps.iter().rev().skip(1).rev().map(|x| format!("{} {}", x.verb, x.what).trim().to_owned()).collect();
-        let (said, code) = steps.last().map_or_else(|| (agent.doing.clone(), false), |x| (format!("{} {}", x.verb, x.what).trim().to_owned(), false));
-        let screen = self.typed(said, code, &lines, tall).into_any_element();
-        self.tile(format!("computer-{}", s.id), &agent, agent.on.clone(), screen, cx)
-    }
-
-    fn typed(&self, said: String, code: bool, output: &[String], tall: f32) -> Div {
+    fn computer(&self, x: &Thing<'_>, steps: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let (w, high) = (f32::from(theme::z(TILE)), f32::from(theme::z(tall)));
-        let across = |glyph: f32| ((w - f32::from(theme::z(26.))) / f32::from(theme::z(glyph))).floor() as usize;
-        let head = rows(&said, across(7.6)).min(3) as f32 * f32::from(theme::z(19.));
-        let room = ((high - f32::from(theme::z(33.)) - head) / f32::from(theme::z(15.))).floor().clamp(0., 6.) as usize;
-        let output = last_lines(output, across(6.8), room);
-        self.glass(false, tall).child(
+        let at_work = self.at_work(x);
+        let (agent, screen, look) = match x {
+            Thing::Task(t) => {
+                let mut agent = self.agent_of(t);
+                if let Some(chat) = t.session.filter(|_| self.is_goal(t)) {
+                    agent.opens = Opens::Chat(chat);
+                }
+                let (mut screen, look) = self.screen_for(t);
+                if !at_work {
+                    let said = match Lane::of(t) {
+                        Lane::Needs => "Waiting for you".to_owned(),
+                        Lane::Done => "Done".to_owned(),
+                        _ => Some(self.goal_card_line(t)).filter(|l| !l.is_empty()).unwrap_or_else(|| "Up next".to_owned()),
+                    };
+                    screen = if self.left.since.contains_key(&t.id) && look.tool.is_some() { Screen { doing: said, ..screen } } else { Screen::plain(said) };
+                }
+                (agent, screen, look)
+            }
+            Thing::Chat(s) => {
+                let (key, role) = self.chat_who(s);
+                let mood = if at_work { Mood::Working } else { Mood::Done };
+                let doing = s.activity.as_deref().map_or_else(|| "Working".to_owned(), sentence);
+                let agent = Agent { key, role, on: self.chat_title(s), doing: doing.clone(), mood, opens: Opens::Chat(s.id), at_ms: s.updated_ms, made_ms: s.created_ms };
+                let look = self.seat_look(x);
+                let mut screen = screen_of(&look, None).unwrap_or_else(|| Screen::plain(doing));
+                if !at_work {
+                    screen.doing = "Done".into();
+                }
+                (agent, screen, look)
+            }
+            Thing::Team(_) => return div().into_any_element(),
+        };
+        let id = seat_id(x);
+        let opens = agent.opens.clone();
+        let said = matches!(&screen.show, super::screen::Show::Plain(s) if *s == screen.doing);
+        let machine = v_flex()
+            .w_full()
+            .overflow_hidden()
+            .rounded(theme::z(theme::R_CARD))
+            .border_1()
+            .border_color(p.separator)
+            .bg(p.raised)
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(theme::z(BAR))
+                    .flex_shrink_0()
+                    .px(theme::z(9.))
+                    .gap(theme::z(7.))
+                    .items_center()
+                    .border_b_1()
+                    .border_color(p.separator)
+                    .child(face(&agent.key, theme::z(16.), agent.mood, &p))
+                    .child(div().flex_shrink_0().max_w(theme::z(110.)).truncate().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(if at_work { p.label } else { p.secondary }).child(agent.role.clone()))
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(if said { String::new() } else { screen.doing.clone() }))
+                    .when(at_work, |d| d.child(super::frame::mark(super::frame::Mark::Working, true, &p))),
+            )
+            .child(div().w_full().h(theme::z(GLASS)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).when(!at_work, |d| d.opacity(0.6)).child(glass(&screen.show, GLASS, &p)));
+        let list = steps.then(|| latest(&look, GLASS + BAR - 4., now_ms(), &p)).flatten();
+        let alone = steps;
+        h_flex()
+            .id(SharedString::from(format!("computer-{id}")))
+            .test_support()
+            .aria_label(SharedString::from(format!("{}, {}", agent.role, agent.doing)))
+            .flex_grow(1.0)
+            .flex_shrink_0()
+            .w(theme::z(TILE))
+            .when(!alone, |d| d.max_w(theme::z(WIDEST)))
+            .gap(theme::z(16.))
+            .items_start()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.open_agent(opens.clone(), cx)))
+            .child(
+                v_flex()
+                    .map(|d| if alone { d.w(theme::z(TILE + 28.)).flex_shrink_0() } else { d.w_full() })
+                    .gap(theme::z(6.))
+                    .child(machine)
+                    .child(div().w_full().h(theme::z(18.)).px(theme::z(2.)).truncate().set(Type::Body).line_height(theme::z(18.)).text_color(if at_work { p.label } else { p.secondary }).child(agent.on.clone())),
+            )
+            .when(alone, |d| d.child(div().flex_1().min_w_0().max_w(theme::z(420.)).children(list)))
+            .into_any_element()
+    }
+
+    pub(crate) fn big_screen(&self, t: &Task) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let (screen, _) = self.screen_for(t);
+        Some(
             v_flex()
-                .size_full()
-                .p(theme::z(12.))
-                .gap(theme::z(8.))
+                .id("big-screen")
+                .test_support()
+                .w_full()
                 .overflow_hidden()
-                .child(div().w_full().flex_shrink_0().set(if code { Type::Code } else { Type::Body }).text_color(p.label).line_clamp(if tall < SCREEN { 1 } else { 3 }).text_ellipsis().child(said))
-                .when(!output.is_empty(), |d| {
-                    d.child(v_flex().w_full().flex_1().min_h_0().overflow_hidden().justify_end().set(Type::Code).text_size(theme::z(11.)).line_height(theme::z(15.)).text_color(p.secondary).children(output.into_iter().map(|l| div().w_full().child(l))))
-                }),
+                .rounded(theme::z(theme::R_CARD))
+                .border_1()
+                .border_color(p.separator)
+                .bg(p.raised)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .h(theme::z(34.))
+                        .flex_shrink_0()
+                        .px(theme::z(12.))
+                        .gap(theme::z(8.))
+                        .items_center()
+                        .border_b_1()
+                        .border_color(p.separator)
+                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).text_color(p.label).child(screen.doing.clone()))
+                        .child(super::frame::mark(super::frame::Mark::Working, true, &p)),
+                )
+                .child(div().w_full().h(theme::z(BIG)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).child(glass(&screen.show, BIG, &p)))
+                .into_any_element(),
         )
     }
 }

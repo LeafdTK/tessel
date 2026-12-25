@@ -1,7 +1,7 @@
 use crate::item::{Item, ItemBody, ToolStatus};
 use crate::task::{LookStep, TaskLook};
 
-const LINES: usize = 6;
+const LINES: usize = 18;
 const WIDE: usize = 200;
 const CODE: usize = 1600;
 const STEPS: usize = 8;
@@ -36,14 +36,14 @@ fn clean(line: &str) -> String {
     out.trim_end().chars().take(WIDE).collect()
 }
 
-fn tail(output: &str) -> Vec<String> {
+fn tail(output: &str, most: usize) -> Vec<String> {
     let mut last: Vec<String> = output
         .lines()
         .rev()
-        .take(LINES * 20)
+        .take(most * 20)
         .map(|l| clean(l.trim_end_matches('\r').rsplit('\r').next().unwrap_or_default()))
         .filter(|l| !l.trim().is_empty())
-        .take(LINES)
+        .take(most)
         .collect();
     last.reverse();
     last
@@ -81,7 +81,7 @@ pub fn look_at(id: &str, items: &[Item]) -> TaskLook {
         look.input = short(input, WIDE * 2, CODE);
         look.running = *status == ToolStatus::Running;
         look.since_ms = *started_ms;
-        look.output = output.as_deref().map(tail).unwrap_or_default();
+        look.output = output.as_deref().map(|o| tail(o, LINES)).unwrap_or_default();
     }
     look.steps = items
         .iter()
@@ -108,9 +108,9 @@ mod tests {
     #[test]
     fn the_latest_output_is_its_last_lines_in_plain_text() {
         let said = "one\ntwo\n\n\u{1b}[32m   Compiling\u{1b}[0m tessel\nthree\nfour\n 10%\r 60%\r100%\r\nfive\n\u{1b}]8;;http://x\u{1b}\\link\u{1b}]8;;\u{7}\n";
-        assert_eq!(tail(said), ["   Compiling tessel", "three", "four", "100%", "five", "link"]);
-        assert_eq!(tail(&"x".repeat(5_000))[0].len(), WIDE);
-        assert!(tail("\n\n  \n").is_empty());
+        assert_eq!(tail(said, 6), ["   Compiling tessel", "three", "four", "100%", "five", "link"]);
+        assert_eq!(tail(&"x".repeat(5_000), 6)[0].len(), WIDE);
+        assert!(tail("\n\n  \n", 6).is_empty());
     }
 
     #[test]

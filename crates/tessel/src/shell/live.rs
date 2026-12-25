@@ -26,6 +26,9 @@ impl Shell {
         let mut live: Vec<&Task> = self.tasks.iter().filter(|t| busy(t.state) && t.session.is_some()).collect();
         live.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
         let mut out: Vec<SessionId> = live.into_iter().filter_map(|t| t.session).take(MOST_FOLLOWED).collect();
+        let mut talks: Vec<&SessionSummary> = self.model.sessions.iter().filter(|s| s.archived_ms.is_none() && matches!(s.run_state, tessel_proto::RunState::Working | tessel_proto::RunState::Starting) && !out.contains(&s.id)).collect();
+        talks.sort_by_key(|s| std::cmp::Reverse(s.updated_ms));
+        out.extend(talks.into_iter().map(|s| s.id).take(MOST_FOLLOWED.saturating_sub(out.len())).collect::<Vec<_>>());
         if let Some(f) = self.foreman
             && !out.contains(&f)
         {

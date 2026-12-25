@@ -40,6 +40,7 @@ pub(crate) mod starts;
 pub(crate) mod to_fix;
 mod board;
 mod dock;
+mod screen;
 mod draft;
 mod escher;
 pub(crate) mod feed;
@@ -378,6 +379,7 @@ pub struct Shell {
     pub(crate) stage_shot: Option<usize>,
     pub(crate) stage_open: HashSet<String>,
     pub(crate) goal: goal::GoalView,
+    pub(crate) left: dock::Left,
     pub(crate) stage_swatch: Option<usize>,
     pub(crate) board_land: Option<String>,
     pub(crate) board_branch: Entity<InputState>,
@@ -1070,6 +1072,7 @@ impl Shell {
             stage_diff: None,
             stage_open: HashSet::new(),
             goal: Default::default(),
+            left: Default::default(),
             stage_shot: None,
             stage_swatch: None,
             board_land: None,

@@ -275,11 +275,27 @@ fn frame() -> Option<String> {
     Some(base64::engine::general_purpose::STANDARD.encode(out.into_inner()))
 }
 
+fn last_steps() -> Vec<tessel_proto::task::LookStep> {
+    [
+        ("Bash", serde_json::json!({"command": "cargo test -q -p logs-export", "description": "Run the export tests"}), 0, false),
+        ("Edit", serde_json::json!({"file_path": "/w/lantern/src/export.rs"}), 40, false),
+        ("Read", serde_json::json!({"file_path": "/w/lantern/src/columns.rs"}), 70, false),
+        ("Bash", serde_json::json!({"command": "cargo clippy", "description": "Check for warnings"}), 130, true),
+        ("Grep", serde_json::json!({"pattern": "fn header_row"}), 170, false),
+        ("Read", serde_json::json!({"file_path": "/w/lantern/tests/empty_rows.rs"}), 200, false),
+        ("Read", serde_json::json!({"file_path": "/w/lantern/AGENTS.md"}), 260, false),
+    ]
+    .into_iter()
+    .map(|(tool, input, ago, failed)| tessel_proto::task::LookStep { tool: tool.into(), input, running: ago == 0, failed, at_ms: now() - ago * 1000 })
+    .collect()
+}
+
 fn look(id: &str, framed: bool) -> TaskLook {
     let tool = |tool: &str, input: serde_json::Value, output: &[&str], running: bool| TaskLook { id: id.into(), tool: Some(tool.into()), input, output: output.iter().map(|l| (*l).to_owned()).collect(), running, since_ms: Some(now() - 40_000), ..Default::default() };
     match id {
         "gb05" => TaskLook { frame: framed.then(frame).flatten(), ..tool("Bash", serde_json::json!({"command": "cargo run"}), &[], true) },
-        "gb06" => tool("Bash", serde_json::json!({"command": "cargo test -q -p logs-export --test empty_rows -- --nocapture"}), &["running 14 tests", "test header_only_when_no_rows ... ok", "test hidden_columns_keep_their_header ... ok", "test quotes_and_newlines ... FAILED", "assertion `left == right` failed: line 3"], false),
+        "gb06" => TaskLook { steps: last_steps(), ..tool("Bash", serde_json::json!({"description": "Run the export tests", "command": "cargo test -q -p logs-export --test empty_rows -- --nocapture"}), &["running 14 tests", "test header_only_when_no_rows ... ok", "test hidden_columns_keep_their_header ... ok", "test quotes_and_newlines ... FAILED", "assertion `left == right` failed: line 3"], false) },
+        "gb07" => TaskLook { steps: last_steps(), ..tool("Edit", serde_json::json!({"file_path": "/w/lantern/src/saved.rs", "old_string": "    pub fn save(&self, name: &str) -> Result<()> {\n        let query = self.query.clone();\n        self.store.put(name, &query)\n    }", "new_string": "    pub fn save(&self, name: &str) -> Result<()> {\n        let name = name.trim();\n        anyhow::ensure!(!name.is_empty(), \"give it a name\");\n        let query = self.query.clone();\n        self.store.put(name, &query)\n    }"}), &[], false) },
         "goal-new" => tool("Read", serde_json::json!({"file_path": "/w/shop/src/product/stock.rs"}), &[], true),
         _ => TaskLook { id: id.into(), ..Default::default() },
     }

@@ -3613,6 +3613,39 @@ fn computers_stay_at_the_bottom_of_home_projects_and_goals(cx: &mut TestAppConte
     assert!(!rig.exists(cx, "dock"), "whose page has the screen itself");
 }
 
+fn tall(rig: &mut Rig, cx: &mut TestAppContext, id: &'static str) -> f32 {
+    cx.update_window(rig.window, |_, window, _| f32::from(window.find(id).bounds().size.height)).unwrap()
+}
+
+#[gpui_kit::test]
+fn computers_keep_one_height_and_one_that_finished_stays_a_moment(cx: &mut TestAppContext) {
+    use tessel_proto::task::TaskState;
+    let mut rig = watching(cx, "busy");
+    let before = tall(&mut rig, cx, "dock");
+    answer_goal(&mut rig, cx);
+    for id in ["computer-gb05", "computer-gb06", "computer-gb07", "computer-gb08"] {
+        assert_eq!(tall(&mut rig, cx, id), tall(&mut rig, cx, "computer-gb05"), "{id}");
+    }
+    assert_eq!(tall(&mut rig, cx, "dock"), before, "whatever comes on screen");
+
+    rig.shell.update(cx, |s, _| s.seats_tick());
+    let mut done = rig.shell.read_with(cx, |s, _| s.tasks.iter().find(|t| t.id == "gb06").unwrap().clone());
+    done.state = TaskState::Landed;
+    rig.feed(cx, vec![UiEvent::Task(done)]);
+    rig.shell.update(cx, |s, cx| {
+        s.seats_tick();
+        cx.notify();
+    });
+    rig.settle(cx);
+    assert!(rig.exists(cx, "computer-gb06"), "it doesn't vanish the second it's done");
+    rig.shell.update(cx, |s, cx| {
+        s.left.forget();
+        cx.notify();
+    });
+    rig.settle(cx);
+    assert!(!rig.exists(cx, "computer-gb06"));
+}
+
 #[gpui_kit::test]
 fn a_card_glides_to_its_next_column(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");

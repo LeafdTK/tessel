@@ -443,7 +443,7 @@ impl Shell {
         let led = !why.is_empty();
         all.extend(self.long_why(t, cx));
         let busy = super::live::busy(t.state);
-        if busy && let Some(view) = self.machine_view(t) {
+        if busy && let Some(view) = self.big_screen(t) {
             all.push(("Its computer".into(), None, view));
         } else if busy && let Some(feed) = t.session.and_then(|s| self.feed_el(s, 14)) {
             all.push(("Latest steps".into(), None, page_card(&p).py(theme::z(12.)).child(feed).into_any_element()));

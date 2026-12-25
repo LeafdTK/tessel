@@ -14,7 +14,6 @@ const RAIL_TASKS: usize = 6;
 const ROW_H: f32 = 28.;
 const RESULTS_W: f32 = 224.;
 const LANES_LEAST: f32 = 680.;
-const SCREEN_H: f32 = 420.;
 const WATCHED: Duration = Duration::from_millis(2500);
 const UNANSWERED: Duration = Duration::from_secs(10);
 const FRAME_AGAIN: u32 = 10;
@@ -325,37 +324,6 @@ fn picture(b64: &str) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
 }
 
-pub(super) fn command(look: &TaskLook) -> Option<(String, bool)> {
-    let tool = look.tool.as_deref()?;
-    if let Some(c) = look.input.get("command").and_then(|c| c.as_str()).filter(|_| tool == "Bash") {
-        return Some((without_cd(c).lines().next().unwrap_or_default().trim().to_owned(), true));
-    }
-    let (_, verb, what, code) = tool_parts(tool, &look.input);
-    Some((format!("{verb} {what}").trim().to_owned(), code))
-}
-
-pub(super) fn rows(text: &str, across: usize) -> usize {
-    text.chars().count().div_ceil(across.max(1)).max(1)
-}
-
-pub(super) fn last_lines(output: &[String], across: usize, room: usize) -> Vec<String> {
-    let mut left = room;
-    let mut out: Vec<String> = Vec::new();
-    for l in output.iter().rev() {
-        let need = rows(l, across);
-        if need > left {
-            if out.is_empty() && left > 0 {
-                out.push(l.chars().take(across * left).collect());
-            }
-            break;
-        }
-        left -= need;
-        out.push(l.clone());
-    }
-    out.reverse();
-    out
-}
-
 fn dense(p: &Palette, id: String, mark: Div, title: String, ink: Hsla) -> gpui_kit::base::test_support::Observed<Stateful<Div>> {
     h_flex()
         .id(SharedString::from(id))
@@ -495,6 +463,7 @@ impl Shell {
         for old in std::mem::take(&mut self.goal.old) {
             let _ = window.drop_image(old);
         }
+        self.seats_tick();
         if self.goal.machines.is_empty() && !self.goal.watched() {
             return;
         }
@@ -505,6 +474,9 @@ impl Shell {
         let ids: Vec<String> = self.machines_shown().into_iter().map(|t| t.id.clone()).collect();
         self.goal.forget_machines(|id| ids.iter().any(|i| i == id));
         for id in ids {
+            if !self.tasks.iter().any(|t| t.id == id && super::live::busy(t.state)) {
+                continue;
+            }
             let m = self.goal.machines.entry(id.clone()).or_default();
             if m.asked.is_some_and(|at| at.elapsed() < UNANSWERED) {
                 continue;
@@ -709,7 +681,7 @@ impl Shell {
             _ if let Some(t) = led.filter(|t| t.id != goal.id) => status_line(state.name(), &t.title),
             n if n > 1 && goal.state != TaskState::Review => format!("{n} tasks need you"),
             _ if goal.state == TaskState::Running => {
-                let now = self.goal.machines.get(&goal.id).filter(|m| m.frame.is_none()).and_then(|m| command(&m.look)).map(|(said, _)| said).unwrap_or_default();
+                let now = self.goal.machines.get(&goal.id).filter(|m| m.frame.is_none()).and_then(|m| super::screen::screen_of(&m.look, None)).map(|s| s.doing).unwrap_or_default();
                 status_line(&status_line(state.name(), &self.stage_doing(goal)), &now)
             }
             _ => state.name().to_owned(),
@@ -843,25 +815,6 @@ impl Shell {
 
     fn goal_side(&self, key: String, open: bool, more: impl Into<SharedString>, less: &'static str, cx: &mut Context<Self>) -> AnyElement {
         div().mr(theme::z(-8.)).child(self.goal_more(key, open, more, less, cx)).into_any_element()
-    }
-
-    pub(crate) fn machine_view(&self, t: &Task) -> Option<AnyElement> {
-        let p = self.palette.get();
-        let m = self.goal.machines.get(&t.id)?;
-        if let Some(frame) = m.frame.clone() {
-            let size = frame.size(0);
-            let ratio = i32::from(size.width).max(1) as f32 / i32::from(size.height).max(1) as f32;
-            let screen = div().w_full().max_w(theme::z(SCREEN_H * ratio)).max_h(theme::z(SCREEN_H)).aspect_ratio(ratio).overflow_hidden().child(img(ImageSource::Render(frame)).size_full().object_fit(ObjectFit::Contain));
-            return Some(super::board::page_card(&p).p(theme::z(6.)).items_center().child(screen).into_any_element());
-        }
-        let (said, code) = command(&m.look)?;
-        let output: Vec<String> = m.look.output.iter().rev().take(18).rev().cloned().collect();
-        Some(
-            super::board::page_card(&p)
-                .child(h_flex().w_full().py(theme::z(12.)).gap(theme::z(10.)).items_start().child(div().flex_1().min_w_0().set(if code { Type::Code } else { Type::Body }).text_color(p.label).line_clamp(3).text_ellipsis().child(said)))
-                .when(!output.is_empty(), |d| d.child(v_flex().w_full().py(theme::z(12.)).border_t_1().border_color(p.separator).set(Type::Code).text_color(p.secondary).children(output.into_iter().map(|l| div().w_full().truncate().child(l)))))
-                .into_any_element(),
-        )
     }
 
     pub(crate) fn goal_doing(&self, t: &Task) -> String {
@@ -1218,14 +1171,5 @@ mod tests {
         assert_eq!(what_broke("It crashed on start."), "It crashed on start.");
         assert_eq!(what_broke("Looks odd."), "Looks odd.");
         assert_eq!(what_broke("Run that way, the panel said 'The process isn't visible to this user.' There was no Stop button. The row is labelled correctly, but Stop is hidden rather than showing a permission-denied message."), "Stop is hidden rather than showing a permission-denied message.");
-    }
-
-    #[test]
-    fn a_tile_shows_whole_lines_of_the_newest_output() {
-        let out: Vec<String> = ["one", "two two two two", "three"].map(str::to_owned).to_vec();
-        assert_eq!(last_lines(&out, 10, 3), ["two two two two", "three"]);
-        assert_eq!(last_lines(&out, 10, 2), ["three"]);
-        assert_eq!(last_lines(&out, 10, 0), Vec::<String>::new());
-        assert_eq!(last_lines(&out[1..2], 5, 2), ["two two tw"]);
     }
 }
