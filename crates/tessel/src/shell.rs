@@ -1454,8 +1454,9 @@ impl Shell {
             }
             UiEvent::Pending { session, pending } => {
                 if let Some(open) = self.model.open.as_mut().filter(|o| o.id == session) {
-                    self.answers.retain(|id, _| pending.iter().any(|p| &p.request_id == id));
                     open.pending = pending;
+                    let model = &self.model;
+                    self.answers.retain(|id, _| model.still_asked(id));
                     self.sync_prompt(true);
                 } else if let Some(open) = self.model.others.get_mut(&session) {
                     open.pending = pending;
@@ -1934,7 +1935,7 @@ impl Shell {
 
     fn answer(&mut self, request_id: RequestId, decision: PermissionDecision) {
         self.ask_scrolls.borrow_mut().remove(&request_id);
-        if let Some(session) = self.model.open.as_ref().map(|o| o.id) {
+        if let Some(session) = self.model.waiting_on(&request_id) {
             self.answers.remove(&request_id);
             self.cmd(Cmd::Answer { session, request_id, decision });
         }

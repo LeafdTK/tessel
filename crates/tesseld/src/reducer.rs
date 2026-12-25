@@ -30,6 +30,7 @@ pub const STALL_MS: Millis = 120_000;
 /// how long a tool may run before it looks stuck. a tool server's call (tessel's
 /// own included) or a web fetch answers in seconds; a build or a test suite
 /// can take a while, so it gets an hour.
+pub const ASKED: &str = "ask-";
 pub const STUCK_QUICK_MS: Millis = 5 * 60_000;
 pub const STUCK_SLOW_MS: Millis = 60 * 60_000;
 
@@ -150,6 +151,7 @@ pub struct SessionState {
     waking: Option<Millis>,
     idle_owed: bool,
     taking_next: Option<TurnOutcome>,
+    form: Option<String>,
     starting: bool,
     alive: bool,
     errored: bool,
@@ -229,6 +231,7 @@ impl SessionState {
             turn_open: false,
             idle_owed: false,
             taking_next: None,
+            form: None,
             starting: false,
             alive: false,
             errored: false,
@@ -424,6 +427,9 @@ impl SessionState {
                 RunState::NeedsInput
             };
         }
+        if self.form.is_some() {
+            return RunState::NeedsInput;
+        }
         if self.starting {
             return RunState::Starting;
         }
@@ -459,6 +465,9 @@ impl SessionState {
                 format!("wants to: {what}")
             };
             return Some((line, since));
+        }
+        if self.form.is_some() {
+            return Some(("asked you a question".to_owned(), self.attention.as_ref().map_or(self.updated_ms, |a| a.since_ms)));
         }
         // the newest unfinished thing is the best description of "now".
         let newest_open = self
@@ -667,7 +676,18 @@ impl SessionState {
                     },
                 };
                 if let Some(body) = body {
+                    if let ItemBody::Surface { surface, node, .. } = &body
+                        && surface.starts_with(ASKED)
+                    {
+                        let open = node["k"] == "form" && node["p"].get("answered").is_none() && node["p"].get("closed").is_none();
+                        if open {
+                            self.form = Some(surface.clone());
+                        } else if self.form.as_ref() == Some(surface) {
+                            self.form = None;
+                        }
+                    }
                     self.upsert(id, None, body, now, &mut fx);
+                    self.sync_blocked_attention(now);
                 }
             }
             Input::UserSent { item_id, text, attachments } => {
@@ -1008,6 +1028,7 @@ impl SessionState {
     /// turn ended; we tidy up but don't raise anything.
     fn end_turn(&mut self, outcome: Option<TurnOutcome>, now: Millis, fx: &mut Effects) {
         self.turn_open = false;
+        self.form = None;
         self.close_open_items(now, fx);
         if !self.pending.is_empty() {
             // the turn is over; nothing is waiting on these any more.
@@ -1199,7 +1220,7 @@ impl SessionState {
             self.attention,
             Some(Attention { reason: AttentionReason::NeedsPermission | AttentionReason::NeedsInput, .. })
         );
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.form.is_none() {
             if blocked {
                 self.attention = None;
             }

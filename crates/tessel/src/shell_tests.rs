@@ -3598,6 +3598,37 @@ fn escher_has_as_many_chats_as_you_start(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_escher_asks_shows_in_its_chat_and_on_home(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let mut chat = session(7, "A UI library", RunState::NeedsInput, Some(AttentionReason::NeedsInput));
+    chat.activity = Some("asked you a question".into());
+    let id = chat.id;
+    rig.feed(cx, vec![UiEvent::Session(chat.clone())]);
+    escher_answers(&mut rig, cx, "foreman.chats", Some(id), vec![id]);
+    rig.click(cx, "stage-now");
+    assert!(rig.exists(cx, format!("now-open-{id}")), "Home says it waits on you");
+    rig.click(cx, format!("now-answer-{id}"));
+    assert!(rig.exists(cx, "talk"), "and answering opens Escher's own page");
+    let form = serde_json::json!({"k": "form", "id": "form", "p": {"title": "UI library", "fields": [
+        {"id": "ships", "label": "What it ships", "type": "select", "options": ["Svelte", "React"]},
+        {"id": "note", "label": "Anything else", "type": "text", "optional": true}
+    ]}});
+    let asked = |node: serde_json::Value| Item { id: ItemId::from("surface/ask-1"), parent: None, seq: 2, order: 2, created_ms: 0, body: ItemBody::Surface { surface: "ask-1".into(), node, region: "inline".into() } };
+    let leave: tessel_proto::PermissionRequest = serde_json::from_value(serde_json::json!({"request_id": "r1", "tool": "Bash", "input": {"command": "git push"}, "is_question": false})).unwrap();
+    rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: chat, items: vec![asked(form)], has_more: false, pending: vec![leave] }))]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "surface-ask-1-note") && !rig.exists(cx, "talk-doing"), "the question is there, and nothing says it's working");
+    rig.click(cx, "surface-ask-1-ships-0");
+    rig.asked();
+    rig.click(cx, "surface-ask-1-submit");
+    let sent = rig.asked();
+    assert!(matches!(sent.as_slice(), [Cmd::AskAnswer { session, surface, answers }] if *session == id && surface == "ask-1" && *answers == serde_json::json!({"ships": "Svelte"})), "{sent:?}");
+    rig.click(cx, "allow-0");
+    let sent = rig.asked();
+    assert!(sent.iter().any(|c| matches!(c, Cmd::Answer { session, .. } if *session == id)), "leave to run something is given to this chat: {sent:?}");
+}
+
+#[gpui_kit::test]
 fn a_message_that_did_not_arrive_comes_back(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     rig.click(cx, "stage-escher-new");

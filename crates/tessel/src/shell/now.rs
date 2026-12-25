@@ -103,6 +103,10 @@ impl Shell {
     }
 
     pub(crate) fn open_chat(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_escher(id) {
+            self.talk_open(Some(id), cx);
+            return;
+        }
         self.run_key("app.view", serde_json::json!({"view": "chats"}), window, cx);
         self.run_key("session.open", serde_json::json!({"session": id.to_string()}), window, cx);
     }
@@ -198,7 +202,7 @@ impl Shell {
 
     pub(crate) fn chat_answer(&self, s: &SessionSummary, at: &str, cx: &mut Context<Self>) -> AnyElement {
         let id = s.id;
-        if s.asking.is_some() {
+        if crate::model::asks_you(s) {
             return self.act_button(format!("{at}-answer-{id}"), "Answer", move |this, window, cx| this.open_chat(id, window, cx), cx);
         }
         if s.run.as_ref().is_some_and(|r| !r.done()) || s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked) {
@@ -237,7 +241,7 @@ impl Shell {
             (what, code, s.activity_since_ms.unwrap_or(s.created_ms))
         } else {
             let a = s.attention.as_ref();
-            (a.and_then(|a| a.note.clone()).unwrap_or_default(), false, a.map_or(s.created_ms, |a| a.since_ms))
+            (a.and_then(|a| a.note.clone()).or_else(|| s.activity.as_deref().filter(|_| crate::model::asks_you(s)).map(super::sentence)).unwrap_or_default(), false, a.map_or(s.created_ms, |a| a.since_ms))
         };
         let row = self.need_row(format!("now-open-{id}"), needing(&id.to_string(), &p), &self.chat_title(s), &lead, code, roomy).children(self.project_note(super::agents::chat_repo(s)));
         row.child(frame::acts(self.need_act(&frame::Thing::Chat(s), "now", false, cx)))

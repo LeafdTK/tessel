@@ -33,6 +33,7 @@ enum Part<'a> {
     You { text: String, about: Option<String>, files: &'a [String] },
     Says(&'a Item, &'a str),
     Did(String, Vec<(String, String)>),
+    Drew(&'a str, &'a serde_json::Value),
     Work(Vec<&'a Task>),
 }
 
@@ -107,14 +108,14 @@ impl Shell {
     }
 
     pub(crate) fn escher_mood(&self) -> Mood {
-        if self.escher_chats().iter().any(|s| s.asking.is_some()) { Mood::Needs } else { Mood::Working }
+        if self.escher_chats().iter().any(|s| crate::model::asks_you(s)) { Mood::Needs } else { Mood::Working }
     }
 
     fn escher_says(&self) -> String {
         let chats = self.escher_chats();
         let working: Vec<&&SessionSummary> = chats.iter().filter(|s| Self::chatting(s)).collect();
         match working.as_slice() {
-            _ if chats.iter().any(|s| s.asking.is_some()) => "Has a question for you".to_owned(),
+            _ if chats.iter().any(|s| crate::model::asks_you(s)) => "Has a question for you".to_owned(),
             [] => "Here when you need me".to_owned(),
             [s] => s.activity.as_deref().map_or_else(|| "Thinking".to_owned(), sentence),
             many => format!("Working in {} chats", many.len()),
@@ -300,7 +301,7 @@ impl Shell {
     }
 
     pub(crate) fn talk_mood(&self) -> Mood {
-        if self.escher().is_some_and(|s| s.asking.is_some()) { Mood::Needs } else { Mood::Working }
+        if self.escher().is_some_and(crate::model::asks_you) { Mood::Needs } else { Mood::Working }
     }
 
     pub(crate) fn talk_title(&self) -> String {
@@ -350,7 +351,8 @@ impl Shell {
             }
             match &it.body {
                 ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => out.push(Part::Says(it, text.trim())),
-                ItemBody::Tool { tool, input, .. } if it.parent.is_none() => {
+                ItemBody::Surface { surface, node, .. } if !node.is_null() => out.push(Part::Drew(surface, node)),
+                ItemBody::Tool { tool, input, .. } if it.parent.is_none() && !tool.ends_with("tessel_ask") => {
                     if turn.is_some() && !cards.is_empty() && starts_work(tool, input) {
                         continue;
                     }
@@ -407,6 +409,7 @@ impl Shell {
                     log.child(div().w_full().set(Type::Prose).text_color(p.label).child(said.selectable(true).style(theme::prose(&p))))
                 }
                 Part::Did(id, steps) => log.child(self.did_el(id, steps, live && i == last, cx)),
+                Part::Drew(surface, node) => log.children(self.foreman.map(|s| self.element(surface, s, node))),
                 Part::Work(tasks) => log.child(self.work_card(&tasks, cx)),
             };
         }
@@ -517,14 +520,21 @@ impl Shell {
         let t = self.transcript_opts;
         let drafts = self.draft_cards(cx);
         let busy = self.escher_busy();
-        let doing = busy.then(|| {
-            let said = self.escher().and_then(|s| s.activity.as_deref()).map_or_else(|| "Thinking".to_owned(), sentence);
+        let asked = items.iter().any(|it| matches!(&it.body, ItemBody::Surface { node, .. } if super::surface::unanswered(node)));
+        let quiet = self.escher().filter(|s| s.run_state == RunState::Stalled);
+        let doing = ((busy || quiet.is_some()) && !asked).then(|| {
+            let said = match quiet {
+                Some(s) => format!("Nothing new for {}", ago(s.activity_since_ms.unwrap_or(s.updated_ms), now_ms())),
+                None => self.escher().and_then(|s| s.activity.as_deref()).map_or_else(|| "Thinking".to_owned(), sentence),
+            };
             h_flex().id("talk-doing").test_support().w_full().gap(theme::z(8.)).items_center().child(mark(Mark::Working, true, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(said))
         });
         let sent = self.talk.sent.clone().map(|said| self.you_said(said, None, &[]));
         let blank = self.foreman.is_none() && sent.is_none();
         let log = if blank && drafts.is_none() { self.escher_hello(cx) } else { self.talk_log(&items, cx).children(sent).children(drafts).children(doing).into_any_element() };
         let field = self.talk_field(cx);
+        let waiting = self.foreman.and_then(|s| self.model.open_of(s)).map(|o| o.pending.clone()).filter(|w| !w.is_empty());
+        let cards = waiting.map(|w| self.prompt_cards(&w, cx));
         let at = self.tail(&format!("talk-{}", self.foreman.map(|s| s.to_string()).unwrap_or_default()), items.len() + self.tasks.iter().filter(|t| self.foreman.is_some() && t.filed_by == self.foreman).count() + usize::from(busy));
         v_flex()
             .id("talk")
@@ -532,7 +542,7 @@ impl Shell {
             .size_full()
             .min_w_0()
             .child(div().id("talk-log").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().track_scroll(&at).child(v_flex().w_full().min_h(relative(1.)).when(blank, |d| d.justify_center()).child(log)))
-            .child(div().flex_shrink_0().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).pt(theme::z(12.)).pb(theme::z(24.)).child(field))
+            .child(div().flex_shrink_0().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).pt(theme::z(12.)).pb(theme::z(24.)).children(cards).child(field))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.talk_focus = true;
                 cx.notify();

@@ -21,6 +21,10 @@ fn shown(v: Option<&Value>) -> String {
     v.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned)).unwrap_or_default()
 }
 
+pub(crate) fn unanswered(node: &Value) -> bool {
+    s(node, "k") == Some("form") && node.get("p").is_none_or(|p| p.get("answered").is_none() && p.get("closed").is_none())
+}
+
 fn state_word(s: TaskState) -> String {
     serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
@@ -151,15 +155,15 @@ impl Shell {
     }
 
     pub(crate) fn prepare_asks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.model.open.as_ref() else { return };
         let mut wanted = Vec::new();
-        for n in 0..open.len() {
-            let Some((item, _)) = open.row(n) else { continue };
+        let open = self.model.open.as_ref().map(|o| o.items()).unwrap_or_default();
+        let escher = self.foreman.and_then(|s| self.items_of(s)).unwrap_or_default();
+        for item in open.iter().chain(escher) {
             let ItemBody::Surface { surface, node, .. } = &item.body else { continue };
-            let p = node.get("p").cloned().unwrap_or(Value::Null);
-            if s(node, "k") != Some("form") || p.get("answered").is_some() || p.get("closed").is_some() {
+            if !unanswered(node) {
                 continue;
             }
+            let p = node.get("p").cloned().unwrap_or(Value::Null);
             for f in p.get("fields").and_then(Value::as_array).into_iter().flatten() {
                 if matches!(s(f, "type").unwrap_or("text"), "text" | "long") {
                     wanted.push((surface.clone(), s(f, "id").unwrap_or("").to_owned(), s(f, "placeholder").unwrap_or("").to_owned()));

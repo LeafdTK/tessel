@@ -3443,7 +3443,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 return Some(Err(RpcError::new(ErrorCode::Invalid, format!("{fid} is a {kind}, so it needs options"))));
             }
         }
-        let surface = format!("ask-{}", now_ms());
+        let surface = format!("{}{}", crate::reducer::ASKED, now_ms());
         let node = serde_json::json!({"k": "form", "id": "form", "p": {
             "title": form.get("title").cloned().unwrap_or(serde_json::Value::Null),
             "note": form.get("note").cloned().unwrap_or(serde_json::Value::Null),

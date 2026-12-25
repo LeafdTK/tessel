@@ -1989,6 +1989,8 @@ async fn an_agent_can_ask_with_a_form_and_wait_for_the_answer() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     };
     assert!(!asking.is_finished(), "the agent waits");
+    let waiting = until(&window, s.id, "waiting on you", |s| s.run_state == RunState::NeedsInput).await;
+    assert_eq!((wants(&waiting), waiting.activity.as_deref()), (Some(AttentionReason::NeedsInput), Some("asked you a question")));
     window.request(Request::AskAnswer { session: s.id, surface: surface.clone(), answers: serde_json::json!({"pick": "b"}) }).await.unwrap();
     let Ok(Ok(Response::Answered { answers })) = asking.await else { panic!("the agent hears the answer") };
     assert_eq!(answers, serde_json::json!({"pick": "b"}));
@@ -2000,6 +2002,8 @@ async fn an_agent_can_ask_with_a_form_and_wait_for_the_answer() {
     assert_eq!(answered.unwrap()["p"]["answered"], true, "the form shows it was answered");
     let again = window.request(Request::AskAnswer { session: s.id, surface, answers: serde_json::json!({}) }).await;
     assert!(matches!(again, Err(tessel_client::ClientError::Rpc(e)) if e.message.contains("isn't waiting")));
+    let after = until(&window, s.id, "not waiting any more", |s| s.run_state != RunState::NeedsInput).await;
+    assert_eq!(wants(&after), None);
 }
 
 #[tokio::test]

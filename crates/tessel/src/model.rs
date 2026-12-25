@@ -254,6 +254,11 @@ pub fn wants(s: &SessionSummary) -> Option<Want> {
     (s.run_state == RunState::Stalled).then_some(Want::Stuck)
 }
 
+pub fn asks_you(s: &SessionSummary) -> bool {
+    use tessel_proto::RunState;
+    s.asking.is_some() || matches!(s.run_state, RunState::NeedsPermission | RunState::NeedsInput)
+}
+
 pub fn pr_broken(s: &SessionSummary) -> bool {
     s.run_state == tessel_proto::RunState::Idle
         && s.waiting.is_none()
@@ -279,6 +284,18 @@ fn waits(s: &SessionSummary) -> bool {
 impl Model {
     pub fn summary(&self, id: SessionId) -> Option<&SessionSummary> {
         self.sessions.iter().chain(&self.archived).find(|s| s.id == id)
+    }
+
+    fn asking(&self, id: &tessel_proto::RequestId) -> Option<SessionId> {
+        self.open.iter().chain(self.others.values()).find(|o| o.pending.iter().any(|p| &p.request_id == id)).map(|o| o.id)
+    }
+
+    pub fn still_asked(&self, id: &tessel_proto::RequestId) -> bool {
+        self.asking(id).is_some()
+    }
+
+    pub fn waiting_on(&self, id: &tessel_proto::RequestId) -> Option<SessionId> {
+        self.asking(id).or(self.open.as_ref().map(|o| o.id))
     }
 
     pub fn open_summary(&self) -> Option<&SessionSummary> {

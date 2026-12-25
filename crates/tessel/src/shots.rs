@@ -451,6 +451,27 @@ fn work_snapshot(n: u128, steps: &[(&str, &str)]) -> UiEvent {
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
 }
 
+fn question_snapshot() -> UiEvent {
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("f{k}").as_str()), parent: None, seq: k, order: k, created_ms: now() - 90_000 + k * 1000, body };
+    let read = |path: &str| ItemBody::Tool { tool: "Read".into(), input: serde_json::json!({"file_path": path}), status: tessel_proto::item::ToolStatus::Ok, output: None, started_ms: None, finished_ms: None };
+    let node = serde_json::json!({"k": "form", "id": "form", "p": {"title": "orchard ui library", "note": "orchard is svelte 5 + tailwind 4, and packages/graft-ui already mirrors some frontend components for grafts.", "submit": "go", "fields": [
+        {"id": "framework", "label": "what should the library ship for other projects?", "type": "select", "options": ["svelte components + framework-free css tokens (recommended)", "svelte + react components", "just tokens/css + a design guide, no components"]},
+        {"id": "graft", "label": "what happens to graft-ui?", "type": "select", "options": ["new package, graft-ui becomes a thin re-export of it (recommended)", "grow graft-ui into the library", "leave graft-ui alone"]},
+        {"id": "migrate", "label": "migrate orchard's screens onto it in this branch too?", "type": "select", "options": ["yes, the whole frontend (recommended)", "only the worst offenders", "no, just the library for now"]}
+    ]}});
+    let items = vec![
+        item(1, ItemBody::User { text: "Hey so we have orchard, plz put all of this in a branch btw. The problem i have rn is that the ui looks like it was made by 4 different teams, so i want a ui library we build orchard from.".into(), attachments: vec![] }),
+        item(2, read("/w/orchard/AGENTS.md")),
+        item(3, read("/w/orchard/apps/frontend/package.json")),
+        item(4, ItemBody::Surface { surface: "ask-1".into(), node, region: "inline".into() }),
+    ];
+    let mut summary = sessions(None).into_iter().find(|s| s.id == sid(4)).expect("a demo session");
+    summary.goal = "UI component library from Orchard".into();
+    summary.run_state = RunState::NeedsInput;
+    summary.activity = Some("asked you a question".into());
+    UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
+}
+
 fn talk_snapshot() -> UiEvent {
     let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("f{k}").as_str()), parent: None, seq: k, order: k, created_ms: now() - 90_000 + k * 1000, body };
     let tool = |name: &str, input: serde_json::Value| ItemBody::Tool { tool: name.into(), input, status: tessel_proto::item::ToolStatus::Ok, output: None, started_ms: None, finished_ms: None };
@@ -630,6 +651,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "teams-new-error", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-question", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-fresh", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1297,8 +1319,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             s.board_attachments = vec![tessel_proto::Attachment { name: "stock-badge.png".into(), media_type: "image/png".into(), data: String::new(), element: None }];
         });
     }
-    if screen.name == "board-talk" || screen.name == "board-asked" {
-        let talk = screen.name == "board-talk";
+    if ["board-talk", "board-asked", "board-question"].contains(&screen.name) {
+        let question = screen.name == "board-question";
+        let talk = screen.name != "board-asked";
         let _ = window.update(cx, |s, _, _| {
             s.foreman = Some(sid(4));
             if talk {
@@ -1307,7 +1330,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             }
         });
         settle(cx, &window);
-        let _ = events.send(talk_snapshot());
+        let _ = events.send(if question { question_snapshot() } else { talk_snapshot() });
         settle(cx, &window);
         let _ = window.update(cx, |s, _, cx| {
             let from = s.items_of(sid(4)).and_then(|i| i.iter().find(|i| i.seq == 8)).map_or(0, |i| i.created_ms);

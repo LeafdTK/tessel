@@ -331,7 +331,7 @@ pub(crate) fn chat_since(s: &SessionSummary) -> u64 {
 }
 
 fn part_asks(s: &SessionSummary) -> bool {
-    s.asking.is_some() || (super::now::told_you(s) && s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked))
+    crate::model::asks_you(s) || (super::now::told_you(s) && s.attention.as_ref().is_some_and(|a| a.reason == tessel_proto::AttentionReason::Blocked))
 }
 
 fn run_name<'a>(s: &'a SessionSummary, run: &'a tessel_proto::Run) -> &'a str {
@@ -367,7 +367,7 @@ impl Shell {
 
     pub(crate) fn chat_mark(&self, s: &SessionSummary) -> Mark {
         use tessel_proto::RunState;
-        if s.asking.is_some() || super::now::told_you(s) || crate::model::pr_broken(s) {
+        if crate::model::asks_you(s) || super::now::told_you(s) || crate::model::pr_broken(s) {
             return if super::later::asleep_session(s, super::now_ms()) { Mark::Snoozed } else { Mark::Needs };
         }
         if let Some(run) = s.run.as_ref().filter(|r| !r.done() && r.failed.is_none()) {
@@ -389,9 +389,9 @@ impl Shell {
             .iter()
             .filter(move |s| match s.parent.filter(|_| s.run.is_none()).and_then(|r| runs.get(&r)) {
                 Some(going) => *going && part_asks(s),
-                None => !asked.contains(&s.id) || s.asking.is_some(),
+                None => !asked.contains(&s.id) || crate::model::asks_you(s),
             })
-            .filter(|s| !self.is_escher(s.id) || s.asking.is_some())
+            .filter(|s| !self.is_escher(s.id) || crate::model::asks_you(s))
             .filter(|s| !self.tasks.iter().any(|t| t.session == Some(s.id)))
             .filter(move |s| !matches!(self.chat_mark(s), Mark::Done | Mark::Fix) || super::goal::days_apart(s.updated_ms, now) == 0)
     }
