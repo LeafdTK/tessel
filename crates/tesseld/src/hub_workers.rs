@@ -10,28 +10,25 @@ impl Hub {
         }
     }
 
+    pub(super) fn let_go(&mut self, id: &str) {
+        let Some(at) = self.placed.remove(id) else { return };
+        crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
+        let keep = Some(crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
+        if let Some(fleet) = &self.fleet {
+            let _ = fleet.send(Cmd::Retire { worker: at.worker.clone(), keep });
+        }
+    }
+
     pub(super) fn replace(&mut self, id: &str, why: &str) {
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let revive = why.starts_with(REVIVED);
         if !revive && tessel_said(&t, REPLACED).count() >= MOST_REPLACED {
-            if let Some(at) = self.placed.remove(id) {
-                crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
-                let keep = Some(crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
-                if let Some(fleet) = &self.fleet {
-                    let _ = fleet.send(Cmd::Retire { worker: at.worker.clone(), keep });
-                }
-            }
+            self.let_go(id);
             self.hold(id, FailureClass::Infra, format!("its sandbox broke {MOST_REPLACED} times ({why}): it needs a look"));
             self.task_saved(id);
             return;
         }
-        if let Some(at) = self.placed.remove(id) {
-            crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
-            let keep = Some(crate::workers::Keep { task: id.to_owned(), remote: at.remote.clone(), repo: at.repo.clone() }).filter(|k| !k.repo.is_empty());
-            if let Some(fleet) = &self.fleet {
-                let _ = fleet.send(Cmd::Retire { worker: at.worker.clone(), keep });
-            }
-        }
+        self.let_go(id);
         if let Some(task) = self.tasks.get_mut(id) {
             task.resume = task.branch.clone();
             task.ask = None;

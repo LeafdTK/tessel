@@ -4412,6 +4412,63 @@ async fn a_green_pull_request_left_waiting_in_a_repo_that_merges_itself_gets_mer
 }
 
 #[tokio::test]
+async fn merging_on_github_finishes_a_task_whether_it_was_ready_or_still_asking() {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let d = Daemon::start_with(&["plain+"], |c| c.pr_every = Duration::from_millis(80)).await;
+    let repo = auto_repo(&d);
+    fake_gh(&repo, r#"at="$(git rev-parse --path-format=absolute --git-common-dir)"
+case "$*" in
+"pr view https://github.com/tessel-test/nope/pull/"*) n="${3##*/}"; cat "$at/pr$n.json";;
+*) echo "unexpected: $*" >&2; exit 1;;
+esac"#);
+    let github = |n: u32, says: &str| std::fs::write(repo.join(format!(".git/pr{n}.json")), says).unwrap();
+    let open = r#"{"state":"OPEN","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"test","status":"IN_PROGRESS","conclusion":""}]}"#;
+    let (c, _) = d.client().await;
+    let hub = d.running.as_ref().unwrap().hub.clone();
+    let mut ids = Vec::new();
+    for n in [31, 32] {
+        github(n, open);
+        let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: format!("Part {n}"), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+        task_until(&c, &task.id, "proved", |t| t.state == TaskState::Review).await;
+        c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: format!("https://github.com/tessel-test/nope/pull/{n}") } }).await.unwrap();
+        task_until(&c, &task.id, "checking", |t| t.state == TaskState::Checking).await;
+        ids.push(task.id);
+    }
+    hub.send(HubMsg::Ci { task: ids[0].clone(), result: Err("review wanted: GitHub said no".into()), why: String::new() }).unwrap();
+    task_until(&c, &ids[0], "ready to merge", |t| t.state == TaskState::Landed && t.landed.is_none()).await;
+    for _ in 0..2 {
+        hub.send(HubMsg::Ci { task: ids[1].clone(), result: Ok(tesseld::ci::Ci::Conflicts), why: String::new() }).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let asking = held_with_a_pull_request(&c, &hub, &ids[1]).await;
+    assert!(asking.landed.is_none());
+
+    for n in [31, 32] {
+        github(n, r#"{"state":"MERGED","mergeCommit":{"oid":"abcdef0123"}}"#);
+    }
+    for id in &ids {
+        let done = task_until(&c, id, "finished by the merge", |t| t.landed.is_some()).await;
+        assert_eq!((done.state, done.landed.as_deref(), done.ask.as_deref()), (TaskState::Landed, Some("abcdef0"), None));
+    }
+}
+
+async fn held_with_a_pull_request(c: &Client, hub: &tokio::sync::mpsc::UnboundedSender<HubMsg>, id: &str) -> tessel_proto::task::Task {
+    use tessel_proto::task::TaskState;
+    for _ in 0..40 {
+        let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+        let t = tasks.into_iter().find(|t| t.id == id).unwrap();
+        if t.state == TaskState::Review && t.pr.is_some() {
+            return t;
+        }
+        if t.state == TaskState::Checking {
+            hub.send(HubMsg::Ci { task: id.to_owned(), result: Ok(tesseld::ci::Ci::Conflicts), why: String::new() }).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("it never asked");
+}
+
+#[tokio::test]
 async fn a_task_started_again_carries_on_from_its_branch_under_the_same_name() {
     use tessel_proto::task::TaskAct;
     let d = Daemon::start(&["plain+"]).await;

@@ -95,6 +95,10 @@ const TIE: &str = "the tie-breaker is deciding";
 
 const OPEN_PR_POLL_S: u64 = 300;
 
+fn merged_every(base: std::time::Duration, open: usize) -> std::time::Duration {
+    (base / 2).max(base / 6 * open as u32)
+}
+
 impl Hub {
     pub(super) fn task_saved(&mut self, id: &str) {
         let Some(t) = self.tasks.get_mut(id) else { return };
@@ -2019,19 +2023,38 @@ Then stop."
     }
 
     fn poll_open_prs(&mut self) {
-        let due: Vec<(String, String, String)> = self
+        let here = !crate::workers::is_worker(&self.cfg.paths.home);
+        let paused = self.settings.paused;
+        let open: Vec<&Task> = self
             .tasks
             .values()
-            .filter(|t| t.state == TaskState::Landed && t.landed.is_none() && !self.ci_busy.contains(&t.id))
-            .filter(|t| self.ci_polled.get(&t.id).is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(OPEN_PR_POLL_S)))
-            .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?)))
+            .filter(|t| t.landed.is_none() && t.pr.is_some())
+            .filter(|t| match t.state {
+                TaskState::Landed => true,
+                TaskState::Review => here,
+                TaskState::Checking => paused,
+                _ => false,
+            })
             .collect();
-        for (id, repo, url) in due {
+        let every = merged_every(self.cfg.pr_every, open.iter().filter(|t| !t.cleared).count());
+        let put_away = every.max(std::time::Duration::from_secs(OPEN_PR_POLL_S));
+        let due: Vec<(String, String, String, bool)> = open
+            .into_iter()
+            .filter(|t| !self.ci_busy.contains(&t.id))
+            .filter(|t| self.ci_polled.get(&t.id).is_none_or(|at| at.elapsed() >= if t.cleared { put_away } else { every }))
+            .filter_map(|t| Some((t.id.clone(), t.repo.clone(), t.pr.clone()?, t.state == TaskState::Landed)))
+            .collect();
+        for (id, repo, url, ready) in due {
             self.ci_polled.insert(id.clone(), std::time::Instant::now());
             self.ci_busy.insert(id.clone());
             let tx = self.tx.clone();
             tokio::spawn(async move {
-                let result = crate::ci::poll(std::path::Path::new(&repo), &url, &[]).await;
+                use crate::ci::Ci;
+                let result = match crate::ci::poll(std::path::Path::new(&repo), &url, &[]).await {
+                    Ok(Ci::Merged(sha)) => Ok(Ci::Merged(sha)),
+                    _ if !ready => Ok(Ci::Pending),
+                    other => other,
+                };
                 let _ = tx.send(HubMsg::Ci { task: id, result, why: String::new() });
             });
         }
@@ -2147,7 +2170,14 @@ Then stop."
             self.pr_settled(&id, result);
             return;
         }
-        if t.state != TaskState::Checking {
+        if t.state == TaskState::Review && t.landed.is_none() && matches!(result, Ok(Ci::Merged(_))) {
+            if let Some(task) = self.tasks.get_mut(&id) {
+                task.ask = None;
+                task.options.clear();
+            }
+            self.let_go(&id);
+            let _ = self.advance(&id, TaskState::Checking, Kind::Ci, "its pull request was merged on GitHub while it waited on you");
+        } else if t.state != TaskState::Checking {
             return;
         }
         match result {
