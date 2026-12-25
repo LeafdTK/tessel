@@ -95,7 +95,7 @@ impl Hub {
 
     pub(super) fn placed_act(&mut self, id: &str, act: &TaskAct) -> Option<Result<Response, RpcError>> {
         let at = self.placed.get(id).cloned()?;
-        if matches!(act, TaskAct::Clear | TaskAct::Snooze { .. } | TaskAct::Due { .. }) {
+        if matches!(act, TaskAct::Clear | TaskAct::Restore | TaskAct::Snooze { .. } | TaskAct::Due { .. }) {
             return None;
         }
         let fleet = self.fleet.clone()?;

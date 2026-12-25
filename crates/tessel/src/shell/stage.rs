@@ -1297,7 +1297,7 @@ impl Shell {
 
     pub(crate) fn foreman_answer(&mut self, result: Result<tessel_proto::Response, String>) {
         match result {
-            Ok(tessel_proto::Response::Foreman { session }) => {
+            Ok(tessel_proto::Response::Foreman { session, .. }) => {
                 self.foreman = session;
                 if self.factory_said.as_ref().is_some_and(|(ok, _)| !ok) {
                     self.factory_said = None;

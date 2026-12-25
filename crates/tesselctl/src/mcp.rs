@@ -105,9 +105,9 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Tasks, ids by prefix. add (title, spec, repo, after, goal, ready, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text)",
+            "description": "Tasks, ids by prefix. add (title, about: one plain sentence on what changes for the person, spec, repo, after, goal, ready, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), choose (index), settings (patch), repo (title, owner, design), notify (kind, text)",
             "inputSchema": {"type": "object", "properties": {
-                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due"]},
+                "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due"]},
                 "plan": {"type": "boolean"},
                 "owner": {"type": "string"},
                 "design": {"type": "string"},
@@ -119,6 +119,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "goal": {"type": "string"},
                 "title": {"type": "string"},
                 "spec": {"type": "string"},
+                "about": {"type": "string"},
                 "text": {"type": "string"},
                 "after": {"type": "array", "items": {"type": "string"}},
                 "accept": {"type": "array", "items": {"type": "string"}},
@@ -490,12 +491,12 @@ impl Server {
                                 _ => anyhow::bail!("{goal} matches {} goals: give more of its id", hits.len()),
                             }
                         };
-                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args), walk: false }).await? {
+                        match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: None, accept: accept_ids(args), walk: false, about: s("about") }).await? {
                             Response::Task { task } => format!("added {}", line(&task)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
-                    op @ ("show" | "start" | "land" | "drop" | "clear" | "tell" | "choose" | "walk" | "due") => {
+                    op @ ("show" | "start" | "land" | "drop" | "clear" | "restore" | "tell" | "choose" | "walk" | "due") => {
                         let want = s("id").trim_start_matches('@').to_lowercase();
                         let tasks = match self.ask(Request::TaskList).await? {
                             Response::Tasks { tasks } => tasks,
@@ -519,6 +520,7 @@ impl Server {
                                 "land" => TaskAct::Land,
                                 "drop" => TaskAct::Drop { why: s("text") },
                                 "clear" => TaskAct::Clear,
+                                "restore" => TaskAct::Restore,
                                 "walk" => TaskAct::Walk,
                                 "due" => {
                                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default();

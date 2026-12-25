@@ -365,6 +365,7 @@ pub struct Hub {
     follow_busy: HashSet<SessionId>,
     follow_from: Millis,
     archived: HashMap<SessionId, Millis>,
+    looked: look_state::Looked,
     pr_polled: HashMap<String, std::time::Instant>,
     auto_decided: HashSet<String>,
     fleet: Option<mpsc::UnboundedSender<crate::workers::Cmd>>,
@@ -554,6 +555,7 @@ impl Hub {
             follow_busy: Default::default(),
             follow_from: now_ms(),
             archived: Default::default(),
+            looked: Default::default(),
             pr_polled: Default::default(),
             auto_decided: Default::default(),
             fleet: None,
@@ -713,6 +715,7 @@ impl Hub {
         hub.snoozed = snooze::load(&hub.cfg.paths.home);
         hub.follows = follow::load(&hub.cfg.paths.home);
         hub.archived = archive_state::load(&hub.cfg.paths.home);
+        hub.foremen_named();
         hub.calendar = calendar_state::load(&hub.cfg.paths.home);
         hub.connections = connections::load(&hub.cfg.paths.home);
         hub.placed = crate::workers::load_placed(&hub.cfg.paths.home);
@@ -1993,9 +1996,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 self.start_proof(session, anyway, false);
                 Ok(Response::Ack)
             }
-            Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk } => {
-                
-                if attachments.is_empty() && land.is_none() && !walk {
+            Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk, about } => {
+                let made = if attachments.is_empty() && land.is_none() && !walk {
                     self.task_create_from(repo, title, spec, deps, parent, ready, budget_usd, plan, from, accept)
                 } else {
                     match self.task_create(repo, title, spec, deps, parent, false, budget_usd, plan, accept) {
@@ -2008,7 +2010,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         }
                         other => other,
                     }
-                }
+                };
+                made.map(|r| self.task_about(r, &about))
             }
             Request::TaskAccept { id, accept } => self.task_accept(&id, accept),
             Request::TaskEdit { id, title, spec, deps, note, resume } => {
@@ -2024,7 +2027,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 None => self.asked_act(client, &id, act).inspect(|r| self.remember(cmd_id, r.clone())),
             },
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().map(|t| crate::board::for_a_list(t, now_ms())).collect() }),
-            Request::Foreman { repo, text } => self.foreman(repo, text),
+            Request::Foreman { repo, text, session, fresh, attachments } => self.foreman_asked(repo, text, session, fresh, attachments),
             Request::SessionUnqueue { session, index, text } => {
                 self.unqueue(session, index, &text);
                 Ok(Response::Ack)
@@ -3776,7 +3779,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         });
     }
 
-    fn name_session(&self, session: SessionId, was: String, said: String) {
+    pub(super) fn name_session(&self, session: SessionId, was: String, said: String) {
         if !self.cfg.titles {
             return;
         }
@@ -3788,10 +3791,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 "Name this coding task in 2 to 5 words, the way someone would label it in a list: what it's about, sentence case, no quotes, no punctuation at the end, no \"Help with\". Reply with the name only.\n\nThe task:\n{said}"
             );
             let Ok(answer) = backend.one_shot(ask, "haiku").await else { return };
-            let goal = answer.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().trim_matches(|c: char| c == '"' || c == '\'' || c == '.').to_owned();
-            if goal.is_empty() || goal.chars().count() > 60 {
-                return;
-            }
+            let Some(goal) = crate::titles::clean(&answer).filter(|g| g.chars().count() <= 60) else { return };
             let _ = tx.send(HubMsg::Named { session, was, goal });
         });
     }

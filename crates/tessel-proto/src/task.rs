@@ -114,6 +114,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileStat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cleared: bool,
@@ -270,6 +272,7 @@ pub enum TaskEventKind {
     SetAside,
     Dropped,
     Cleared,
+    Restored,
     Retried,
     Paused,
     Resumed,
@@ -314,6 +317,7 @@ impl TaskEventKind {
             TaskEventKind::SetAside => "set_aside",
             TaskEventKind::Dropped => "dropped",
             TaskEventKind::Cleared => "cleared",
+            TaskEventKind::Restored => "restored",
             TaskEventKind::Retried => "retried",
             TaskEventKind::Paused => "paused",
             TaskEventKind::Resumed => "resumed",
@@ -356,6 +360,7 @@ pub enum TaskAct {
         why: String,
     },
     Clear,
+    Restore,
     Choose { index: usize },
     Decide,
     Pr { url: String },
@@ -385,6 +390,22 @@ pub struct TaskLook {
     pub since_ms: Option<Millis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<LookStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<FileStat>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LookStep {
+    pub tool: String,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub input: serde_json::Value,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub running: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    pub at_ms: Millis,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

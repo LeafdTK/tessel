@@ -710,9 +710,10 @@ async fn run() -> anyhow::Result<()> {
                 None if remote => String::new(),
                 None => std::env::current_dir()?.to_string_lossy().into_owned(),
             };
+            let fresh = args.flag("--new");
             let text = std::mem::take(&mut args.rest).join(" ");
             anyhow::ensure!(!text.trim().is_empty(), "say what to ask");
-            let Response::Foreman { session: Some(session) } = client.request(Request::Foreman { repo, text }).await? else { bail!("the factory agent didn't start") };
+            let Response::Foreman { session: Some(session), .. } = client.request(Request::Foreman { repo, text, session: None, fresh, attachments: Vec::new() }).await? else { bail!("the factory agent didn't start") };
             client.request(Request::Subscribe { summary: true, detail: Some(session), tail: 0 }).await?;
             let mut busy = false;
             while let Some(ev) = events.recv().await {
@@ -835,9 +836,10 @@ async fn run() -> anyhow::Result<()> {
                         None => Vec::new(),
                     };
                     let walk = !accept.is_empty();
+                    let about = args.opt("--about")?.unwrap_or_default();
                     let spec = if walk && spec.trim().is_empty() { TRY_IT.to_owned() } else { spec };
                     let title = args.rest.join(" ");
-                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land, accept, walk }).await?)?;
+                    let t = one(client.request(Request::TaskCreate { repo, title, spec, deps, parent: None, ready, budget_usd, plan, from: None, attachments: Vec::new(), land, accept, walk, about }).await?)?;
                     println!("{}", line(&t));
                 }
                 "issues" => {
@@ -960,6 +962,13 @@ async fn run() -> anyhow::Result<()> {
                         n += 1;
                     }
                     println!("cleared {n} finished task(s) from the board");
+                }
+                "restore" => {
+                    let id = args.next("a task")?;
+                    let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
+                    let t = tasks.iter().find(|t| t.cleared && t.id.starts_with(id.as_str())).with_context(|| format!("no archived task {id}"))?;
+                    let t = one(client.request(Request::TaskAct { id: t.id.clone(), act: TaskAct::Restore }).await?)?;
+                    println!("{}", line(&t));
                 }
                 "due" => {
                     let id = args.next("a task")?;
@@ -1203,7 +1212,7 @@ async fn run() -> anyhow::Result<()> {
             match client.request(req).await? {
                 Response::Session { summary } => println!("{}  {}", summary.id, summary.goal),
                 Response::Said { text } => println!("{text}"),
-                Response::Foreman { session } => println!("{}", session.map_or_else(|| "no chat with it yet".to_owned(), |s| s.to_string())),
+                Response::Foreman { session, .. } => println!("{}", session.map_or_else(|| "no chat with it yet".to_owned(), |s| s.to_string())),
                 Response::Teams { teams, drafts, .. } if op == "show" => {
                     let want = named()?;
                     let found = teams.iter().any(|t| t.id == want || t.name.eq_ignore_ascii_case(&want));

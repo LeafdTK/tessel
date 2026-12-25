@@ -197,7 +197,7 @@ impl Hub {
         if text.trim().is_empty() {
             return Err(RpcError::new(ErrorCode::Invalid, "say what the team should hear"));
         }
-        let Response::Foreman { session: Some(lead) } = self.tell_lead(id, crate::team::passed_on(text.trim()))? else {
+        let Response::Foreman { session: Some(lead), .. } = self.tell_lead(id, crate::team::passed_on(text.trim()))? else {
             return Err(RpcError::new(ErrorCode::Internal, "the team didn't hear it"));
         };
         let (name, private) = crate::team::load(&self.cfg.paths.home, id).map_or_else(|| (id.to_owned(), true), |t| (t.name.clone(), t.private()));
@@ -236,11 +236,11 @@ impl Hub {
         let live = leads.get(id).copied().filter(|s| self.sessions.contains_key(s));
         let text = text.trim().to_owned();
         if text.is_empty() {
-            return Ok(Response::Foreman { session: live });
+            return Ok(Response::Foreman { session: live, chats: Vec::new() });
         }
         if let Some(s) = live {
             self.tell_chat(s, text)?;
-            return Ok(Response::Foreman { session: live });
+            return Ok(Response::Foreman { session: live, chats: Vec::new() });
         }
         std::fs::create_dir_all(&t.folder).map_err(|e| RpcError::new(ErrorCode::Internal, format!("{}: {e}", t.folder)))?;
         let create = Create {
@@ -262,7 +262,7 @@ impl Hub {
         if let Err(e) = kept {
             eprintln!("tesseld: keeping who leads a team: {e}");
         }
-        Ok(Response::Foreman { session: Some(summary.id) })
+        Ok(Response::Foreman { session: Some(summary.id), chats: Vec::new() })
     }
 
     pub(super) fn team_has_room(&self, id: &str) -> Result<(), RpcError> {

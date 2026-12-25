@@ -124,7 +124,7 @@ impl Shell {
             spec
         };
         let land = self.board_land.clone().map(|l| if l == "branch" { format!("branch:{}", self.board_branch.read(cx).value().trim()) } else { l }).filter(|l| l != "branch:");
-        let create = |title: String, spec: String, plan: bool, attachments: Vec<Attachment>| Request::TaskCreate { repo: repo.clone(), title, spec, deps: Vec::new(), parent: None, ready, budget_usd: None, plan, from: None, attachments, land: land.clone(), accept: Vec::new(), walk: false };
+        let create = |title: String, spec: String, plan: bool, attachments: Vec<Attachment>| Request::TaskCreate { about: String::new(), repo: repo.clone(), title, spec, deps: Vec::new(), parent: None, ready, budget_usd: None, plan, from: None, attachments, land: land.clone(), accept: Vec::new(), walk: false };
         match split_tasks(&text) {
             Split::Issue(issue) => self.cmd(Cmd::Ask { tag: "task", req: Request::TaskFromIssue { repo: repo.clone(), issue, ready } }),
             Split::One(title) => self.cmd(Cmd::Ask { tag: "task", req: create(if title.is_empty() { "Look at the attached".into() } else { title }, with_files(String::new()), false, attachments) }),

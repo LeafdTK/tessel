@@ -98,6 +98,6 @@ impl Shell {
 
     pub(crate) fn ask_foreman(&mut self, text: String) {
         let text = if text.is_empty() { text } else { format!("{text}{}", self.on_screen()) };
-        self.cmd(Cmd::Ask { tag: "foreman", req: Request::Foreman { repo: String::new(), text } });
+        self.cmd(Cmd::Ask { tag: "foreman", req: Request::Foreman { repo: String::new(), text, session: None, fresh: false, attachments: Vec::new() } });
     }
 }

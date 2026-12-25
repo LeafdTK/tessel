@@ -135,7 +135,7 @@ impl Hub {
             Request::TaskEdit { id, .. } | Request::TaskAccept { id, .. } | Request::Decided { id, .. } => own_task(id),
             Request::TaskAct {
                 id,
-                act: TaskAct::Ready | TaskAct::Draft | TaskAct::Change { .. } | TaskAct::Drop { .. } | TaskAct::Clear | TaskAct::Choose { .. } | TaskAct::Outcome { .. } | TaskAct::Mark { .. } | TaskAct::Due { .. },
+                act: TaskAct::Ready | TaskAct::Draft | TaskAct::Change { .. } | TaskAct::Drop { .. } | TaskAct::Clear | TaskAct::Restore | TaskAct::Choose { .. } | TaskAct::Outcome { .. } | TaskAct::Mark { .. } | TaskAct::Due { .. },
             } => own_task(id),
             _ => false,
         }

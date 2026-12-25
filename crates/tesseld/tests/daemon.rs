@@ -1233,8 +1233,8 @@ async fn an_agent_draws_a_surface_changes_it_in_place_and_hears_what_was_clicked
 async fn the_factory_agent_always_works_from_what_tessel_says_now() {
     let d = Daemon::start_with(&["plain", "plain"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
     let (c, _) = d.client().await;
-    let ask = |text: &str| Request::Foreman { repo: d.cwd(), text: text.into() };
-    let Response::Foreman { session: Some(s) } = c.request(ask("what's running?")).await.unwrap() else { panic!() };
+    let ask = |text: &str| Request::Foreman { repo: d.cwd(), text: text.into(), session: None, fresh: false, attachments: vec![] };
+    let Response::Foreman { session: Some(s), .. } = c.request(ask("what's running?")).await.unwrap() else { panic!() };
     until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
     let note = |i: usize| d.backend.spawned.lock().unwrap()[i].tools.as_ref().unwrap().note.clone();
     assert!(note(0).contains("You run the software factory"));
@@ -2218,7 +2218,7 @@ async fn a_task_runs_in_its_own_workspace_is_proved_sent_back_and_landed_in_orde
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let make = |title: &str, deps: Vec<String>| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: "keep it small".into(), deps, parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = |title: &str, deps: Vec<String>| Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: "keep it small".into(), deps, parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: first } = c.request(make("Count higher", vec![])).await.unwrap() else { panic!() };
     let Response::Task { task: second } = c.request(make("Then count lower", vec![first.id.clone()])).await.unwrap() else { panic!() };
 
@@ -2400,7 +2400,7 @@ async fn a_big_task_is_planned_into_small_ones_and_lands_when_they_all_have() {
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let Response::Task { task: big } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Add billing".into(), spec: "Stripe".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: big } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Add billing".into(), spec: "Stripe".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let reviewed = task_until(&c, &big.id, "the planner ran", |t| t.state == TaskState::Review).await;
     let planner = reviewed.session.expect("a planner chat");
     let summary = list(&c).await.into_iter().find(|s| s.id == planner).unwrap();
@@ -2408,7 +2408,7 @@ async fn a_big_task_is_planned_into_small_ones_and_lands_when_they_all_have() {
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Plan this task, don't do it") && l.contains("Add billing")));
     assert!(reviewed.notes.iter().any(|n| n.text.contains("filed no tasks")));
 
-    let file = |title: &str, after: Vec<String>| Request::TaskCreate { repo: "/ignored".into(), title: title.into(), spec: String::new(), deps: after, parent: None, ready: false, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let file = |title: &str, after: Vec<String>| Request::TaskCreate { about: String::new(), repo: "/ignored".into(), title: title.into(), spec: String::new(), deps: after, parent: None, ready: false, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: one } = c.request(file("Add the plans table", vec![])).await.unwrap() else { panic!() };
     let Response::Task { task: two } = c.request(file("Charge monthly", vec![one.id.clone()])).await.unwrap() else { panic!() };
     assert_eq!((one.parent.as_deref(), one.repo.clone()), (Some(big.id.as_str()), big.repo.clone()), "the planner's tasks are the big one's, in its repository");
@@ -2531,7 +2531,7 @@ async fn a_paused_factory_starts_nothing_until_it_resumes() {
     let (c, _) = d.client().await;
     let Response::Settings { settings } = c.request(Request::SetSettings { patch: serde_json::json!({"paused": true}) }).await.unwrap() else { panic!() };
     assert!(settings.paused);
-    let make = Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Count higher".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Count higher".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task } = c.request(make).await.unwrap() else { panic!() };
     tokio::time::sleep(Duration::from_millis(600)).await;
     let waiting = task_until(&c, &task.id, "waits", |t| t.state == TaskState::Ready).await;
@@ -2555,7 +2555,7 @@ async fn a_finished_task_is_landed_sent_back_or_brought_to_you_by_the_final_revi
     let (c, _) = d.client().await;
     c.request(Request::SetSettings { patch: serde_json::json!({"roles": {"review": "opus"}}) }).await.unwrap();
     d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
-    let make = Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Count higher".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: Some("branch:staging".into()), accept: Vec::new(), walk: false };
+    let make = Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Count higher".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: Some("branch:staging".into()), accept: Vec::new(), walk: false };
     let Response::Task { task } = c.request(make).await.unwrap() else { panic!() };
     let running = task_until(&c, &task.id, "working", |t| t.session.is_some()).await;
     let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == running.session).unwrap().cwd);
@@ -2597,7 +2597,7 @@ async fn dropping_a_task_turns_what_waited_for_it_into_a_draft_instead_of_waitin
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: first } = c.request(make("First", vec![], false)).await.unwrap() else { panic!() };
     let Response::Task { task: second } = c.request(make("Second", vec![first.id.clone()], true)).await.unwrap() else { panic!() };
     c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
@@ -2618,7 +2618,7 @@ fn task_repo(d: &Daemon, name: &str, settings: &str) -> PathBuf {
 }
 
 fn new_task(repo: &Path, title: &str, deps: Vec<String>, land: Option<&str>) -> Request {
-    Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: land.map(str::to_owned), accept: Vec::new(), walk: false }
+    Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: land.map(str::to_owned), accept: Vec::new(), walk: false }
 }
 
 #[tokio::test]
@@ -3014,21 +3014,23 @@ async fn every_move_a_task_makes_is_logged_in_order_and_heard_as_it_happens() {
     let (c, mut ev) = d.client().await;
     c.request(Request::SetSettings { patch: serde_json::json!({"paused": true}) }).await.unwrap();
     let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
-    for act in [TaskAct::Draft, TaskAct::Ready, TaskAct::Drop { why: String::new() }, TaskAct::Clear] {
+    for act in [TaskAct::Draft, TaskAct::Ready, TaskAct::Drop { why: String::new() }, TaskAct::Clear, TaskAct::Restore] {
         c.request(Request::TaskAct { id: task.id.clone(), act }).await.unwrap();
     }
     let log = task_log(&c, Some(&task.id), None).await;
     let kinds: Vec<TaskEventKind> = log.iter().map(|e| e.kind).collect();
-    assert_eq!(kinds, [TaskEventKind::Created, TaskEventKind::Draft, TaskEventKind::Ready, TaskEventKind::Dropped, TaskEventKind::Cleared]);
-    assert_eq!(log.iter().map(|e| e.seq).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+    assert_eq!(kinds, [TaskEventKind::Created, TaskEventKind::Draft, TaskEventKind::Ready, TaskEventKind::Dropped, TaskEventKind::Cleared, TaskEventKind::Restored]);
+    assert_eq!(log.iter().map(|e| e.seq).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    assert!(!all_tasks(&c).await[0].cleared, "back on the board");
+    assert!(c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Restore }).await.is_err(), "nothing to bring back twice");
     assert!(log.windows(2).all(|w| w[0].id < w[1].id));
     assert_eq!((log[0].from, log[0].to), (None, TaskState::Ready));
     assert_eq!((log[3].from, log[3].to, log[3].failure), (Some(TaskState::Ready), TaskState::Dropped, Some(tessel_proto::task::FailureClass::Cancelled)));
     assert_eq!((log[4].from, log[4].to), (Some(TaskState::Dropped), TaskState::Dropped), "clearing is bookkeeping, not a move");
     assert_eq!(all_tasks(&c).await[0].failure, Some(tessel_proto::task::FailureClass::Cancelled));
     let after = task_log(&c, None, Some(log[2].id)).await;
-    assert_eq!(after.iter().map(|e| e.kind).collect::<Vec<_>>(), [TaskEventKind::Dropped, TaskEventKind::Cleared], "read on from where you were");
-    let heard = events_until(&mut ev, "the clear, live", |e| matches!(e, Event::TaskEvent { entry } if entry.kind == TaskEventKind::Cleared)).await;
+    assert_eq!(after.iter().map(|e| e.kind).collect::<Vec<_>>(), [TaskEventKind::Dropped, TaskEventKind::Cleared, TaskEventKind::Restored], "read on from where you were");
+    let heard = events_until(&mut ev, "the restore, live", |e| matches!(e, Event::TaskEvent { entry } if entry.kind == TaskEventKind::Restored)).await;
     let live: Vec<i64> = heard.iter().filter_map(|e| match e { Event::TaskEvent { entry } => Some(entry.id), _ => None }).collect();
     assert_eq!(live, log.iter().map(|e| e.id).collect::<Vec<_>>(), "everyone hears each one as it's logged");
     match c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop { why: String::new() } }).await {
@@ -3399,13 +3401,13 @@ async fn a_person_marks_work_blocked_or_already_done_and_it_says_so() {
     let d = Daemon::start(&["plain+"]).await;
     let repo = task_repo(&d, "repo", "");
     let (c, _) = d.client().await;
-    let Response::Task { task: a } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Hook up billing".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: a } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Hook up billing".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     c.request(Request::TaskAct { id: a.id.clone(), act: TaskAct::Mark { kind: "blocked".into(), why: "needs the Stripe keys".into() } }).await.unwrap();
     let a = task_until(&c, &a.id, "blocked", |t| t.outcome.is_some()).await;
     assert_eq!(a.state, TaskState::Draft, "a blocked draft stays put: nothing starts it");
     let o = a.outcome.clone().unwrap();
     assert!(o.confirmed && o.kind == "blocked" && o.why == "needs the Stripe keys");
-    let Response::Task { task: b } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Add dark mode".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: b } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Add dark mode".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     c.request(Request::TaskAct { id: b.id.clone(), act: TaskAct::Mark { kind: "already_done".into(), why: String::new() } }).await.unwrap();
     let b = task_until(&c, &b.id, "done already", |t| t.state == TaskState::Dropped).await;
     assert_eq!(b.outcome.unwrap().kind, "already_done");
@@ -3557,7 +3559,7 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     let origin = answerer.origin.clone().unwrap();
     assert_eq!((origin.label.as_str(), origin.link.as_deref()), ("#ops", Some("https://hackclub.slack.com/archives/C0OPS/p1000")));
     let Response::Task { task } = c
-        .request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Release the stuck volume".into(), spec: "restart it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(answerer.id), attachments: vec![], land: None, accept: Vec::new(), walk: false })
+        .request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Release the stuck volume".into(), spec: "restart it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(answerer.id), attachments: vec![], land: None, accept: Vec::new(), walk: false })
         .await
         .unwrap()
     else {
@@ -3864,7 +3866,7 @@ async fn a_snoozed_ask_waits_until_its_time_and_comes_back_early_when_the_agent_
     let done = until(&c, s.id, "finished", |s| wants(s) == Some(AttentionReason::Finished)).await;
     assert_eq!(done.snoozed_until, None, "something new from the agent is not hidden by an old snooze");
 
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: d.cwd(), title: "Tidy".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: d.cwd(), title: "Tidy".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let Response::Task { task: held } = c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Snooze { until_ms: Some(later) } }).await.unwrap() else { panic!() };
     assert_eq!(held.snoozed.map(|z| z.until_ms), Some(later));
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
@@ -3915,6 +3917,7 @@ async fn a_look_at_a_task_shows_its_command_and_a_frame_only_when_asked() {
     };
     let plain = look(&c, false).await;
     assert_eq!((plain.id.as_str(), plain.frame), (task.id.as_str(), None));
+    assert!(plain.changed.is_empty(), "{:?}", plain.changed);
     let taken = d.cfg.paths.home.join("taken");
     assert!(!taken.exists(), "nothing is photographed unless someone's watching");
     assert_eq!(look(&c, true).await.frame.as_deref(), Some("anBlZw=="));
@@ -3937,7 +3940,7 @@ async fn an_act_passed_on_to_a_worker_is_retried_until_it_lands_and_happens_once
     use tessel_proto::task::{TaskAct, TaskEventKind, TaskState};
     let d = Daemon::start(&["plain"]).await;
     let (c, _) = d.client().await;
-    let draft = |title: &str| Request::TaskCreate { repo: d.cwd(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let draft = |title: &str| Request::TaskCreate { about: String::new(), repo: d.cwd(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: a } = c.request(draft("Tidy")).await.unwrap() else { panic!() };
 
     let once = Request::TaskActOnce { cmd_id: Uuid::new_v4(), id: a.id.clone(), act: TaskAct::Drop { why: String::new() } };
@@ -3974,7 +3977,7 @@ async fn a_plan_that_is_one_long_queue_goes_back_to_its_planner_before_anything_
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let Response::Task { task: big } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Build the IDE".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: big } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Build the IDE".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let planning = task_until(&c, &big.id, "planning", |t| t.session.is_some()).await;
     let planner = planning.session.unwrap();
     until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
@@ -3984,7 +3987,7 @@ async fn a_plan_that_is_one_long_queue_goes_back_to_its_planner_before_anything_
     let mut before: Vec<String> = Vec::new();
     for i in 0..6 {
         let after = before.last().cloned().into_iter().collect();
-        let Response::Task { task } = c.request(Request::TaskCreate { repo: "/ignored".into(), title: format!("Step {i}"), spec: String::new(), deps: after, parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+        let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: "/ignored".into(), title: format!("Step {i}"), spec: String::new(), deps: after, parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
         before.push(task.id);
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -4012,12 +4015,12 @@ async fn a_goal_without_a_way_to_tell_when_its_done_goes_back_to_its_planner() {
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let Response::Task { task: goal } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Build Ports".into(), spec: "What listens where.".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: goal } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Build Ports".into(), spec: "What listens where.".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let planner = task_until(&c, &goal.id, "planning", |t| t.session.is_some()).await.session.unwrap();
     until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Plan this task") && l.contains("acceptance list")), "the planner is asked for the list up front");
 
-    let step = |title: &str, ids: &[&str]| Request::TaskCreate { repo: "/ignored".into(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: ids.iter().map(|i| Accept { id: (*i).into(), ..Default::default() }).collect(), walk: false };
+    let step = |title: &str, ids: &[&str]| Request::TaskCreate { about: String::new(), repo: "/ignored".into(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: ids.iter().map(|i| Accept { id: (*i).into(), ..Default::default() }).collect(), walk: false };
     let early = c.request(step("Too soon", &["see-ports"])).await.unwrap_err();
     assert!(early.to_string().contains("acceptance list first"), "{early}");
     let Response::Task { task: list } = c.request(step("List the ports", &[])).await.unwrap() else { panic!() };
@@ -4063,7 +4066,7 @@ async fn a_step_lands_only_once_what_it_finishes_works_for_real_and_someone_saw_
     ));
     let (c, _) = d.client().await;
     let item = |id: &str| Accept { id: id.into(), title: id.into(), expect: "the real thing".into(), needs: vec!["screen".into()], ..Default::default() };
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Logs and stop".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: vec![item("logs"), item("stop")], walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Logs and stop".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: vec![item("logs"), item("stop")], walk: false }).await.unwrap() else { panic!() };
     c.request(Request::TaskAct { id: task.id.clone(), act: tessel_proto::task::TaskAct::Ready }).await.unwrap();
     let s = task_until(&c, &task.id, "started", |t| t.session.is_some()).await.session.unwrap();
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("a person can do these for real") && l.contains("Made-up data belongs in tests only")), "its agent knows what it has to make true");
@@ -4101,12 +4104,12 @@ async fn a_goal_closes_only_once_someone_has_used_what_was_built() {
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let Response::Task { task: goal } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Build Ports".into(), spec: "What listens where.".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: goal } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Build Ports".into(), spec: "What listens where.".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let planner = task_until(&c, &goal.id, "planning", |t| t.session.is_some()).await.session.unwrap();
     until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
     let items: Vec<Accept> = ids.iter().map(|i| Accept { id: (*i).into(), title: format!("Do {i}"), expect: format!("{i} agrees with lsof"), hidden: *i == "long-names", ..Default::default() }).collect();
     c.request(Request::TaskAccept { id: goal.id.clone(), accept: items.clone() }).await.unwrap();
-    let Response::Task { task: step } = c.request(Request::TaskCreate { repo: "/ignored".into(), title: "All of it".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: items[..4].to_vec(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: step } = c.request(Request::TaskCreate { about: String::new(), repo: "/ignored".into(), title: "All of it".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: items[..4].to_vec(), walk: false }).await.unwrap() else { panic!() };
     let request_id = snapshot(&c, planner).await.pending[0].request_id.clone();
     c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: planner, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
     task_until(&c, &goal.id, "planned", |t| t.state == TaskState::Planned).await;
@@ -4170,12 +4173,12 @@ async fn a_goal_held_up_by_a_leftover_pull_request_asks_its_planner_and_dropping
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let Response::Task { task: goal } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Build Ports".into(), spec: "What listens where.".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: goal } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Build Ports".into(), spec: "What listens where.".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: true, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let planner = task_until(&c, &goal.id, "planning", |t| t.session.is_some()).await.session.unwrap();
     until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
     let items: Vec<Accept> = ["see-ports", "search", "details", "stop", "long-names"].iter().map(|i| Accept { id: (*i).into(), title: format!("Do {i}"), expect: format!("{i} agrees with lsof"), hidden: *i == "long-names", ..Default::default() }).collect();
     c.request(Request::TaskAccept { id: goal.id.clone(), accept: items.clone() }).await.unwrap();
-    let Response::Task { task: step } = c.request(Request::TaskCreate { repo: "/ignored".into(), title: "Stop flow".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: items[..4].to_vec(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task: step } = c.request(Request::TaskCreate { about: String::new(), repo: "/ignored".into(), title: "Stop flow".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: items[..4].to_vec(), walk: false }).await.unwrap() else { panic!() };
     let request_id = snapshot(&c, planner).await.pending[0].request_id.clone();
     c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: planner, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
     task_until(&c, &goal.id, "planned", |t| t.state == TaskState::Planned).await;
@@ -4231,7 +4234,7 @@ async fn a_design_added_from_a_folder_reaches_a_project_its_agents_and_its_revie
     assert!(c.request(Request::DesignUse { repo: home.to_string_lossy().into_owned(), slug: "slate".into() }).await.is_err(), "only a project gets one");
 
     std::fs::write(home.join("learned.json"), r#"[{"id": "l1", "at_ms": 1, "goal": "g", "repo": "/elsewhere", "when": "building a list", "lesson": "Try it with a thousand rows", "steps": ["t1"], "words": ["list"]}]"#).unwrap();
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: at, title: "Port list".into(), spec: "rows".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: at, title: "Port list".into(), spec: "rows".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let id = task_until(&c, &task.id, "started", |t| t.session.is_some()).await.session.unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("Night Shift") && l.contains("- timeline: Things in time.") && l.contains("- When building a list: Try it with a thousand rows")) {
@@ -4260,7 +4263,7 @@ async fn a_pull_request_main_moved_past_goes_back_to_its_agent_to_rebase_not_to_
     let d = Daemon::start(&["plain+"]).await;
     let repo = auto_repo(&d);
     let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     task_until(&c, &task.id, "proved", |t| t.state == TaskState::Review).await;
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: "https://github.com/tessel-test/nope/pull/6".into() } }).await.unwrap();
     task_until(&c, &task.id, "checking", |t| t.state == TaskState::Checking).await;
@@ -4284,7 +4287,7 @@ async fn feedback_on_a_pull_request_whose_worker_is_gone_is_worked_on_that_pull_
     let shell = git(&repo, &["rev-parse", "HEAD"]);
     git(&repo, &["checkout", "-q", "main"]);
     let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: String::new(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let url = "https://github.com/tessel-test/nope/pull/6";
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: url.into() } }).await.unwrap();
 
@@ -4310,7 +4313,7 @@ async fn a_green_pull_request_left_waiting_in_a_repo_that_merges_itself_gets_mer
     let d = Daemon::start(&["plain+"]).await;
     let repo = auto_repo(&d);
     let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     task_until(&c, &task.id, "proved", |t| t.state == TaskState::Review).await;
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: "https://github.com/tessel-test/nope/pull/7".into() } }).await.unwrap();
     task_until(&c, &task.id, "checking", |t| t.state == TaskState::Checking).await;
@@ -4344,7 +4347,7 @@ async fn a_task_started_again_carries_on_from_its_branch_under_the_same_name() {
     git(&repo, &["branch", "-q", "-D", "tessel/t9-shell"]);
 
     let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "AppKit shell".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     c.request(Request::TaskEdit { id: task.id.clone(), title: None, spec: None, deps: None, note: None, resume: Some("tessel/t9-shell".into()) }).await.unwrap();
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Ready }).await.unwrap();
     let started = task_until(&c, &task.id, "a workspace", |t| t.session.is_some()).await;
@@ -4365,7 +4368,7 @@ async fn a_task_whose_branch_never_reached_github_starts_fresh_instead_of_failin
     git(&repo, &["push", "-q", "origin", "main"]);
     let main = git(&repo, &["rev-parse", "HEAD"]);
     let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "YAML editor".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "YAML editor".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     c.request(Request::TaskEdit { id: task.id.clone(), title: None, spec: None, deps: None, note: None, resume: Some("tessel/t8dd56-land-the-yaml-editor".into()) }).await.unwrap();
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Ready }).await.unwrap();
     let started = task_until(&c, &task.id, "a workspace", |t| t.session.is_some() || t.state == TaskState::Review).await;
@@ -4382,7 +4385,7 @@ async fn in_a_repo_that_makes_its_own_calls_a_dropped_dependency_doesnt_park_wha
     std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n").unwrap();
     git(&repo, &["commit", "-qam", "chore: decide"]);
     let (c, _) = d.client().await;
-    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: first } = c.request(make("Land scale", vec![], false)).await.unwrap() else { panic!() };
     let Response::Task { task: next } = c.request(make("Land metrics", vec![first.id.clone()], true)).await.unwrap() else { panic!() };
     c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
@@ -4409,7 +4412,7 @@ async fn a_repo_whose_work_stops_moving_gets_its_factory_agent_and_you_hear_abou
     std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\n").unwrap();
     git(&repo, &["commit", "-qam", "chore: decide"]);
     let (c, _) = d.client().await;
-    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: stuck } = c.request(make("Land scale, restart, delete (PR #24)", vec![], false)).await.unwrap() else { panic!() };
     c.request(make("Land metrics", vec![stuck.id.clone()], true)).await.unwrap();
 
@@ -4434,7 +4437,7 @@ async fn every_agent_in_every_repo_hears_how_the_person_wants_things_and_the_fac
     let repo = auto_repo(&d);
     let (c, _) = d.client().await;
     assert_eq!(c.request(Request::Remember { text: "Look like Linear, not Apple Music.".into() }).await.unwrap(), Response::Ack);
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Overview screen".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Overview screen".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     task_until(&c, &task.id, "started", |t| t.session.is_some()).await;
     assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Overview screen") && l.contains("Look like Linear, not Apple Music.")), "a new repo's agent already knows it");
 }
@@ -4447,7 +4450,7 @@ async fn a_repo_that_makes_its_own_calls_merges_on_tessels_proof_when_github_run
     std::fs::write(repo.join(".tessel/settings.toml"), "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\ndecide = \"self\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n").unwrap();
     git(&repo, &["commit", "-qam", "chore: decide"]);
     let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Overview".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Overview".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     task_until(&c, &task.id, "proved", |t| t.state == TaskState::Review).await;
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Pr { url: "https://github.com/tessel-test/nope/pull/40".into() } }).await.unwrap();
     task_until(&c, &task.id, "checking", |t| t.state == TaskState::Checking).await;
@@ -4463,7 +4466,7 @@ async fn the_branch_a_task_records_is_the_one_its_workspace_really_got_however_l
     let d = Daemon::start(&["plain+"]).await;
     let repo = auto_repo(&d);
     let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Gate: gpui hello window + headless shots.sh against the seeded harness".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Gate: gpui hello window + headless shots.sh against the seeded harness".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap() else { panic!() };
     let started = task_until(&c, &task.id, "a workspace", |t| t.session.is_some()).await;
     let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == started.session).unwrap().cwd);
     assert_eq!(started.branch.as_deref(), Some(git(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]).as_str()), "a replacement can only carry on from a branch that exists");
@@ -4476,7 +4479,7 @@ async fn what_you_turn_down_reaches_the_next_agent_and_what_an_agent_says_doesnt
     let repo = auto_repo(&d);
     let (you, _) = d.client().await;
     let (agent, _, _) = Client::connect(&d.cfg.paths.socket(), "tesselctl-mcp").await.unwrap();
-    let make = |title: &str, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = |title: &str, ready: bool| Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps: vec![], parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     for (c, title, why) in [(&you, "List the pods", "too many columns"), (&agent, "Tidy the list", "it repeats another task")] {
         let Response::Task { task } = c.request(make(title, false)).await.unwrap() else { panic!() };
         c.request(Request::TaskAct { id: task.id, act: TaskAct::Drop { why: why.into() } }).await.unwrap();
@@ -4494,7 +4497,7 @@ async fn a_goal_s_lessons_are_its_own_steps_and_no_other_task_s() {
     use tessel_proto::task::TaskAct;
     let d = Daemon::start(&["plain"]).await;
     let (you, _) = d.client().await;
-    let make = |title: &str, parent: Option<String>| Request::TaskCreate { repo: d.cwd(), title: title.into(), spec: String::new(), deps: vec![], parent, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = |title: &str, parent: Option<String>| Request::TaskCreate { about: String::new(), repo: d.cwd(), title: title.into(), spec: String::new(), deps: vec![], parent, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task: goal } = you.request(make("An app for logs", None)).await.unwrap() else { panic!() };
     for (title, parent, why) in [("List the pods", Some(goal.id.clone()), "too many columns"), ("Something else", None, "not now")] {
         let Response::Task { task } = you.request(make(title, parent)).await.unwrap() else { panic!() };
@@ -4517,7 +4520,7 @@ async fn past_the_weekly_cap_nothing_new_starts_until_theres_room() {
     let set = |cap: u32| Request::SetSettings { patch: serde_json::json!({"week_cap": cap}) };
     assert!(c.request(set(140)).await.is_err(), "a percent");
     c.request(set(60)).await.unwrap();
-    let make = Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Count higher".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Count higher".into(), spec: String::new(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task } = c.request(make).await.unwrap() else { panic!() };
     tokio::time::sleep(Duration::from_millis(600)).await;
     let waits = task_until(&c, &task.id, "waits", |t| t.state == TaskState::Ready).await;
@@ -4533,7 +4536,7 @@ async fn a_far_client_gets_big_answers_packed_and_reads_them_the_same() {
     let d = Daemon::start(&["plain"]).await;
     let (near, _) = d.client().await;
     let spec = "What the person asked for, in full. ".repeat(6000);
-    near.request(Request::TaskCreate { repo: d.cwd(), title: "Long".into(), spec: spec.clone(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap();
+    near.request(Request::TaskCreate { about: String::new(), repo: d.cwd(), title: "Long".into(), spec: spec.clone(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false }).await.unwrap();
     let (far, _ev, _) = Client::over(UnixStream::connect(d.cfg.paths.socket()).await.unwrap(), "far").await.unwrap();
     let Response::Tasks { tasks } = far.request(Request::TaskList).await.unwrap() else { panic!() };
     assert_eq!(tasks[0].spec.trim(), spec.trim());
@@ -4730,7 +4733,7 @@ async fn stopped_repos(events: Vec<String>) -> (Daemon, Client, Arc<std::sync::M
         git(&repo, &["init", "-q", "-b", "main"]);
         git(&repo, &["add", "."]);
         git(&repo, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "chore: start"]);
-        let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+        let make = |title: &str, deps: Vec<String>, ready: bool| Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: title.into(), spec: String::new(), deps, parent: None, ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
         let Response::Task { task: first } = c.request(make("Land scale", vec![], false)).await.unwrap() else { panic!() };
         let Response::Task { task: next } = c.request(make("Land metrics", vec![first.id.clone()], true)).await.unwrap() else { panic!() };
         ids.push(vec![next.id, first.id]);
@@ -5475,7 +5478,7 @@ async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
     let home = w.cfg.paths.home.clone();
     let made = home.join("made-by-the-agent");
     let open = |command: Vec<String>| Request::TermOpen { session: Some(s), cwd: None, command, cols: 80, rows: 24, agent: false };
-    let task = |from: Option<SessionId>, land: Option<String>| Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Make it fast".into(), spec: "It's slow".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from, attachments: vec![], land, accept: Vec::new(), walk: false };
+    let task = |from: Option<SessionId>, land: Option<String>| Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Make it fast".into(), spec: "It's slow".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from, attachments: vec![], land, accept: Vec::new(), walk: false };
     let refused = "answering in Slack can't do that";
 
     let shell = open(vec![format!("touch '{}'", made.display())]);
@@ -5606,7 +5609,7 @@ async fn the_foreman_changes_the_settings_its_told_about_and_no_others() {
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
     let cwd = repo.to_string_lossy().into_owned();
-    let Response::Foreman { session: Some(foreman) } = c.request(Request::Foreman { repo: cwd.clone(), text: "hi".into() }).await.unwrap() else { panic!() };
+    let Response::Foreman { session: Some(foreman), .. } = c.request(Request::Foreman { repo: cwd.clone(), text: "hi".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
     let worker = create(&c, &cwd, Some("work")).await.id;
     for id in [foreman, worker] {
         until(&c, id, "its agent", |s| s.warm).await;
@@ -5650,7 +5653,7 @@ async fn teams_now(c: &Client) -> (Vec<team::Team>, Vec<team::TeamDraft>) {
 }
 
 async fn foreman_and_worker(w: &Working, c: &Client) -> (SessionId, SessionId) {
-    let Response::Foreman { session: Some(foreman) } = c.request(Request::Foreman { repo: String::new(), text: "hi".into() }).await.unwrap() else { panic!() };
+    let Response::Foreman { session: Some(foreman), .. } = c.request(Request::Foreman { repo: String::new(), text: "hi".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
     let worker = create(c, &w.cfg.paths.home.to_string_lossy(), Some("work")).await.id;
     for id in [foreman, worker] {
         until(c, id, "its agent", |s| s.warm).await;
@@ -5920,8 +5923,8 @@ async fn the_main_agent_is_told_which_teams_there_are_and_again_when_they_change
     std::fs::write(home.join("teams/secret/memory.md"), "- The shop keeps addresses\n").unwrap();
     write_team(&home, "odd", "name: Odd\nowner: me", &[("go", "name: Go\nsteps: [Go]\n")]);
     let (c, _) = d.client().await;
-    let ask = |text: &str| Request::Foreman { repo: d.cwd(), text: text.into() };
-    let Response::Foreman { session: Some(s) } = c.request(ask("hi")).await.unwrap() else { panic!() };
+    let ask = |text: &str| Request::Foreman { repo: d.cwd(), text: text.into(), session: None, fresh: false, attachments: vec![] };
+    let Response::Foreman { session: Some(s), .. } = c.request(ask("hi")).await.unwrap() else { panic!() };
     until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
     let tools = |i: usize| d.backend.spawned.lock().unwrap()[i].tools.clone().unwrap();
     let note = tools(0).note;
@@ -5952,16 +5955,16 @@ async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     }
     std::fs::create_dir_all(d.cfg.apps.join("just-a-folder")).unwrap();
     let (c, _) = d.client().await;
-    let Response::Foreman { session: Some(s) } = c.request(Request::Foreman { repo: String::new(), text: "hi".into() }).await.unwrap() else { panic!() };
+    let Response::Foreman { session: Some(s), .. } = c.request(Request::Foreman { repo: String::new(), text: "hi".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
     let made = until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
-    assert_eq!((made.goal.as_str(), Path::new(&made.cwd)), (tessel_proto::MAIN_AGENT, d.cfg.apps.as_path()));
+    assert_eq!((made.goal.as_str(), Path::new(&made.cwd)), ("hi", d.cfg.apps.as_path()), "a chat is called what it's about");
     let tools = d.backend.spawned.lock().unwrap()[0].tools.clone().unwrap();
     assert!(tools.note.contains(&format!("Your name is {}. You run the software factory on this machine", tessel_proto::MAIN_AGENT)), "{}", tools.note);
     assert!(tools.note.contains("one or two short sentences") && tools.note.contains("Never a report nobody asked for"), "{}", tools.note);
     assert!(tools.note.contains(&format!("- shop ({})", shop.display())) && !tools.note.contains("just-a-folder"), "{}", tools.note);
     assert!(tools.env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "everywhere"));
 
-    let add = |repo: &str| Request::TaskCreate { repo: repo.into(), title: "Fix it".into(), spec: "It broke".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let add = |repo: &str| Request::TaskCreate { about: String::new(), repo: repo.into(), title: "Fix it".into(), spec: "It broke".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false };
     for nowhere in ["", &d.cfg.apps.to_string_lossy(), &d.cfg.apps.canonicalize().unwrap().to_string_lossy()] {
         let said = c.request(add(nowhere)).await.unwrap_err().to_string();
         assert!(said.contains("say which repository") && said.contains("blog, shop"), "{nowhere:?}: {said}");
@@ -5978,6 +5981,75 @@ async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     let Response::Task { .. } = c.request(add(&other.to_string_lossy())).await.unwrap() else { panic!() };
     let said = c.request(add("blog")).await.unwrap_err().to_string();
     assert!(said.contains("2 repositories are called blog"), "{said}");
+}
+
+fn escher(text: &str, session: Option<SessionId>, fresh: bool) -> Request {
+    Request::Foreman { repo: String::new(), text: text.into(), session, fresh, attachments: vec![] }
+}
+
+async fn escher_chat(c: &Client, req: Request) -> (SessionId, Vec<SessionId>) {
+    let Response::Foreman { session: Some(s), chats } = c.request(req).await.unwrap() else { panic!() };
+    until(c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    (s, chats)
+}
+
+fn told_in(snap: &SessionSnapshot) -> Vec<String> {
+    snap.items.iter().filter_map(|i| if let ItemBody::User { text, .. } = &i.body { Some(text.clone()) } else { None }).collect()
+}
+
+#[tokio::test]
+async fn escher_has_several_chats_and_each_hears_about_its_own_work() {
+    use tessel_proto::task::TaskAct;
+    let mut d = Daemon::start_with(&["plain+"; 8], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
+    let repo = task_repo(&d, "repo", "[scripts]\nsetup = \"sleep 2\"\n");
+    let (c, _) = d.client().await;
+    let (first, _) = escher_chat(&c, escher("look at the billing page", None, false)).await;
+    let (second, chats) = escher_chat(&c, escher("plan the week", None, true)).await;
+    assert_ne!(first, second);
+    assert_eq!(chats.iter().collect::<std::collections::HashSet<_>>(), std::collections::HashSet::from([&first, &second]));
+    let goals = list(&c).await;
+    assert_eq!(goals.iter().find(|s| s.id == second).unwrap().goal, "plan the week");
+
+    escher_chat(&c, escher("and the invoices", Some(first), false)).await;
+    assert_eq!(told_in(&snapshot(&c, first).await), ["look at the billing page", "and the invoices"]);
+    let (latest, _) = escher_chat(&c, escher("also friday", None, false)).await;
+    assert_eq!(latest, second, "without a chat named, it carries on in the newest");
+    let other = create(&c, &d.cwd(), Some("hi")).await.id;
+    assert!(c.request(escher("hello", Some(other), false)).await.is_err(), "any other chat isn't its");
+
+    let mut file = new_task(&repo, "Fix billing", vec![], None);
+    if let Request::TaskCreate { from, ready, about, .. } = &mut file {
+        (*from, *ready, *about) = (Some(first), false, "  Invoices add up\nagain.  ".into());
+    }
+    let Response::Task { task } = c.request(file).await.unwrap() else { panic!() };
+    assert_eq!((task.filed_by, task.about.as_deref()), (Some(first), Some("Invoices add up again.")));
+    d.backend.reviews.lock().unwrap().push(("reports: ".to_owned(), "```json\n{\"true\": true, \"why\": \"No key anywhere.\", \"next\": \"\"}\n```".to_owned()));
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Ready }).await.unwrap();
+    task_until(&c, &task.id, "at work", |t| t.session.is_some()).await;
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Outcome { kind: "blocked".into(), why: "needs the keys".into() } }).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !told_in(&snapshot(&c, first).await).iter().any(|t| t.contains("Report from task") && t.contains("needs the keys")) {
+        assert!(tokio::time::Instant::now() < deadline, "the chat that asked for it hears how it went");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!told_in(&snapshot(&c, second).await).iter().any(|t| t.contains("Report from task")), "and no other");
+    for s in [first, second] {
+        until(&c, s, "quiet", |s| s.run_state == RunState::Idle && s.queued.is_empty()).await;
+    }
+
+    let before = list(&c).await.iter().map(|s| (s.id, s.updated_ms)).collect::<std::collections::HashMap<_, _>>();
+    c.request(Request::SessionArchive { cmd_id: Uuid::new_v4(), session: second, on: true }).await.unwrap();
+    let (third, chats) = escher_chat(&c, escher("something new", None, false)).await;
+    assert!(third != second && third != first, "an archived chat isn't carried on");
+    assert_eq!(chats.len(), 3);
+    d.stop().await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    d.boot(&["plain"; 2]).await;
+    let (c, _) = d.client().await;
+    let Response::Foreman { session, chats } = c.request(escher("", None, false)).await.unwrap() else { panic!() };
+    assert_eq!((session, chats.len()), (Some(third), 3), "all of them outlive a restart");
+    let after = list(&c).await.into_iter().find(|s| s.id == first).unwrap().updated_ms;
+    assert_eq!(after, before[&first], "a restart doesn't make an old chat new");
 }
 
 fn write_team(home: &Path, id: &str, team: &str, flows: &[(&str, &str)]) {
@@ -6024,11 +6096,11 @@ async fn a_team_s_members_each_do_their_part_in_the_team_s_folder() {
     assert_eq!((of(who[0]).parent, of(who[0]).linked_dirs.clone()), (Some(head), vec![folder.to_string_lossy().into_owned()]));
     assert!(Path::new(&of(who[1]).cwd).starts_with(folder.join("runs")), "{}", of(who[1]).cwd);
 
-    let Response::Foreman { session: none } = c.request(Request::TeamSay { id: "general".into(), text: String::new() }).await.unwrap() else { panic!() };
+    let Response::Foreman { session: none, .. } = c.request(Request::TeamSay { id: "general".into(), text: String::new() }).await.unwrap() else { panic!() };
     assert_eq!(none, None);
-    let Response::Foreman { session: Some(lead) } = c.request(Request::TeamSay { id: "general".into(), text: "how is it going?".into() }).await.unwrap() else { panic!() };
+    let Response::Foreman { session: Some(lead), .. } = c.request(Request::TeamSay { id: "general".into(), text: "how is it going?".into() }).await.unwrap() else { panic!() };
     until(&c, lead, "the lead to answer", |s| s.run_state == RunState::Idle).await;
-    let Response::Foreman { session: again } = c.request(Request::TeamSay { id: "general".into(), text: "and now?".into() }).await.unwrap() else { panic!() };
+    let Response::Foreman { session: again, .. } = c.request(Request::TeamSay { id: "general".into(), text: "and now?".into() }).await.unwrap() else { panic!() };
     assert_eq!(again, Some(lead), "one chat with the team");
     let Response::Teams { teams, .. } = c.request(Request::Teams).await.unwrap() else { panic!() };
     assert_eq!(teams[0].lead, Some(lead));
@@ -6057,7 +6129,7 @@ async fn a_task_isnt_proved_while_its_agent_waits_for_a_helper() {
         git(&repo, args);
     }
     let (c, _) = d.client().await;
-    let make = Request::TaskCreate { repo: repo.to_string_lossy().into_owned(), title: "Look it up".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    let make = Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Look it up".into(), spec: "keep it small".into(), deps: vec![], parent: None, ready: true, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
     let Response::Task { task } = c.request(make).await.unwrap() else { panic!() };
     let done = task_until(&c, &task.id, "worked", |t| !matches!(t.state, TaskState::Ready | TaskState::Running)).await;
     assert_eq!(done.summary.as_deref(), Some("One month, says article 12."));
@@ -6261,7 +6333,7 @@ async fn a_private_team_s_agents_reach_nothing_else_and_tell_other_teams_nothing
     for (what, req) in [
         ("a shell", Request::TermOpen { session: Some(inside), cwd: None, command: vec!["id".into()], cols: 80, rows: 24, agent: false }),
         ("a chat without limits", Request::SessionCreate { cmd_id: Uuid::new_v4(), cwd: elsewhere.clone(), worktree: None, goal: None, prompt: Some("hi".into()), model: None, parent: None, attachments: vec![] }),
-        ("a task", Request::TaskCreate { repo: elsewhere, title: "x".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(inside), attachments: vec![], land: None, accept: Vec::new(), walk: false }),
+        ("a task", Request::TaskCreate { about: String::new(), repo: elsewhere, title: "x".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(inside), attachments: vec![], land: None, accept: Vec::new(), walk: false }),
         ("its own limits", Request::TeamSave { id: "secret".into(), yaml: "name: Secret".into() }),
         ("other chats", Request::SessionList),
         ("a workflow", Request::WorkflowSave { name: "x".into(), yaml: "name: x\nsteps: [hi]".into(), cwd: None }),
@@ -6326,7 +6398,7 @@ fn works_in(s: SessionId, term: tessel_proto::term::TermId) -> Vec<(&'static str
         ("feedback", Request::PrFeedbackSend { cmd_id: cmd(), session: s, ids: vec![], text: "x".into(), queue: false }),
         ("scripts", Request::ScriptsSave { session: s, scripts: Default::default(), local: true }),
         ("a page", Request::Browser { session: s, act: BrowserAct::Back, agent: true }),
-        ("a task under its name", Request::TaskCreate { repo: "/tmp".into(), title: "x".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false }),
+        ("a task under its name", Request::TaskCreate { about: String::new(), repo: "/tmp".into(), title: "x".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false }),
         ("a terminal", Request::TermOpen { session: Some(s), cwd: None, command: vec!["true".into()], cols: 80, rows: 24, agent: false }),
         ("its mirror", Request::TermMirror { session: s, command: "true".into() }),
         ("its terminal's keys", Request::TermInput { term, text: "x".into() }),
@@ -6387,7 +6459,7 @@ async fn with_limited_teams() -> Limited {
     for team in ["secret", "kept"] {
         let head = run_team(&c, &format!("{team}/look")).await;
         let member = run_of(&c, head, "its member", |r| r.steps[0].session.is_some()).await.steps[0].session.unwrap();
-        let Response::Foreman { session: Some(lead) } = c.request(Request::TeamSay { id: team.into(), text: "the ledger is due".into() }).await.unwrap() else { panic!() };
+        let Response::Foreman { session: Some(lead), .. } = c.request(Request::TeamSay { id: team.into(), text: "the ledger is due".into() }).await.unwrap() else { panic!() };
         for s in [member, lead] {
             until(&c, s, "its agent", |s| s.warm).await;
         }
@@ -6768,8 +6840,8 @@ async fn a_sealed_agent_runs_nothing_outside_its_seal_through_tessel() {
 
     let cmd = Uuid::new_v4;
     let at = |p: &Path| p.to_string_lossy().into_owned();
-    let task = |repo: &Path| Request::TaskCreate { repo: at(repo), title: "Look".into(), spec: "Look at it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: vec![], walk: false };
-    let Response::Task { task: theirs } = r.c.request(Request::TaskCreate { repo: at(&open), title: "Theirs".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: vec![], walk: false }).await.unwrap() else { panic!() };
+    let task = |repo: &Path| Request::TaskCreate { about: String::new(), repo: at(repo), title: "Look".into(), spec: "Look at it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: vec![], walk: false };
+    let Response::Task { task: theirs } = r.c.request(Request::TaskCreate { about: String::new(), repo: at(&open), title: "Theirs".into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: vec![], walk: false }).await.unwrap() else { panic!() };
     let ui = |cmd: &str, args: serde_json::Value| Request::UiExec { window: None, cmd: cmd.into(), args };
     let mut ways = r.ways_to_run(s);
     ways.extend([

@@ -212,6 +212,7 @@ impl Hub {
             ask: None,
             summary: None,
             changes: Vec::new(),
+            about: None,
             review: None,
             cleared: false,
             shots: Vec::new(),
@@ -539,7 +540,14 @@ impl Hub {
                     return refuse("only finished work is cleared");
                 }
                 self.tasks.get_mut(id).unwrap().cleared = true;
-                self.record(id, Kind::Cleared, "cleared off the board");
+                self.record(id, Kind::Cleared, "archived");
+            }
+            TaskAct::Restore => {
+                if !t.cleared {
+                    return refuse("it isn't archived");
+                }
+                self.tasks.get_mut(id).unwrap().cleared = false;
+                self.record(id, Kind::Restored, "back on the board");
             }
             TaskAct::Walk => self.walk_asked(id)?,
             TaskAct::Snooze { until_ms } => return self.snooze_task(id, until_ms),
@@ -1283,11 +1291,11 @@ Then stop."
         self.github_says(id, text.to_owned());
         self.slack_says(id, text.to_owned());
         let Some(t) = self.tasks.get(id).cloned() else { return };
-        let all: HashMap<String, SessionId> = std::fs::read(self.cfg.paths.home.join("foreman.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let filed = t.filed_by.or_else(|| t.parent.as_ref().and_then(|p| self.tasks.get(p)).and_then(|p| p.filed_by)).filter(|s| all.values().any(|f| f == s));
+        let all = foreman::current(&self.cfg.paths.home);
+        let filed = t.filed_by.or_else(|| t.parent.as_ref().and_then(|p| self.tasks.get(p)).and_then(|p| p.filed_by)).filter(|s| self.is_foreman(*s));
         let group: Vec<String> = self.settings.groups.iter().find(|g| g.repos.contains(&t.repo)).map(|g| g.repos.clone()).unwrap_or_else(|| vec![t.repo.clone()]);
         let text = format!("Report from task {} ({}): {text}\n\nIf there's follow-up work worth doing, file it; otherwise just note it in one line.", t.id, t.title);
-        match filed.or_else(|| group.iter().find_map(|r| all.get(r).copied())).filter(|s| self.sessions.contains_key(s)) {
+        match filed.filter(|s| self.sessions.contains_key(s)).or_else(|| group.iter().find_map(|r| all.get(r).copied())).filter(|s| self.sessions.contains_key(s)) {
             Some(s) => {
                 let _ = self.send_user(s, Uuid::new_v4(), text, Vec::new());
             }
@@ -2254,6 +2262,15 @@ Then stop."
         if let Some((client, id)) = reply {
             self.respond(client, id, Ok(Response::Checkup { proof, filed }));
         }
+    }
+
+    pub(super) fn task_about(&mut self, made: Response, about: &str) -> Response {
+        let (Response::Task { task }, Some(about)) = (&made, crate::titles::about(about)) else { return made };
+        let id = task.id.clone();
+        let Some(t) = self.tasks.get_mut(&id) else { return made };
+        t.about = Some(about);
+        self.task_saved(&id);
+        Response::Task { task: self.tasks[&id].clone() }
     }
 
     pub(super) fn task_attach(&mut self, id: &str, attachments: Vec<tessel_proto::Attachment>, ready: bool) -> Result<Response, RpcError> {

@@ -13,8 +13,8 @@ const REPOS_SHOWN: usize = 40;
 const FOREMAN: &str = "The person talks to you from tessel's factory terminal. You don't write code: you run the board through the tessel_task tool.
 - list: every task here with its state.
 - show (id): its spec, notes, changes, proof and review.
-- add (title, spec, repo): files work. repo is a project or repository name when the work belongs to another one than this. ready: true starts it when a slot is free; after: ids it waits on; goal: the id of the goal it belongs to, for anything a goal still needs, so the goal waits for it. Split big asks into small tasks that each land on their own.
-- start, land, drop, clear (id); tell (id, text) sends a task's agent what to change; choose (id, index) picks one of its options; due (id, text) records when the person wants it: 2026-12-24, friday, 3d, or none.
+- add (title, about, spec, repo): files work. about is one plain sentence for the person: what they will be able to do or see once it's done, with no file names and no jargon. repo is a project or repository name when the work belongs to another one than this. ready: true starts it when a slot is free; after: ids it waits on; goal: the id of the goal it belongs to, for anything a goal still needs, so the goal waits for it. Split big asks into small tasks that each land on their own.
+- start, land, drop (id); clear (id) archives finished work; tell (id, text) sends a task's agent what to change; choose (id, index) picks one of its options; due (id, text) records when the person wants it: 2026-12-24, friday, 3d, or none.
 A task can span repositories: put +folder in its title (like +kubeops) and its agent gets that repository too, with one pull request per repository; the + ones land first, so the task's own repository should be the one that uses the others.
 Ids work by their first characters; the person writes them as @id.
 
@@ -38,12 +38,47 @@ Building something new (an app, a big feature) is a goal, and goals run for hour
 4. While they're away, never wait on them: choose what's best from what you know and the spec, and record each choice with op decide on the task it belongs to (what you chose and why), so they can keep it or change it when they're back.
 5. When they come back and ask how it went: what works, what's open, and the decisions you made for them. When the person tells you how they want things in general (a look, a rule, something they never want again), not just for one task, record it with op remember (text: the rule in one line) so every repository and every agent gets it from then on.";
 
-fn foremen_path(home: &Path) -> std::path::PathBuf {
-    home.join("foreman.json")
+fn read<T: serde::de::DeserializeOwned + Default>(path: std::path::PathBuf) -> T {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn load_foremen(home: &Path) -> HashMap<String, SessionId> {
-    std::fs::read(foremen_path(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn write<T: serde::Serialize>(path: &Path, what: &T) -> std::io::Result<()> {
+    let part = path.with_extension("json.part");
+    std::fs::write(&part, serde_json::to_vec_pretty(what)?)?;
+    std::fs::rename(part, path)
+}
+
+pub(super) fn current(home: &Path) -> HashMap<String, SessionId> {
+    read(home.join("foreman.json"))
+}
+
+fn every(home: &Path) -> Vec<SessionId> {
+    let mut all: Vec<SessionId> = read(home.join("foreman-chats.json"));
+    let more: Vec<SessionId> = current(home).into_values().filter(|s| !all.contains(s)).collect();
+    all.extend(more);
+    all
+}
+
+fn keep(home: &Path, repo: &str, session: SessionId) -> std::io::Result<()> {
+    let mut all = every(home);
+    if !all.contains(&session) {
+        all.push(session);
+    }
+    write(&home.join("foreman-chats.json"), &all)?;
+    let mut now = current(home);
+    now.insert(repo.to_owned(), session);
+    write(&home.join("foreman.json"), &now)
+}
+
+struct Said {
+    text: String,
+    attachments: Vec<tessel_proto::Attachment>,
+}
+
+impl Said {
+    fn nothing(&self) -> bool {
+        self.text.is_empty() && self.attachments.is_empty()
+    }
 }
 
 fn folder_name(repo: &str) -> String {
@@ -126,7 +161,7 @@ impl Hub {
     }
 
     pub(super) fn is_foreman(&self, session: SessionId) -> bool {
-        self.foreman_new || load_foremen(&self.cfg.paths.home).values().any(|s| *s == session)
+        self.foreman_new || every(&self.cfg.paths.home).contains(&session)
     }
 
     pub(super) fn foreman_note(&mut self, session: SessionId) -> String {
@@ -141,11 +176,11 @@ impl Hub {
 
     pub(super) fn asks_as_foreman(&self, client: ClientId) -> bool {
         let Some(crate::peer::Chat::Under(s)) = self.clients.get(&client).and_then(|c| c.chat) else { return false };
-        load_foremen(&self.cfg.paths.home).values().any(|f| *f == s)
+        every(&self.cfg.paths.home).contains(&s)
     }
 
     pub(super) fn foremen_current(&mut self) {
-        let running: Vec<SessionId> = load_foremen(&self.cfg.paths.home).into_values().filter(|s| self.sessions.get(s).is_some_and(|l| l.agent.is_some())).collect();
+        let running: Vec<SessionId> = every(&self.cfg.paths.home).into_iter().filter(|s| self.sessions.get(s).is_some_and(|l| l.agent.is_some())).collect();
         if running.is_empty() {
             return;
         }
@@ -187,7 +222,56 @@ impl Hub {
         out
     }
 
+    pub(super) fn foremen_named(&mut self) {
+        let old: Vec<(SessionId, bool, String)> = every(&self.cfg.paths.home)
+            .into_iter()
+            .filter_map(|s| {
+                let l = self.sessions.get(&s).filter(|l| l.state.meta.goal == MAIN_AGENT)?;
+                let said: Vec<&str> = l.state.items().iter().filter_map(|i| if let tessel_proto::ItemBody::User { text, .. } = &i.body { Some(text.as_str()) } else { None }).take(3).collect();
+                Some((s, self.is_everywhere(s), said.join("\n\n")))
+            })
+            .collect();
+        for (s, everywhere, said) in old {
+            if !everywhere {
+                let goal = folder_name(&self.sessions[&s].state.meta.cwd);
+                let _ = self.apply(s, Input::SetGoal { goal });
+            } else if !said.trim().is_empty() {
+                self.name_session(s, MAIN_AGENT.into(), said);
+            }
+        }
+    }
+
+    fn foreman_chats(&self) -> Vec<SessionId> {
+        let mut all: Vec<SessionId> = every(&self.cfg.paths.home).into_iter().filter(|s| self.sessions.contains_key(s)).collect();
+        all.sort_by_key(|s| std::cmp::Reverse(self.sessions[s].state.meta.created_ms));
+        all
+    }
+
+    fn foreman_is(&self, session: Option<SessionId>) -> Response {
+        Response::Foreman { session, chats: self.foreman_chats() }
+    }
+
+    fn foreman_told(&mut self, session: SessionId, said: Said) -> Result<Response, RpcError> {
+        self.send_user(session, Uuid::new_v4(), said.text, said.attachments)?;
+        Ok(self.foreman_is(Some(session)))
+    }
+
+    pub(super) fn foreman_asked(&mut self, repo: String, text: String, session: Option<SessionId>, fresh: bool, attachments: Vec<tessel_proto::Attachment>) -> Result<Response, RpcError> {
+        let said = Said { text: text.trim().to_owned(), attachments };
+        if let Some(s) = session {
+            if !self.sessions.contains_key(&s) || !every(&self.cfg.paths.home).contains(&s) {
+                return Err(RpcError::new(ErrorCode::NotFound, format!("that isn't one of {MAIN_AGENT}'s chats")));
+            }
+            return if said.nothing() { Ok(self.foreman_is(Some(s))) } else { self.foreman_told(s, said) };
+        }
+        self.foreman_in(repo, said, fresh)
+    }
+
     pub(super) fn foreman(&mut self, repo: String, text: String) -> Result<Response, RpcError> {
+        self.foreman_in(repo, Said { text: text.trim().to_owned(), attachments: Vec::new() }, false)
+    }
+
+    fn foreman_in(&mut self, repo: String, said: Said, fresh: bool) -> Result<Response, RpcError> {
         let anywhere = repo.is_empty() || repo == "~/apps";
         let repo = if anywhere {
             self.cfg.apps.to_string_lossy().into_owned()
@@ -199,24 +283,19 @@ impl Hub {
             return Err(RpcError::new(ErrorCode::Invalid, format!("{repo} is not a directory")));
         }
         let home = self.cfg.paths.home.clone();
-        let mut all = load_foremen(&home);
-        let live = all.get(&repo).copied().filter(|s| self.sessions.contains_key(s));
-        let text = text.trim().to_owned();
-        if text.is_empty() {
-            return Ok(Response::Foreman { session: live });
+        let live = current(&home).get(&repo).copied().filter(|s| self.sessions.contains_key(s) && !self.archived.contains_key(s));
+        if said.nothing() {
+            return Ok(self.foreman_is(live));
         }
-        if let Some(s) = live {
-            if self.send_user(s, Uuid::new_v4(), text, Vec::new()).is_err() {
-                return Err(RpcError::new(ErrorCode::Invalid, "the factory agent couldn't take that now"));
-            }
-            return Ok(Response::Foreman { session: Some(s) });
+        if let Some(s) = live.filter(|_| !fresh) {
+            return self.foreman_told(s, said);
         }
         let create = Create {
             cmd_id: Uuid::new_v4(),
             cwd: repo.clone(),
-            goal: Some(MAIN_AGENT.into()),
-            prompt: Some(text),
-            attachments: Vec::new(),
+            goal: (!self.is_apps(Path::new(&repo))).then(|| folder_name(&repo)),
+            prompt: Some(said.text),
+            attachments: said.attachments,
             model: Some(self.settings.role("plan")),
             parent: None,
             fork: None,
@@ -229,11 +308,10 @@ impl Hub {
         self.foreman_new = false;
         match made? {
             Response::Session { summary } => {
-                all.insert(repo, summary.id);
-                if let Ok(b) = serde_json::to_vec_pretty(&all) {
-                    let _ = std::fs::write(foremen_path(&home), b);
+                if let Err(e) = keep(&home, &repo, summary.id) {
+                    eprintln!("tesseld: couldn't keep {MAIN_AGENT}'s chats: {e}");
                 }
-                Ok(Response::Foreman { session: Some(summary.id) })
+                Ok(self.foreman_is(Some(summary.id)))
             }
             other => Ok(other),
         }

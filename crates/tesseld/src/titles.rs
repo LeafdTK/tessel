@@ -14,8 +14,24 @@ pub fn stand_in(title: &str) -> String {
     out
 }
 
+pub const ABOUT: usize = 200;
+
+pub fn about(said: &str) -> Option<String> {
+    let line = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line.chars().take(ABOUT).collect();
+    (!line.is_empty()).then(|| if short.len() < line.len() { format!("{}…", short.trim_end()) } else { short })
+}
+
+fn bare(line: &str) -> &str {
+    let quotes = |c: char| matches!(c, '"' | '\'' | '.' | '`' | '*' | '#' | '“' | '”') || c.is_whitespace();
+    let line = line.trim_matches(quotes);
+    let (label, rest) = line.split_once(':').unwrap_or((line, ""));
+    let labels = ["title", "name", "task", "task title", "task name"];
+    if labels.contains(&label.trim_matches(quotes).to_lowercase().as_str()) { rest.trim_matches(quotes) } else { line }
+}
+
 pub fn clean(answer: &str) -> Option<String> {
-    let t = answer.lines().map(str::trim).find(|l| !l.is_empty())?.trim_matches(|c: char| c == '"' || c == '\'' || c == '.' || c == '`').trim().to_owned();
+    let t = answer.lines().map(bare).find(|l| !l.is_empty())?.to_owned();
     (!t.is_empty() && t.chars().count() <= 70).then_some(t)
 }
 
@@ -38,5 +54,16 @@ mod tests {
         assert!(stand_in(&"a".repeat(100)).ends_with('…'));
         assert_eq!(clean("\"Fix the X-Access-Token bypass.\"\n"), Some("Fix the X-Access-Token bypass".into()));
         assert_eq!(clean(""), None);
+        assert_eq!(clean("Title: Add editable notes to jobs"), Some("Add editable notes to jobs".into()));
+        assert_eq!(clean("**Title:** \"Add notes\""), Some("Add notes".into()));
+        assert_eq!(clean("# Title\n\nFix: the login page"), Some("Fix: the login page".into()));
+        assert_eq!(clean("Fix login: keep the session"), Some("Fix login: keep the session".into()));
+    }
+
+    #[test]
+    fn what_a_task_is_about_is_one_short_line() {
+        assert_eq!(about("  You can write notes\non a job. "), Some("You can write notes on a job.".into()));
+        assert_eq!(about(" \n"), None);
+        assert_eq!(about(&"é".repeat(500)).unwrap().chars().count(), ABOUT + 1);
     }
 }

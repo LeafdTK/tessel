@@ -323,6 +323,8 @@ pub enum Request {
         accept: Vec<crate::task::Accept>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         walk: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
     },
     TaskAccept {
         id: String,
@@ -364,6 +366,12 @@ pub enum Request {
         repo: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<crate::Attachment>,
     },
     Presence,
     SessionNotify {
@@ -1286,6 +1294,8 @@ pub enum Response {
     Foreman {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        chats: Vec<SessionId>,
     },
     Presence {
         here: bool,

@@ -581,6 +581,7 @@ impl SessionState {
     pub fn apply(&mut self, input: Input, now: Millis) -> Effects {
         let mut fx = Effects::default();
         let before = (self.seq, self.attention.clone());
+        let quiet = matches!(input, Input::Recovered | Input::MarkSeen { .. } | Input::SetGoal { .. });
         match input {
             Input::Adopted { cost_process, carried } => {
                 self.alive = true;
@@ -753,7 +754,7 @@ impl SessionState {
         if before.0 != self.seq || before.1 != self.attention {
             fx.summary_changed = true;
         }
-        if fx.summary_changed || !fx.upserts.is_empty() || fx.pending_changed {
+        if !fx.upserts.is_empty() || fx.pending_changed || (fx.summary_changed && !quiet) {
             self.updated_ms = now;
         }
         fx

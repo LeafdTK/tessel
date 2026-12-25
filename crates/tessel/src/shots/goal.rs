@@ -276,7 +276,7 @@ fn frame() -> Option<String> {
 }
 
 fn look(id: &str, framed: bool) -> TaskLook {
-    let tool = |tool: &str, input: serde_json::Value, output: &[&str], running: bool| TaskLook { id: id.into(), tool: Some(tool.into()), input, output: output.iter().map(|l| (*l).to_owned()).collect(), running, since_ms: Some(now() - 40_000), frame: None };
+    let tool = |tool: &str, input: serde_json::Value, output: &[&str], running: bool| TaskLook { id: id.into(), tool: Some(tool.into()), input, output: output.iter().map(|l| (*l).to_owned()).collect(), running, since_ms: Some(now() - 40_000), ..Default::default() };
     match id {
         "gb05" => TaskLook { frame: framed.then(frame).flatten(), ..tool("Bash", serde_json::json!({"command": "cargo run"}), &[], true) },
         "gb06" => tool("Bash", serde_json::json!({"command": "cargo test -q -p logs-export --test empty_rows -- --nocapture"}), &["running 14 tests", "test header_only_when_no_rows ... ok", "test hidden_columns_keep_their_header ... ok", "test quotes_and_newlines ... FAILED", "assertion `left == right` failed: line 3"], false),
