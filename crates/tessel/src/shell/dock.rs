@@ -45,20 +45,20 @@ fn seat_id(x: &Thing<'_>) -> String {
     }
 }
 
-fn going(t: &Task) -> bool {
+pub(super) fn going(t: &Task) -> bool {
     on_a_machine(t) && matches!(Lane::of(t), Lane::Working | Lane::Checking)
 }
 
 #[derive(Default)]
 pub(super) struct Seats<'a> {
-    awake: Vec<Thing<'a>>,
+    pub(super) awake: Vec<Thing<'a>>,
     asleep: Vec<&'a Task>,
 }
 
 impl Shell {
     pub(super) fn seats(&self) -> Option<Seats<'_>> {
         let (tasks, chats): (Vec<&Task>, Vec<&SessionSummary>) = match self.stage_focus() {
-            Focus::Now => (self.tasks.iter().filter(|t| self.in_board(&t.repo)).collect(), self.run_chats().filter(|s| self.chat_on_board(s)).collect()),
+            Focus::Now => (self.tasks.iter().filter(|t| self.in_board(&t.repo)).collect(), self.run_chats().filter(|s| self.chat_on_board(s) && self.crew_of_chat(s).is_some()).collect()),
             Focus::Team(repo) if self.tab_of(repo) == super::project::Tab::Board => (self.tasks.iter().filter(|t| t.repo == repo).collect(), Vec::new()),
             Focus::Task(t) if self.is_goal(t) && !t.state.finished() => (std::iter::once(t).chain(self.plan_steps(t)).collect(), Vec::new()),
             Focus::Room(crew) => {
@@ -93,7 +93,7 @@ impl Shell {
         if awake > 0 { !self.stage_open.contains(SHUT) } else { self.stage_open.contains(OPEN) }
     }
 
-    fn at_work(&self, x: &Thing<'_>) -> bool {
+    pub(super) fn at_work(&self, x: &Thing<'_>) -> bool {
         match x {
             Thing::Task(t) => going(t),
             Thing::Chat(s) => self.chat_mark(s) == Mark::Working,
@@ -103,13 +103,16 @@ impl Shell {
 
     pub(crate) fn docked(&self) -> Vec<&Task> {
         let Some(seats) = self.seats() else { return Vec::new() };
-        if !self.dock_open(seats.awake.len()) {
+        if !matches!(self.stage_focus(), Focus::Now) && !self.dock_open(seats.awake.len()) {
             return Vec::new();
         }
         seats.awake.into_iter().take(SHOWN).filter_map(|x| if let Thing::Task(t) = x { Some(t) } else { None }).collect()
     }
 
     pub(crate) fn dock(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if matches!(self.stage_focus(), Focus::Now) {
+            return None;
+        }
         let p = self.palette.get();
         let seats = self.seats()?;
         let on = seats.awake.len();

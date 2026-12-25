@@ -77,11 +77,20 @@ impl Shell {
     }
 
     pub(crate) fn away_icon(&self, id: String, gone: Gone, cx: &mut Context<Self>) -> AnyElement {
+        self.small_act(id, "archive", "Archive", move |this, cx| this.put_away(vec![gone.clone()], cx), cx)
+    }
+
+    pub(crate) fn back_icon(&self, task: &str, cx: &mut Context<Self>) -> AnyElement {
+        let id = task.to_owned();
+        self.small_act(format!("board-row-{task}-back"), "archive-restore", "Restore", move |this, cx| this.act_task(&id, TaskAct::Restore, cx), cx)
+    }
+
+    fn small_act(&self, id: String, icon: &'static str, name: &'static str, on: impl Fn(&mut Shell, &mut Context<Shell>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         h_flex()
             .id(SharedString::from(id))
             .test_support()
-            .aria_label("Archive")
+            .aria_label(name)
             .size(theme::z(22.))
             .flex_shrink_0()
             .items_center()
@@ -90,9 +99,9 @@ impl Shell {
             .text_color(p.secondary)
             .cursor_pointer()
             .hover(|d| d.bg(p.hover).text_color(p.label))
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Archive").build(w, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.put_away(vec![gone.clone()], cx)))
-            .child(Icon::empty().path("icons/archive.svg").size(theme::z(13.)))
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx))
+            .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
+            .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(13.)))
             .into_any_element()
     }
 

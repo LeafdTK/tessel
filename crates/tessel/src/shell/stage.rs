@@ -230,7 +230,7 @@ impl Shell {
             Focus::Map => "map".into(),
             Focus::Team(_) => "team".into(),
             Focus::Task(_) => "team".to_owned(),
-            Focus::All => "all".into(),
+            Focus::All => "now".into(),
             Focus::New => if self.board_repo().is_some() { "team" } else { "all" }.into(),
             Focus::Talk => "talk".into(),
             Focus::Teams => "teams".into(),
@@ -257,8 +257,7 @@ impl Shell {
             .gap(theme::z(1.))
             .child(div().mx(theme::z(theme::SIDE_INSET)).mb(theme::z(6.)).child(self.host_picker(cx)))
             .child(self.escher_row(focus_id == "talk", cx))
-            .child(nav_row("stage-now", "clock", "Now".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
-            .child(nav_row("stage-all", "list", "Runs".into(), focus_id == "all").on_click(pick("all", cx)).test_support())
+            .child(nav_row("stage-now", "house", "Home".into(), focus_id == "now").when(need_count > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).font_features(theme::tabular()).text_color(p.blocked).child(need_count.to_string()))).on_click(pick("now", cx)).test_support())
             .child(nav_row("stage-teams", "users", "Teams".into(), focus_id == "teams").on_click(pick("teams", cx)).test_support())
             .child(nav_row("stage-map", "waypoints", "Map".into(), focus_id == "map").on_click(pick("map", cx)).test_support());
         let on = match self.stage_focus() {
@@ -819,32 +818,26 @@ pub(crate) fn width_of(seen: std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElem
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunsFilter {
     Active,
-    Needs,
     Done,
-    Dropped,
-    All,
+    Archived,
 }
 
 impl RunsFilter {
-    pub(crate) const ALL: [RunsFilter; 5] = [RunsFilter::Active, RunsFilter::Needs, RunsFilter::Done, RunsFilter::Dropped, RunsFilter::All];
+    pub(crate) const ALL: [RunsFilter; 3] = [RunsFilter::Active, RunsFilter::Done, RunsFilter::Archived];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             RunsFilter::Active => "Active",
-            RunsFilter::Needs => "Needs you",
             RunsFilter::Done => "Done",
-            RunsFilter::Dropped => "Dropped",
-            RunsFilter::All => "All",
+            RunsFilter::Archived => "Archived",
         }
     }
 
     pub(crate) fn id(self) -> &'static str {
         match self {
             RunsFilter::Active => "active",
-            RunsFilter::Needs => "needs",
             RunsFilter::Done => "done",
-            RunsFilter::Dropped => "dropped",
-            RunsFilter::All => "all",
+            RunsFilter::Archived => "archived",
         }
     }
 }
@@ -853,7 +846,6 @@ impl RunsFilter {
 pub(crate) enum Listed {
     Band(super::frame::Mark, usize),
     Task(String),
-    Chat(SessionId),
 }
 
 
@@ -915,12 +907,11 @@ impl Shell {
 
     fn runs_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let pool = self.runs_pool();
-        let chats: Vec<&SessionSummary> = self.run_chats().filter(|s| self.chat_on_board(s)).collect();
+        let found = self.runs_found(cx);
         let mut tabs = h_flex().flex_1().min_w_0().gap(theme::z(4.)).ml(theme::z(-8.)).items_center();
         for f in RunsFilter::ALL {
             let on = self.runs_filter == f;
-            let n = pool.iter().filter(|t| self.runs_keeps(t, f)).count() + chats.iter().filter(|s| self.runs_keeps_chat(s, f)).count();
+            let n = found.iter().filter(|t| self.runs_keeps(t, f)).count();
             tabs = tabs.child(
                 h_flex()
                     .id(SharedString::from(format!("runs-filter-{}", f.id())))
@@ -947,99 +938,32 @@ impl Shell {
         self.view_bar().child(tabs).child(search).into_any_element()
     }
 
-    fn runs_pool(&self) -> Vec<&Task> {
-        self.tasks.iter().filter(|t| !t.cleared && self.in_board(&t.repo)).collect()
-    }
-
     fn runs_keeps(&self, t: &Task, f: RunsFilter) -> bool {
-        use super::frame::Mark;
+        let gone = t.cleared || t.state == TaskState::Dropped;
         match f {
-            RunsFilter::Active => !t.state.finished() || self.wants_you(t),
-            RunsFilter::Needs => self.mark_of(t) == Mark::Needs,
-            RunsFilter::Done => self.mark_of(t) == Mark::Done,
-            RunsFilter::Dropped => self.mark_of(t) == Mark::Dropped,
-            RunsFilter::All => true,
+            RunsFilter::Active => !gone && (!t.state.finished() || self.wants_you(t)),
+            RunsFilter::Done => !gone && t.state.finished() && !self.wants_you(t),
+            RunsFilter::Archived => gone,
         }
     }
 
-    fn runs_keeps_chat(&self, s: &SessionSummary, f: RunsFilter) -> bool {
-        use super::frame::Mark;
-        let mark = self.chat_mark(s);
-        match f {
-            RunsFilter::Active => mark != Mark::Done,
-            RunsFilter::Needs => mark == Mark::Needs,
-            RunsFilter::Done => mark == Mark::Done,
-            RunsFilter::Dropped => mark == Mark::Dropped,
-            RunsFilter::All => true,
-        }
+    fn runs_found(&self, cx: &App) -> Vec<&Task> {
+        let query = self.runs_query.read(cx).value().trim().to_lowercase();
+        self.tasks.iter().filter(|t| self.in_board(&t.repo) && (query.is_empty() || t.title.to_lowercase().contains(&query) || t.id.to_lowercase().starts_with(&query) || super::projects::folder_name(&t.repo).to_lowercase().contains(&query))).collect()
     }
 
     pub(crate) fn runs_rows(&self, cx: &App) -> Vec<Listed> {
         use super::frame::Thing;
-        let query = self.runs_query.read(cx).value().trim().to_lowercase();
-        let hit = |title: &str, id: &str, repo: &str| query.is_empty() || title.to_lowercase().contains(&query) || id.to_lowercase().starts_with(&query) || super::projects::folder_name(repo).to_lowercase().contains(&query);
-        let tasks = self.runs_pool().into_iter().filter(|t| self.runs_keeps(t, self.runs_filter) && hit(&t.title, &t.id, &t.repo)).map(|t| (Thing::Task(t), self.mark_of(t)));
-        let chats = self
-            .run_chats()
-            .filter(|s| self.chat_on_board(s) && self.runs_keeps_chat(s, self.runs_filter) && hit(&self.chat_title(s), &s.id.to_string(), super::map::chat_repo(s)))
-            .map(|s| (Thing::Chat(s), self.chat_mark(s)));
-        let marked = self.sorted(tasks.chain(chats).collect());
+        let marked = self.sorted(self.runs_found(cx).into_iter().filter(|t| self.runs_keeps(t, self.runs_filter)).map(|t| (Thing::Task(t), self.mark_of(t))).collect());
         let mut out = Vec::with_capacity(marked.len() + 7);
         for part in marked.chunk_by(|a, b| a.1.band() == b.1.band()) {
             out.push(Listed::Band(part[0].1.band(), part.len()));
             out.extend(part.iter().filter_map(|(x, _)| match x {
                 Thing::Task(t) => Some(Listed::Task(t.id.clone())),
-                Thing::Chat(s) => Some(Listed::Chat(s.id)),
-                Thing::Team(_) => None,
+                _ => None,
             }));
         }
         out
-    }
-
-    fn chat_row(&self, s: &SessionSummary, now: u64, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        use super::frame::{self, Mark};
-        let p = self.palette.get();
-        let w = self.runs_w.get();
-        let wide = |v: f32| w >= f32::from(theme::z(v));
-        let (id, mark) = (s.id, self.chat_mark(s));
-        let mood = match mark {
-            Mark::Needs => super::face::Mood::Needs,
-            Mark::Working => super::face::Mood::Working,
-            Mark::Snoozed => super::face::Mood::Waiting,
-            _ => super::face::Mood::Done,
-        };
-        let asks = super::request(s);
-        let code = asks.as_ref().is_some_and(|(_, code)| *code);
-        let said = match mark {
-            _ if asks.is_some() => asks.map(|(what, _)| what).unwrap_or_default(),
-            Mark::Done => String::new(),
-            Mark::Fix => self.with_fixes(s, String::new()),
-            Mark::Needs => s.attention.as_ref().and_then(|a| a.note.clone()).unwrap_or_default(),
-            _ => s.activity.as_deref().map(super::sentence).unwrap_or_default(),
-        };
-        frame::row(&p, format!("board-chat-{id}"))
-            .h(theme::z(frame::BAND_H))
-            .min_h(theme::z(frame::BAND_H))
-            .py(px(0.))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.open_agent(super::map::Opens::Chat(id), cx)))
-            .child(frame::lead(frame::mark(mark, mark == Mark::Working, &p)))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(theme::z(10.))
-                    .items_center()
-                    .child(div().flex_shrink(1.0).min_w(theme::z(120.)).truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(self.chat_title(s)))
-                    .when(wide(620.), |d| d.child(said_el(said.replace('`', ""), code, window).text_color(p.secondary))),
-            )
-            .when(wide(760.), |d| d.children(self.project_note(super::map::chat_repo(s))))
-            .children((mark == Mark::Needs).then(|| self.need_act(&frame::Thing::Chat(s), "board", !wide(700.), cx)))
-            .when(wide(840.), |d| d.child(div().w(theme::z(76.)).flex_shrink_0()))
-            .when(wide(1000.), |d| d.child(div().w(theme::z(92.)).flex_shrink_0()))
-            .child(super::face::face(&id.to_string(), theme::z(20.), mood, &p))
-            .child(frame::time(&p, age(frame::chat_since(s), now)))
-            .into_any_element()
     }
 
     pub(crate) fn run_line(&self, t: &Task) -> String {
@@ -1106,6 +1030,11 @@ impl Shell {
             .when(wide(1000.), |d| d.child(quiet(self.used_whole(t).unwrap_or_default()).w(theme::z(92.)).flex_shrink_0().text_right()))
             .child(super::face::face(&agent.key, theme::z(20.), agent.mood, &p))
             .child(frame::time(&p, age(self.goal_since(t), now)))
+            .children(match (t.cleared, t.state.finished()) {
+                (true, _) => Some(self.back_icon(&t.id, cx)),
+                (_, true) => Some(self.away_icon(format!("board-row-{}-away", t.id), super::project::Gone::Task(t.id.clone()), cx)),
+                _ => None,
+            })
             .into_any_element()
     }
 
@@ -1136,10 +1065,6 @@ impl Shell {
                                 Listed::Task(id) => {
                                     let t = this.tasks.iter().find(|t| &t.id == id)?.clone();
                                     Some(this.board_row(&t, now, window, cx))
-                                }
-                                Listed::Chat(id) => {
-                                    let s = this.model.summary(*id)?.clone();
-                                    Some(this.chat_row(&s, now, window, cx))
                                 }
                             })
                             .collect()

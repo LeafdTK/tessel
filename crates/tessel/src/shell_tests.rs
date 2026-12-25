@@ -3456,7 +3456,8 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     ] }) }]);
     assert!(rig.exists(cx, "now") && rig.exists(cx, "stage-task-t1") && rig.exists(cx, "stage-task-t5") && rig.exists(cx, "stage-task-t2") && !rig.exists(cx, "stage-task-t4"), "Now opens on what needs you, and a draft is to do; dropped ones aren't there");
     assert!(rig.exists(cx, "task-land-t1") && rig.exists(cx, "task-choose-t5-0"), "and each can be answered from there");
-    rig.click(cx, "stage-all");
+    rig.click(cx, "stage-now");
+    rig.click(cx, "now-all");
     assert!(rig.exists(cx, "board-row-t2") && rig.exists(cx, "board-row-t3"), "every task is under Runs");
     rig.click(cx, "board-row-t1");
     let acted = |rig: &mut Rig| rig.asked().into_iter().find_map(|c| match c {
@@ -3470,7 +3471,8 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("keep the old shortcut", window, cx)))).unwrap();
     rig.click(cx, "task-change-send");
     assert_eq!(acted(&mut rig), Some(("t1".into(), TaskAct::Change { text: "keep the old shortcut".into() })));
-    rig.click(cx, "stage-all");
+    rig.click(cx, "stage-now");
+    rig.click(cx, "now-all");
     rig.click(cx, "board-row-t1");
     rig.click(cx, "task-change-t1");
     assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-rule"), "asking for a change opens where you write it");
@@ -3479,7 +3481,8 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     assert!(cx.update_window(rig.window, |_, window, cx| gpui_kit::Focusable::focus_handle(rig.shell.read(cx).task_change.read(cx), cx).is_focused(window)).unwrap(), "and waits for the words");
     rig.click(cx, "task-change-cancel");
     assert!(!rig.exists(cx, "task-change"));
-    rig.click(cx, "stage-all");
+    rig.click(cx, "stage-now");
+    rig.click(cx, "now-all");
     rig.click(cx, "board-row-t1");
     rig.click(cx, "task-drop-t1");
     assert!(rig.exists(cx, "task-change") && !rig.exists(cx, "task-change-rule"), "dropping asks why");
@@ -3487,7 +3490,8 @@ fn the_board_shows_tasks_by_what_they_need_and_its_buttons_drive_them(cx: &mut T
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("we don't need it", window, cx)))).unwrap();
     rig.click(cx, "task-change-send");
     assert_eq!(acted(&mut rig), Some(("t1".into(), TaskAct::Drop { why: "we don't need it".into() })));
-    rig.click(cx, "stage-all");
+    rig.click(cx, "stage-now");
+    rig.click(cx, "now-all");
     rig.click(cx, "board-row-t2");
     rig.click(cx, "task-ready-t2");
     assert_eq!(acted(&mut rig), Some(("t2".into(), TaskAct::Ready)));
@@ -4137,12 +4141,14 @@ fn big_tasks_are_planned_from_the_board_and_a_review_can_become_a_rule(cx: &mut 
     assert!(rig.exists(cx, "stage-task-big") && !rig.exists(cx, "stage-task-k2"), "Now shows a plan as one line with how far it got, not every step");
     assert_eq!(rig.shell.read_with(cx, |s, _| s.tasks.iter().filter(|x| x.parent.as_deref() == Some("big")).count()), 2);
     rig.asked();
-    rig.click(cx, "stage-all");
+    rig.click(cx, "stage-now");
+    rig.click(cx, "now-all");
     assert!(rig.exists(cx, "board-row-big") && rig.exists(cx, "board-row-k2") && !rig.exists(cx, "board-row-k1"), "Runs has the steps still going; the landed one is under Done");
     rig.click(cx, "board-row-draft");
     rig.click(cx, "task-plan-draft");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { id, act: TaskAct::Plan } } if id == "draft")));
-    rig.click(cx, "stage-all");
+    rig.click(cx, "stage-now");
+    rig.click(cx, "now-all");
     rig.click(cx, "board-row-rev");
     assert!(rig.exists(cx, "task-details-rev"));
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("never log tokens", window, cx)))).unwrap();
@@ -4186,7 +4192,7 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
     let new = exec(&mut rig, cx, "pane.split", serde_json::json!({"pane": conv, "dir": "right"})).unwrap();
     exec(&mut rig, cx, "pane.show", serde_json::json!({"pane": new["pane"], "module": "board"})).unwrap();
     rig.settle(cx);
-    rig.click(cx, "stage-all");
+    rig.click(cx, "stage-now");
     rig.asked();
     rig.click(cx, "board-pause");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(v) if v["paused"] == serde_json::json!(true))), "Pause asks the daemon to pause");
@@ -4199,7 +4205,7 @@ fn the_factory_pauses_and_resumes_from_the_board(cx: &mut TestAppContext) {
         assert_eq!(s.doing(of("gb07")), "Paused while checking");
         assert_eq!(s.mark_of(of("gb08")).name(), "Needs you", "a question still waits");
     });
-    rig.click(cx, "board-pause");
+    rig.click(cx, "now-resume");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::SetSettings(v) if v["paused"] == serde_json::json!(false))));
 }
 
@@ -4222,7 +4228,7 @@ fn the_factory_board_lists_the_work_and_its_actions_run_from_the_palette(cx: &mu
     assert!(!rig.exists(cx, "board-need-rev1"), "what waits on you isn't repeated above the table");
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
     rig.settle(cx);
-    assert!(rig.exists(cx, "stage-task-rev1") && rig.exists(cx, "stage-task-run1") && rig.exists(cx, "stage-task-que1"), "Now has what waits on you, what's running and what's next");
+    assert!(rig.exists(cx, "stage-task-rev1") && rig.exists(cx, "computer-run1") && rig.exists(cx, "stage-task-que1"), "Now has what waits on you, what's running and what's next");
     exec(&mut rig, cx, "factory.show", serde_json::json!({"view": "all"})).unwrap();
     rig.settle(cx);
     rig.click(cx, "board-row-run1");
@@ -5693,7 +5699,7 @@ fn work_that_waits_on_you_belongs_to_a_member(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn now_and_runs_list_work_in_the_same_order(cx: &mut TestAppContext) {
+fn home_and_all_tasks_put_the_longest_wait_first(cx: &mut TestAppContext) {
     use crate::shell::frame::Mark;
     use crate::shell::stage::Listed;
     let mut rig = watching(cx, "busy");
@@ -5705,20 +5711,18 @@ fn now_and_runs_list_work_in_the_same_order(cx: &mut TestAppContext) {
     rig.feed(cx, vec![UiEvent::Sessions(crate::shots::sessions(None)), UiEvent::Answer { tag: "tasks", result: Ok(Response::Tasks { tasks }) }]);
     run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "now"})).unwrap();
     let mut band = Mark::Rest;
-    let runs: Vec<(Mark, String)> = rig.shell.read_with(cx, |s, cx| s.runs_rows(cx)).into_iter().filter_map(|l| match l {
+    let needs: Vec<String> = rig.shell.read_with(cx, |s, cx| s.runs_rows(cx)).into_iter().filter_map(|l| match l {
         Listed::Band(m, _) => {
             band = m;
             None
         }
-        Listed::Task(id) => Some((band, format!("stage-task-{id}"))),
-        Listed::Chat(id) => Some((band, if band == Mark::Needs { format!("now-open-{id}") } else { format!("now-run-{id}") })),
+        Listed::Task(id) => (band == Mark::Needs).then(|| format!("stage-task-{id}")),
     }).collect();
-    let needs: Vec<&str> = runs.iter().filter(|(m, _)| *m == Mark::Needs).map(|(_, id)| id.as_str()).collect();
-    assert_eq!(needs.first(), Some(&"stage-task-tc8a5"), "twelve minutes is the longest wait");
-    let (stripe, coupons) = (format!("now-open-{}", crate::shots::sid(7)), "stage-task-t1a2b");
-    assert!(needs.iter().position(|x| *x == stripe) < needs.iter().position(|x| *x == coupons), "a chat that waited longer comes before a task: {needs:?}");
-    let shown: Vec<(gpui_kit::Pixels, usize)> = runs.iter().enumerate().map(|(i, (_, id))| (cx.update_window(rig.window, |_, window, _| window.find(ElementId::Name(id.clone().into())).bounds().origin.y).unwrap(), i)).collect();
-    assert!(shown.windows(2).all(|w| w[0].0 < w[1].0), "Now has the order of Runs: {runs:?} {shown:?}");
+    assert_eq!(needs.first().map(String::as_str), Some("stage-task-tc8a5"), "twelve minutes is the longest wait");
+    let mut top = |id: &str| cx.update_window(rig.window, |_, window, _| window.find(ElementId::Name(id.to_owned().into())).bounds().origin.y).unwrap();
+    let shown: Vec<_> = needs.iter().map(|id| top(id)).collect();
+    assert!(shown.windows(2).all(|w| w[0] < w[1]), "Home has the order of All tasks: {needs:?} {shown:?}");
+    assert!(top(&format!("now-open-{}", crate::shots::sid(7))) < top("stage-task-t1a2b"), "a chat that waited longer comes before a task");
 }
 
 #[gpui_kit::test]

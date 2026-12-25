@@ -190,7 +190,7 @@ impl Shell {
     fn factory_items(&self) -> Vec<Item> {
         let item = |title: String, note: Option<String>, icon: &'static str, cmd: &'static str, args: Value| Item { title: title.into(), note, icon, keys: None, cmd, args, scope: Scope::Commands };
         let mut items = vec![
-            item("Factory: All work".into(), None, "layout-grid", "factory.show", json!({"view": "all"})),
+            item("Factory: All tasks".into(), None, "layout-grid", "factory.show", json!({"view": "all"})),
             item("Factory: New task".into(), None, "square-pen", "factory.show", json!({"view": "new"})),
             item(format!("Factory: Talk to {}", tessel_proto::MAIN_AGENT), None, "message-square", "factory.show", json!({"view": "talk"})),
             item("Factory: Teams".into(), None, "users", "factory.show", json!({"view": "teams"})),

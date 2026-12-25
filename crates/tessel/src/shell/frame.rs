@@ -505,19 +505,16 @@ impl Shell {
             .into_any_element()
     }
 
-    fn scope(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut projects = vec![(String::new(), "All projects".to_owned())];
-        projects.extend(self.board_projects().into_iter().map(|f| (f.clone(), super::projects::folder_name(&f))));
-        let project = self.board_project.clone().unwrap_or_default();
-        let label = projects.iter().find(|(v, _)| *v == project).map_or_else(|| "All projects".to_owned(), |(_, l)| l.clone());
-        let pick = self.select(
-            super::select::Select { id: "board-project".into(), label, options: projects, current: project, width: None, height: theme::CONTROL_H, up: false },
-            std::rc::Rc::new(|this: &mut Shell, value: &str, _: &mut Window, _: &mut Context<Shell>| {
-                this.board_project = (!value.is_empty()).then(|| value.to_owned());
-            }),
-            cx,
-        );
-        div().w(theme::z(if self.bar_tight() { 112. } else { 140. })).flex_shrink_0().child(pick).into_any_element()
+    fn pause_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        let paused = self.factory_paused();
+        let (word, tight) = (if paused { "Resume" } else { "Pause" }, self.bar_tight());
+        theme::button(&p, "board-pause", if tight { "" } else { word }, Some(if paused { "play" } else { "pause" }), theme::ButtonKind::Secondary)
+            .aria_label(word)
+            .when(tight, |b| b.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(word).build(w, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.set_paused(!paused, window, cx)))
+            .test_support()
+            .into_any_element()
     }
 
     fn team_crumb(&self, id: &str, repo: &str) -> Crumb {
@@ -534,20 +531,10 @@ impl Shell {
     fn place(&self, cx: &mut Context<Self>) -> Place {
         let p = self.palette.get();
         match self.stage_focus() {
-            Focus::Now => Place { acts: vec![self.scope(cx), self.new_task("now-new", None, cx)], ..Place::named("Now") },
-            Focus::All => {
-                let paused = self.factory_paused();
-                let (word, tight) = (if paused { "Resume" } else { "Pause" }, self.bar_tight());
-                let pause = theme::button(&p, "board-pause", if tight { "" } else { word }, Some(if paused { "play" } else { "pause" }), theme::ButtonKind::Secondary)
-                    .aria_label(word)
-                    .when(tight, |b| b.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(word).build(w, cx)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_paused(!paused, window, cx)))
-                    .test_support()
-                    .into_any_element();
-                Place { acts: vec![self.scope(cx), pause, self.new_task("runs-new", None, cx)], ..Place::named("Runs") }
-            }
-            Focus::Map => Place { side: Some(self.map_counts()), acts: vec![self.scope(cx), self.new_task("map-new", None, cx)], ..Place::named("Map") },
-            Focus::New => Place { crumbs: vec![self.board_repo().map_or_else(|| Crumb { id: "work-back".into(), project: false, long: false, label: "Runs".into(), go: to("all") }, |r| self.team_crumb("work-back", &r))], ..Place::named("New task") },
+            Focus::Now => Place { acts: if self.factory_paused() && self.disk_left().is_none() { vec![] } else { vec![self.pause_button(cx)] }, ..Place::named("Home") },
+            Focus::All => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Home".into(), go: to("now") }], ..Place::named("All tasks") },
+            Focus::Map => Place { side: Some(self.map_counts()), ..Place::named("Map") },
+            Focus::New => Place { crumbs: vec![self.board_repo().map_or_else(|| Crumb { id: "work-back".into(), project: false, long: false, label: "Home".into(), go: to("now") }, |r| self.team_crumb("work-back", &r))], ..Place::named("New task") },
             Focus::Talk => Place { lead: Some(super::face::face(super::escher::NAME, theme::z(18.), self.talk_mood(), &p).into_any_element()), side: self.talk_said(), acts: self.talk_acts(cx), ..Place::named(&self.talk_title()) },
             Focus::Teams => Place { side: self.teams_said(), acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Teams") },
             Focus::Room(t) => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Teams".into(), go: to("teams") }], lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
