@@ -674,7 +674,11 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         std::fs::read(home.join(f)).map(|b| base64::engine::general_purpose::STANDARD.encode(b)).unwrap_or_default()
     };
     let (taste, steer) = (carry(crate::board::TASTE), carry("steering.md"));
-    let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim()), ("TASTE", taste.as_str()), ("STEER", steer.as_str())];
+    let set = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(settings_to_send(home))
+    };
+    let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim()), ("TASTE", taste.as_str()), ("STEER", steer.as_str()), ("SET", set.as_str())];
     match acct.run(&session.id, "sh", &["-c", SWAP], &[]).await {
         Ok((0, _)) => {}
         Ok((_, out)) => eprintln!("tesseld: {name} runs without swap: {}", out.trim().lines().last().unwrap_or("it didn't say why")),
@@ -706,6 +710,12 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         }
     }
     anyhow::bail!("{name} didn't take the task: {last}")
+}
+
+fn settings_to_send(home: &Path) -> Vec<u8> {
+    let ours: tessel_proto::DaemonSettings = std::fs::read(home.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let theirs = tessel_proto::DaemonSettings { roles: ours.roles, lean: ours.lean, lean_roles: ours.lean_roles, models: ours.models, no_comments: ours.no_comments, autonomy: ours.autonomy, bother: ours.bother, ..Default::default() };
+    serde_json::to_vec_pretty(&theirs).unwrap_or_default()
 }
 
 fn handed(home: &Path, task: &Task) -> Request {
@@ -844,6 +854,7 @@ if [ -n "$GHT" ]; then
 fi
 [ -n "$TASTE" ] && printf %s "$TASTE" | base64 -d > "$t/taste.md"
 [ -n "$STEER" ] && printf %s "$STEER" | base64 -d > "$t/steering.md"
+[ -n "$SET" ] && printf %s "$SET" | base64 -d > "$t/settings.json"
 rm -f "$t/tessel.db" "$t/tessel.db-wal" "$t/tessel.db-shm" "$t/support.json" "$t/placed.json" "$t/workers.json"
 rm -rf "$t/mentions"
 if [ ! -d "$REPO/.git" ] && [ -n "$URL" ]; then
@@ -890,6 +901,17 @@ mod tests {
         let mut later = c();
         later.from.insert("warm-old-3".into(), "base-00000000".into());
         assert_eq!(later.image_for("/r/old"), Some(base));
+    }
+
+    #[test]
+    fn a_sandbox_works_with_your_models_and_asks_you_only_what_you_said() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || serde_json::from_slice::<tessel_proto::DaemonSettings>(&settings_to_send(home.path())).unwrap();
+        assert_eq!((read().role("build"), read().role("tough"), read().role("test")), (tessel_proto::CODING.to_owned(), tessel_proto::TOUGH.to_owned(), tessel_proto::MEDIUM.to_owned()));
+        std::fs::write(home.path().join("settings.json"), r#"{"roles": {"build": "opus", "check": "haiku"}, "autonomy": "ui", "projects": ["/r"], "paused": true}"#).unwrap();
+        let sent = read();
+        assert_eq!((sent.role("build"), sent.role("check")), (tessel_proto::CODING.to_owned(), "haiku".to_owned()));
+        assert_eq!((sent.autonomy.as_str(), sent.paused, sent.projects.unwrap_or_default().len()), ("ui", false, 0));
     }
 
     #[test]
