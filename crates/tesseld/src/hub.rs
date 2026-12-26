@@ -54,6 +54,7 @@ pub struct Config {
     pub events_every: Option<Duration>,
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
     pub tools_bin: Option<std::path::PathBuf>,
+    pub slow_ms: u64,
     pub titles: bool,
     /// sessions whose agents the previous daemon handed over: theirs aren't leftovers to stop.
     pub adopted: HashSet<SessionId>,
@@ -90,6 +91,7 @@ impl Config {
             watch_every: Duration::from_secs(5),
             events_every: None,
             tools_bin: None,
+            slow_ms: crate::proof::SLOW_MS,
             titles: false,
             adopted: HashSet::new(),
             carried: HashSet::new(),
@@ -358,6 +360,7 @@ pub struct Hub {
     landing: Option<String>,
     land_job: Option<tokio::task::AbortHandle>,
     approved_now: HashSet<String>,
+    check_all: HashSet<String>,
     landing_at: Millis,
     seen_problems: HashMap<String, String>,
     seen_heads: HashMap<String, String>,
@@ -571,6 +574,7 @@ impl Hub {
             landing: None,
             land_job: None,
             approved_now: HashSet::new(),
+            check_all: HashSet::new(),
             landing_at: 0,
             seen_problems: HashMap::new(),
             seen_heads: HashMap::new(),
@@ -3360,6 +3364,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let ask = crate::proof::Ask { goal: live.state.meta.goal.clone(), task, said };
         let last = live.state.proof.as_ref().map(|p| p.fingerprint.clone());
         let focus = live.state.proof.as_ref().filter(|_| self.tasks.values().any(|t| t.session == Some(session) && t.attempts > 0)).and_then(crate::proof::focus_after);
+        let task_id = self.tasks.values().find(|t| t.session == Some(session)).map(|t| t.id.clone());
+        let lands = task_id.as_deref().and_then(|id| self.lands_of(id)).is_some_and(|l| crate::board::parse_land(&l) != crate::board::Land::Keep);
+        let all = task_id.as_ref().is_some_and(|id| self.check_all.remove(id));
+        let live = &self.sessions[&session];
+        let later = live.state.proof.as_ref().filter(|_| lands && !all && !anyway).map(|p| crate::proof::slow_ones(p, self.cfg.slow_ms)).unwrap_or_default();
         self.proving.insert(session);
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, anyway);
         let places = crate::proof::Places {
@@ -3390,6 +3399,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             strict: crate::board::factory(&root).decides_itself,
             screen: cfg!(target_os = "linux"),
             taste: crate::board::taste(&self.cfg.paths.home),
+            later,
+            settled: task_id.as_deref().map(|id| crate::proof::settled_at(&self.cfg.paths.home, id)),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         let job = tokio::spawn(async move {

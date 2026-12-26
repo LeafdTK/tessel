@@ -8,7 +8,7 @@ pub(super) const NOBODY: ClientId = ClientId::MAX;
 pub const DEFAULT_PARALLEL: u32 = 3;
 const RESHAPE: &str = "asked its planner to run more at once: ";
 const CONFLICTED: &str = "main moved on and its pull request conflicts with it: ";
-const REBASE: &str = "Main moved on while you worked, and your pull request now conflicts with it. That's normal when others work at the same time. Run `git fetch origin` and `git rebase origin/main` (or merge origin/main if the history makes rebasing painful), resolve each conflict keeping what both sides meant, run the checks, and commit. Don't push or open anything: when you stop, it's checked and pushed to the same pull request.";
+const REBASE: &str = "Main moved on while you worked, and your pull request now conflicts with it. That's normal when others work at the same time. Run `git fetch origin` and `git rebase origin/main` (or merge origin/main if the history makes rebasing painful), resolve each conflict keeping what both sides meant, and commit. Run only the tests for the files you resolved: the whole list runs when you stop. Don't push or open anything: when you stop, it's checked and pushed to the same pull request.";
 pub const WORKER_PARALLEL: u32 = 8;
 
 pub(super) const PAUSED: &str = "paused";
@@ -321,10 +321,10 @@ impl Hub {
             t.spec = spec;
             changed.push("what it asks");
         }
-        if let Some(deps) = deps.filter(|d| *d != t.deps) {
+        let waits = deps.filter(|d| *d != t.deps).map(|deps| {
             t.deps = deps;
             changed.push("what it waits for");
-        }
+        });
         if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
             self.note(id, "agent", n);
             changed.push("a note");
@@ -332,6 +332,9 @@ impl Hub {
         match changed.as_slice() {
             [] => self.task_saved(id),
             all => self.record(id, Kind::Edited, format!("changed {}", all.join(", "))),
+        }
+        if waits.is_some() {
+            self.wait_for_others(id);
         }
         self.dispatch();
         Ok(Response::Task { task: self.tasks[id].clone() })
@@ -1788,7 +1791,8 @@ Then stop."
             let root = std::path::PathBuf::from(&t.repo);
             let (pr, issue) = (t.pr.clone(), t.issue.clone());
             let concerns = drafted(&t);
-            let proof = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.clone());
+            let mut proof = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.clone());
+            let settled = crate::proof::settled_at(&self.cfg.paths.home, &id);
             let shots = t.session.map(|s| self.task_shots(s, proof.as_ref())).unwrap_or_default();
             let web = crate::ship::web_url(&t.repo);
             let rounds = board::review_rounds(&t);
@@ -1805,11 +1809,15 @@ Then stop."
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
             let first = self.approved_now.remove(&id);
             let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| first && !f.is_empty());
-            let checked = proof.as_ref().filter(|p| p.lab.is_none() && !p.fingerprint.is_empty() && !p.verify.is_empty() && p.verify.iter().all(|v| v.ok)).map(|p| p.fingerprint.clone());
+            let checked = proof.as_ref().filter(|p| p.later.is_empty() && p.lab.is_none() && !p.fingerprint.is_empty() && !p.verify.is_empty() && p.verify.iter().all(|v| v.ok)).map(|p| p.fingerprint.clone());
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
-                let now = crate::proof::change(ws).await.map(|c| c.fingerprint()).ok();
+                let change = crate::proof::change(ws).await.ok();
+                let now = change.as_ref().map(crate::proof::Change::fingerprint);
+                if let Some(p) = proof.as_mut().filter(|_| concerns.is_none()) {
+                    p.verify.append(&mut p.later);
+                }
                 let as_pr = mode == board::Land::PullRequest || (concerns.is_some() && mode != board::Land::Keep);
                 let evidence = match &web {
                     Some(web) if as_pr => {
@@ -1863,6 +1871,10 @@ Then stop."
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());
+                }
+                match (&result, change) {
+                    (Err(crate::land::Stuck::Conflict(files)), Some(c)) if concerns.is_none() => crate::proof::settle(&settled, &c, files),
+                    _ => drop(std::fs::remove_file(&settled)),
                 }
                 if prs.len() > 1 {
                     crate::ci::link_prs(&root, &prs).await;
@@ -1960,16 +1972,23 @@ Then stop."
                 }
             }
             Err(stuck) => {
+                let onto = match self.lands_of(&id).as_deref().map(board::parse_land) {
+                    Some(board::Land::Branch(b)) => b,
+                    _ => "main".to_owned(),
+                };
                 let (class, said, ask) = match stuck {
                     Stuck::Conflict(files) => (
                         FailureClass::LandConflict,
-                        format!("conflicts with main in {}", files.join(", ")),
+                        format!("conflicts with {onto} in {}", files.join(", ")),
                         Some(format!(
-                            "Landing this hit conflicts with the main branch in: {}. Rebase onto main, resolve them keeping what both sides meant, run the checks, commit, then stop.",
+                            "This was approved, but others landed on {onto} meanwhile and it conflicts in: {}. Run `git fetch origin` and `git rebase origin/{onto}`, resolve those files keeping what both sides meant, commit, then stop. Change nothing else: then only the conflict is looked at again. Run only the tests for the files you resolved; the whole list runs when you stop.",
                             files.join(", ")
                         )),
                     ),
-                    Stuck::Checks(out) => (FailureClass::VerifyFailed, "checks failed on top of main".to_owned(), Some(format!("On top of the main branch the checks fail:\n\n{out}\n\nRebase onto main, fix it, commit, then stop."))),
+                    Stuck::Checks(out) => {
+                        self.check_all.insert(id.clone());
+                        (FailureClass::VerifyFailed, format!("checks failed on top of {onto}"), Some(format!("On top of {onto} the checks fail:\n\n{out}\n\nRun `git fetch origin` and `git rebase origin/{onto}`, fix it, commit, then stop.")))
+                    }
                     Stuck::Nothing => (FailureClass::NoDiff, "there's nothing to merge".to_owned(), None),
                     Stuck::Changed => (FailureClass::Infra, "it changed after it was proved".to_owned(), None),
                     Stuck::Blocked(e) => (FailureClass::EnvBlocked, e, None),
@@ -2389,6 +2408,8 @@ Then stop."
             strict: false,
             screen: cfg!(target_os = "linux"),
             taste: board::taste(&self.cfg.paths.home),
+            later: Vec::new(),
+            settled: None,
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

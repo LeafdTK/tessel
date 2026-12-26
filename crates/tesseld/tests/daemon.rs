@@ -3327,7 +3327,7 @@ async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one()
     use tessel_proto::task::{FailureClass, TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;
     d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
-    let repo = task_repo(&d, "repo", "[proof]\nverify = \"sleep 3\"\nlenses = [\"correctness\"]\n");
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"test ! -f moved.txt || sleep 8\"\nlenses = [\"correctness\"]\n");
     let (c, _) = d.client().await;
     let Response::Task { task } = c.request(new_task(&repo, "Add one", vec![], None)).await.unwrap() else { panic!() };
     let t = task_until(&c, &task.id, "nothing to land yet", |t| t.state == TaskState::Review && t.session.is_some()).await;
@@ -3335,13 +3335,16 @@ async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one()
     std::fs::write(ws.join("one.txt"), "x\n").unwrap();
     git(&ws, &["add", "-A"]);
     git(&ws, &["commit", "-q", "-m", "feat: add one"]);
+    std::fs::write(repo.join("moved.txt"), "x\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "feat: main moves"]);
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
     task_until(&c, &task.id, "landing", |t| t.state == TaskState::Landing).await;
     c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"landing_secs": 1}}) }).await.unwrap();
     let held = task_until(&c, &task.id, "held by the watchdog", |t| t.state == TaskState::Review).await;
     assert_eq!(held.failure, Some(FailureClass::Infra), "{:?}", held.notes);
-    tokio::time::sleep(Duration::from_secs(4)).await;
-    assert_eq!(git(&repo, &["rev-list", "--count", "main"]).trim(), "1", "the stopped land never finished behind the watchdog's back");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(git(&repo, &["rev-list", "--count", "main"]).trim(), "2", "the stopped land never finished behind the watchdog's back");
 }
 
 #[tokio::test]
@@ -4060,6 +4063,50 @@ async fn a_due_date_is_set_moved_and_taken_off_even_while_a_worker_has_the_task(
     let (c, _) = d.client().await;
     assert_eq!(all_tasks(&c).await[0].due_ms, Some(friday), "it outlives a restart");
     assert_eq!(due(&c, None).await, None, "the date is the hub's, not the worker's");
+}
+
+#[tokio::test]
+async fn a_step_at_work_that_has_to_wait_for_another_gives_its_computer_back() {
+    use tessel_proto::task::TaskState;
+    let mut d = Daemon::start(&["plain"]).await;
+    let (c, _) = d.client().await;
+    let repo = task_repo(&d, "repo", "[scripts]\nsetup = \"sleep 30\"\n");
+    let Response::Task { task: first } = c.request(new_task(&repo, "Exact look", vec![], None)).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(new_task(&repo, "Move the shell", vec![], None)).await.unwrap() else { panic!() };
+    task_until(&c, &task.id, "at work", |t| t.state == TaskState::Running).await;
+    d.stop().await;
+    let mut hosts = tessel_remote::hosts::Hosts::load(&d.cfg.paths.home);
+    hosts.add(serde_json::from_value(serde_json::json!({"id": "w-test", "name": "w-test", "ssh": "nobody@127.0.0.1:1"})).unwrap());
+    hosts.save(&d.cfg.paths.home).unwrap();
+    let placed = d.cfg.paths.home.join("placed.json");
+    std::fs::write(&placed, serde_json::json!({ task.id.as_str(): {"worker": "w-test", "remote": "t1"} }).to_string()).unwrap();
+    d.boot(&["plain"]).await;
+    let (c, _) = d.client().await;
+    task_until(&c, &task.id, "still at work", |t| t.state == TaskState::Running).await;
+    c.request(Request::TaskEdit { id: task.id.clone(), title: None, spec: None, resume: None, deps: Some(vec![first.id.clone()]), note: None }).await.unwrap();
+    let waits = task_until(&c, &task.id, "waiting", |t| t.state == TaskState::Ready).await;
+    assert!(waits.notes.iter().any(|n| n.text.starts_with(&format!("waits for Exact look ({})", first.id))), "{:?}", waits.notes);
+    assert_eq!(waits.resume, waits.branch, "it carries on from its own work");
+    assert!(!std::fs::read_to_string(&placed).unwrap().contains(&task.id), "and its computer is free");
+}
+
+#[tokio::test]
+async fn slow_checks_wait_for_the_landing_once_they_passed_and_the_work_only_lands_with_them() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.slow_ms = 200).await;
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", &format!("[proof]\nverify = [\"true\", \"sleep 0.4; echo x >> {}\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n", ran.display()));
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"change\", \"why\": \"Say hello too.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    task_until(&c, &task.id, "sent back", |t| t.notes.iter().any(|n| n.text.starts_with("sent back by the reviewer"))).await;
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1);
+    *d.backend.reviews.lock().unwrap() = vec![("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned())];
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2, "once at first, and once more right before it landed");
 }
 
 #[tokio::test]

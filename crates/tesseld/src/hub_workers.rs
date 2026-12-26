@@ -1,4 +1,5 @@
 use super::*;
+use crate::board;
 use crate::workers::{Cmd, Heard};
 use tessel_proto::task::{FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskState};
 
@@ -17,6 +18,25 @@ impl Hub {
         if let Some(fleet) = &self.fleet {
             let _ = fleet.send(Cmd::Retire { worker: at.worker.clone(), keep });
         }
+    }
+
+    pub(super) fn wait_for_others(&mut self, id: &str) {
+        let Some(t) = self.tasks.get(id).filter(|t| matches!(t.state, TaskState::Running | TaskState::Proving)).cloned() else { return };
+        let first: Vec<String> = board::blocked_by(&t, &self.tasks).into_iter().map(|x| format!("{} ({})", x.title, x.id)).collect();
+        if first.is_empty() || !self.placed.contains_key(id) {
+            return;
+        }
+        self.let_go(id);
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.resume = task.branch.clone();
+            task.ask = None;
+            task.failure = None;
+            task.outcome = None;
+        }
+        let said = format!("waits for {}: its work so far is kept, and it carries on once that has landed", first.join(", "));
+        self.note(id, "tessel", said.clone());
+        let _ = self.advance(id, TaskState::Ready, Kind::Recovered, said);
+        self.task_saved(id);
     }
 
     pub(super) fn replace(&mut self, id: &str, why: &str) {
@@ -230,6 +250,15 @@ impl Hub {
         }
         if let Some(why) = self.tasks.get(id).and_then(|t| broken_box(t, from)) {
             self.replace(id, &why);
+            return;
+        }
+        let on = self.tasks.get(id).filter(|t| !walk && !t.state.finished()).map(|t| board::blocked_on(t, &self.tasks)).unwrap_or_default();
+        if !on.is_empty() {
+            if let Some(t) = self.tasks.get_mut(id) {
+                t.deps.extend(on.into_iter().filter(|d| !t.deps.contains(d)).collect::<Vec<_>>());
+            }
+            self.wait_for_others(id);
+            self.dispatch();
             return;
         }
         if to != from

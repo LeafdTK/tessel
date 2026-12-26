@@ -318,6 +318,11 @@ impl Hub {
                 mark.nudged = None;
             }
             self.watch.insert(id.clone(), mark);
+            let mut w = w.clone();
+            if state == TaskState::Landing && w.landing_secs > 0 {
+                let checks: u64 = session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map_or(0, |p| p.verify.iter().chain(&p.later).map(|v| v.ms).sum());
+                w.landing_secs += checks / 1000 * 2;
+            }
             let Some(bark) = machine::watchdog(state, now, since, active, mark, &w) else { continue };
             match (bark, session) {
                 (Bark::Nudge, Some(s)) => {

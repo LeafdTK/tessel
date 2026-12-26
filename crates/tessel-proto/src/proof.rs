@@ -210,6 +210,8 @@ pub struct Proof {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verify: Vec<Verified>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<Verified>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<Finding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reviewers: Vec<Reviewer>,
@@ -271,6 +273,9 @@ impl Proof {
                     out.push_str(&format!("    {l}\n"));
                 }
             }
+        }
+        for v in &self.later {
+            out.push_str(&format!("· {} (slow and passed last time: it runs once more, right before this lands)\n", v.command));
         }
         for t in &self.tried {
             let mark = if t.ok { "✓" } else if t.broken { "?" } else { "✗" };

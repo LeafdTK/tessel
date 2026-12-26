@@ -29,7 +29,7 @@ pub fn eyes() -> Accept {
     }
 }
 
-pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -> String {
+pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>, start: Option<&tessel_proto::task::Start>) -> String {
     let mut p = String::from(
         "Use what's in this folder the way the person it's for would, and report exactly what happened, item by item. You didn't build it, and nobody's word about it counts, its README's included: only what you do and see.\n",
     );
@@ -47,9 +47,19 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>) -
             p.push_str(&format!("Needs: {}\n", a.needs.join(", ")));
         }
     }
+    let short = if task.is_some() {
+        "- You have about ten minutes, for all of it. Go straight to the items: one pass through each, then write your answer. Don't run the project's test suites or type checks, don't build the code from before the change to compare with, and don't take pictures of every size and theme: others did that.\n"
+    } else {
+        ""
+    };
+    let starting = match start {
+        Some(s) => format!("Start it with `{}`{} (with $TESSEL_PORT set to a free port). If that doesn't come up, start it as its README says. Its own demo or mock mode is fine for how things look and work on screen; stand up a real backend only for an item that's about real data.", s.run, if s.at.is_empty() { String::new() } else { format!(" and open {}", s.at) }),
+        None => "Build it and start it the quickest way its README gives. Its own demo or mock mode is fine for how things look and work on screen; stand up a real backend only for an item that's about real data.".to_owned(),
+    };
     p.push_str(&format!(
         "\n## How\n\
-- Build it and start it as its README says. Read the code only to learn how to start it, or to find out whether something you saw is real.\n\
+- {starting}\n\
+{short}- Read the code only to learn how to start it, or to find out whether something you saw is real.\n\
 - {}\n\
 - {NOT_YOURS}\n\
 - Check each item against the world outside the app. Change something outside with another tool and see that the app follows; do something in the app and see outside that it happened. Use values nobody could have prepared: an odd name, an unusual port, a line you just wrote to a log.\n\
@@ -274,9 +284,10 @@ mod tests {
 
     #[test]
     fn a_tester_never_opens_windows_on_a_persons_own_computer() {
-        let here = prompt(&[eyes()], false, "/tmp/s", None);
+        let here = prompt(&[eyes()], false, "/tmp/s", None, None);
         assert!(here.contains("never open a window") && !here.contains("tesselctl screen"));
-        let there = prompt(&[eyes()], true, "/tmp/s", Some("The shell\n\n## Built by other tasks of the same goal\n- Command palette"));
+        let there = prompt(&[eyes()], true, "/tmp/s", Some("The shell\n\n## Built by other tasks of the same goal\n- Command palette"), tessel_proto::task::Start::new("pnpm dev", "/jobs").as_ref());
+        assert!(there.contains("Start it with `pnpm dev` and open /jobs") && there.contains("about ten minutes") && !here.contains("ten minutes"), "only a step's try is kept short");
         assert!(there.contains("tesselctl screen start") && there.contains("shot /tmp/s/NAME.png --at 1440x900,1100x800") && there.contains("- Command palette") && there.contains("Judge only this part"));
     }
 }

@@ -214,6 +214,33 @@ pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::
     out
 }
 
+pub fn waits_on(tasks: &BTreeMap<String, Task>, task: &str, other: &str) -> bool {
+    let (mut left, mut seen) = (vec![task.to_owned()], std::collections::HashSet::new());
+    while let Some(id) = left.pop() {
+        if id == other {
+            return true;
+        }
+        if seen.insert(id.clone())
+            && let Some(t) = tasks.get(&id)
+        {
+            left.extend(t.deps.iter().cloned());
+        }
+    }
+    false
+}
+
+pub fn blocked_on(task: &Task, tasks: &BTreeMap<String, Task>) -> Vec<String> {
+    let Some(o) = task.outcome.as_ref().filter(|o| o.kind == "blocked") else { return Vec::new() };
+    let mut out: Vec<String> = Vec::new();
+    for word in o.why.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let waits = tasks.get(word).is_some_and(|x| !done(x) && !x.state.finished() && x.state != TaskState::Draft && (x.parent == task.parent || x.repo == task.repo));
+        if waits && !out.iter().any(|x| x == word) && !waits_on(tasks, word, &task.id) {
+            out.push(word.to_owned());
+        }
+    }
+    out
+}
+
 pub fn blocked_by<'a>(task: &Task, tasks: &'a BTreeMap<String, Task>) -> Vec<&'a Task> {
     task.deps.iter().filter_map(|d| tasks.get(d)).filter(|x| !done(x)).collect()
 }
@@ -276,7 +303,7 @@ pub fn review_rounds(t: &Task) -> u32 {
 pub const UNTESTED: &str = "No tests ran on this, because the project has no test command yet";
 
 pub fn untested(p: &Proof) -> bool {
-    p.files > 0 && !p.verify.iter().any(|v| v.ok)
+    p.files > 0 && !p.verify.iter().any(|v| v.ok) && p.later.is_empty()
 }
 
 fn someone_merges_it(task: &Task, f: &Factory) -> bool {
@@ -748,6 +775,8 @@ pub fn asked_since(t: &Task) -> String {
 
 pub const LEAVE_START: &str = "\n\nWhen people open what you changed in a browser, also write $TESSEL_SHOTS/start, so they can open it later without you: on the first line the one command that starts it on $TESSEL_PORT from a fresh checkout (its install step included, only the app that shows this work, with made-up data if it needs a backend), on the second the path of the page to look at, like /settings.";
 
+pub const CHECKS: &str = "Tessel runs the project's whole list of checks itself the moment you stop, so don't run that list yourself. While you work, run only what covers what you changed: one test file, one package, a type check. Don't run a whole browser or end-to-end suite that takes minutes; run the one spec you touched, at one size. Start servers and long commands in the background and keep working on something else while they run: never sit in a sleep or a wait loop for minutes. Before you write a script of your own to take or compare pictures, look for the one the project has.";
+
 pub fn task_prompt(t: &Task) -> String {
     let mut p = t.title.clone();
     if !t.spec.trim().is_empty() {
@@ -759,7 +788,8 @@ pub fn task_prompt(t: &Task) -> String {
     p.push_str("\n\nFor a bug, reproduce it first: with realistic data and load when the report says it errors or takes something down, and in the real runtime when the code runs inside a container. Find the cause before you change anything, and write a test that fails on the base commit and passes with your fix. A test that can't fail proves nothing; never delete or weaken a test to get past a check.\n\nYour last message becomes the pull request's description, for someone who wasn't here. Write it in plain sentences, in this order: what changed and why, in a short paragraph; then `How to try it:` with the steps someone follows to see it working (where to click or what to run, and what they should see). For a bug, end with one line starting `Root cause:` saying what it was.\n\nShow it working. When the change has anything to see (a web page, an app screen, a terminal UI, a chart, a generated file), run it the way a user would and save PNG screenshots of it working into the folder $TESSEL_SHOTS: they go in the pull request, and the reviewer looks at them before anything lands. Pick the tool that fits what you built: for a website, tessel_browser's screenshot saves there by itself, and take a phone-width one too (for example `npx -y playwright@1 screenshot --viewport-size=390,844 <url> \"$TESSEL_SHOTS/<name>-phone.png\"`); for anything else, a simulator, the app's own screenshot command, or a capture of the terminal. Name each file for what it shows. If nothing in the change can be seen, say so in one line.");
     p.push_str(LEAVE_START);
     p.push_str(&format!("\n\n{}", crate::tryout::NOT_YOURS));
-    p.push_str("\n\nWhen your work is done and its checks pass, commit and stop. Tessel pushes it, opens or updates the pull request, and merges it: landing isn't your job, so never report an outcome for work that's done but not merged yet.");
+    p.push_str(&format!("\n\n{CHECKS}"));
+    p.push_str("\n\nWhen your work is done, commit and stop. Tessel pushes it, opens or updates the pull request, and merges it: landing isn't your job, so never report an outcome for work that's done but not merged yet.");
     p.push_str("\n\nIf you find the work is already done, you can't reproduce the problem after trying every way you can (running it, the tests, writing a failing test, the logs or steps in the report), or you're blocked by something only the person can give, commit anything useful and report it with tessel_task op outcome (kind: already_done, cant_reproduce or blocked; text: why, and what you tried; for blocked, start with one line `Needed: ` saying exactly what the person has to give you).\n\nMissing access is not a reason to stop. Use real access when you have it; when you don't (production, a cluster, a third-party account, a secret), build the closest thing yourself and work there: run the service and what it depends on locally (containers, a local database, a local Kubernetes cluster such as kind or k3d with the same networking and ingress as the real one), make your own test accounts, tokens and secrets, and seed realistic data. Report blocked only when even that can't answer the question, and say what you built and why it wasn't enough. If you can only do part of it, commit that part and report kind partial with what's left. It's checked before anyone believes it.");
     if !t.also.is_empty() {
         let name = |r: &str| std::path::Path::new(r).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1001,6 +1031,19 @@ mod tests {
         assert_eq!(shape(&refs), Some(Shape { tasks: 7, chain: 3, widest: 5 }), "what's outside the plan doesn't lengthen it");
         let circle = [task("a", TaskState::Ready, &["b"], 0), task("b", TaskState::Ready, &["a"], 0)];
         assert_eq!(shape(&circle.iter().collect::<Vec<_>>()), None);
+    }
+
+    #[test]
+    fn a_step_blocked_on_another_task_waits_for_it_and_never_in_a_circle() {
+        let all: BTreeMap<String, Task> = [task("t00001", TaskState::Running, &[], 1), task("t00002", TaskState::Running, &[], 2), task("t00003", TaskState::Ready, &["t00001"], 3), task("t00004", TaskState::Landed, &[], 4)].into_iter().map(|t| (t.id.clone(), t)).collect();
+        let blocked = |id: &str, why: &str| {
+            let t = Task { outcome: Some(tessel_proto::task::Outcome { kind: "blocked".into(), why: why.into(), confirmed: false }), ..all[id].clone() };
+            blocked_on(&t, &all)
+        };
+        assert_eq!(blocked("t00001", "Blocked on t00002, which has not landed (t00002)."), ["t00002"]);
+        assert!(blocked("t00001", "It needs what t00003 makes").is_empty(), "t00003 waits for this one already");
+        assert!(blocked("t00001", "t00001 can't go on: t00004 landed without it, and tfffff isn't here").is_empty());
+        assert!(blocked_on(&all["t00001"], &all).is_empty(), "only when it reports being blocked");
     }
 
     #[test]

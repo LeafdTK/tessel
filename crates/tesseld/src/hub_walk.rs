@@ -16,7 +16,7 @@ pub struct Walked {
 }
 
 pub(super) fn walk_prompt(t: &Task) -> String {
-    format!("{}\n\n{}", t.spec.trim(), crate::tryout::prompt(&t.accept, cfg!(target_os = "linux"), "$TESSEL_SHOTS", None))
+    format!("{}\n\n{}", t.spec.trim(), crate::tryout::prompt(&t.accept, cfg!(target_os = "linux"), "$TESSEL_SHOTS", None, None))
 }
 
 const TIDYING: &str = "asked its planner to sort these out: ";

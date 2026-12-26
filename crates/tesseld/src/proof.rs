@@ -142,6 +142,62 @@ pub fn file_stats(diff: &str) -> Vec<tessel_proto::task::FileStat> {
     out
 }
 
+pub fn behaves(paths: &[String]) -> bool {
+    const AROUND: [&str; 4] = [".tessel", ".github", "scripts", "docs"];
+    paths.iter().any(|p| !is_test(p) && !is_doc(p) && !p.split('/').next().is_some_and(|top| AROUND.contains(&top)))
+}
+
+pub const SLOW_MS: u64 = 2 * 60 * 1000;
+
+pub fn slow_ones(last: &Proof, slow_ms: u64) -> Vec<Verified> {
+    let slow = |v: &&Verified| v.ok && v.rule.is_none() && v.ms >= slow_ms;
+    last.verify.iter().filter(slow).chain(last.later.iter()).map(|v| Verified { output: String::new(), ..v.clone() }).collect()
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Settled {
+    pub own: std::collections::BTreeMap<String, String>,
+    pub files: Vec<String>,
+}
+
+pub fn own_lines(diff: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out: std::collections::BTreeMap<String, String> = Default::default();
+    let (mut file, mut inside) = (String::new(), false);
+    for l in diff.lines() {
+        if let Some(rest) = l.strip_prefix("diff --git ") {
+            file = rest.rsplit_once(" b/").map_or(rest, |(_, b)| b).to_owned();
+            out.entry(file.clone()).or_default();
+            inside = false;
+        } else if l.starts_with("@@") {
+            inside = true;
+        } else if (inside && l.starts_with(['+', '-'])) || (!inside && !l.starts_with("index ") && !l.starts_with("--- ") && !l.starts_with("+++ ")) {
+            let own = out.entry(file.clone()).or_default();
+            own.push_str(l);
+            own.push('\n');
+        }
+    }
+    out
+}
+
+pub fn settled_at(home: &Path, task: &str) -> PathBuf {
+    home.join("tasks").join(task).join("settled.json")
+}
+
+pub fn settle(at: &Path, c: &Change, files: &[String]) {
+    let s = Settled { own: own_lines(&c.diff), files: files.to_vec() };
+    if let (Some(dir), Ok(b)) = (at.parent(), serde_json::to_vec(&s)) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(at, b);
+    }
+}
+
+impl Settled {
+    pub fn only_resolved(&self, diff: &str) -> bool {
+        let now = own_lines(diff);
+        !self.own.is_empty() && self.own.keys().chain(now.keys()).filter(|f| !self.files.contains(f)).all(|f| self.own.get(f) == now.get(f))
+    }
+}
+
 pub fn changed_lines(diff: &str) -> usize {
     diff.lines().filter(|l| (l.starts_with('+') && !l.starts_with("+++")) || (l.starts_with('-') && !l.starts_with("---"))).count()
 }
@@ -628,6 +684,8 @@ pub struct Places {
     pub strict: bool,
     pub screen: bool,
     pub taste: Option<String>,
+    pub later: Vec<Verified>,
+    pub settled: Option<PathBuf>,
 }
 
 impl Places {
@@ -879,7 +937,7 @@ pub fn scripted(sc: &Scenario, v: Verified) -> Tried {
     Tried { id: sc.id.clone(), title: sc.title.clone(), ok: v.ok, said: if v.ok { String::new() } else { format!("{}\n{}", v.command, v.output) }, plain: String::new(), ms: v.ms, cost_usd: 0.0, holdout: sc.holdout, broken: false, how: None }
 }
 
-pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places: Places, ask: Ask, room: Room, now: impl Fn() -> u64 + Send + Sync + 'static, tell: impl Fn(&Proof) + Send + Sync + 'static) -> Proof {
+pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut places: Places, ask: Ask, room: Room, now: impl Fn() -> u64 + Send + Sync + 'static, tell: impl Fn(&Proof) + Send + Sync + 'static) -> Proof {
     let mut p = Proof { started_ms: now(), stage: "Reading the change".into(), ..Default::default() };
     tell(&p);
     let change = match change(&ws).await {
@@ -912,6 +970,15 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         p.stage.clear();
         tell(&p);
         return p;
+    }
+    let settled: Option<Settled> = places.settled.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok());
+    let resolved = settled.is_some_and(|s| s.only_resolved(&change.diff));
+    if resolved || !behaves(&change.paths) {
+        places.accept.clear();
+        places.screen = false;
+    }
+    if resolved {
+        places.focus = Some(vec!["correctness".into()]);
     }
     let book: Rulebook = crate::rules::load_with(&ws, &root, places.holdouts.as_deref());
     let cfg = crate::rules::config(&root);
@@ -949,7 +1016,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     }
 
     let picked = pick_scenarios(&cfg, &book.scenarios, &change, p.risky);
-    let look_now = looks(&cfg, &change) && places.shots.is_some();
+    let look_now = looks(&cfg, &change) && places.shots.is_some() && !resolved;
     let verify = bootstrap_verify(&cfg.verify, &crate::rules::config(&ws).verify);
     let mut commands: Vec<(String, Option<String>)> = verify.iter().map(|c| (c.clone(), None)).collect();
     commands.extend(applying.iter().filter_map(|r| match &r.check {
@@ -971,6 +1038,13 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         _ => None,
     };
     for (command, rule) in commands {
+        if lab.is_none()
+            && rule.is_none()
+            && let Some(v) = places.later.iter().find(|v| v.command == command)
+        {
+            p.later.push(v.clone());
+            continue;
+        }
         p.stage = format!("Running {command}");
         tell(&p);
         let mut v = match &lab {
@@ -1045,7 +1119,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
         return finish(p, Some(&format!("reviewers skipped: your usage limit is at {:.0}%", room.used * 100.0)));
     }
 
-    let testing: Vec<Scenario> = picked.into_iter().filter(|s| s.run.is_none()).take(cfg.testers).collect();
+    let testing: Vec<Scenario> = picked.into_iter().filter(|s| s.run.is_none() && !resolved).take(cfg.testers).collect();
     p.stage = "Using it and reviewing it".into();
     tell(&p);
     let work = Work { backend: &backend, ws: &ws, root: &root, places: &places, ask: &ask, change: &change, cfg: &cfg, room };
@@ -1063,7 +1137,10 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, places
     if let Some(e) = p.reviewers.iter().find(|r| r.lens == "look").and_then(|r| r.error.clone()) {
         p.findings.push(Finding { lens: "look".into(), rule: None, file: None, line: None, severity: Severity::Warn, title: "Not every screen was judged".into(), why: e, confirmed: None });
     }
-    if p.shots.is_empty() && crate::tryout::visible(&ws, &change.paths) {
+    if resolved && p.shots.is_empty() {
+        p.shots = places.shots.as_deref().map(collect_shots).unwrap_or_default().iter().map(|s| s.to_string_lossy().into_owned()).collect();
+    }
+    if p.shots.is_empty() && !resolved && crate::tryout::visible(&ws, &change.paths) {
         p.findings.push(unseen(places.strict, &p.tried));
     }
     p.findings.sort_by_key(|f| (f.confirmed == Some(false), f.severity != Severity::Block, f.severity != Severity::Warn));
@@ -1218,13 +1295,18 @@ async fn look_at(w: &Work<'_>, shots: &[PathBuf], rules: &[&Rule], out: &mut Par
     out.found.sort_by(|a, b| (a.lens != "look", &a.file, &a.title).cmp(&(b.lens != "look", &b.file, &b.title)));
 }
 
+fn started(shots: &Path) -> Option<tessel_proto::task::Start> {
+    let own = shots.with_file_name(format!("{}-agent", shots.file_name()?.to_string_lossy())).join("start");
+    tessel_proto::task::Start::read(&std::fs::read_to_string(own).ok()?)
+}
+
 async fn try_items(w: &Work<'_>, items: &[tessel_proto::task::Accept], shots: &Path, model: &str) -> (Vec<Tried>, Vec<Finding>, tessel_proto::TurnUsage, f64) {
     let start = Instant::now();
     let before = remember(w.ws).await;
     let mut env = crate::worktree::shared_build(w.ws, w.root);
     env.push(("TESSEL_SHOTS".into(), shots.to_string_lossy().into_owned()));
     let job = tessel_agent::backend::Job {
-        prompt: crate::tryout::prompt(items, w.places.screen, &shots.to_string_lossy(), w.ask.task.as_deref()),
+        prompt: crate::tryout::prompt(items, w.places.screen, &shots.to_string_lossy(), w.ask.task.as_deref(), started(shots).as_ref()),
         cwd: w.ws.to_path_buf(),
         model: model.to_owned(),
         tools: "Bash,Read,Grep,Glob".into(),
@@ -1232,7 +1314,7 @@ async fn try_items(w: &Work<'_>, items: &[tessel_proto::task::Accept], shots: &P
         dirs: vec![shots.to_path_buf()],
         sandbox: cfg!(target_os = "macos").then(|| crate::sandbox::tester(w.ws, w.root, &w.places.home, &w.places.tessel_home)),
         act: true,
-        minutes: 30,
+        minutes: 25,
         env,
         lean: w.places.test_lean.clone(),
     };
@@ -1492,6 +1574,34 @@ mod tests {
         let both = vec!["correctness".to_owned(), "scope".to_owned()];
         let f = parse_findings(&both, "```json\n[{\"lens\":\"scope\",\"file\":\"a\",\"title\":\"x\"},{\"lens\":\"made-up\",\"file\":\"a\",\"title\":\"y\"}]\n```", &[], &[]).unwrap();
         assert_eq!((f[0].lens.as_str(), f[1].lens.as_str()), ("scope", "correctness"));
+    }
+
+    #[test]
+    fn slow_checks_that_passed_wait_for_the_end_and_a_broken_one_never_does() {
+        let ran = |c: &str, ok: bool, ms: u64| Verified { command: c.into(), ok, output: "long".into(), ms, rule: None };
+        let first = Proof { verify: vec![ran("lint", true, 3_000), ran("e2e", true, 540_000), ran("docker", false, 400_000)], ..Default::default() };
+        let later = slow_ones(&first, SLOW_MS);
+        assert_eq!(later.iter().map(|v| (v.command.as_str(), v.output.as_str())).collect::<Vec<_>>(), [("e2e", "")]);
+        let second = Proof { verify: vec![ran("lint", true, 3_000)], later, ..Default::default() };
+        assert_eq!(slow_ones(&second, SLOW_MS).len(), 1, "it still waits in the round after that");
+        assert!(second.report().contains("e2e (slow"), "and the reviewer is told");
+    }
+
+    #[test]
+    fn a_settled_conflict_is_told_from_new_work() {
+        let diff = |readme: &str, code: &str| format!("diff --git a/README.md b/README.md\nindex 1..2\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n old\n+{readme}\ndiff --git a/src/a.ts b/src/a.ts\nindex 3..4\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -9 +9,2 @@ fn\n near\n+{code}\n");
+        let s = Settled { own: own_lines(&diff("mine", "let x = 1")), files: vec!["README.md".into()] };
+        assert!(s.only_resolved(&diff("mine and theirs", "let x = 1").replace("@@ -9 +9,2 @@ fn\n near", "@@ -40 +40,2 @@ other\n moved")), "where it sits doesn't matter");
+        assert!(!s.only_resolved(&diff("mine and theirs", "let x = 2")), "code changed too: it's read again in full");
+        assert!(!s.only_resolved(&format!("{}diff --git a/new.ts b/new.ts\nnew file mode 100644\n--- /dev/null\n+++ b/new.ts\n@@ -0,0 +1 @@\n+x\n", diff("mine", "let x = 1"))));
+        assert!(!Settled::default().only_resolved(&diff("a", "b")));
+    }
+
+    #[test]
+    fn only_a_change_to_what_the_app_does_is_tried_by_hand() {
+        let at = |p: &[&str]| behaves(&p.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>());
+        assert!(!at(&["scripts/look/index.mjs", "scripts/look/screens/shell.json", "README.md", "src/a.test.ts"]));
+        assert!(at(&["scripts/look/index.mjs", "src/routes/+page.svelte"]) && at(&["packages/ui/scripts/x.mjs"]));
     }
 
     #[tokio::test]
