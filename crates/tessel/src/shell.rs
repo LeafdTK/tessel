@@ -3045,6 +3045,11 @@ impl Shell {
         if let Some(back) = self.talk.back.take().filter(|_| self.talk_input.read(cx).value().is_empty()) {
             self.talk_input.update(cx, |s, cx| s.set_value(back, window, cx));
         }
+        let hint = self.talk_hint();
+        if self.talk.hint != hint {
+            self.talk_input.update(cx, |s, cx| s.set_placeholder(hint.clone(), window, cx));
+            self.talk.hint = hint;
+        }
         if std::mem::take(&mut self.talk_focus) && self.stage_pick.as_deref() == Some("talk") {
             self.talk_input.update(cx, |s, cx| s.focus(window, cx));
         }

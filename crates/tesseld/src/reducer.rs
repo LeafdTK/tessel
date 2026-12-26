@@ -43,6 +43,7 @@ pub enum Input {
     Spawning,
     /// the user sent a message and we passed it to the agent.
     UserSent { item_id: ItemId, text: String, attachments: Vec<String> },
+    Overheard { item_id: ItemId, text: String },
     /// the user picked a model or mode while no agent was running. it takes
     /// effect when the next one starts.
     SetModel { model: String },
@@ -702,6 +703,7 @@ impl SessionState {
                     self.attention = None;
                 }
             }
+            Input::Overheard { item_id, text } => self.upsert(item_id, None, ItemBody::User { text, attachments: Vec::new() }, now, &mut fx),
             Input::Answered { request_id, decision } => {
                 // idempotent: answering something already answered is a no-op.
                 if let Some(pos) = self.pending.iter().position(|p| p.request_id == request_id) {

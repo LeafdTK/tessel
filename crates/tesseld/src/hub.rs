@@ -157,6 +157,8 @@ pub enum HubMsg {
     ConnectionUsed(Box<connected::Used>),
     Happened(Box<events::Happened>),
     ConnectionSigned { client: ClientId, req: u64, id: String, link: Arc<crate::link::Link>, result: Result<(), String> },
+    Overheard { key: String, heard: Box<crate::support::Overheard> },
+    ApprovalPut { session: SessionId, request: String, channel: String, ts: String },
     SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, brought: Box<crate::slack_files::Brought>, api: Arc<dyn crate::slack::Api> },
     SlackSent { client: ClientId, id: u64, session: SessionId, ask: Option<Box<crate::support::Ask>>, api: Option<Arc<dyn crate::slack::Api>>, result: Result<String, String> },
     CheckedUp { repo: String, proof: Box<tessel_proto::proof::Proof>, failures: Vec<crate::checkup::Failure>, reply: Option<(ClientId, u64)> },
@@ -429,6 +431,7 @@ pub struct Hub {
     tweaks_up: HashMap<String, page_state::Up>,
     openings: HashMap<SessionId, open_state::Opening>,
     bringing: bring_state::Waiting,
+    slack_bot: Option<String>,
     pages_shut: HashSet<String>,
     /// the account's usage limits, as an agent last said them.
     usage: Vec<tessel_proto::UsageWindow>,
@@ -638,6 +641,7 @@ impl Hub {
             tweaks_up: HashMap::new(),
             openings: HashMap::new(),
             bringing: HashMap::new(),
+            slack_bot: None,
             pages_shut: HashSet::new(),
             browser,
             browser_watch: HashMap::new(),
@@ -1137,6 +1141,8 @@ impl Hub {
             HubMsg::ConnectionSigned { client, req, id, link, result } => self.connection_signed(client, req, &id, link, result),
             HubMsg::ConnectionUsed(used) => self.connection_used(*used),
             HubMsg::Happened(happened) => self.event_happened(*happened),
+            HubMsg::Overheard { key, heard } => self.overheard(key, *heard),
+            HubMsg::ApprovalPut { session, request, channel, ts } => self.approval_put(session, request, channel, ts),
             HubMsg::SupportRead { ask, asker, thread, brought, api } => self.support_read(*ask, asker, thread, *brought, api),
             HubMsg::SlackSent { client, id, session, ask, api, result } => self.slack_sent(client, id, session, ask.map(|a| *a), api, result),
             HubMsg::Issues { repo, issues } => {
@@ -1440,14 +1446,17 @@ impl Hub {
                 if self.done.contains_key(&cmd_id) {
                     return Some(Ok(Response::Ack));
                 }
-                if queue && (self.held_at_limit(session) || self.sessions.get(&session).is_some_and(|l| l.state.turn_open())) {
+                let before = self.last_item(session);
+                if queue && !self.answers_as_support(session) && (self.held_at_limit(session) || self.sessions.get(&session).is_some_and(|l| l.state.turn_open())) {
                     self.enqueue(session, text, attachments);
                     self.remember(cmd_id, Response::Ack);
                     return Some(Ok(Response::Ack));
                 }
+                let (typed, files) = (text.clone(), attachments.len());
                 let r = self.send_user(session, cmd_id, text, attachments);
                 if r.is_ok() {
                     self.remember(cmd_id, Response::Ack);
+                    self.said_from_tessel(client, session, before, &typed, files);
                 }
                 r.map(|_| Response::Ack)
             }
@@ -1695,6 +1704,7 @@ impl Hub {
                         if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
                             agent.answer(&req, &decision);
                         }
+                        self.answered_in_tessel(session, &request_id.0, matches!(decision, tessel_proto::PermissionDecision::Allow { .. }));
                         self.apply(session, Input::Answered { request_id, decision }).map(|_| Response::Ack)
                     }
                 },
@@ -2097,7 +2107,14 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 None => self.asked_act(client, &id, act).inspect(|r| self.remember(cmd_id, r.clone())),
             },
             Request::TaskList => Ok(Response::Tasks { tasks: self.tasks.values().map(|t| self.listed(t)).collect() }),
-            Request::Foreman { repo, text, session, fresh, attachments } => self.foreman_asked(repo, text, session, fresh, attachments),
+            Request::Foreman { repo, text, session, fresh, attachments } => {
+                let there = session.filter(|_| !text.trim().is_empty() || !attachments.is_empty()).map(|s| (s, self.last_item(s), text.clone(), attachments.len()));
+                let r = self.foreman_asked(repo, text, session, fresh, attachments);
+                if let Some((s, before, typed, files)) = there.filter(|_| r.is_ok()) {
+                    self.said_from_tessel(client, s, before, &typed, files);
+                }
+                r
+            }
             Request::SessionUnqueue { session, index, text } => {
                 self.unqueue(session, index, &text);
                 Ok(Response::Ack)
@@ -3060,6 +3077,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     pub(super) fn send_user(&mut self, session: SessionId, cmd_id: Uuid, text: String, attachments: Vec<Attachment>) -> Result<(), RpcError> {
         let said = !text.trim().is_empty() || !attachments.is_empty();
         let text = if said { self.with_its_brief(session, text) } else { text };
+        let text = self.with_the_thread(session, text);
         self.send_as_is(session, cmd_id, text, attachments)
     }
 
@@ -4098,6 +4116,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     fn tick(&mut self) {
         self.tasks_tick();
         self.pages_tick();
+        self.threads_look();
         self.decide_for_away();
         self.decide_owned();
         self.keep_current();
@@ -4420,6 +4439,8 @@ mod connected;
 mod events;
 #[path = "hub_support.rs"]
 mod support_state;
+#[path = "hub_threads.rs"]
+mod threads_state;
 
 #[path = "hub_meter.rs"]
 mod meter_state;

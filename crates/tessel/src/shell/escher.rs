@@ -6,7 +6,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use std::collections::HashSet;
 use tessel_proto::item::ItemBody;
-use tessel_proto::slack::{self, Said};
+use tessel_proto::slack::{self, ON_SCREEN, Said};
 use tessel_proto::task::{Task, TaskState};
 use tessel_proto::{Item, Request, Response, RunState};
 
@@ -17,7 +17,6 @@ const QUOTED: (usize, usize) = (4, 320);
 pub(crate) const PLUS_OUT: f32 = -7.5;
 const LOADED: usize = 80;
 const STEPS_SAID: usize = 2;
-const ON_SCREEN: [&str; 4] = ["\n\nTasks mentioned:", "\n\nThe project selected on screen", "\n\nThe task selected on screen", "\n\nThe team selected on screen"];
 
 #[derive(Default)]
 pub(crate) struct Talk {
@@ -26,6 +25,7 @@ pub(crate) struct Talk {
     pub about: Option<String>,
     pub sent: Option<String>,
     pub back: Option<String>,
+    pub hint: String,
     pub all: bool,
     pub open: HashSet<String>,
 }
@@ -97,6 +97,15 @@ impl Shell {
 
     pub(crate) fn in_talk(&self, s: &SessionSummary) -> bool {
         is_thread(s) || self.is_escher(s.id)
+    }
+
+    pub(crate) fn talk_hint(&self) -> String {
+        let place = self.escher().filter(|s| is_thread(s) && !self.is_escher(s.id) && matches!(self.stage_focus(), Focus::Talk)).and_then(|s| s.origin.as_ref()).map(|o| o.label.as_str());
+        match place {
+            Some(p) if p.starts_with('#') => format!("Reply in {p}"),
+            Some(_) => "Reply in Slack".to_owned(),
+            None => format!("Tell {NAME} what you want done"),
+        }
     }
 
     pub(crate) fn own_chat(&self) -> Option<SessionId> {

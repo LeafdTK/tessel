@@ -8,9 +8,12 @@ pub(super) struct Asked {
     pub since: u64,
     pub pushed: std::time::Instant,
     pub api: Option<Arc<dyn crate::slack::Api>>,
-    pub put: HashSet<String>,
+    pub put: HashMap<String, super::threads_state::Put>,
     pub main: bool,
     pub owes: Option<u64>,
+    pub seen: String,
+    pub untold: Vec<String>,
+    pub look_at: Option<std::time::Instant>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -19,6 +22,8 @@ struct Kept {
     threads: Vec<(Ask, SessionId)>,
     #[serde(default)]
     main: Vec<SessionId>,
+    #[serde(default)]
+    heard: HashMap<String, (String, Vec<String>)>,
 }
 
 const YES_LASTS: std::time::Duration = std::time::Duration::from_secs(600);
@@ -37,7 +42,11 @@ impl Hub {
         for (ask, session) in kept.threads {
             if self.sessions.contains_key(&session) {
                 self.asked_by.insert(session, ask.key());
-                self.asked.insert(ask.key(), Asked { session, ask, out: None, since: 0, pushed: std::time::Instant::now(), api: None, put: HashSet::new(), main: kept.main.contains(&session), owes: None });
+                let mut a = Asked::new(session, ask, kept.main.contains(&session));
+                if let Some((seen, untold)) = kept.heard.get(&a.ask.key()) {
+                    (a.seen, a.untold) = (seen.clone(), untold.clone());
+                }
+                self.asked.insert(a.ask.key(), a);
                 self.support_named(session);
             }
         }
@@ -61,8 +70,8 @@ impl Hub {
         self.asked_in(session).is_some_and(|a| a.out.is_none()) && said.is_some_and(|t| tessel_proto::slack::read(t).who.is_none())
     }
 
-    fn support_save(&self) {
-        let kept = Kept { threads: self.asked.values().map(|a| (a.ask.clone(), a.session)).collect(), main: self.asked.values().filter(|a| a.main).map(|a| a.session).collect() };
+    pub(super) fn support_save(&self) {
+        let kept = Kept { threads: self.asked.values().map(|a| (a.ask.clone(), a.session)).collect(), main: self.asked.values().filter(|a| a.main).map(|a| a.session).collect(), heard: self.asked.iter().filter(|(_, a)| !a.main).map(|(k, a)| (k.clone(), (a.seen.clone(), a.untold.clone()))).collect() };
         if let Ok(b) = serde_json::to_vec(&kept) {
             let _ = std::fs::write(self.support_file(), b);
         }
@@ -121,11 +130,18 @@ impl Hub {
         }
         let (home, stub, tx) = (self.cfg.paths.home.clone(), self.cfg.slack.clone(), self.tx.clone());
         let known = self.asked.contains_key(&ask.key());
+        let seen = self.asked.get(&ask.key()).filter(|a| !a.main).map(|a| a.seen.clone());
+        let (me, askers) = (self.slack_bot.clone(), profile.slack_askers.clone());
         tokio::spawn(async move {
             let Ok(api) = crate::slack::connect(home, stub).await else { return };
             let mut ask = ask;
             if !known {
                 support::place(api.as_ref(), &mut ask).await;
+            }
+            if let Some(seen) = &seen
+                && let Some(heard) = support::overheard(api.as_ref(), &ask, seen, me, &askers).await
+            {
+                let _ = tx.send(HubMsg::Overheard { key: ask.key(), heard: Box::new(heard) });
             }
             let (asker, thread) = if known {
                 (support::replied(api.as_ref(), &mut ask).await, String::new())
@@ -181,7 +197,11 @@ impl Hub {
         let since = self.sessions.get(&session).and_then(|l| l.state.items().iter().map(|i| i.seq).max()).unwrap_or(0);
         let out = Some(support::spawn(std::future::ready(Some(api.clone())), ask.clone(), title));
         self.asked_by.insert(session, key.clone());
-        self.asked.insert(key, Asked { session, ask, out, since, pushed: std::time::Instant::now(), api: Some(api), put: HashSet::new(), main: false, owes: None });
+        let mut a = Asked { out, since, api: Some(api), ..Asked::new(session, ask, false) };
+        if let Some(before) = self.asked.remove(&key) {
+            (a.put, a.seen, a.untold, a.look_at) = (before.put, before.seen, before.untold, before.look_at);
+        }
+        self.asked.insert(key, a);
         self.support_save();
         if let Err(e) = self.send_user(session, Uuid::new_v4(), format!("{}{words}{lost}", text.trim_end()), files) {
             self.support_says(session, format!("I couldn't start: {}", e.message));
@@ -201,7 +221,7 @@ impl Hub {
         let key = ask.key();
         let since = existing.map_or(0, |s| self.last_item(s));
         let out = support::spawn(std::future::ready(Some(api.clone())), ask.clone(), crate::activity::truncate(&about));
-        let asked = |session, out| Asked { session, ask, out: Some(out), since, pushed: std::time::Instant::now(), api: Some(api), put: HashSet::new(), main: true, owes: None };
+        let asked = |session, out| Asked { out: Some(out), since, api: Some(api), ..Asked::new(session, ask, true) };
         if let Some(s) = existing {
             self.asked.insert(key, asked(s, out));
             self.support_save();
@@ -223,11 +243,11 @@ impl Hub {
         }
     }
 
-    fn last_item(&self, session: SessionId) -> u64 {
+    pub(super) fn last_item(&self, session: SessionId) -> u64 {
         self.sessions.get(&session).and_then(|l| l.state.items().iter().map(|i| i.seq).max()).unwrap_or(0)
     }
 
-    fn slack_api(&self) -> impl Future<Output = Option<Arc<dyn crate::slack::Api>>> + Send + 'static {
+    pub(super) fn slack_api(&self) -> impl Future<Output = Option<Arc<dyn crate::slack::Api>>> + Send + 'static {
         let (home, stub) = (self.cfg.paths.home.clone(), self.cfg.slack.clone());
         async move { crate::slack::connect(home, stub).await.ok() }
     }
@@ -240,7 +260,7 @@ impl Hub {
         self.foreman_from_slack || self.asked_in(session).is_some_and(|a| a.main)
     }
 
-    fn answers_as_support(&self, session: SessionId) -> bool {
+    pub(super) fn answers_as_support(&self, session: SessionId) -> bool {
         self.asked_by.contains_key(&session) && !self.in_a_dm(session)
     }
 
@@ -335,16 +355,18 @@ impl Hub {
                 support::Judged::Ask(what) => {
                     let later = self.slack_api();
                     let Some(a) = self.asked.get_mut(&key) else { continue };
-                    if !a.put.insert(req.request_id.0.clone()) {
+                    if a.put.contains_key(&req.request_id.0) {
                         continue;
                     }
+                    a.put.insert(req.request_id.0.clone(), Default::default());
                     let api = a.api.clone();
-                    if api.is_none() && !main {
+                    if api.is_none() && a.out.is_none() && !main {
                         self.support_answer(session, &req, tessel_proto::PermissionDecision::Deny { message: "Nobody's there to approve it: say what you'd do in your reply instead.".into() });
                         continue;
                     }
                     let ask = a.ask.clone();
                     let value = format!("{session}|{}", req.request_id.0);
+                    let (request, tx) = (req.request_id.0.clone(), self.tx.clone());
                     tokio::spawn(async move {
                         let Some(api) = (match api {
                             Some(api) => Some(api),
@@ -353,7 +375,10 @@ impl Hub {
                         let names = support::names(api.as_ref(), [ask.user.clone()]).await;
                         let who = names.get(&ask.user).cloned().unwrap_or_else(|| "Hey".into());
                         let blocks = support::approval(&who, &what, &value);
-                        let _ = api.call("chat.postMessage", &[("channel", ask.channel.clone()), ("thread_ts", ask.thread.clone()), ("text", format!("May I {what}?")), ("blocks", blocks.to_string())]).await;
+                        let put = api.call("chat.postMessage", &[("channel", ask.channel.clone()), ("thread_ts", ask.thread.clone()), ("text", format!("May I {what}?")), ("blocks", blocks.to_string())]).await;
+                        if let Some(ts) = put.ok().and_then(|v| v["ts"].as_str().map(str::to_owned)) {
+                            let _ = tx.send(HubMsg::ApprovalPut { session, request, channel: ask.channel, ts });
+                        }
                     });
                 }
             }
@@ -391,10 +416,7 @@ impl Hub {
             self.landing_yes(session, &req, &decision);
             self.support_answer(session, &req, decision);
         }
-        tokio::spawn(async move {
-            let Some(api) = api.await else { return };
-            let _ = api.call("chat.update", &[("channel", channel), ("ts", ts), ("text", said.clone()), ("blocks", serde_json::json!([{"type": "section", "text": {"type": "mrkdwn", "text": said}}]).to_string())]).await;
-        });
+        self.approval_reads(channel, ts, said);
     }
 
     pub(super) fn origin_of(&self, session: SessionId) -> Option<tessel_proto::Origin> {
@@ -544,7 +566,7 @@ impl Hub {
         if let Some(ask) = ask.filter(|_| self.sessions.contains_key(&session)) {
             let (key, last) = (ask.key(), self.last_item(session));
             self.asked_by.insert(session, key.clone());
-            self.asked.insert(key, Asked { session, ask, out: None, since: last, pushed: std::time::Instant::now(), api, put: HashSet::new(), main: true, owes: None });
+            self.asked.insert(key, Asked { since: last, api, ..Asked::new(session, ask, true) });
             self.support_save();
             self.tell_allowed(session);
             self.publish_summary(session, now_ms());

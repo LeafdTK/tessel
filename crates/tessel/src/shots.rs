@@ -699,6 +699,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-many-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-decided", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-slack", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-approve", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-asked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-blocked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1372,7 +1373,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             s.board_attachments = vec![tessel_proto::Attachment { name: "stock-badge.png".into(), media_type: "image/png".into(), data: String::new(), element: None }];
         });
     }
-    if screen.name == "board-slack" {
+    if ["board-slack", "board-approve"].contains(&screen.name) {
         let _ = window.update(cx, |s, _, _| {
             s.talk.chats = [4, 5].map(sid).to_vec();
             s.foreman = Some(sid(61));
@@ -1381,6 +1382,12 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         let _ = events.send(UiEvent::Sessions(sessions(shot).into_iter().chain(slack_chats()).collect()));
         settle(cx, &window);
         let _ = events.send(slack_snapshot());
+        if screen.name == "board-approve" {
+            let run = |id: &str, about: &str, command: &str| serde_json::from_value(serde_json::json!({"request_id": id, "tool": "Bash", "input": {"command": command, "description": about}, "is_question": false})).expect("a request");
+            let list = format!("kubectl get deploy,sts,cronjob -A -l managed-by=orchard -o json | python3 -I -c '\nimport json, sys\nitems = json.load(sys.stdin)[\"items\"]\nfor i in items:\n{}'", "    print(i[\"kind\"], i[\"metadata\"][\"namespace\"], i[\"metadata\"][\"name\"])\n".repeat(16));
+            let pending = vec![run("p1", "Scale the orphaned staging deployment to zero", "kubectl get deploy phantom -n ysws-phantom-staging -o wide && kubectl scale deployment/phantom -n ysws-phantom-staging --replicas=0 && sleep 8; kubectl get deploy,rs,pods,hpa -n ysws-phantom-staging"), run("p2", "Look for other orphans", &list)];
+            let _ = events.send(UiEvent::Pending { session: sid(61), pending });
+        }
         settle(cx, &window);
     }
     if ["board-talk", "board-asked", "board-question"].contains(&screen.name) {

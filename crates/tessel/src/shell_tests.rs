@@ -3622,6 +3622,7 @@ fn slack_threads_are_chats_under_escher(cx: &mut TestAppContext) {
     rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: asked, items, has_more: false, pending: vec![] }))]);
     rig.settle(cx);
     assert!(rig.exists(cx, "talk-slack") && rig.exists(cx, "talk-from"));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.talk_hint()), "Reply in #ops", "what you write goes there");
     assert_eq!(rig.shell.read_with(cx, |s, _| s.talk_title()), "Plz investigate");
     rig.click(cx, "talk-quoted-k1-before");
     assert!(rig.shell.read_with(cx, |s, _| s.talk.open.contains("k1-before")), "a long thread opens up");

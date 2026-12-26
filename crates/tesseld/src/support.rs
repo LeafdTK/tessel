@@ -148,6 +148,55 @@ pub fn with_shared(ask: &Ask) -> String {
     format!("{said}\n\n{SHARED}\n\n---\n{shared}\n---")
 }
 
+pub struct Overheard {
+    pub me: Option<String>,
+    pub last: String,
+    pub said: Vec<(String, String, String)>,
+}
+
+pub fn later(ts: &str, than: &str) -> bool {
+    let at = |t: &str| t.split_once('.').map_or((t.parse::<u64>().unwrap_or(0), 0), |(s, f)| (s.parse().unwrap_or(0), format!("{f:0<6}").parse::<u64>().unwrap_or(0)));
+    at(ts) > at(than)
+}
+
+pub async fn overheard(api: &dyn Api, ask: &Ask, seen: &str, me: Option<String>, askers: &[String]) -> Option<Overheard> {
+    let me = match me {
+        Some(me) => Some(me),
+        None => api.call("auth.test", &[]).await.ok().and_then(|v| v["user_id"].as_str().map(str::to_owned)),
+    };
+    let v = api.call("conversations.replies", &[("channel", ask.channel.clone()), ("ts", ask.thread.clone()), ("oldest", seen.to_owned()), ("limit", "100".into())]).await.ok()?;
+    let fresh: Vec<&Value> = v["messages"].as_array()?.iter().filter(|m| m["ts"].as_str().is_some_and(|t| later(t, seen))).collect();
+    let last = fresh.iter().filter_map(|m| m["ts"].as_str()).fold(seen, |a, b| if later(b, a) { b } else { a }).to_owned();
+    let to_me = |m: &Value| me.as_ref().is_some_and(|me| m["text"].as_str().is_some_and(|t| t.contains(&format!("<@{me}")))) && m["user"].as_str().is_some_and(|u| allowed(u, askers));
+    let people: Vec<&Value> = fresh
+        .into_iter()
+        .filter(|m| m["user"].is_string() && m["bot_id"].is_null() && matches!(m["subtype"].as_str(), None | Some("file_share" | "thread_broadcast")) && !to_me(m))
+        .collect();
+    let who = people.iter().filter_map(|m| m["user"].as_str().map(str::to_owned)).chain(people.iter().flat_map(|m| crate::slack::mentions(m["text"].as_str().unwrap_or_default())));
+    let names = names(api, who.collect::<Vec<_>>()).await;
+    let said = people
+        .into_iter()
+        .filter_map(|m| {
+            let text = crate::slack::tidy(&crate::slack::text_of(m), &names).trim().to_owned();
+            let by = names.get(m["user"].as_str()?).cloned().unwrap_or_else(|| "Someone".into());
+            (!text.is_empty()).then(|| (m["ts"].as_str().unwrap_or_default().to_owned(), by, text))
+        })
+        .collect();
+    Some(Overheard { me, last, said })
+}
+
+pub fn from_tessel(name: Option<&str>, text: &str, files: usize) -> String {
+    let safe = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let head = name.map_or_else(|| "From tessel:".to_owned(), |n| format!("*{}*, from tessel:", safe(n)));
+    let said: String = fit(text).lines().map(|l| format!("\n> {}", safe(l))).collect();
+    let more = match files {
+        0 => String::new(),
+        1 => "\n_with a file, which is in tessel_".to_owned(),
+        n => format!("\n_with {n} files, which are in tessel_"),
+    };
+    format!("{head}{said}{more}")
+}
+
 pub fn follow_up(asker: &str, ask: &str) -> String {
     format!("{asker}{REPLIED}{}", ask.trim())
 }
@@ -857,6 +906,34 @@ mod tests {
         assert!(!ask().iter().any(|a| a.starts_with("Bash(kubectl get") || a.starts_with("Bash(kubectl logs")), "reading never waits on anyone");
         let blocks = approval("seb", "run `kubectl delete pod x`", "s:r");
         assert_eq!(blocks[1]["elements"][0]["action_id"], ALLOW);
+    }
+
+    #[tokio::test]
+    async fn what_people_say_without_calling_tessel_is_heard_once() {
+        let api = |method: &str, params: &[(&str, String)]| -> Result<Value, Fail> {
+            Ok(match method {
+                "auth.test" => json!({"ok": true, "user_id": "U0BOT"}),
+                "users.info" => json!({"ok": true, "user": {"profile": {"display_name": if params[0].1 == "U0ANA" { "ana" } else { "seb" }}}}),
+                _ => json!({"ok": true, "messages": [
+                    {"ts": "1.0", "user": "U0SEB", "text": "the first"},
+                    {"ts": "3.000100", "user": "U0ANA", "text": "it's <@U0SEB>'s pod &amp; mine"},
+                    {"ts": "3.000200", "user": "U0BOT", "bot_id": "B1", "text": "an answer"},
+                    {"ts": "3.000300", "user": "U0SEB", "text": "<@U0BOT> restart it"},
+                    {"ts": "3.000400", "user": "U0ANA", "subtype": "channel_join", "text": "joined"},
+                ]}),
+            })
+        };
+        let ask = Ask { channel: "C".into(), thread: "1.0".into(), ts: "2.0".into(), user: "U0SEB".into(), team: String::new(), text: String::new(), dm: false, place: String::new(), link: String::new(), files: vec![], shared: String::new() };
+        let got = overheard(&api, &ask, "2.0", None, &["U0SEB".into()]).await.unwrap();
+        assert_eq!(got.said, [("3.000100".to_owned(), "ana".to_owned(), "it's @seb's pod & mine".to_owned())]);
+        assert_eq!((got.me.as_deref(), got.last.as_str()), (Some("U0BOT"), "3.000400"));
+        assert!(later("10.0", "9.9") && later("1798262481.867001", "1798262481.867") && !later("2.0", "2.0"));
+    }
+
+    #[test]
+    fn what_you_type_in_tessel_reads_as_yours_in_slack() {
+        assert_eq!(from_tessel(Some("lfd"), "ship it <!channel>\nplz", 0), "*lfd*, from tessel:\n> ship it &lt;!channel&gt;\n> plz");
+        assert_eq!(from_tessel(None, "", 2), "From tessel:\n_with 2 files, which are in tessel_");
     }
 
     #[test]

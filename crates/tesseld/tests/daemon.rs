@@ -3721,8 +3721,8 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     until(&c, answerer.id, "that turn", |s| s.run_state == RunState::Idle).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(method_calls("chat.stopStream").len(), answers, "what's asked in the app is answered in the app");
+    wait_for("chat.stopStream", answers + 1).await;
+    assert!(method_calls("chat.postMessage").iter().any(|(_, p)| p.iter().any(|(_, v)| v.ends_with("from tessel:\n> say it shorter"))), "what you say in the app, and its answer, are in the thread too");
     let Response::Task { task } = c
         .request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Release the stuck volume".into(), spec: "restart it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(answerer.id), attachments: vec![], land: None, accept: Vec::new(), walk: false })
         .await
@@ -6262,17 +6262,74 @@ async fn your_own_slack_dms_are_chats_with_the_main_agent() {
     until(&c, support, "the end of the turn", |s| s.run_state == RunState::Idle).await;
     c.request(Request::Foreman { repo: String::new(), text: "and the other pod".into(), session: Some(support), fresh: false, attachments: vec![] }).await.unwrap();
     heard_by(&w, support, "and the other pod").await;
-    let puts = || calls.lock().unwrap().iter().filter(|(m, _)| m == "chat.postMessage").count();
-    let before = puts();
-    w.give(support, "says", &delete("mine"));
-    until(&c, support, "a question for the app", |s| s.run_state == RunState::NeedsPermission).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(puts(), before, "asked from the app, leave is given in the app");
+    let told = slack_got(&calls, "chat.postMessage", "and the other pod").await;
+    assert_eq!((told["channel"].as_str(), told["thread_ts"].as_str(), told["text"].as_str()), ("D0ANA", "3.0", "*seb*, from tessel:\n> and the other pod"));
+    w.give(support, "says", &may_i("mine", "Bash", serde_json::json!({"command": "kubectl delete pod api-2"})));
+    slack_got(&calls, "chat.postMessage", "kubectl delete pod api-2").await;
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: support, request_id: tessel_proto::RequestId("mine".into()), decision: PermissionDecision::Deny { message: String::new() } }).await.unwrap();
+    slack_got(&calls, "chat.update", "Denied in tessel.").await;
+    w.give(support, "says", &a_turn("Left it alone."));
+    assert_eq!(slack_got(&calls, "chat.stopStream", "Left it alone.").await["channel"], "D0ANA");
 
     std::fs::write(home.join("profile.json"), r#"{"slack_askers": ["U0ANA", "U0SEB"]}"#).unwrap();
     hub.send(a_dm("U0SEB", "D0SEB", "1.0", "4.0", "still there?")).unwrap();
     slack_got(&calls, "chat.postMessage", "Settings › Agents").await;
     assert!(!heard_by(&w, s, "round it too").await.contains("still there?"), "an account that isn't you any more gets nothing out of it");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn a_slack_thread_reads_the_same_in_tessel_and_in_slack() {
+    use tesseld::support::{Ask, Heard};
+    let thread: Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let said = thread.clone();
+    let api: Arc<dyn tesseld::slack::Api> = Arc::new(move |method: &str, _: &[(&str, String)]| -> Result<serde_json::Value, tesseld::slack::Fail> {
+        Ok(match method {
+            "conversations.replies" => serde_json::json!({"ok": true, "messages": *said.lock().unwrap()}),
+            "auth.test" => serde_json::json!({"ok": true, "user_id": "U0BOT"}),
+            "users.info" => serde_json::json!({"ok": true, "user": {"profile": {"display_name": "ana"}}}),
+            _ => serde_json::json!({"ok": true, "ts": "9.0"}),
+        })
+    });
+    let w = Working::start(move |cfg| cfg.slack = Some(api)).await;
+    std::fs::write(w.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U0SEB"]}"#).unwrap();
+    let c = w.person().await;
+    let ask = |ts: &str, text: &str| HubMsg::SlackHeard(Box::new(Heard::Ask(Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: ts.into(), user: "U0SEB".into(), team: "T0HC".into(), text: text.into(), dm: false, place: String::new(), link: String::new(), files: vec![], shared: String::new() })));
+    w.running.hub.send(ask("1.0", "why is it slow?")).unwrap();
+    let mut chat = None;
+    for _ in 0..500 {
+        chat = list(&c).await.into_iter().find(|x| x.warm);
+        if chat.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let s = chat.expect("its chat").id;
+    heard_by(&w, s, "why is it slow?").await;
+    w.give(s, "says", &a_turn("One pod is stuck."));
+    until(&c, s, "the end of the turn", |s| s.run_state == RunState::Idle).await;
+
+    *thread.lock().unwrap() = vec![
+        serde_json::json!({"ts": "2.0", "user": "U0ANA", "text": "it's the cache, clear it"}),
+        serde_json::json!({"ts": "2.5", "user": "U0BOT", "bot_id": "B1", "text": "One pod is stuck."}),
+    ];
+    subscribe(&c, true, Some(s)).await;
+    let users = async || snapshot(&c, s).await.items.iter().filter_map(|i| if let ItemBody::User { text, .. } = &i.body { Some(text.clone()) } else { None }).collect::<Vec<_>>();
+    for _ in 0..1000 {
+        if users().await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let all = users().await;
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all[1].starts_with("ana replied in the Slack thread:") && all[1].contains("clear it"), "what people say there shows here: {all:?}");
+    assert_eq!(list(&c).await[0].run_state, RunState::Idle, "and starts nothing");
+    assert!(!heard_by(&w, s, "why is it slow?").await.contains("clear it"));
+
+    c.request(Request::Foreman { repo: String::new(), text: "do what ana said".into(), session: Some(s), fresh: false, attachments: vec![] }).await.unwrap();
+    let heard = heard_by(&w, s, "do what ana said").await;
+    assert!(heard.contains("ana: it's the cache, clear it"), "the agent knows what was said meanwhile");
     w.stop().await;
 }
 

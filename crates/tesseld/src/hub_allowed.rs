@@ -208,6 +208,7 @@ impl Hub {
         if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
             agent.answer(&request, &decision);
         }
+        self.answered_in_tessel(session, &request_id.0, true);
         self.apply(session, Input::Answered { request_id, decision }).map(|_| Response::Ack)
     }
 
