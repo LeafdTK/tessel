@@ -518,8 +518,10 @@ pub fn owns(spec: &str) -> Vec<String> {
             let (head, rest) = l.split_once(':')?;
             head.trim().eq_ignore_ascii_case("owns").then_some(rest)
         })
-        .flat_map(|rest| rest.split([',', ';', '`']).map(|p| p.trim().trim_matches(['"', '\'', '.', ' ']).to_owned()).collect::<Vec<_>>())
+        .flat_map(listed)
+        .map(|p| p.trim().trim_matches(['"', '\'', '.', ' ']).to_owned())
         .filter(|p| !p.is_empty() && !p.contains(' ') && (p.contains('/') || p.contains('.')))
+        .flat_map(|p| each_of(&p))
         .collect()
 }
 
@@ -618,18 +620,69 @@ pub fn tough(spec: &str) -> bool {
     spec.lines().any(|l| l.trim().trim_start_matches(['-', '*', ' ']).split_once(':').is_some_and(|(head, why)| head.trim_matches(['*', ' ']).eq_ignore_ascii_case("tough") && !why.trim_matches(['*', ' ']).is_empty()))
 }
 
-fn root(pattern: &str) -> &str {
-    let cut = pattern.find(['*', '?', '[']).unwrap_or(pattern.len());
-    pattern[..cut].trim_end_matches('/')
+fn listed(rest: &str) -> Vec<String> {
+    let (mut out, mut one, mut deep) = (Vec::new(), String::new(), 0usize);
+    for c in rest.chars() {
+        match c {
+            '`' | ';' => {
+                out.push(std::mem::take(&mut one));
+                deep = 0;
+                continue;
+            }
+            ',' if deep == 0 => {
+                out.push(std::mem::take(&mut one));
+                continue;
+            }
+            '{' => deep += 1,
+            '}' => deep = deep.saturating_sub(1),
+            _ => {}
+        }
+        one.push(c);
+    }
+    out.push(one);
+    out
+}
+
+const MOST_SPELLED: usize = 64;
+
+fn each_of(pattern: &str) -> Vec<String> {
+    let mut out = vec![pattern.to_owned()];
+    while let Some(i) = out.iter().position(|p| p.find('{').is_some_and(|a| p[a..].contains('}'))) {
+        let p = out.remove(i);
+        let a = p.find('{').unwrap_or(0);
+        let b = a + p[a..].find('}').unwrap_or(0);
+        for word in p[a + 1..b].split(',') {
+            out.push(format!("{}{}{}", &p[..a], word.trim(), &p[b + 1..]));
+        }
+        if out.len() > MOST_SPELLED {
+            return vec![pattern[..pattern.find('{').unwrap_or(0)].to_owned() + "**"];
+        }
+    }
+    out
+}
+
+fn reach(pattern: &str) -> (&str, Option<&str>) {
+    let Some(cut) = pattern.find(['*', '?']) else { return (pattern.trim_end_matches('/'), None) };
+    let (dir, last) = pattern[..cut].rfind('/').map_or(("", pattern), |i| (&pattern[..i], &pattern[i + 1..]));
+    (dir, (!last.contains('/') && !last.contains("**")).then_some(last))
+}
+
+fn names(glob: &str, name: &str) -> bool {
+    let (start, end) = (glob.find(['*', '?']).unwrap_or(0), glob.rfind(['*', '?']).map_or(0, |i| i + 1));
+    name.starts_with(&glob[..start]) && name.ends_with(&glob[end..])
 }
 
 pub fn overlaps(a: &str, b: &str) -> bool {
-    let (a, b) = (root(a), root(b));
-    if a.is_empty() || b.is_empty() {
-        return true;
+    let under = |x: &str, y: &str| y.is_empty() || x == y || x.strip_prefix(y).is_some_and(|r| r.starts_with('/'));
+    let inside = |(dir, glob): (&str, &str), path: &str| {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        under(dir, path) || (folder == dir && names(glob, name))
+    };
+    match (reach(a), reach(b)) {
+        ((a, None), (b, None)) => under(a, b) || under(b, a),
+        ((a, Some(g)), (b, None)) | ((b, None), (a, Some(g))) => inside((a, g), b),
+        ((a, Some(_)), (b, Some(_))) => a == b,
     }
-    let under = |x: &str, y: &str| x == y || x.strip_prefix(y).is_some_and(|r| r.starts_with('/'));
-    under(a, b) || under(b, a)
 }
 
 pub fn clash<'a>(mine: &[String], theirs: &'a [String]) -> Option<&'a str> {
@@ -646,6 +699,24 @@ mod owns_tests {
         assert_eq!(owns(spec), ["crates/app/src/inspector/", "crates/app/src/yaml.rs"]);
         assert_eq!(owns("- owns: src/a.rs, docs/b.md."), ["src/a.rs", "docs/b.md"]);
         assert!(owns("Nothing about files here: just words").is_empty());
+        assert_eq!(owns("Owns: `src/routes/[org=org]/{jobs,databases}/`, `src/{a,b}.ts`"), ["src/routes/[org=org]/jobs/", "src/routes/[org=org]/databases/", "src/a.ts", "src/b.ts"]);
+    }
+
+    #[test]
+    fn screens_in_folders_of_their_own_are_built_at_the_same_time() {
+        let shell = owns("Owns: `src/routes/[org=org]/+page.svelte`, `src/lib/components/patterns/`, `src/lib/components/*.svelte`");
+        let jobs = owns("Owns: `src/routes/[org=org]/{databases,jobs}/`, `src/lib/components/{database,jobs}/`");
+        let deployments = owns("Owns: `src/routes/[org=org]/{deployments,stacks}/`, `src/lib/components/deployment/`");
+        for (a, b) in [(&shell, &jobs), (&shell, &deployments), (&jobs, &deployments)] {
+            assert_eq!(clash(a, b), None);
+            assert_eq!(clash(b, a), None);
+        }
+        assert!(overlaps("src/lib/components/*.svelte", "src/lib/components/Toast.svelte"));
+        assert!(overlaps("src/lib/components/Toast.svelte", "src/lib/components/*.svelte"));
+        assert!(!overlaps("src/lib/components/*.svelte", "src/lib/components/index.ts"));
+        assert!(overlaps("src/lib/components/*.svelte", "src/lib/"), "a folder holds what's in the folders under it");
+        assert!(overlaps("src/*/a.ts", "src/x/a.ts") && overlaps("src/a*.ts", "src/*.ts"));
+        assert!(overlaps("**", "src/a.ts") && overlaps("*.md", "README.md") && !overlaps("*.md", "docs/a.md"));
     }
 
     #[test]
