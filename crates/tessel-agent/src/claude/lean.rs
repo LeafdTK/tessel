@@ -11,7 +11,7 @@ Then at most 3 short lines: what they should know, and what's left if anything."
 pub const JOB_NOTE: &str = "\n\nWork silently: no narration between tool calls and no preamble. Answer only in the form asked for, as briefly as it allows.";
 
 pub const BASH_CHARS: u32 = 12_000;
-pub const COMPACT_AT: u32 = 200_000;
+pub const COMPACT_AT: u32 = 300_000;
 pub const CACHE_FOR: (&str, &str) = ("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m");
 
 const NEVER: [&str; 11] = ["NotebookEdit", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger", "PushNotification", "DesignSync", "EnterWorktree", "ExitWorktree", "Workflow"];

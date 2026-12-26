@@ -1120,7 +1120,7 @@ mod tests {
         assert_eq!(value_of(&args, "--setting-sources"), Some("project"), "no user CLAUDE.md, skills, plugins or hooks");
         assert!(args.iter().any(|a| a == "--strict-mcp-config"), "no MCP servers but tessel's own");
         assert!(args.iter().any(|a| a == "--exclude-dynamic-system-prompt-sections"));
-        assert_eq!(value_of(&args, "--autocompact"), Some("200000"));
+        assert_eq!(value_of(&args, "--autocompact"), Some("300000"));
         assert_eq!(value_of(&args, "--effort"), None, "a builder thinks as much as its model does");
         let denied: Vec<&str> = value_of(&args, "--disallowedTools").unwrap().split(',').collect();
         for t in ["NotebookEdit", "EnterWorktree", "Workflow"] {
