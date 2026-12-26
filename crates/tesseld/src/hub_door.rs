@@ -43,23 +43,28 @@ pub async fn own_routes(home: &std::path::Path) -> Result<std::collections::BTre
     Ok(routes)
 }
 
-async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, theirs: impl FnOnce() -> Vec<u16> + Send + 'static) -> Result<Found, String> {
+pub(super) async fn listening(block: u16, known: crate::procs::Known, session: SessionId) -> Option<u16> {
+    for port in block..block.saturating_add(BLOCK) {
+        if crate::door::answers(port).await {
+            return Some(port);
+        }
+    }
+    let theirs = move || crate::procs::list(&known).0.into_iter().filter(|p| p.session == Some(session)).flat_map(|p| p.ports).collect::<Vec<u16>>();
+    for port in tokio::task::spawn_blocking(theirs).await.unwrap_or_default() {
+        if crate::door::says_http(port).await {
+            return Some(port);
+        }
+    }
+    None
+}
+
+async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, known: crate::procs::Known, session: SessionId) -> Result<Found, String> {
     let routes = own_routes(&home).await?;
     if let Some(port) = asked {
         return Ok(Found { port: Some(port), running: crate::door::answers(port).await, routes });
     }
-    for port in block..block.saturating_add(BLOCK) {
-        if crate::door::answers(port).await {
-            return Ok(Found { port: Some(port), running: true, routes });
-        }
-    }
-    let others = tokio::task::spawn_blocking(theirs).await.unwrap_or_default();
-    for port in others {
-        if crate::door::says_http(port).await {
-            return Ok(Found { port: Some(port), running: true, routes });
-        }
-    }
-    Ok(Found { port: None, running: false, routes })
+    let port = listening(block, known, session).await;
+    Ok(Found { port, running: port.is_some(), routes })
 }
 
 impl Hub {
@@ -126,8 +131,7 @@ impl Hub {
         let home = self.cfg.paths.home.clone();
         let (block, known, tx) = (self.ports.of(&cwd), self.known_procs(), self.tx.clone());
         tokio::spawn(async move {
-            let theirs = move || crate::procs::list(&known).0.into_iter().filter(|p| p.session == Some(session)).flat_map(|p| p.ports).collect();
-            let found = found(home, block, port, theirs).await;
+            let found = found(home, block, port, known, session).await;
             let _ = tx.send(HubMsg::AppFound { asked, found });
         });
     }
@@ -158,7 +162,7 @@ impl Hub {
         let t = self.tasks.get(&id).filter(|t| t.state == TaskState::Running && tessel_proto::task::hands_on(&t.spec))?;
         let since = self.state_since.get(&id).copied().unwrap_or(t.updated_ms);
         let busy = self.sessions.get(&session).is_some_and(|l| l.state.turn_open());
-        (busy || now_ms().saturating_sub(since) < SETTLES).then_some(id)
+        (busy || self.coming_up(session) || now_ms().saturating_sub(since) < SETTLES).then_some(id)
     }
 
     fn app_opened(&mut self, asked: &Asked, found: Found) -> Result<Response, String> {
@@ -167,28 +171,49 @@ impl Hub {
             None => self.start_app(asked)?,
         };
         let bare = found.routes.is_empty() && !asked.edits;
-        let url = if bare { format!("http://localhost:{port}") } else { self.doors.open(port, &found.routes, asked.session, asked.edits)? };
+        let at = self.task_of(asked.session).and_then(|id| self.tasks.get(&id)).and_then(|t| tessel_proto::task::Start::in_page(&t.spec).or_else(|| t.starts.clone())).map(|s| s.at).unwrap_or_default();
+        let url = if bare { format!("http://localhost:{port}{at}") } else { super::open_state::at_page(self.doors.open(port, &found.routes, asked.session, asked.edits)?, &at) };
         let task = self.task_of(asked.session).filter(|t| self.tasks.get(t).is_some_and(|t| t.tweaks.is_some()));
         Ok(Response::AppLink { url: Some(url), task, port, running: found.running })
     }
 
     fn start_app(&mut self, asked: &Asked) -> Result<u16, String> {
-        let live = self.sessions.get(&asked.session).ok_or("its workspace is gone")?;
-        let cwd = live.state.meta.cwd.clone();
-        let root = live.state.meta.worktree.as_ref().map_or_else(|| cwd.clone(), |w| w.repo.clone());
-        let (ws, root) = (std::path::Path::new(&cwd), std::path::Path::new(&root));
-        let serve = crate::rules::config(ws).serve.or_else(|| crate::rules::config(root).serve);
-        let command = starts_with(&crate::setup::load(ws, root), serve.as_deref())
-            .ok_or("no dev server is running there, and the repository doesn't say how to start one: have its agent start it on $TESSEL_PORT and add [scripts.run.dev] to .tessel/settings.toml, then ask again")?;
-        let port = self.ports.of(&cwd);
-        if self.terms.values().any(|t| t.info.session == Some(asked.session) && t.info.exited.is_none() && t.info.command.first() == Some(&command)) {
-            return Ok(port);
-        }
-        if !asked.may_start {
+        let cwd = self.sessions.get(&asked.session).map(|l| l.state.meta.cwd.clone()).ok_or("its workspace is gone")?;
+        if !asked.may_start && !self.start_running(asked.session) {
             return Err("no dev server is running there: start it on $TESSEL_PORT first, then ask again".into());
         }
-        self.open_term(Some(asked.session), cwd, vec![command], 100, 30, true).map_err(|e| e.message)?;
-        Ok(port)
+        self.app_started(asked.session)?;
+        Ok(self.ports.of(&cwd))
+    }
+
+    fn start_running(&self, session: SessionId) -> bool {
+        self.start_of(session).is_ok_and(|(_, s)| self.running_it(session, &s.run).is_some())
+    }
+
+    fn running_it(&self, session: SessionId, run: &str) -> Option<TermId> {
+        self.terms.iter().find(|(_, t)| t.info.session == Some(session) && t.info.exited.is_none() && t.info.command.first().is_some_and(|c| c == run)).map(|(id, _)| *id)
+    }
+
+    fn start_of(&self, session: SessionId) -> Result<(String, tessel_proto::task::Start), String> {
+        let live = self.sessions.get(&session).ok_or("its workspace is gone")?;
+        let cwd = live.state.meta.cwd.clone();
+        let root = live.state.meta.worktree.as_ref().map_or_else(|| cwd.clone(), |w| w.repo.clone());
+        let task = self.tasks.values().find(|t| t.session == Some(session));
+        let start = super::open_state::how(task, std::path::Path::new(&cwd), std::path::Path::new(&root))
+            .ok_or("no dev server is running there, and the repository doesn't say how to start one: have its agent start it on $TESSEL_PORT and add [scripts.run.dev] to .tessel/settings.toml, then ask again")?;
+        Ok((cwd, start))
+    }
+
+    pub(super) fn app_started(&mut self, session: SessionId) -> Result<(TermId, tessel_proto::task::Start), String> {
+        if self.being_set_up(session) {
+            return Err("its setup script is still running: ask again when it's done".into());
+        }
+        let (cwd, start) = self.start_of(session)?;
+        if let Some(term) = self.running_it(session, &start.run) {
+            return Ok((term, start));
+        }
+        let made = self.open_term(Some(session), cwd, vec![start.run.clone()], 100, 30, true).map_err(|e| e.message)?;
+        Ok((made.id, start))
     }
 }
 

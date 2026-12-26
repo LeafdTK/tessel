@@ -190,6 +190,7 @@ impl Hub {
         t.changes = r.changes;
         t.shots = r.shots;
         t.files = r.files;
+        t.starts = r.starts.or(t.starts.take());
         t.tried = r.tried;
         t.found = r.found;
         t.tokens = r.tokens;

@@ -9,7 +9,7 @@ const UNOPENED: Millis = 2 * 60 * 60 * 1000;
 const MOST_KNOBS: u64 = 64 * 1024;
 const KEPT_ASKS: usize = 30;
 
-const ASK_EVERY: Millis = 5000;
+const ASK_EVERY: Millis = 2000;
 const COMES_UP: Millis = 10 * 60 * 1000;
 
 pub struct Up {
@@ -320,6 +320,7 @@ impl Hub {
     }
 
     pub(super) fn pages_tick(&mut self) {
+        self.openings_tick();
         self.tweaks_tick();
         self.pages_shut_tick();
         let now = now_ms();
@@ -435,8 +436,9 @@ impl Hub {
         let gathered = if t.plan { t.onto.clone() } else { goal.and_then(|g| g.onto.clone()) }.filter(|_| if t.plan { !merged } else { goal.is_some_and(|g| g.landed.is_none()) });
         let branch = gathered.or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
         let about = [t.about.clone().unwrap_or_default(), t.summary.clone().unwrap_or_default()].into_iter().map(|s| s.trim().chars().take(1500).collect::<String>()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+        let start = self.known_start(&id).map(|s| format!("\n\n{}", s.told())).unwrap_or_default();
         let (title, plain, spec) = match download {
-            None => (named("Changes to", &t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title)),
+            None => (named("Changes to", &t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}{start}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title)),
             Some(note) => {
                 let note = if note.trim().is_empty() { String::new() } else { format!("\n\nThey said: {}", note.trim()) };
                 (named("Download of", &t.title), format!("You get {} as a file to open on your computer.", t.title), format!("{}{note}\n\nWhat it's for is “{}”. {about}", tessel_proto::task::BUILDS, t.title))

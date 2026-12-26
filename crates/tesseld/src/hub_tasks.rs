@@ -1,7 +1,7 @@
 use super::*;
 use super::flow::{Fact, Retry};
 use crate::board::{self, Next};
-use tessel_proto::task::{Accept, FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskOption, TaskState};
+use tessel_proto::task::{Accept, FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskOption, TaskState, hands_on};
 
 pub(super) const NOBODY: ClientId = ClientId::MAX;
 
@@ -239,7 +239,7 @@ impl Hub {
             week_share: None,
             also,
             outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None,
-            tweaks: None, worker: None,
+            tweaks: None, starts: None, worker: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -705,18 +705,41 @@ impl Hub {
         let parallel = self.settings.parallel.unwrap_or(if pooled { WORKER_PARALLEL } else { DEFAULT_PARALLEL }) as usize;
         let unready = self.tasks.values().filter(|t| self.unlisted(t)).map(|t| t.id.clone()).collect();
         let at_most = self.settings.parallel.unwrap_or(DEFAULT_PARALLEL).min(DEFAULT_PARALLEL) as usize;
-        let mut here = if pooled { self.tasks.values().filter(|t| t.state.active() && !t.plan && self.worker_for(t).is_none()).count() } else { 0 };
+        let mut here = if pooled { self.tasks.values().filter(|t| t.state.active() && !t.plan && !hands_on(&t.spec) && self.worker_for(t).is_none()).count() } else { 0 };
         for id in board::pick_but(&self.tasks, parallel, &unready) {
             let Some(t) = self.tasks.get(&id) else { continue };
             match self.worker_for(t) {
                 Some((image, vcpus)) => self.place(&id, image, vcpus),
-                None if pooled && !t.plan && here >= at_most => {}
+                None if pooled && !t.plan && !hands_on(&t.spec) && here >= at_most => {}
                 None => {
-                    here += usize::from(!t.plan);
+                    here += usize::from(!t.plan && !hands_on(&t.spec));
                     self.start_task(&id);
                 }
             }
         }
+    }
+
+    pub(super) fn brief_of(&self, t: &Task) -> String {
+        let (repo, mut prompt) = (&t.repo, board::task_prompt(t));
+        prompt.push_str(&crate::accept::step_brief(&t.accept));
+        prompt.push_str(&self.linked_brief(t));
+        if std::path::Path::new(repo).join("AGENTS.md").is_file() {
+            prompt.push_str("\n\nRead AGENTS.md (and the AGENTS.md of each folder you change) before you change anything, and follow it: its generated-files steps, commit scopes and stable interfaces too.");
+        }
+        prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
+        prompt.push_str(&board::taste_brief(&self.cfg.paths.home));
+        prompt.push_str(&crate::design::brief(std::path::Path::new(repo)));
+        prompt.push_str(&crate::lessons::brief(&self.cfg.paths.home, repo));
+        prompt.push_str(&crate::learned::brief(&self.cfg.paths.home, repo, &format!("{} {}", t.title, t.spec)));
+        if t.walk {
+            prompt = walk::walk_prompt(t);
+        }
+        prompt.push_str("\n\n");
+        prompt.push_str(&board::machines(std::path::Path::new(repo)));
+        if let Some(b) = &t.resume {
+            prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which is gone. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
+        }
+        prompt
     }
 
     pub(super) fn start_task(&mut self, id: &str) {
@@ -735,25 +758,7 @@ impl Hub {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, mut prompt) = (t.repo.clone(), t.title.clone(), board::task_prompt(t));
-        prompt.push_str(&crate::accept::step_brief(&t.accept));
-        prompt.push_str(&self.linked_brief(t));
-        if std::path::Path::new(&repo).join("AGENTS.md").is_file() {
-            prompt.push_str("\n\nRead AGENTS.md (and the AGENTS.md of each folder you change) before you change anything, and follow it: its generated-files steps, commit scopes and stable interfaces too.");
-        }
-        prompt.push_str(&format!("\n\n{}", board::steering(&self.cfg.paths.home).trim()));
-        prompt.push_str(&board::taste_brief(&self.cfg.paths.home));
-        prompt.push_str(&crate::design::brief(std::path::Path::new(&repo)));
-        prompt.push_str(&crate::lessons::brief(&self.cfg.paths.home, &repo));
-        prompt.push_str(&crate::learned::brief(&self.cfg.paths.home, &repo, &format!("{} {}", t.title, t.spec)));
-        if t.walk {
-            prompt = walk::walk_prompt(t);
-        }
-        prompt.push_str("\n\n");
-        prompt.push_str(&board::machines(std::path::Path::new(&repo)));
-        if let Some(b) = &t.resume {
-            prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which is gone. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
-        }
+        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), self.brief_of(t));
         let attachments = crate::board::load_attachments(&self.cfg.paths.home, t);
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
@@ -762,7 +767,7 @@ impl Hub {
             goal: Some(title.clone()),
             prompt: Some(prompt),
             attachments,
-            model: Some(if t.walk { self.settings.role("review") } else { f.model.clone().unwrap_or_else(|| self.settings.role(if tessel_proto::task::hands_on(&t.spec) { "page" } else if tessel_proto::task::tough(&t.spec) { "tough" } else { "build" })) }),
+            model: Some(if t.walk { self.settings.role("review") } else { f.model.clone().unwrap_or_else(|| self.settings.role(if hands_on(&t.spec) { "page" } else if tessel_proto::task::tough(&t.spec) { "tough" } else { "build" })) }),
             parent: None,
             fork: None,
             task: Some(id.to_owned()),
@@ -859,6 +864,12 @@ impl Hub {
             self.task_saved(id);
             return;
         }
+        if prompt.is_empty() && hands_on(&self.tasks[id].spec) {
+            self.record(id, Kind::Started, "its setup finished");
+            self.open_page(session);
+            self.task_saved(id);
+            return;
+        }
         self.record(id, Kind::Started, "its setup finished: its agent starts now");
         if let Err(e) = self.send_user(session, cmd_id, prompt, attachments) {
             self.hold(id, FailureClass::Infra, format!("its agent couldn't be started after setup: {}", e.message));
@@ -876,12 +887,12 @@ impl Hub {
                     let folder = std::path::Path::new(&a.repo).file_name().map(|f| f.to_os_string());
                     a.ws = linked.iter().find(|l| std::path::Path::new(l).parent().and_then(|p| p.file_name()).map(|f| f.to_os_string()) == folder).cloned().or(a.ws.take());
                 }
-                let state = t.state;
+                let (state, page) = (t.state, hands_on(&t.spec));
                 if state.finished() {
                     self.interrupt_session(summary.id);
                     self.record(id, Kind::Started, format!("its workspace came after it was {}: its agent was stopped", state.word()));
                 } else {
-                    self.record(id, Kind::Started, format!("its agent started in {}", summary.cwd));
+                    self.record(id, Kind::Started, format!("{} in {}", if page { "its workspace is" } else { "its agent started" }, summary.cwd));
                 }
             }
             Ok(_) => {}
@@ -981,6 +992,7 @@ impl Hub {
             return true;
         }
         self.files_now(&id, session);
+        self.starts_now(&id, session);
         if tessel_proto::task::builds(&self.tasks[&id].spec) {
             self.build_turned(&id, session);
             return true;

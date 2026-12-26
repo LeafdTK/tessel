@@ -7843,6 +7843,8 @@ async fn finished_work_opens_on_its_own_page_is_changed_there_and_lands_when_you
     assert_eq!(again, made, "asked twice, it's the same page");
     let state = page_says(gate, &key, serde_json::json!({"do": "look"})).await;
     assert!(state["title"] == "Changes to Shop page" && state["over"] == false, "{state}");
+    assert_eq!(agents_in(&d, &c, &t).await, 0, "looking at it takes no agent");
+    assert_eq!(task_until(&c, &made, "up", |t| t.only_open() == Some(true)).await.tokens, None);
     assert_eq!(task_until(&c, &made, "there", |_| true).await.state, TaskState::Running, "it waits for you while you look");
 
     let said = serde_json::json!({"do": "say", "text": "make this red instead of green", "at": "/", "size": [1200, 800], "picked": [{"what": "heading “Shop”", "path": "body > h1"}]});
@@ -7862,6 +7864,8 @@ async fn finished_work_opens_on_its_own_page_is_changed_there_and_lands_when_you
         assert!(tokio::time::Instant::now() < by, "{state}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert_eq!(agents_in(&d, &c, &t).await, 1, "your first change starts one");
+    assert!(told("It's running already") && told("The person changes this app from its own page"), "and it hears what it's for");
     commit_in(&c, t.session.unwrap(), "red.txt").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(task_until(&c, &made, "there", |_| true).await.state, TaskState::Running, "one change in, you may have more");
@@ -7937,6 +7941,59 @@ async fn finished_work_is_built_into_a_file_that_downloads_from_a_link() {
     assert!(c.request(ask(&fresh, false)).await.is_err(), "and says why there's nothing");
     let Response::Downloads { files, .. } = c.request(ask(&first.id, false)).await.unwrap() else { panic!() };
     assert_eq!(files.len(), 1, "the one before is still there");
+}
+
+async fn agents_in(d: &Daemon, c: &Client, t: &tessel_proto::task::Task) -> usize {
+    let cwd = PathBuf::from(list(c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+    d.backend.spawned.lock().unwrap().iter().filter(|o| o.cwd == cwd).count()
+}
+
+#[tokio::test]
+async fn work_that_says_how_to_open_it_opens_there_without_an_agent() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"; 4]).await;
+    let repo = task_repo(&d, "many", "[factory]\nmerge = \"auto\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n\n[scripts]\nsetup = \"sleep 1\"\n");
+    let (c, _) = d.client().await;
+    let land = ("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned());
+    d.backend.reviews.lock().unwrap().extend([land.clone(), land]);
+    let Response::Task { task } = c.request(new_task(&repo, "Library", vec![], None)).await.unwrap() else { panic!() };
+    let first = task_until(&c, &task.id, "a workspace", |t| t.session.is_some()).await;
+    let shots = d.cfg.paths.home.join("shots").join(format!("{}-agent", first.session.unwrap()));
+    std::fs::create_dir_all(&shots).unwrap();
+    std::fs::write(shots.join("start"), "exec python3 -m http.server $TESSEL_PORT --bind 127.0.0.1\n/library.html\n").unwrap();
+    commit_in(&c, first.session.unwrap(), "library.html").await;
+    let done = task_until(&c, &task.id, "landed", |t| t.state == TaskState::Landed).await;
+    assert_eq!(done.starts.as_ref().map(|s| s.at.as_str()), Some("/library.html"), "{done:?}");
+
+    let ask = |id: &str| Request::AppLink { task: Some(id.to_owned()), session: None, port: None, close: false, edits: true, routes: vec![] };
+    let (mut made, by) = (task.id.clone(), tokio::time::Instant::now() + Duration::from_secs(20));
+    let url = loop {
+        match c.request(ask(&made)).await.unwrap() {
+            Response::AppLink { url: Some(url), running: true, .. } => break url,
+            Response::AppLink { task, .. } => made = task.unwrap_or(made),
+            other => panic!("{other:?}"),
+        }
+        assert!(tokio::time::Instant::now() < by, "its app never came up");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(url.contains("/library.html?tessel="), "it opens on what was built");
+    let t = task_until(&c, &made, "open", |t| t.session.is_some()).await;
+    assert_eq!(agents_in(&d, &c, &t).await, 0);
+}
+
+#[tokio::test]
+async fn an_app_that_wont_start_goes_to_an_agent_with_what_was_tried() {
+    let d = Daemon::start(&["plain+"; 4]).await;
+    let repo = task_repo(&d, "broken", "[factory]\nmerge = \"auto\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n\n[scripts.run.dev]\ncommand = \"echo no database; exit 3\"\n\n[scripts]\nsetup = \"sleep 1\"\n");
+    let (c, _) = d.client().await;
+    let first = landed_page(&d, &c, &repo).await;
+    let ask = Request::AppLink { task: Some(first.id.clone()), session: None, port: None, close: false, edits: true, routes: vec![] };
+    let Response::AppLink { url: None, task: Some(_), .. } = c.request(ask).await.unwrap() else { panic!() };
+    let by = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !d.backend.written.lock().unwrap().iter().any(|l| l.contains("Tessel tried `echo no database; exit 3`")) {
+        assert!(tokio::time::Instant::now() < by, "nobody looked into it");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test]

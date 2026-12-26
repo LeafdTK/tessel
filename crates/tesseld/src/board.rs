@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tessel_proto::proof::{Proof, Verdict};
-use tessel_proto::task::{Risk, Task, TaskState};
+use tessel_proto::task::{Risk, Task, TaskState, hands_on};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Land {
@@ -175,7 +175,7 @@ pub fn pick(tasks: &BTreeMap<String, Task>, parallel: usize) -> Vec<String> {
 }
 
 pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::collections::HashSet<String>) -> Vec<String> {
-    let mut active = tasks.values().filter(|t| t.state.active()).count();
+    let mut active = tasks.values().filter(|t| t.state.active() && !hands_on(&t.spec)).count();
     let mut per_plan: HashMap<&str, usize> = HashMap::new();
     let mut writing: Vec<String> = Vec::new();
     for t in tasks.values().filter(|t| t.state.active()) {
@@ -186,7 +186,9 @@ pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::
         writing.extend(t.changes.iter().map(|f| f.path.clone()));
     }
     let mut out = Vec::new();
-    for id in ready(tasks) {
+    let (pages, work): (Vec<String>, Vec<String>) = ready(tasks).into_iter().partition(|id| hands_on(&tasks[id].spec));
+    out.extend(pages);
+    for id in work {
         if active >= parallel {
             break;
         }
@@ -744,6 +746,8 @@ pub fn asked_since(t: &Task) -> String {
     format!("\n\nAsked for since then, the newest last. Do what isn't done yet:{asked}")
 }
 
+pub const LEAVE_START: &str = "\n\nWhen people open what you changed in a browser, also write $TESSEL_SHOTS/start, so they can open it later without you: on the first line the one command that starts it on $TESSEL_PORT from a fresh checkout (its install step included, only the app that shows this work, with made-up data if it needs a backend), on the second the path of the page to look at, like /settings.";
+
 pub fn task_prompt(t: &Task) -> String {
     let mut p = t.title.clone();
     if !t.spec.trim().is_empty() {
@@ -753,6 +757,7 @@ pub fn task_prompt(t: &Task) -> String {
     p.push_str(&asked_since(t));
     p.push_str(&format!("\n\n{OWN_IT}"));
     p.push_str("\n\nFor a bug, reproduce it first: with realistic data and load when the report says it errors or takes something down, and in the real runtime when the code runs inside a container. Find the cause before you change anything, and write a test that fails on the base commit and passes with your fix. A test that can't fail proves nothing; never delete or weaken a test to get past a check.\n\nYour last message becomes the pull request's description, for someone who wasn't here. Write it in plain sentences, in this order: what changed and why, in a short paragraph; then `How to try it:` with the steps someone follows to see it working (where to click or what to run, and what they should see). For a bug, end with one line starting `Root cause:` saying what it was.\n\nShow it working. When the change has anything to see (a web page, an app screen, a terminal UI, a chart, a generated file), run it the way a user would and save PNG screenshots of it working into the folder $TESSEL_SHOTS: they go in the pull request, and the reviewer looks at them before anything lands. Pick the tool that fits what you built: for a website, tessel_browser's screenshot saves there by itself, and take a phone-width one too (for example `npx -y playwright@1 screenshot --viewport-size=390,844 <url> \"$TESSEL_SHOTS/<name>-phone.png\"`); for anything else, a simulator, the app's own screenshot command, or a capture of the terminal. Name each file for what it shows. If nothing in the change can be seen, say so in one line.");
+    p.push_str(LEAVE_START);
     p.push_str(&format!("\n\n{}", crate::tryout::NOT_YOURS));
     p.push_str("\n\nWhen your work is done and its checks pass, commit and stop. Tessel pushes it, opens or updates the pull request, and merges it: landing isn't your job, so never report an outcome for work that's done but not merged yet.");
     p.push_str("\n\nIf you find the work is already done, you can't reproduce the problem after trying every way you can (running it, the tests, writing a failing test, the logs or steps in the report), or you're blocked by something only the person can give, commit anything useful and report it with tessel_task op outcome (kind: already_done, cant_reproduce or blocked; text: why, and what you tried; for blocked, start with one line `Needed: ` saying exactly what the person has to give you).\n\nMissing access is not a reason to stop. Use real access when you have it; when you don't (production, a cluster, a third-party account, a secret), build the closest thing yourself and work there: run the service and what it depends on locally (containers, a local database, a local Kubernetes cluster such as kind or k3d with the same networking and ingress as the real one), make your own test accounts, tokens and secrets, and seed realistic data. Report blocked only when even that can't answer the question, and say what you built and why it wasn't enough. If you can only do part of it, commit that part and report kind partial with what's left. It's checked before anyone believes it.");
@@ -813,7 +818,7 @@ mod tests {
     }
 
     fn task(id: &str, state: TaskState, deps: &[&str], at: u64) -> Task {
-        Task { about: None, tweaks: None,
+        Task { about: None, tweaks: None, starts: None,
             id: id.into(),
             title: format!("do {id}"),
             spec: String::new(),
@@ -853,6 +858,23 @@ mod tests {
             created_ms: at,
             updated_ms: at,
         }
+    }
+
+    #[test]
+    fn a_page_someone_opened_never_takes_the_place_of_work() {
+        let mut all: BTreeMap<String, Task> = [task("open", TaskState::Running, &[], 1), task("page", TaskState::Ready, &[], 2), task("a", TaskState::Running, &[], 3), task("b", TaskState::Ready, &[], 4), task("c", TaskState::Ready, &[], 5)].into_iter().map(|t| (t.id.clone(), t)).collect();
+        for id in ["open", "page"] {
+            all.get_mut(id).unwrap().spec = tessel_proto::task::HANDS_ON.into();
+        }
+        assert_eq!(pick(&all, 2), ["page", "b"], "the open page counts for nothing");
+        assert_eq!(pick(&all, 1), ["page"], "and one opens even when every place is taken");
+        let note = |by: &str, text: &str| tessel_proto::task::TaskNote { at_ms: 1, by: by.into(), text: text.into() };
+        let open = all.get_mut("open").unwrap();
+        assert_eq!(open.only_open(), Some(false), "still coming up");
+        open.notes.push(note("tessel", tessel_proto::task::PAGE_UP));
+        assert_eq!(open.only_open(), Some(true));
+        open.notes.push(note("you", "make it red"));
+        assert_eq!(open.only_open(), None, "someone's working on it now");
     }
 
     #[test]

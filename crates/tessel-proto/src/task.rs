@@ -114,6 +114,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tweaks: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts: Option<Start>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -521,10 +523,52 @@ pub fn owns(spec: &str) -> Vec<String> {
         .collect()
 }
 
-pub const HANDS_ON: &str = "The person changes this app from its own page: they open it in their browser, pick things on it, and say what to change or set it by hand. Get it running now: with [scripts.run.dev] in .tessel/settings.toml, or started on $TESSEL_PORT and kept up, with live reload if it has it. Change nothing else yet, and stop with one line once it answers. Each message after that is one change: make exactly that, commit it, and stop. Small ones need no tests and no screenshots.";
+const FROM_ITS_PAGE: &str = "The person changes this app from its own page:";
+
+pub const HANDS_ON: &str = "The person changes this app from its own page: they open it in their browser, pick things on it, and say what to change or set it by hand. Each message from there is one change: make exactly that, commit it, and stop. Small ones need no tests and no screenshots.";
 
 pub fn hands_on(spec: &str) -> bool {
-    spec.starts_with(HANDS_ON)
+    spec.starts_with(FROM_ITS_PAGE)
+}
+
+const STARTS_WITH: &str = "Start it with: ";
+const LOOK_AT: &str = "Look at: ";
+const LONGEST_START: usize = 600;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Start {
+    pub run: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+}
+
+impl Start {
+    pub fn new(run: &str, at: &str) -> Option<Start> {
+        let run = run.trim().trim_matches('`').trim();
+        if run.is_empty() || run.contains(['\n', '\r', '\0']) || run.len() > LONGEST_START {
+            return None;
+        }
+        let at = at.trim().trim_matches('`');
+        let page = at.starts_with('/') && !at.starts_with("//") && at.len() <= 200 && !at.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '#' | '"' | '<' | '>'));
+        Some(Start { run: run.into(), at: if page && at != "/" { at.into() } else { String::new() } })
+    }
+
+    pub fn read(file: &str) -> Option<Start> {
+        let mut lines = file.lines().map(str::trim).filter(|l| !l.is_empty());
+        Start::new(lines.next()?, lines.next().unwrap_or_default())
+    }
+
+    pub fn told(&self) -> String {
+        let at = if self.at.is_empty() { String::new() } else { format!("\n{LOOK_AT}{}", self.at) };
+        format!("{STARTS_WITH}{}{at}", self.run)
+    }
+
+    pub fn in_page(spec: &str) -> Option<Start> {
+        let part = hands_on(spec).then(|| spec.split("\n\n").nth(1))??;
+        let rest = part.strip_prefix(STARTS_WITH)?;
+        let (run, at) = rest.split_once(&format!("\n{LOOK_AT}")).unwrap_or((rest, ""));
+        Start::new(run, at)
+    }
 }
 
 pub const BUILDS: &str = "The person wants to download what this repository makes and open it on their own computer. Build it for release and put what they open in the folder $TESSEL_FILES (make it first): one file for each thing, a folder as a .zip or .tar.gz, each named after the app with its version and the system it's for. Nothing else goes in there, and never a file with secrets in it.\nThey use a Mac with Apple silicon unless this says otherwise, and you're on Linux: Go, Zig, plain Rust and Electron build for a Mac from here, and what runs there needs at least an ad hoc signature (rcodesign can add one). A website is its built files in a .zip. What needs Xcode or Apple's own frameworks (AppKit, SwiftUI) can't be built here: then build for Linux if that runs, or nothing. Never use GitHub Actions for it.\nStart what you built once when this computer can run it. Change nothing in the repository and commit nothing. End with two or three plain lines: what each file is, how to open it, and what you couldn't build and why.";
@@ -533,7 +577,14 @@ pub fn builds(spec: &str) -> bool {
     spec.starts_with(BUILDS)
 }
 
+pub const PAGE_UP: &str = "its app is up";
+
 impl Task {
+    pub fn only_open(&self) -> Option<bool> {
+        let open = self.state == TaskState::Running && hands_on(&self.spec) && !self.notes.iter().any(|n| n.by == "you");
+        open.then(|| self.notes.iter().any(|n| n.text == PAGE_UP))
+    }
+
     pub fn merges(&self) -> bool {
         !self.walk && !builds(&self.spec)
     }
@@ -572,7 +623,7 @@ pub fn clash<'a>(mine: &[String], theirs: &'a [String]) -> Option<&'a str> {
 
 #[cfg(test)]
 mod owns_tests {
-    use super::{clash, overlaps, owns};
+    use super::{HANDS_ON, Start, clash, hands_on, overlaps, owns};
 
     #[test]
     fn a_spec_says_which_files_its_task_changes() {
@@ -590,5 +641,17 @@ mod owns_tests {
         assert!(!overlaps("crates/app/", "crates/core/"));
         assert_eq!(clash(&["src/a.rs".into()], &["src/b.rs".into(), "src/".into()]), Some("src/"));
         assert_eq!(clash(&[], &["src/".into()]), None, "a task that names nothing holds nothing");
+    }
+
+    #[test]
+    fn how_an_app_starts_goes_with_its_page_and_nothing_else_counts_as_it() {
+        let start = Start::read("pnpm i && pnpm --filter ui-docs dev --port $TESSEL_PORT\n/components\n").unwrap();
+        let spec = format!("{HANDS_ON}\n\n{}\n\nWhat's on it is “Library”.", start.told());
+        assert_eq!(Start::in_page(&spec), Some(start));
+        assert_eq!(Start::in_page(&format!("{HANDS_ON}\n\nWhat's on it is “Library”. Start it with: rm")), None);
+        assert_eq!(Start::in_page("Start it with: pnpm dev"), None, "only on a page");
+        assert_eq!(Start::read("pnpm dev\n//evil.example").unwrap().at, "");
+        assert_eq!(Start::read("\n \n"), None);
+        assert!(hands_on("The person changes this app from its own page: they open it in their browser. Get it running now."), "pages opened before still count");
     }
 }

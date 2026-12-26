@@ -138,6 +138,7 @@ pub enum HubMsg {
     Page { session: SessionId, said: serde_json::Value, answer: tokio::sync::oneshot::Sender<serde_json::Value> },
     Linked { wants: files_state::Wants, routes: Result<std::collections::BTreeMap<u16, String>, String> },
     TweakUp { task: String, result: Result<String, String> },
+    PageUp { session: SessionId },
     AppFound { asked: door_state::Asked, found: Result<door_state::Found, String> },
     Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
@@ -420,6 +421,7 @@ pub struct Hub {
     doors: crate::door::Doors,
     pages: HashMap<SessionId, page_state::Page>,
     tweaks_up: HashMap<String, page_state::Up>,
+    openings: HashMap<SessionId, open_state::Opening>,
     pages_shut: HashSet<String>,
     /// the account's usage limits, as an agent last said them.
     usage: Vec<tessel_proto::UsageWindow>,
@@ -626,6 +628,7 @@ impl Hub {
             doors,
             pages: HashMap::new(),
             tweaks_up: HashMap::new(),
+            openings: HashMap::new(),
             pages_shut: HashSet::new(),
             browser,
             browser_watch: HashMap::new(),
@@ -1144,6 +1147,7 @@ impl Hub {
             }
             HubMsg::Linked { wants, routes } => self.linked(wants, routes),
             HubMsg::TweakUp { task, result } => self.tweak_up(&task, result),
+            HubMsg::PageUp { session } => self.page_up(session),
             HubMsg::AppFound { asked, found } => self.app_found(asked, found),
             HubMsg::ProofIdle { session } => {
                 self.proving.remove(&session);
@@ -1219,6 +1223,9 @@ impl Hub {
             }
             HubMsg::WorktreeReady { client, id, mut create, result, setup } => {
                 let task = create.task.clone();
+                if task.as_ref().and_then(|t| self.tasks.get(t)).is_some_and(|t| tessel_proto::task::hands_on(&t.spec)) {
+                    create.prompt = None;
+                }
                 let held = (task.is_some() && setup.is_some()).then(|| (create.cmd_id, create.prompt.take().unwrap_or_default(), std::mem::take(&mut create.attachments)));
                 let result = result.and_then(|made| {
                     // a fork's worktree is of the parent's repository, whichever folder it was made from.
@@ -3036,6 +3043,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     }
 
     pub(super) fn send_user(&mut self, session: SessionId, cmd_id: Uuid, text: String, attachments: Vec<Attachment>) -> Result<(), RpcError> {
+        let said = !text.trim().is_empty() || !attachments.is_empty();
+        let text = if said { self.with_its_brief(session, text) } else { text };
+        self.send_as_is(session, cmd_id, text, attachments)
+    }
+
+    pub(super) fn send_as_is(&mut self, session: SessionId, cmd_id: Uuid, text: String, attachments: Vec<Attachment>) -> Result<(), RpcError> {
         if text.trim().is_empty() && attachments.is_empty() {
             return Err(RpcError::new(ErrorCode::Invalid, "empty message"));
         }
@@ -4334,6 +4347,8 @@ mod door_state;
 pub mod files_state;
 #[path = "hub_page.rs"]
 mod page_state;
+#[path = "hub_open.rs"]
+mod open_state;
 
 #[path = "hub_goals.rs"]
 mod goals_state;
