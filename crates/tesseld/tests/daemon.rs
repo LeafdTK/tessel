@@ -6912,7 +6912,8 @@ async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     assert_eq!((made.goal.as_str(), Path::new(&made.cwd)), ("hi", d.cfg.apps.as_path()), "a chat is called what it's about");
     let tools = d.backend.spawned.lock().unwrap()[0].tools.clone().unwrap();
     assert!(tools.note.contains(&format!("Your name is {}. You run the software factory on this machine", tessel_proto::MAIN_AGENT)), "{}", tools.note);
-    assert!(tools.note.contains("one or two short sentences") && tools.note.contains("Never a report nobody asked for"), "{}", tools.note);
+    assert!(tools.note.contains("you do yourself, in this chat") && tools.note.contains("Never file a task to find something out") && tools.note.contains("never a report nobody asked for"), "{}", tools.note);
+    assert!(tools.note.contains(&format!("{}/<repository>/<branch>", d.cfg.paths.workspaces.display())) && !tools.note.contains("{copies}"), "{}", tools.note);
     assert!(tools.note.contains(&format!("- shop ({})", shop.display())) && !tools.note.contains("just-a-folder"), "{}", tools.note);
     assert!(tools.env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "everywhere"));
     assert!(!d.backend.spawned.lock().unwrap()[0].env.iter().any(|(k, _)| k == "TESSEL_PORT"), "it has no app of its own to serve");

@@ -204,7 +204,7 @@ pub fn follow_up(asker: &str, ask: &str) -> String {
 pub const FROM_SLACK: &str = "\n\nThis chat is a direct message in Slack. The person is probably on their phone, away from tessel's window, and sees only the last message of each of your turns, so:
 - Put everything they need in that message. Short plain markdown works: bold, lists, code. No headings, no tables.
 - A question goes in that message too, one at a time, with the answer you'd pick. The question tools don't reach them.
-- Looking around and filing work is free. Merging or dropping work, making a repository, changing settings, and any command that does more than look wait for them to press Approve in Slack: ask for one at a time, and only when it's needed.
+- Looking around, investigating and filing work is free, and what you can find out you find out yourself. A change to code goes to a task from here, however small: making it yourself would have them approve every step. Merging or dropping work, making a repository, changing settings, and any command that does more than look wait for them to press Approve in Slack: ask for one at a time, and only when it's needed.
 - When work they asked for opens a pull request or gets merged, tessel posts the link here by itself. Don't repeat it.
 - To show them something, use tessel_task op slack: files (paths of pictures or files here) or id (a task, for its screenshots), with text as the caption. A picture says more than a description.
 - When they want to see or try it, give them the link from op link.
