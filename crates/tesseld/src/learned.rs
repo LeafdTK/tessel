@@ -8,6 +8,7 @@ const READ: usize = 60;
 const NEW: usize = 6;
 const KEPT: usize = 80;
 const TOLD: usize = 6;
+const NEARBY: usize = 12;
 const LINE: usize = 320;
 
 pub struct Back {
@@ -38,7 +39,7 @@ fn short(s: &str, most: usize) -> String {
 pub fn gather<'a>(steps: impl Iterator<Item = &'a Task>) -> Vec<Back> {
     let mut out: Vec<Back> = Vec::new();
     for t in steps {
-        for n in t.notes.iter().filter(|n| n.by == "tessel" && (n.text.starts_with(crate::board::SENT_BACK) || n.text.contains(": sent back to fix") || n.text.starts_with("the walk found "))) {
+        for n in t.notes.iter().filter(|n| n.by == "tessel" && (n.text.starts_with(crate::board::SENT_BACK) || n.text.starts_with(crate::board::ALSO) || n.text.contains(": sent back to fix") || n.text.starts_with("the walk found "))) {
             let said = short(&n.text, 500);
             if !out.iter().any(|b| b.task == t.id && b.said == said) {
                 out.push(Back { task: t.id.clone(), title: t.title.clone(), said });
@@ -48,6 +49,20 @@ pub fn gather<'a>(steps: impl Iterator<Item = &'a Task>) -> Vec<Back> {
     let extra = out.len().saturating_sub(READ);
     out.drain(..extra);
     out
+}
+
+pub fn siblings<'a>(steps: impl Iterator<Item = &'a Task>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for b in gather(steps).into_iter().rev() {
+        let said = [crate::board::SENT_BACK, crate::board::ALSO].iter().find_map(|p| b.said.strip_prefix(p)).unwrap_or_else(|| b.said.split_once("): ").map_or(b.said.as_str(), |(_, what)| what));
+        if !lines.iter().any(|l| l.ends_with(said)) && lines.len() < NEARBY {
+            lines.push(format!("- “{}”: {said}", short(&b.title, 60)));
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("\n\nWhat other steps of this goal were sent back for, the newest first. Make sure none of it is true of your work before you stop. Their files are still theirs:\n{}", lines.join("\n"))
 }
 
 pub fn prompt(goal: &str, backs: &[Back], known: &[Learned]) -> Option<String> {
@@ -156,6 +171,16 @@ mod tests {
     fn step(id: &str, notes: &[(&str, &str)]) -> Task {
         let notes: Vec<_> = notes.iter().map(|(by, text)| serde_json::json!({"at_ms": 1, "by": by, "text": text})).collect();
         serde_json::from_value(serde_json::json!({"id": id, "title": "Package it", "repo": "/r", "state": "landed", "created_ms": 1, "updated_ms": 1, "notes": notes})).unwrap()
+    }
+
+    #[test]
+    fn a_step_hears_what_tripped_the_others_once_each() {
+        let docker = "failed, 1 blocking: sent back to fix (1 of 3): the Docker build can't resolve melt";
+        let steps = [step("t1", &[("tessel", docker), ("tessel", "sent back by the reviewer: the focus ring is gone")]), step("t2", &[("tessel", docker), ("tessel", "in final review"), ("you", "sent back by the reviewer: not tessel's words")])];
+        let said = siblings(steps.iter());
+        assert_eq!(said.matches("can't resolve melt").count(), 1, "{said}");
+        assert!(said.contains("”: the focus ring is gone") && said.contains("”: the Docker build") && !said.contains("in final review") && !said.contains("not tessel's"), "{said}");
+        assert_eq!(siblings([step("t3", &[])].iter()), "");
     }
 
     fn answer(new: serde_json::Value, again: &[&str]) -> String {

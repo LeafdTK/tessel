@@ -4568,6 +4568,54 @@ async fn a_green_pull_request_left_waiting_in_a_repo_that_merges_itself_gets_mer
 }
 
 #[tokio::test]
+async fn a_check_that_fails_on_the_base_too_never_sends_the_work_back() {
+    let d = Daemon::start(&["plain"]).await;
+    let repo = auto_repo(&d);
+    fake_gh(&repo, r#"at="$(git rev-parse --path-format=absolute --git-common-dir)"
+case "$*" in
+"pr view https"*) cat "$at/pr.json";;
+"api repos/acme/shop --jq .default_branch") echo main;;
+"api -X GET repos/acme/shop/commits -f sha=feat/ui"*) echo aaa;;
+"api -X GET repos/acme/shop/commits -f sha=main"*) printf 'bbb\nccc\n';;
+"api -X GET repos/acme/shop/commits/ccc/check-runs -f check_name=audit") echo '{"check_runs":[{"conclusion":"failure","details_url":"https://github.com/acme/shop/actions/runs/5/job/50"}]}';;
+"api -X GET repos/acme/shop/commits/"*) echo '{"check_runs":[]}';;
+"run view --job 50 "*) printf 'audit\tRun\t2026-01-01T10:00:00.1Z high: parse5 took 3s\n';;
+"run view --job 60 "*) printf 'audit\tRun\t2026-01-02T10:00:00.1Z high: parse5 took 4s\n';;
+"run view --job 61 "*) printf 'audit\tRun\t2026-01-02T10:00:00.1Z high: parse5 took 4s\naudit\tRun\t2026-01-02T10:00:00.1Z high: left-pad\n';;
+*) echo "unexpected: $*" >&2; exit 1;;
+esac"#);
+    let says = |job: u32, more: &str| std::fs::write(repo.join(".git/pr.json"), format!(r#"{{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"feat/ui","statusCheckRollup":[{{"name":"audit","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/acme/shop/actions/runs/6/job/{job}"}}{more}]}}"#)).unwrap();
+    use tesseld::ci::{Ci, poll_ours};
+    let url = "https://github.com/acme/shop/pull/7";
+    says(60, "");
+    assert_eq!(poll_ours(&repo, url, &[]).await.unwrap(), (Ci::Passed, vec!["audit".to_owned()]));
+    says(60, r#",{"name":"test","status":"IN_PROGRESS","conclusion":""}"#);
+    assert_eq!(poll_ours(&repo, url, &[]).await.unwrap().0, Ci::Pending, "what's still running is waited for");
+    says(61, "");
+    assert!(matches!(poll_ours(&repo, url, &[]).await.unwrap().0, Ci::Failed(f) if f.len() == 1), "a problem only this change has goes back to it");
+}
+
+#[tokio::test]
+async fn a_round_that_fails_comes_back_with_what_the_final_reviewer_would_have_said_next() {
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n");
+    d.backend.reviews.lock().unwrap().extend([
+        ("one thing only: correctness".to_owned(), "```json\n[{\"file\":\"b.txt\",\"line\":1,\"severity\":\"block\",\"title\":\"Counts from zero\",\"why\":\"it starts at 0\"}]\n```".to_owned()),
+        ("Other reviewers reported".to_owned(), "```json\n[{\"n\":0,\"real\":true}]\n```".to_owned()),
+        ("final reviewer".to_owned(), "```json\n{\"decision\": \"change\", \"why\": \"The focus ring is gone.\", \"change\": \"1. Put the ring back.\"}\n```".to_owned()),
+    ]);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    let back = task_until(&c, &task.id, "sent back", |t| t.notes.iter().any(|n| n.text.contains(": sent back to fix"))).await;
+    assert!(back.notes.iter().any(|n| n.text.ends_with("wants more: The focus ring is gone.")), "{:?}", back.notes);
+    let written = d.backend.written.lock().unwrap().clone();
+    assert!(written.iter().any(|l| l.contains("Counts from zero") && l.contains("Put the ring back")), "one message with all of it");
+    assert!(d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("The agent already gets everything below")), "and the reviewer knows what the agent is told already");
+}
+
+#[tokio::test]
 async fn merging_on_github_finishes_a_task_whether_it_was_ready_or_still_asking() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start_with(&["plain+"], |c| c.pr_every = Duration::from_millis(80)).await;

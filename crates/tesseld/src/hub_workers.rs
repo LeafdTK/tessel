@@ -104,11 +104,17 @@ impl Hub {
         if !t.walk {
             sent.spec.push_str(&crate::lessons::brief(&self.cfg.paths.home, &t.repo));
             sent.spec.push_str(&crate::learned::brief(&self.cfg.paths.home, &t.repo, &format!("{} {}", t.title, t.spec)));
+            sent.spec.push_str(&self.tripped(&t));
         }
         if let Some(fleet) = &self.fleet {
             let _ = fleet.send(Cmd::Place { task: Box::new(sent), image, vcpus, notes_before: t.notes.len() });
         }
         self.maybe_warm(&t.repo, false);
+    }
+
+    pub(super) fn tripped(&self, t: &Task) -> String {
+        let steps = self.tasks.values().filter(|o| t.parent.is_some() && o.parent == t.parent && o.id != t.id);
+        crate::learned::siblings(steps)
     }
 
     pub(super) fn placed_act(&mut self, id: &str, act: &TaskAct) -> Option<Result<Response, RpcError>> {

@@ -740,6 +740,7 @@ impl Hub {
         prompt.push_str(&crate::design::brief(std::path::Path::new(repo)));
         prompt.push_str(&crate::lessons::brief(&self.cfg.paths.home, repo));
         prompt.push_str(&crate::learned::brief(&self.cfg.paths.home, repo, &format!("{} {}", t.title, t.spec)));
+        prompt.push_str(&self.tripped(t));
         if t.walk {
             prompt = walk::walk_prompt(t);
         }
