@@ -84,6 +84,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl task pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
   tesselctl task link ID [PORT] [--share] [--close]   a page of its app you can change things on; --share only shows it
+  tesselctl task download ID [--fresh]   what it makes, as a file to open here; --fresh builds it again
   tesselctl task due ID DATE                when it should be done: 2026-12-24, friday, 3d, or none
   tesselctl task clear [ID…]                take finished work off the board (or just these) (it stays in your history)
   tesselctl task events [ID] [--since N] [--limit N] [--follow] [--json]
@@ -964,6 +965,28 @@ async fn run() -> anyhow::Result<()> {
                         n += 1;
                     }
                     println!("cleared {n} finished task(s) from the board");
+                }
+                "download" => {
+                    let id = args.next("a task")?;
+                    let mut fresh = args.flag("--fresh");
+                    let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
+                    let mut task = one_task(&tasks, &id)?.id.clone();
+                    loop {
+                        match client.request(Request::Download { task: task.clone(), fresh, note: String::new() }).await? {
+                            Response::Downloads { task: Some(made), .. } => {
+                                if made != task {
+                                    eprintln!("being built, as task {made}. You can stop waiting: ask again later");
+                                }
+                                (task, fresh) = (made, false);
+                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            }
+                            Response::Downloads { files, .. } => {
+                                println!("{}", downloads(&files));
+                                break;
+                            }
+                            _ => bail!("unexpected reply"),
+                        }
+                    }
                 }
                 "link" => {
                     let id = args.next("a task")?;
@@ -2580,6 +2603,20 @@ pub(crate) fn one_task<'a>(tasks: &'a [tessel_proto::task::Task], want: &str) ->
         [t] => Ok(t),
         [] => bail!("no task {want}"),
         _ => bail!("{want} matches {} tasks: give more of its id", hits.len()),
+    }
+}
+
+pub(crate) fn downloads(files: &[tessel_proto::Download]) -> String {
+    files.iter().map(|f| format!("{}\n{}, {:.1} MB, built {}", f.url, f.name, f.size as f64 / 1048576., ago(f.at_ms))).collect::<Vec<_>>().join("\n\n")
+}
+
+fn ago(at_ms: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    match now.saturating_sub(at_ms) / 60_000 {
+        0 => "just now".into(),
+        m if m < 60 => format!("{m} min ago"),
+        m if m < 48 * 60 => format!("{} h ago", m / 60),
+        m => format!("{} days ago", m / 1440),
     }
 }
 

@@ -7873,3 +7873,41 @@ async fn a_page_opened_and_left_as_it_was_leaves_nothing_behind_and_only_escher_
     let (next, ..) = link_to_change(&c, &first.id).await;
     assert_ne!(next, made, "the page opens again from the work itself");
 }
+
+#[tokio::test]
+async fn finished_work_is_built_into_a_file_that_downloads_from_a_link() {
+    use tessel_proto::task::{TaskState, builds};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let d = Daemon::start(&["plain+"; 5]).await;
+    let repo = site_repo(&d);
+    let (c, _) = d.client().await;
+    let first = landed_page(&d, &c, &repo).await;
+    let before = git(&repo, &["rev-parse", "main"]);
+    let ask = |task: &str, fresh| Request::Download { task: task.to_owned(), fresh, note: "for my Mac".into() };
+    let Response::Downloads { files, task: Some(made) } = c.request(ask(&first.id, false)).await.unwrap() else { panic!() };
+    assert!(files.is_empty() && made != first.id);
+    let t = task_until(&c, &made, "a workspace", |t| t.session.is_some()).await;
+    assert!(t.title == "Download of Shop page" && builds(&t.spec) && t.spec.contains("They said: for my Mac"), "{t:?}");
+    let Response::Downloads { task: Some(again), .. } = c.request(ask(&first.id, false)).await.unwrap() else { panic!() };
+    assert_eq!(again, made, "asked twice, built once");
+    let out = d.cfg.paths.home.join("files").join(format!("{}-agent", t.session.unwrap()));
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("shop-1.0-mac-arm64.zip"), "the app").unwrap();
+    let done = task_until(&c, &made, "built", |t| t.state == TaskState::Landed).await;
+    assert!(done.files.len() == 1 && done.pr.is_none() && done.summary.is_some(), "{done:?}");
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before, "nothing is merged");
+    let Response::Downloads { files, task: None } = c.request(ask(&first.id, false)).await.unwrap() else { panic!() };
+    let (at, path) = files[0].url.strip_prefix("http://localhost:").unwrap().split_once('/').unwrap();
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", at.parse::<u16>().unwrap())).await.unwrap();
+    tcp.write_all(format!("GET /{path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut got = String::new();
+    tcp.read_to_string(&mut got).await.unwrap();
+    assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("the app"), "{got}");
+    let Response::Downloads { task: Some(fresh), .. } = c.request(ask(&first.id, true)).await.unwrap() else { panic!() };
+    assert_ne!(fresh, made, "asked for a fresh one, it's built again");
+    let empty = task_until(&c, &fresh, "waiting", |t| t.state == TaskState::Review).await;
+    assert!(empty.ask.is_some());
+    assert!(c.request(ask(&fresh, false)).await.is_err(), "and says why there's nothing");
+    let Response::Downloads { files, .. } = c.request(ask(&first.id, false)).await.unwrap() else { panic!() };
+    assert_eq!(files.len(), 1, "the one before is still there");
+}

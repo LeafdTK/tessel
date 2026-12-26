@@ -376,6 +376,7 @@ pub struct Shell {
     pub(crate) stage_open: HashSet<String>,
     pub(crate) goal: goal::GoalView,
     pub(crate) app_wanted: Option<task_page::AppWanted>,
+    pub(crate) file_wanted: Option<String>,
     pub(crate) left: dock::Left,
     pub(crate) stage_swatch: Option<usize>,
     pub(crate) board_issues: Option<(String, Result<Vec<tessel_proto::task::IssueInfo>, String>)>,
@@ -1045,6 +1046,7 @@ impl Shell {
             stage_open: HashSet::new(),
             goal: Default::default(),
             app_wanted: None,
+            file_wanted: None,
             left: Default::default(),
             stage_shot: None,
             stage_swatch: None,
@@ -1590,6 +1592,7 @@ impl Shell {
                 }
             }
             UiEvent::Answer { tag: "goal.log", result } => self.goal_log_answer(result),
+            UiEvent::Answer { tag: "built.file", result } => self.built_answer(result, cx),
             UiEvent::Answer { tag: "app.link", result } => self.app_link_answer(result, cx),
             UiEvent::Answer { tag: "goal.look", result } => self.goal_look_answer(result, cx),
             UiEvent::Answer { tag: "goal.lessons", result } => self.goal_lessons_answer(result),

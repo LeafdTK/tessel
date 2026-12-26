@@ -23,6 +23,7 @@ const OURS: &str = "/__tessel/";
 const BAR: &str = include_str!("bar.js");
 const BAR_TAG: &str = "<script src=\"/__tessel/bar.js\"></script>";
 const MOST_SAID: usize = 256 * 1024;
+const HANDED: usize = 256 * 1024;
 
 type Body = BoxBody<Bytes, hyper::Error>;
 pub type Ask = Arc<dyn Fn(SessionId, serde_json::Value) -> tokio::sync::oneshot::Receiver<serde_json::Value> + Send + Sync>;
@@ -38,6 +39,8 @@ struct Door {
     session: Option<SessionId>,
     #[serde(default)]
     here: bool,
+    #[serde(default)]
+    files: Option<PathBuf>,
 }
 
 impl Door {
@@ -50,6 +53,24 @@ pub struct Doors {
     home: PathBuf,
     ask: Ask,
     open: Vec<(Door, tokio::task::AbortHandle)>,
+}
+
+type Offered = BTreeMap<String, PathBuf>;
+
+pub fn safe(name: &str) -> String {
+    let flat: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+') { c } else { '-' }).collect();
+    let flat = flat.trim_start_matches(['.', '-']);
+    if flat.is_empty() { "file".into() } else { flat.chars().rev().take(120).collect::<Vec<_>>().into_iter().rev().collect() }
+}
+
+fn offered(at: &Path) -> Offered {
+    std::fs::read(at).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_private(at: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(at)?.write_all(bytes)
 }
 
 fn kept(home: &Path) -> PathBuf {
@@ -80,14 +101,48 @@ impl Doors {
     }
 
     fn save(&self) -> Result<(), String> {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
         let all: Vec<&Door> = self.open.iter().map(|(d, _)| d).collect();
-        let write = || -> std::io::Result<()> {
-            let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(kept(&self.home))?;
-            f.write_all(&serde_json::to_vec(&all)?)
+        let bytes = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
+        write_private(&kept(&self.home), &bytes).map_err(|e| format!("couldn't keep the link: {e}"))
+    }
+
+    fn gate(&mut self, routes: &BTreeMap<u16, String>) -> Result<u16, String> {
+        if routes.is_empty() {
+            return Ok(std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map_err(|e| format!("couldn't open a port for the link: {e}"))?.port());
+        }
+        let free = |doors: &Doors| routes.keys().find(|g| !doors.open.iter().any(|(d, _)| d.gate == **g)).copied();
+        if let Some(g) = free(self) {
+            return Ok(g);
+        }
+        let oldest = self.open.iter().find(|(d, _)| routes.contains_key(&d.gate) && d.files.is_none()).map(|(d, _)| d.gate).ok_or("this computer has no public address")?;
+        self.shut(|d| d.gate == oldest);
+        free(self).ok_or_else(|| "this computer has no public address".into())
+    }
+
+    pub fn file(&mut self, routes: &BTreeMap<u16, String>, path: &Path, name: &str) -> Result<String, String> {
+        let here = routes.is_empty();
+        let list = self.home.join("downloads.json");
+        let mut all = offered(&list);
+        all.retain(|_, p| p.is_file());
+        let key = match all.iter().find(|(_, p)| *p == path).map(|(k, _)| k.clone()) {
+            Some(k) => k,
+            None => tessel_remote::ws::new_token().map_err(|e| e.to_string())?,
         };
-        write().map_err(|e| format!("couldn't keep the link: {e}"))
+        all.insert(key.clone(), path.to_owned());
+        write_private(&list, &serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| format!("couldn't keep the link: {e}"))?;
+        let up = self.open.iter().find(|(d, job)| d.files.is_some() && d.here == here && (here || routes.contains_key(&d.gate)) && !job.is_finished()).map(|(d, _)| d.gate);
+        let gate = match up {
+            Some(g) => g,
+            None => {
+                self.shut(|d| d.files.is_some());
+                let gate = self.gate(routes)?;
+                self.start(Door { port: 0, gate, key: String::new(), pen: String::new(), session: None, here, files: Some(list) });
+                self.save()?;
+                gate
+            }
+        };
+        let at = if here { format!("http://localhost:{gate}") } else { routes.get(&gate).cloned().ok_or("this computer has no public address")? };
+        Ok(format!("{}/{key}/{}", at.trim_end_matches('/'), safe(name)))
     }
 
     pub fn open(&mut self, port: u16, routes: &BTreeMap<u16, String>, session: SessionId, edits: bool) -> Result<String, String> {
@@ -100,22 +155,10 @@ impl Doors {
         if let Some((d, at)) = self.open.iter().filter(|(d, job)| d.port == port && d.session == Some(session) && !job.is_finished()).find_map(|(d, _)| at(d).map(|at| (d, at))) {
             return Ok(link(d, &at));
         }
-        self.shut(|d| d.port == port);
-        let gate = if here {
-            std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map_err(|e| format!("couldn't open a port for the link: {e}"))?.port()
-        } else {
-            let free = |doors: &Doors| routes.keys().find(|g| !doors.open.iter().any(|(d, _)| d.gate == **g)).copied();
-            match free(self) {
-                Some(g) => g,
-                None => {
-                    let oldest = self.open.iter().find(|(d, _)| routes.contains_key(&d.gate)).map(|(d, _)| d.port).ok_or("this computer has no public address")?;
-                    self.shut(|d| d.port == oldest);
-                    free(self).ok_or("this computer has no public address")?
-                }
-            }
-        };
+        self.shut(|d| d.port == port && d.files.is_none());
+        let gate = self.gate(routes)?;
         let key = || tessel_remote::ws::new_token().map_err(|e| e.to_string());
-        let door = Door { port, gate, key: key()?, pen: key()?, session: Some(session), here };
+        let door = Door { port, gate, key: key()?, pen: key()?, session: Some(session), here, files: None };
         let at = at(&door).ok_or("this computer has no public address")?;
         let url = link(&door, &at);
         self.start(door);
@@ -136,7 +179,7 @@ impl Doors {
     }
 
     pub fn close(&mut self, port: Option<u16>) -> Result<usize, String> {
-        let n = self.shut(|d| port.is_none_or(|p| d.port == p));
+        let n = self.shut(|d| d.files.is_none() && port.is_none_or(|p| d.port == p));
         self.save()?;
         Ok(n)
     }
@@ -326,7 +369,43 @@ fn from_local(headers: &mut HeaderMap, port: u16) {
     headers.insert("x-robots-tag", HeaderValue::from_static("noindex"));
 }
 
+async fn handed(list: &Path, req: &Request<Incoming>) -> Response<Body> {
+    let gone = || page(404, "This download is gone. Ask for a new link.", false);
+    let path = req.uri().path();
+    let key = path.trim_start_matches('/').split('/').next().unwrap_or_default();
+    let Some(at) = offered(list).into_iter().find(|(k, _)| tessel_remote::ws::same(key, k)).map(|(_, p)| p) else { return gone() };
+    if !matches!(*req.method(), Method::GET | Method::HEAD) {
+        return page(405, "This is a download.", false);
+    }
+    let Ok(file) = tokio::fs::File::open(&at).await else { return gone() };
+    let Some(size) = file.metadata().await.ok().filter(std::fs::Metadata::is_file).map(|m| m.len()) else { return gone() };
+    let name = safe(path.rsplit('/').next().unwrap_or_default());
+    let mut r = if *req.method() == Method::HEAD {
+        plain(200, "application/octet-stream", "")
+    } else {
+        let parts = futures_util::stream::unfold(file, |mut f| async move {
+            use tokio::io::AsyncReadExt as _;
+            let mut b = vec![0; HANDED];
+            let n = f.read(&mut b).await.ok().filter(|n| *n > 0)?;
+            b.truncate(n);
+            Some((Ok(hyper::body::Frame::data(Bytes::from(b))), f))
+        });
+        let mut r = plain(200, "application/octet-stream", "");
+        *r.body_mut() = http_body_util::StreamBody::new(parts).boxed();
+        r
+    };
+    for (k, v) in [(header::CONTENT_LENGTH, size.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()), (header::REFERRER_POLICY, "no-referrer".to_owned())] {
+        if let Ok(v) = HeaderValue::from_str(&v) {
+            r.headers_mut().insert(k, v);
+        }
+    }
+    r
+}
+
 async fn answer(door: &Door, ask: &Ask, mut req: Request<Incoming>) -> Response<Body> {
+    if let Some(list) = &door.files {
+        return handed(list, &req).await;
+    }
     let edits = |key: &str| !door.pen.is_empty() && tessel_remote::ws::same(key, &door.pen);
     let opens = |key: &str| edits(key) || tessel_remote::ws::same(key, &door.key);
     let path = req.uri().path_and_query().map(|p| p.as_str().to_owned()).unwrap_or_else(|| "/".into());
@@ -553,6 +632,32 @@ mod tests {
         assert!(heard.starts_with("HTTP/1.1 200") && heard.contains(r#""heard":"red""#) && heard.contains(&chat().to_string()), "{heard}");
         assert!(say(edits, "content-length: 14\n").await.starts_with("HTTP/1.1 404"), "another site's form can't say anything");
         assert!(!say(sees, "x-tessel-page: 1\ncontent-length: 14\n").await.contains("heard"), "seeing isn't changing");
+    }
+
+    #[tokio::test]
+    async fn a_file_downloads_whole_from_its_own_link_and_from_no_other() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("7-app 1.0.zip");
+        std::fs::write(&file, "z".repeat(700_000)).unwrap();
+        std::fs::write(home.path().join("secret"), "no").unwrap();
+        let mut doors = Doors::resume(home.path(), nobody());
+        let url = doors.file(&BTreeMap::new(), &file, "app 1.0.zip").unwrap();
+        assert_eq!(doors.file(&BTreeMap::new(), &file, "app 1.0.zip").unwrap(), url, "the same file keeps its link");
+        let (gate, path) = url.strip_prefix("http://localhost:").unwrap().split_once('/').unwrap();
+        let gate: u16 = gate.parse().unwrap();
+        assert!(path.ends_with("/app-1.0.zip"), "{url}");
+        let get = |how: &'static str, path: String| async move { ask(gate, &format!("{how} /{path} HTTP/1.1\nhost: localhost\nconnection: close\n\n")).await };
+        let got = get("GET", path.to_owned()).await;
+        assert!(got.starts_with("HTTP/1.1 200") && got.contains("content-length: 700000") && got.contains("attachment; filename=\"app-1.0.zip\"") && got.ends_with("zzz"), "{}", &got[..400.min(got.len())]);
+        assert_eq!(got.split_once("\r\n\r\n").unwrap().1.matches('z').count(), 700_000);
+        let head = get("HEAD", path.to_owned()).await;
+        assert!(head.contains("content-length: 700000") && !head.contains("zzz"));
+        for bad in ["", "secret", "../secret", "x/app-1.0.zip"] {
+            assert!(get("GET", bad.to_owned()).await.starts_with("HTTP/1.1 404"), "{bad}");
+        }
+        assert_eq!(doors.close(None).unwrap(), 0, "closing an app's link leaves downloads");
+        std::fs::remove_file(&file).unwrap();
+        assert!(get("GET", path.to_owned()).await.starts_with("HTTP/1.1 404"));
     }
 
     async fn ask_for(gate: u16, _: &str, line: &str, key: &str, more: &str) -> String {

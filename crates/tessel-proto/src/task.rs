@@ -128,6 +128,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shots: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<TaskFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<TaskOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub building: Option<usize>,
@@ -523,6 +525,27 @@ pub const HANDS_ON: &str = "The person changes this app from its own page: they 
 
 pub fn hands_on(spec: &str) -> bool {
     spec.starts_with(HANDS_ON)
+}
+
+pub const BUILDS: &str = "The person wants to download what this repository makes and open it on their own computer. Build it for release and put what they open in the folder $TESSEL_FILES (make it first): one file for each thing, a folder as a .zip or .tar.gz, each named after the app with its version and the system it's for. Nothing else goes in there, and never a file with secrets in it.\nThey use a Mac with Apple silicon unless this says otherwise, and you're on Linux: Go, Zig, plain Rust and Electron build for a Mac from here, and what runs there needs at least an ad hoc signature (rcodesign can add one). A website is its built files in a .zip. What needs Xcode or Apple's own frameworks (AppKit, SwiftUI) can't be built here: then build for Linux if that runs, or nothing. Never use GitHub Actions for it.\nStart what you built once when this computer can run it. Change nothing in the repository and commit nothing. End with two or three plain lines: what each file is, how to open it, and what you couldn't build and why.";
+
+pub fn builds(spec: &str) -> bool {
+    spec.starts_with(BUILDS)
+}
+
+impl Task {
+    pub fn merges(&self) -> bool {
+        !self.walk && !builds(&self.spec)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TaskFile {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    #[serde(default)]
+    pub at_ms: u64,
 }
 
 pub fn tough(spec: &str) -> bool {

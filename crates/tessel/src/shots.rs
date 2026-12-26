@@ -135,6 +135,7 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         review: did(id).2.map(str::to_owned),
         cleared: false,
         shots: vec![],
+        files: Vec::new(),
         options: vec![],
         building: None,
         source: None,

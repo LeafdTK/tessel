@@ -134,6 +134,7 @@ pub enum HubMsg {
     DesignPut { client: ClientId, id: u64, result: Result<(), String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
     Page { session: SessionId, said: serde_json::Value, answer: tokio::sync::oneshot::Sender<serde_json::Value> },
+    Linked { wants: files_state::Wants, routes: Result<std::collections::BTreeMap<u16, String>, String> },
     TweakUp { task: String, result: Result<String, String> },
     AppFound { asked: door_state::Asked, found: Result<door_state::Found, String> },
     Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
@@ -1137,6 +1138,7 @@ impl Hub {
             HubMsg::Page { session, said, answer } => {
                 let _ = answer.send(self.page_asked(session, said));
             }
+            HubMsg::Linked { wants, routes } => self.linked(wants, routes),
             HubMsg::TweakUp { task, result } => self.tweak_up(&task, result),
             HubMsg::AppFound { asked, found } => self.app_found(asked, found),
             HubMsg::ProofIdle { session } => {
@@ -2225,6 +2227,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 Ok(()) => return None,
                 Err(e) => Err(e),
             },
+            Request::Download { task, fresh, note } => return self.download(client, id, &task, fresh, &note),
+            Request::TaskFile { id, name, from } => self.file_part(client, &id, &name, from),
             Request::Shot { path } => {
                 let own = self.cfg.paths.home.join("shots");
                 let shots = std::fs::canonicalize(&own).unwrap_or_else(|_| own.clone());
@@ -2704,6 +2708,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let port = self.ports.of(&cwd);
         let mut env = crate::setup::env(&cwd, &root, port);
         env.push(("TESSEL_SHOTS".into(), self.agent_shots(session).to_string_lossy().into_owned()));
+        env.push(("TESSEL_FILES".into(), self.agent_files(session).to_string_lossy().into_owned()));
         env.extend(self.sign_in_env());
         env
     }
@@ -4318,6 +4323,8 @@ mod look_state;
 
 #[path = "hub_door.rs"]
 mod door_state;
+#[path = "hub_files.rs"]
+pub mod files_state;
 #[path = "hub_page.rs"]
 mod page_state;
 

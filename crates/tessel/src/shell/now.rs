@@ -40,7 +40,7 @@ impl Shell {
         }
         match (&t.pr, &t.landed) {
             (Some(pr), _) => hops.push(Hop { icon: "git-pull-request", label: pr.rsplit('/').next().map(|n| format!("PR #{n}")).unwrap_or_else(|| "PR".into()), link: Some(pr.clone()) }),
-            (None, Some(sha)) if !t.walk => hops.push(Hop { icon: "git-merge", label: format!("Merged {}", short_id(sha)), link: None }),
+            (None, Some(sha)) if t.merges() => hops.push(Hop { icon: "git-merge", label: format!("Merged {}", short_id(sha)), link: None }),
             _ => {}
         }
         hops

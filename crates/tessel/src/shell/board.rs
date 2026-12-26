@@ -278,6 +278,9 @@ impl Shell {
             TaskState::Landed if t.landed.is_none() && t.pr.is_some() => "Waiting for you to merge".into(),
             TaskState::Landed => {
                 let to = t.landed.clone().unwrap_or_default();
+                if tessel_proto::task::builds(&t.spec) {
+                    return "Ready to download".into();
+                }
                 if to.starts_with("http") {
                     "Pull request merged".into()
                 } else if to.contains('/') {

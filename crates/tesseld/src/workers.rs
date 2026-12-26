@@ -286,6 +286,7 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                 let client = Arc::new(c.client);
                 links.lock().unwrap().insert(at.worker.clone(), client.clone());
                 let kept = kept_dir(home, task);
+                let files = files_dir(home, task);
                 let mut adopted: std::collections::HashSet<String> = std::collections::HashSet::new();
                 if let Ok(Ok(Response::Usage { windows, .. })) = tokio::time::timeout(ANSWER, client.request(Request::Usage)).await {
                     let _ = hub.send(HubMsg::Fleet(Heard::Usage { windows }));
@@ -297,6 +298,7 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                     }
                     if let Some(mut t) = tasks.into_iter().find(|t| t.id == at.remote) {
                         bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
+                        crate::hub::files_state::bring(&files, &mut t, |name, from| file_from(&client, &at.remote, name, from)).await;
                         let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
                     }
                 }
@@ -320,6 +322,7 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                     };
                     if t.id == at.remote {
                         bring_home(&kept, &mut t, |path| shot_from(&client, path)).await;
+                        crate::hub::files_state::bring(&files, &mut t, |name, from| file_from(&client, &at.remote, name, from)).await;
                         let _ = hub.send(HubMsg::Fleet(Heard::Mirrored { task: task.to_owned(), remote: Box::new(t) }));
                     } else {
                         for t in adopt(std::slice::from_ref(&t), &at.remote, &mut adopted) {
@@ -366,6 +369,10 @@ pub async fn push_now(ws: &Path) -> Result<String, String> {
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err("the push took over two minutes".into()),
     }
+}
+
+fn files_dir(home: &Path, task: &str) -> PathBuf {
+    home.join("files").join("kept").join(task)
 }
 
 pub fn kept_dir(home: &Path, task: &str) -> PathBuf {
@@ -432,8 +439,11 @@ async fn app_link(home: &Path, link: Option<Arc<Client>>, worker: &str, remote: 
 pub const KEPT_DAYS: u64 = 30;
 
 pub fn sweep_kept(home: &Path, now: u64, task: impl Fn(&str) -> Option<(bool, u64)>) {
-    let Ok(dirs) = std::fs::read_dir(home.join("shots").join("kept")) else { return };
-    for d in dirs.flatten() {
+    let old = |d: &std::fs::DirEntry| d.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(KEPT_DAYS * 86_400));
+    for d in std::fs::read_dir(home.join("files")).into_iter().flatten().flatten().filter(|d| d.file_name().to_string_lossy().ends_with("-agent") && old(d)) {
+        let _ = std::fs::remove_dir_all(d.path());
+    }
+    for d in ["shots", "files"].iter().flat_map(|k| std::fs::read_dir(home.join(k).join("kept"))).flatten().flatten() {
         let id = d.file_name().to_string_lossy().into_owned();
         let stale = match task(&id) {
             None => true,
@@ -449,6 +459,14 @@ async fn shot_from(client: &Client, path: String) -> Option<Vec<u8>> {
     use base64::Engine as _;
     match client.request(Request::Shot { path }).await {
         Ok(Response::Shot { png, .. }) => base64::engine::general_purpose::STANDARD.decode(png).ok(),
+        _ => None,
+    }
+}
+
+async fn file_from(client: &Client, id: &str, name: String, from: u64) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    match tokio::time::timeout(Duration::from_secs(60), client.request(Request::TaskFile { id: id.to_owned(), name, from })).await {
+        Ok(Ok(Response::FilePart { data, .. })) => base64::engine::general_purpose::STANDARD.decode(data).ok(),
         _ => None,
     }
 }

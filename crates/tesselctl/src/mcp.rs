@@ -105,7 +105,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Tasks, ids by prefix. add (title, about: one plain sentence for the person, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), finish (land), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port): a URL to try it, slack (text, files, id): tell the person in Slack",
+            "description": "Tasks, ids by prefix. add (title, about: one plain sentence for them, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), finish (land), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port, or download): a URL to try, slack (text, files, id): tells them",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due", "link", "slack", "finish"]},
                 "plan": {"type": "boolean"},
@@ -127,7 +127,10 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "accept": {"type": "array", "items": {"type": "string"}},
                 "items": {"type": "array", "items": {"type": "object"}},
                 "ready": {"type": "boolean"},
-                "land": {"type": "string"}
+                "land": {"type": "string"},
+                "share": {"type": "boolean"},
+                "download": {"type": "boolean"},
+                "fresh": {"type": "boolean"}
             }, "required": ["op"]}
         },
         {
@@ -575,6 +578,15 @@ impl Server {
                             }
                             None => None,
                         };
+                        if args.get("download").and_then(Value::as_bool).unwrap_or(false) {
+                            let task = task.ok_or_else(|| anyhow::anyhow!("download needs the id of a task or a goal"))?;
+                            let fresh = args.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+                            return Ok(match self.ask(Request::Download { task, fresh, note: s("text") }).await? {
+                                Response::Downloads { task: Some(t), .. } => format!("It's being built as task {t}. The link reaches you here by itself when it's ready: say so in a line and stop."),
+                                Response::Downloads { files, .. } => crate::downloads(&files),
+                                other => anyhow::bail!("unexpected reply: {other:?}"),
+                            });
+                        }
                         let session = self.session.filter(|_| task.is_none());
                         let port = args.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
                         match self.ask(Request::AppLink { task, session, port, close: false, edits: !args.get("share").and_then(Value::as_bool).unwrap_or(false), routes: Vec::new() }).await? {

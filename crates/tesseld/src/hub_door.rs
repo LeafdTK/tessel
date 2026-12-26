@@ -28,17 +28,22 @@ pub(super) fn starts_with(scripts: &tessel_proto::WorkspaceScripts, serve: Optio
     dev.map(|a| a.command.clone()).or_else(|| serve.map(|s| format!("export PORT=$TESSEL_PORT; {s}")))
 }
 
-async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, theirs: impl FnOnce() -> Vec<u16> + Send + 'static) -> Result<Found, String> {
-    let mut routes = crate::door::routes(&home);
+pub async fn own_routes(home: &std::path::Path) -> Result<std::collections::BTreeMap<u16, String>, String> {
+    let mut routes = crate::door::routes(home);
     if routes.is_empty() {
-        let saved = tessel_remote::vercel::Saved::load(&home);
+        let saved = tessel_remote::vercel::Saved::load(home);
         if let Some(name) = saved.me.clone() {
             let sb = tessel_remote::vercel::Sandbox { name: name.clone(), team: saved.team, project: saved.project, vcpus: 2, path: None, persistent: true, image: None };
-            let acct = tessel_remote::vercel::Account::load(&home, &sb).map_err(|e| format!("{e:#}"))?;
+            let acct = tessel_remote::vercel::Account::load(home, &sb).map_err(|e| format!("{e:#}"))?;
             routes = acct.open_gates(&name).await.map_err(|e| format!("couldn't get a public address: {e:#}"))?;
-            crate::door::save_routes(&home, &routes).map_err(|e| e.to_string())?;
+            crate::door::save_routes(home, &routes).map_err(|e| e.to_string())?;
         }
     }
+    Ok(routes)
+}
+
+async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, theirs: impl FnOnce() -> Vec<u16> + Send + 'static) -> Result<Found, String> {
+    let routes = own_routes(&home).await?;
     if let Some(port) = asked {
         return Ok(Found { port: Some(port), running: crate::door::answers(port).await, routes });
     }

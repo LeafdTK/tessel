@@ -189,6 +189,7 @@ impl Hub {
         t.link = r.link;
         t.changes = r.changes;
         t.shots = r.shots;
+        t.files = r.files;
         t.tried = r.tried;
         t.found = r.found;
         t.tokens = r.tokens;
@@ -202,7 +203,8 @@ impl Hub {
         }
         t.state = r.state;
         let (to, tokens, moved) = (t.state, t.tokens, *t != was);
-        let (pr, landed, parent, walk) = (t.pr.clone(), t.landed.clone(), t.parent.clone(), t.walk);
+        let (pr, landed, parent) = (t.pr.clone(), t.landed.clone(), t.parent.clone());
+        let (walk, merges) = (t.walk, t.merges());
         self.meter_away(&repo, before, tokens);
         if to != from {
             self.state_since.insert(id.to_owned(), now_ms());
@@ -218,11 +220,11 @@ impl Hub {
             self.github_says(id, format!("Opened {url}"));
             self.slack_opened(id, &url);
         }
-        if landed.is_some() && had_landed.is_none() && !walk {
+        if landed.is_some() && had_landed.is_none() && merges {
             let repo = self.tasks.get(id).map(|t| t.repo.clone()).unwrap_or_default();
             self.maybe_warm(&repo, true);
         }
-        if let Some(sha) = landed.clone().filter(|_| had_landed.is_none() && pr.is_none() && !walk) {
+        if let Some(sha) = landed.clone().filter(|_| had_landed.is_none() && pr.is_none() && merges) {
             self.slack_says(id, format!("Merged it ({}).", &sha[..sha.len().min(7)]));
         }
         if let Some(why) = self.tasks.get(id).and_then(|t| broken_box(t, from)) {
@@ -245,7 +247,7 @@ impl Hub {
             }
             self.placed.remove(id);
             crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
-            let left = if walk { String::new() } else { format!(": the work is in {}", pr.or(landed).unwrap_or_else(|| "nothing".into())) };
+            let left = if !merges { String::new() } else { format!(": the work is in {}", pr.or(landed).unwrap_or_else(|| "nothing".into())) };
             self.note(id, "tessel", format!("its sandbox {} is deleted{left}", at.worker));
             self.task_saved(id);
             if let Some(p) = parent {

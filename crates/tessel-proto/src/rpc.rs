@@ -562,6 +562,18 @@ pub enum Request {
     Shot {
         path: String,
     },
+    Download {
+        task: String,
+        #[serde(default)]
+        fresh: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
+    TaskFile {
+        id: String,
+        name: String,
+        from: u64,
+    },
     Triggers,
     TriggerFire {
         workflow: String,
@@ -1254,6 +1266,15 @@ pub struct WorktreeSpec {
     pub lands: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+    #[serde(default)]
+    pub at_ms: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Response {
@@ -1382,6 +1403,15 @@ pub enum Response {
     Shot {
         path: String,
         png: String,
+    },
+    Downloads {
+        files: Vec<Download>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+    },
+    FilePart {
+        data: String,
+        size: u64,
     },
     IssueList {
         issues: Vec<crate::task::IssueInfo>,

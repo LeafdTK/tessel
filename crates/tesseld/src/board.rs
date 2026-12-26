@@ -839,6 +839,7 @@ mod tests {
             review: None,
             cleared: false,
             shots: vec![],
+            files: Vec::new(),
             options: vec![],
             building: None,
             source: None,

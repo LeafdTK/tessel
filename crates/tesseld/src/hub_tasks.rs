@@ -228,6 +228,7 @@ impl Hub {
             review: None,
             cleared: false,
             shots: Vec::new(),
+            files: Vec::new(),
             options: Vec::new(),
             building: None,
             source: None,
@@ -977,6 +978,11 @@ impl Hub {
         }
         if self.tasks[&id].walk {
             self.walk_turned(&id, session);
+            return true;
+        }
+        self.files_now(&id, session);
+        if tessel_proto::task::builds(&self.tasks[&id].spec) {
+            self.build_turned(&id, session);
             return true;
         }
         if self.at_page(session) {

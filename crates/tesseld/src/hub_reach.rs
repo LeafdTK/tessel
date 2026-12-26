@@ -230,6 +230,8 @@ impl Hub {
             | Request::SlackSend { .. }
             | Request::SlackPeople { .. }
             | Request::SlackRead { .. }
+            | Request::Download { .. }
+            | Request::TaskFile { .. }
             | Request::Triggers
             | Request::TriggerFire { .. }
             | Request::Keys

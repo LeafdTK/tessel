@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::Path;
-use tessel_proto::task::{Task, TaskEventKind as Kind, TaskState, hands_on};
+use tessel_proto::task::{Task, TaskEventKind as Kind, TaskState, builds, hands_on};
 
 const AWAY: Millis = 10 * 60 * 1000;
 const UNOPENED: Millis = 2 * 60 * 60 * 1000;
@@ -122,6 +122,12 @@ When they want versions to compare, or sliders and dropdowns to try values with,
 \"in\" keeps a control to those versions. Their page has a bar that shows these and puts what's chosen on <html>: data-tessel-version=\"a\", data-tessel-tone=\"calm\", and CSS variables like --tessel-gap: 12px. It also sends `tessel:change` on window with detail {{version, values}}, and window.tessel holds the same. Read them with a fallback, like var(--tessel-gap, 12px), so the page is right without the bar. They tell you which to keep.",
         knobs.display()
     )
+}
+
+impl Up {
+    pub fn now() -> Up {
+        Up { since: now_ms(), asked: 0 }
+    }
 }
 
 impl Hub {
@@ -301,14 +307,14 @@ impl Hub {
     }
 
     pub(super) fn tweak_of(&self, id: &str) -> Option<&Task> {
-        self.tasks.values().find(|t| t.tweaks.as_deref() == Some(id) && !t.state.finished())
+        self.tasks.values().find(|t| t.tweaks.as_deref() == Some(id) && !t.state.finished() && !builds(&t.spec))
     }
 
     pub(super) fn tweak(&mut self, id: &str, by: Option<SessionId>) -> Result<String, RpcError> {
-        let made = self.tweak_made(id)?;
+        let made = self.tweak_made(id, None)?;
         if let Some(t) = self.tasks.get_mut(&made).filter(|_| by.is_some()) {
             t.filed_by = by;
-            self.tweaks_up.insert(made.clone(), Up { since: now_ms(), asked: 0 });
+            self.tweaks_up.insert(made.clone(), Up::now());
             self.task_saved(&made);
         }
         Ok(made)
@@ -318,6 +324,13 @@ impl Hub {
         let now = now_ms();
         let due: Vec<String> = self.tweaks_up.iter().filter(|(_, u)| now.saturating_sub(u.asked) >= ASK_EVERY).map(|(id, _)| id.clone()).collect();
         for id in due {
+            if self.tasks.get(&id).is_some_and(|t| builds(&t.spec)) {
+                if let Some(u) = self.tweaks_up.get_mut(&id) {
+                    u.asked = now;
+                }
+                self.build_tick(&id);
+                continue;
+            }
             let Some(t) = self.tasks.get(&id).filter(|t| !t.state.finished()) else {
                 self.tweaks_up.remove(&id);
                 continue;
@@ -361,9 +374,13 @@ impl Hub {
         }
     }
 
-    fn tweak_made(&mut self, id: &str) -> Result<String, RpcError> {
+    pub(super) fn tweak_made(&mut self, id: &str, download: Option<&str>) -> Result<String, RpcError> {
         let id = self.tasks.get(id).filter(|t| t.state == TaskState::Landed).and_then(|t| t.tweaks.clone()).unwrap_or_else(|| id.to_owned());
-        if let Some(t) = self.tweak_of(&id) {
+        let going = match download {
+            None => self.tweak_of(&id),
+            Some(_) => self.tasks.values().find(|t| t.tweaks.as_ref() == Some(&id) && !t.state.finished() && t.state != TaskState::Review && builds(&t.spec)),
+        };
+        if let Some(t) = going {
             return Ok(t.id.clone());
         }
         let refuse = |why: &str| Err(RpcError::new(ErrorCode::Conflict, why.to_owned()));
@@ -377,19 +394,25 @@ impl Hub {
             return refuse("it was dropped, so there's nothing to open");
         }
         if !t.plan && !t.state.finished() {
-            return refuse("it has nothing to open yet: it hasn't started");
+            return refuse(if download.is_some() { "it isn't finished: ask again when it is, or tell its agent to put what they want to download in $TESSEL_FILES" } else { "it has nothing to open yet: it hasn't started" });
         }
         let gathered = if t.plan { t.onto.clone() } else { goal.and_then(|g| g.onto.clone()) }.filter(|_| if t.plan { !merged } else { goal.is_some_and(|g| g.landed.is_none()) });
         let branch = gathered.or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
         let about = [t.about.clone().unwrap_or_default(), t.summary.clone().unwrap_or_default()].into_iter().map(|s| s.trim().chars().take(1500).collect::<String>()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
-        let spec = format!("{}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title);
-        let Response::Task { task } = self.task_create(t.repo.clone(), format!("Changes to {}", t.title), spec, Vec::new(), None, false, None, false, Vec::new())? else { return refuse("couldn't start it") };
+        let (title, plain, spec) = match download {
+            None => (format!("Changes to {}", t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title)),
+            Some(note) => {
+                let note = if note.trim().is_empty() { String::new() } else { format!("\n\nThey said: {}", note.trim()) };
+                (format!("Download of {}", t.title), format!("You get {} as a file to open on your computer.", t.title), format!("{}{note}\n\nWhat it's for is “{}”. {about}", tessel_proto::task::BUILDS, t.title))
+            }
+        };
+        let Response::Task { task } = self.task_create(t.repo.clone(), title, spec, Vec::new(), None, false, None, false, Vec::new())? else { return refuse("couldn't start it") };
         if let Some(made) = self.tasks.get_mut(&task.id) {
             made.tweaks = Some(id.clone());
-            made.about = Some(format!("You change {} on the page itself, as you look at it.", t.title));
+            made.about = Some(plain);
             made.land = branch.map(|b| format!("branch:{b}"));
         }
-        let _ = self.advance(&task.id, TaskState::Ready, Kind::Ready, "opened to change it from its page");
+        let _ = self.advance(&task.id, TaskState::Ready, Kind::Ready, if download.is_some() { "asked for as a download" } else { "opened to change it from its page" });
         self.task_saved(&task.id);
         self.dispatch();
         Ok(task.id)

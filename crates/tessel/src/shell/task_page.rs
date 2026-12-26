@@ -152,6 +152,28 @@ pub(crate) fn fact(p: &Palette, name: &'static str, value: AnyElement) -> Div {
         .child(div().flex_1().min_w_0().set(Type::Body).font_features(theme::tabular()).text_color(p.label).child(value))
 }
 
+fn made_for(name: &str) -> Option<String> {
+    let low = name.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|w| low.contains(w));
+    let (arm, intel) = (has(&["arm64", "aarch64"]), has(&["x86_64", "x64", "amd64", "intel"]));
+    let (system, other) = if has(&["darwin", "macos", "osx", "-mac", "_mac", ".dmg"]) {
+        ("Mac", if intel && !arm { " (Intel)" } else { "" })
+    } else if has(&["windows", "win32", "win64", ".exe", ".msi"]) {
+        ("Windows", if arm { " (ARM)" } else { "" })
+    } else if has(&["linux", ".appimage", ".deb", ".rpm"]) {
+        ("Linux", if arm { " (ARM)" } else { "" })
+    } else if low.ends_with(".apk") {
+        ("Android", "")
+    } else {
+        return None;
+    };
+    Some(format!("{system}{other}"))
+}
+
+fn weighs(size: u64) -> String {
+    if size >= 1024 * 1024 { format!("{:.1} MB", size as f64 / 1048576.) } else { format!("{} KB", size.div_ceil(1024)) }
+}
+
 fn linked(p: &Palette, id: String, label: impl Into<SharedString>, url: String) -> AnyElement {
     let ink = p.secondary;
     h_flex()
@@ -706,7 +728,7 @@ impl Shell {
             };
             let number = pr_name(&url).trim_start_matches("PR ").to_owned();
             facts = facts.child(fact(&p, "Pull request", linked(&p, format!("task-detail-pr-{}", t.id), format!("{number}, {how}"), url)));
-        } else if let Some(sha) = t.landed.as_ref().filter(|_| !t.walk) {
+        } else if let Some(sha) = t.landed.as_ref().filter(|_| t.merges()) {
             facts = facts.child(fact(&p, "Commit", told_text(&p, format!("{}{}", short_id(sha), self.outcome(t).strip_prefix("Merged into ").and_then(|m| m.split(" as ").next()).map(|b| format!(" on {b}")).unwrap_or_default()))));
         }
         facts = facts.children(self.finish_fact(t, cx));
@@ -733,6 +755,7 @@ impl Shell {
         if self.has_app(t) {
             facts = facts.child(fact(&p, "App", self.app_fact(t, &p, cx)));
         }
+        facts = facts.children(self.file_facts(t, &p, cx));
         let took = self.how_long(t, t.state.finished().then(|| self.goal_since(t)));
         facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
         if let Some(used) = self.used_text(std::iter::once(t)) {
@@ -792,6 +815,50 @@ impl Shell {
             .child(act("task-app-open", false, h_flex().gap(theme::z(6.)).items_center().child("Open").child(glyph(p, "arrow-up-right")).into_any_element()))
             .when(!self.app_to_change(t), |x| x.child(act("task-app-copy", true, div().child("Copy link").into_any_element())))
             .into_any_element()
+    }
+
+    pub(crate) fn file_facts(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let built = |k: &&Task| k.id == t.id || k.tweaks.as_ref() == Some(&t.id) && tessel_proto::task::builds(&k.spec);
+        let Some(from) = self.tasks.iter().filter(built).filter(|k| !k.files.is_empty()).max_by_key(|k| k.files.iter().map(|f| f.at_ms).max()) else { return Vec::new() };
+        let ink = p.secondary;
+        let names: Vec<Option<String>> = from.files.iter().map(|f| made_for(&f.name)).collect();
+        let row = |(i, f): (usize, &tessel_proto::task::TaskFile)| {
+            let (task, name) = (from.id.clone(), f.name.clone());
+            let coming = self.file_wanted.as_ref() == Some(&f.name);
+            let full = f.name.clone();
+            let shown = names[i].clone().filter(|_| names.iter().filter(|n| **n == names[i]).count() == 1).unwrap_or_else(|| f.name.clone());
+            let said = h_flex()
+                .id(SharedString::from(format!("task-file-{i}")))
+                .test_support()
+                .min_w_0()
+                .gap(theme::z(6.))
+                .items_center()
+                .cursor_pointer()
+                .hover(move |d| d.text_color(ink))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.file_wanted = Some(name.clone());
+                    this.cmd(Cmd::Ask { tag: "built.file", req: tessel_proto::Request::Download { task: task.clone(), fresh: false, note: String::new() } });
+                    cx.notify();
+                }))
+                .child(div().min_w_0().truncate().child(if coming { "Opening…".to_owned() } else { shown }))
+                .child(div().flex_none().text_color(p.secondary).child(weighs(f.size)))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx));
+            fact(p, if i == 0 { "Download" } else { "" }, said.into_any_element()).into_any_element()
+        };
+        from.files.iter().enumerate().map(row).collect()
+    }
+
+    pub(crate) fn built_answer(&mut self, result: Result<tessel_proto::Response, String>, cx: &mut Context<Self>) {
+        let Some(name) = self.file_wanted.take() else { return };
+        match result {
+            Ok(tessel_proto::Response::Downloads { files, .. }) => match files.iter().find(|f| f.name == name) {
+                Some(f) => super::open_url(cx, &f.url),
+                None => self.say(format!("{name} is gone. Ask {} to build it again.", tessel_proto::MAIN_AGENT)),
+            },
+            Ok(_) => {}
+            Err(e) => self.say(e),
+        }
+        cx.notify();
     }
 
     fn want_app(&mut self, task: String, copy: bool, cx: &mut Context<Self>) {
@@ -1283,6 +1350,12 @@ fn told(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_download_says_which_computer_its_for() {
+        let of = |n: &str| super::made_for(n).unwrap_or_default();
+        assert_eq!(["app-1.0-darwin-arm64.tar.gz", "app-macos-x86_64.zip", "app-linux-x86_64.tar.gz", "app.exe", "site.zip", "machine.zip"].map(of), ["Mac", "Mac (Intel)", "Linux", "Windows", "", ""]);
+    }
+
     #[test]
     fn a_long_question_isnt_said_twice() {
         let (lead, why) = super::asked("It couldn't be checked: no check command ran on it, so nothing tested it: give the repository its test commands as `verify` under [proof] in .tessel/settings.toml");
