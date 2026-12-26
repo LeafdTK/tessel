@@ -4651,6 +4651,22 @@ async fn a_round_that_fails_comes_back_with_what_the_final_reviewer_would_have_s
 }
 
 #[tokio::test]
+async fn a_change_you_ask_for_gets_its_own_tries() {
+    use tessel_proto::task::TaskAct;
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"sleep 1 && false\"\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    task_until(&c, &task.id, "a try used", |t| t.attempts == 1).await;
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "try it another way".into() } }).await.unwrap();
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    let now = tasks.into_iter().find(|t| t.id == task.id).unwrap();
+    assert_eq!(now.attempts, 0, "{:?}", now.notes);
+}
+
+#[tokio::test]
 async fn merging_on_github_finishes_a_task_whether_it_was_ready_or_still_asking() {
     use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start_with(&["plain+"], |c| c.pr_every = Duration::from_millis(80)).await;

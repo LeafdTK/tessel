@@ -507,9 +507,9 @@ impl Hub {
                 }
                 if open_pr {
                     self.ci_polled.remove(id);
-                    if let Some(task) = self.tasks.get_mut(id) {
-                        task.attempts = 0;
-                    }
+                }
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.attempts = 0;
                 }
                 self.stop_swatches(id);
                 if let Some(s) = live.filter(|_| t.state == TaskState::Proving) {
