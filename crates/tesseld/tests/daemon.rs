@@ -3573,6 +3573,7 @@ async fn asking_tessel_on_github_works_on_the_pull_request_s_branch_and_follow_u
 async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_people_you_named() {
     use tesseld::support::{Ask, Heard};
     let calls: Arc<std::sync::Mutex<Vec<(String, Vec<(String, String)>)>>> = Arc::default();
+    let forward = |ts: &str| serde_json::json!([{"is_share": true, "is_msg_unfurl": true, "from_url": "https://hackclub.slack.com/archives/D1/p1", "author_name": "miggy", "footer": "Direct Message", "text": format!("<@U0ANA> the registry can be posed as, {ts}"), "files": [{"name": format!("{ts}.md"), "mimetype": "text/markdown", "size": 30, "url_private": "https://files.slack.com/takeover.md"}]}]);
     let seen = calls.clone();
     let api = move |method: &str, params: &[(&str, String)]| -> Result<serde_json::Value, tesseld::slack::Fail> {
         seen.lock().unwrap().push((method.to_owned(), params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()));
@@ -3580,8 +3581,10 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
             "conversations.replies" => serde_json::json!({"ok": true, "messages": [
                 {"ts": "1.0", "user": "U0ANA", "text": "the api pods keep restarting since 3pm"},
                 {"ts": "2.0", "user": "U07UBCSSQH3", "text": "<@U0BOT> debug this"},
+                {"ts": "5.0", "user": "U07UBCSSQH3", "text": "<@U0BOT> plz investigate", "attachments": forward("5.0")},
             ]}),
             "users.info" => serde_json::json!({"ok": true, "user": {"profile": {"display_name": if params.iter().any(|(_, v)| v == "U0ANA") { "ana" } else { "seb" }}}}),
+            "fetch" => serde_json::json!({"data": "YWRkIGl0IHRvIHRoZSByZXNlcnZlZCBuYW1lcw=="}),
             "chat.startStream" => serde_json::json!({"ok": true, "ts": "9.0"}),
             "conversations.info" => serde_json::json!({"ok": true, "channel": {"name": "ops"}}),
             "chat.getPermalink" => serde_json::json!({"ok": true, "permalink": "https://hackclub.slack.com/archives/C0OPS/p1000"}),
@@ -3599,7 +3602,7 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     let (c, _) = d.client().await;
     c.request(new_task(&repo, "Something to know the repo by", vec![], None)).await.unwrap();
     let hub = d.running.as_ref().unwrap().hub.clone();
-    let ask = |user: &str, ts: &str, text: &str| Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: false, place: String::new(), link: String::new(), files: vec![] };
+    let ask = |user: &str, ts: &str, text: &str| Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: false, place: String::new(), link: String::new(), files: vec![], shared: String::new() };
     let hear = |a: Ask| hub.send(tesseld::hub::HubMsg::SlackHeard(Box::new(Heard::Ask(a)))).unwrap();
     let method_calls = |m: &str| calls.lock().unwrap().iter().filter(|(n, _)| n == m).cloned().collect::<Vec<_>>();
     let wait_for = |m: &'static str, n: usize| {
@@ -3640,6 +3643,17 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     assert!(written.contains("seb replied in the Slack thread:") && written.contains("and since when exactly?"), "a reply in the thread goes to the same agent");
     let guarded = d.backend.spawned.lock().unwrap().iter().filter(|o| o.tools.as_ref().is_some_and(|t| t.guard.is_some())).count();
     assert!(guarded >= 1);
+    for (ts, comes) in [("4.0", true), ("5.0", false)] {
+        let mut event = serde_json::json!({"event": {"type": "app_mention", "channel": "C0OPS", "thread_ts": "1.0", "ts": ts, "user": "U07UBCSSQH3", "text": "<@U0BOT> plz investigate"}});
+        if comes {
+            event["event"]["attachments"] = forward("4.0");
+        }
+        hub.send(tesseld::hub::HubMsg::SlackHeard(Box::new(tesseld::support::heard(&event).unwrap()))).unwrap();
+        wait_for("chat.stopStream", if comes { 3 } else { 4 }).await;
+        let written = d.backend.written.lock().unwrap().join("\n");
+        assert!(written.contains(&format!("miggy (Direct Message): @ana the registry can be posed as, {ts}")), "a forward comes along, in the event or read from the thread: {written}");
+        assert!(written.contains(&format!("The file {ts}.md:")) && written.contains("add it to the reserved names"), "and what's in its file: {written}");
+    }
     let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(d.cfg.paths.home.join("support.json")).unwrap()).unwrap();
     assert_eq!(kept["threads"].as_array().unwrap().len(), 1, "one thread, one conversation, kept across restarts");
 
@@ -3689,7 +3703,7 @@ async fn a_change_the_slack_agent_wants_is_put_to_the_thread_and_only_a_named_pe
     std::fs::write(d.cfg.paths.home.join("profile.json"), r#"{"slack_askers": ["U07UBCSSQH3"]}"#).unwrap();
     let hub = d.running.as_ref().unwrap().hub.clone();
     let send = |h: Heard| hub.send(tesseld::hub::HubMsg::SlackHeard(Box::new(h))).unwrap();
-    send(Heard::Ask(Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U07UBCSSQH3".into(), team: "T0HC".into(), text: "clean up the stuck pod".into(), dm: false, place: String::new(), link: String::new(), files: vec![] }));
+    send(Heard::Ask(Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U07UBCSSQH3".into(), team: "T0HC".into(), text: "clean up the stuck pod".into(), dm: false, place: String::new(), link: String::new(), files: vec![], shared: String::new() }));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let asked = loop {
         if let Some(c) = calls.lock().unwrap().iter().find(|(m, p)| m == "chat.postMessage" && p.iter().any(|(k, _)| k == "blocks")).cloned() {
@@ -5748,7 +5762,7 @@ async fn answering_in_slack() -> (Working, SessionId, PathBuf) {
     for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["commit", "-q", "--allow-empty", "-m", "feat: start"]] {
         git(&repo, args);
     }
-    let ask = Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U0SEB".into(), team: "T0HC".into(), text: "why is it slow?".into(), dm: false, place: String::new(), link: String::new(), files: vec![] };
+    let ask = Ask { channel: "C0OPS".into(), thread: "1.0".into(), ts: "1.0".into(), user: "U0SEB".into(), team: "T0HC".into(), text: "why is it slow?".into(), dm: false, place: String::new(), link: String::new(), files: vec![], shared: String::new() };
     w.running.hub.send(HubMsg::SlackHeard(Box::new(Heard::Ask(ask)))).unwrap();
     let c = w.person().await;
     for _ in 0..600 {
@@ -6047,7 +6061,7 @@ async fn slack_got(calls: &SlackCalls, method: &str, has: &str) -> std::collecti
 
 fn a_dm(user: &str, channel: &str, thread: &str, ts: &str, text: &str) -> HubMsg {
     use tesseld::support::{Ask, Heard};
-    HubMsg::SlackHeard(Box::new(Heard::Ask(Ask { channel: channel.into(), thread: thread.into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: true, place: String::new(), link: String::new(), files: vec![] })))
+    HubMsg::SlackHeard(Box::new(Heard::Ask(Ask { channel: channel.into(), thread: thread.into(), ts: ts.into(), user: user.into(), team: "T0HC".into(), text: text.into(), dm: true, place: String::new(), link: String::new(), files: vec![], shared: String::new() })))
 }
 
 async fn heard_by(w: &Working, s: SessionId, text: &str) -> String {

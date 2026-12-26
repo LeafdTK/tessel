@@ -688,12 +688,77 @@ fn kept(m: &Value) -> bool {
     !text_of(m).trim().is_empty()
 }
 
-fn text_of(m: &Value) -> String {
-    let mut text = m.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
-    for f in m.get("files").and_then(Value::as_array).into_iter().flatten() {
-        if let Some(name) = f.get("name").or_else(|| f.get("title")).and_then(Value::as_str) {
-            text.push_str(&format!(" [file: {name}]"));
-        }
+const MOST_SHARED: usize = 40_000;
+
+fn words_in(v: &Value) -> String {
+    let Some(o) = v.as_object() else { return v.as_array().into_iter().flatten().map(words_in).collect() };
+    let said = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default();
+    match said("type") {
+        "user" => return format!("<@{}>", said("user_id")),
+        "link" if said("text").is_empty() => return said("url").to_owned(),
+        "emoji" => return format!(":{}:", said("name")),
+        _ => {}
+    }
+    let own = o.get("text").map(|t| t.as_str().map_or_else(|| words_in(t), str::to_owned)).unwrap_or_default();
+    let within: String = ["fields", "elements", "message", "blocks"].iter().filter_map(|k| o.get(*k)).map(words_in).collect();
+    let mut whole = own + &within;
+    let a_line = matches!(said("type"), "section" | "header" | "context" | "rich_text_section" | "rich_text_preformatted" | "rich_text_quote" | "mrkdwn" | "plain_text");
+    if a_line && !whole.trim().is_empty() && !whole.ends_with('\n') {
+        whole.push('\n');
+    }
+    whole
+}
+
+fn is_a_message(a: &Value) -> bool {
+    ["is_share", "is_msg_unfurl"].iter().any(|k| a[*k].as_bool() == Some(true)) || a["message_blocks"].is_array()
+}
+
+pub fn beside(m: &Value) -> impl Iterator<Item = &Value> {
+    m["attachments"].as_array().into_iter().flatten().filter(|a| is_a_message(a) || !a["from_url"].is_string())
+}
+
+fn one_shared(a: &Value) -> Option<String> {
+    let said = |k: &str| a[k].as_str().map(str::trim).unwrap_or_default();
+    let body = if said("text").is_empty() { words_in(&a[if is_a_message(a) { "message_blocks" } else { "blocks" }]).trim().to_owned() } else { said("text").to_owned() };
+    let mut parts = vec![said("pretext").to_owned(), said("title").to_owned(), body];
+    for f in a["fields"].as_array().into_iter().flatten() {
+        parts.push([&f["title"], &f["value"]].iter().filter_map(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(": "));
+    }
+    parts.extend(file_names(a));
+    parts.retain(|p| !p.is_empty());
+    if parts.is_empty() {
+        parts.extend(Some(said("fallback").to_owned()).filter(|f| !f.is_empty()));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let by = [said("author_subname"), said("author_name")].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
+    let place = if is_a_message(a) && !said("footer").is_empty() { format!(" ({})", said("footer")) } else { String::new() };
+    let who = if by.is_empty() { String::new() } else { format!("{by}{place}: ") };
+    Some(format!("{who}{}", parts.join("\n")))
+}
+
+pub fn shared(m: &Value) -> String {
+    let whole = beside(m).filter_map(one_shared).collect::<Vec<_>>().join("\n\n");
+    let cut: String = whole.chars().take(MOST_SHARED).collect();
+    if cut.len() < whole.len() { cut + "\n(the rest is cut for length)" } else { cut }
+}
+
+fn file_names(m: &Value) -> Vec<String> {
+    m["files"].as_array().into_iter().flatten().filter_map(|f| f["name"].as_str().or(f["title"].as_str())).map(|n| format!("[file: {n}]")).collect()
+}
+
+pub fn text_of(m: &Value) -> String {
+    let mut text = m["text"].as_str().unwrap_or_default().to_owned();
+    if text.trim().is_empty() {
+        text = words_in(&m["blocks"]).trim().to_owned();
+    }
+    let shared = Some(shared(m)).filter(|s| *s != text);
+    for name in file_names(m) {
+        text.push_str(&format!(" {name}"));
+    }
+    if let Some(shared) = shared.filter(|s| !s.is_empty()) {
+        text.push_str(&format!("\n{shared}"));
     }
     text
 }
@@ -708,7 +773,7 @@ fn raw(m: &Value, thread: Option<String>) -> Option<(Msg, String)> {
     Some((Msg { ts, thread, author: String::new(), text: text_of(m) }, user))
 }
 
-fn mentions(text: &str) -> Vec<String> {
+pub fn mentions(text: &str) -> Vec<String> {
     let re = regex::Regex::new(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>").expect("a pattern");
     re.captures_iter(text).map(|c| c[1].to_owned()).collect()
 }
@@ -993,6 +1058,23 @@ mod tests {
         assert_eq!(cut.included.len(), 2);
         assert!(cut.cut);
         assert_eq!(watermark(&cut, &["300.0".into(), "100.0".into()]).as_deref(), Some("100.0"), "what wasn't read is read next time");
+    }
+
+    #[test]
+    fn a_forward_and_an_alert_are_read_with_who_wrote_them_and_their_files() {
+        let forward = serde_json::json!({"text": "plz investigate", "attachments": [
+            {"is_share": true, "is_msg_unfurl": true, "from_url": "https://x.slack.com/archives/D1/p1", "author_name": "miggy", "footer": "Direct Message", "text": "reserve `registry.example.com`", "files": [{"name": "takeover.md"}]},
+            {"from_url": "https://example.com", "title": "A web page", "text": "its preview"},
+        ]});
+        assert_eq!(shared(&forward), "miggy (Direct Message): reserve `registry.example.com`\n[file: takeover.md]");
+        assert_eq!(text_of(&forward), format!("plz investigate\n{}", shared(&forward)));
+        let blocks = serde_json::json!({"attachments": [{"is_share": true, "author_name": "ana", "message_blocks": [{"message": {"blocks": [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "ask "}, {"type": "user", "user_id": "U1"}, {"type": "link", "url": "https://a.b"}]}]}]}}]}]});
+        assert_eq!(shared(&blocks), "ana: ask <@U1>https://a.b");
+        let alert = serde_json::json!({"text": "", "attachments": [{"title": "Disk almost full", "text": "node-3 is at 96%", "fallback": "Disk almost full", "fields": [{"title": "Host", "value": "node-3"}]}]});
+        assert_eq!(text_of(&alert).trim(), "Disk almost full\nnode-3 is at 96%\nHost: node-3");
+        let in_blocks = serde_json::json!({"text": "", "blocks": [{"type": "header", "text": {"type": "plain_text", "text": "Down"}}, {"type": "section", "text": {"type": "mrkdwn", "text": "api is down"}}]});
+        assert_eq!(text_of(&in_blocks), "Down\napi is down");
+        assert!(shared(&serde_json::json!({"text": "hi"})).is_empty());
     }
 
     #[test]

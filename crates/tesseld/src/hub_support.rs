@@ -21,6 +21,8 @@ struct Kept {
     main: Vec<SessionId>,
 }
 
+const LOST: &str = "\n\nThey sent files that couldn't be opened too. They've been told why.";
+
 impl Hub {
     fn support_file(&self) -> std::path::PathBuf {
         self.cfg.paths.home.join("support.json")
@@ -96,7 +98,6 @@ impl Hub {
         }
         let (home, stub, tx) = (self.cfg.paths.home.clone(), self.cfg.slack.clone(), self.tx.clone());
         let known = self.asked.contains_key(&ask.key());
-        let mine = ask.dm && profile.is_me(&ask.user);
         tokio::spawn(async move {
             let Ok(api) = crate::slack::connect(home, stub).await else { return };
             let mut ask = ask;
@@ -104,10 +105,9 @@ impl Hub {
                 support::place(api.as_ref(), &mut ask).await;
             }
             let (asker, thread) = if known {
-                let names = support::names(api.as_ref(), [ask.user.clone()]).await;
-                (names.get(&ask.user).cloned().unwrap_or_else(|| "They".into()), String::new())
+                (support::replied(api.as_ref(), &mut ask).await, String::new())
             } else {
-                match support::thread(api.as_ref(), &ask).await {
+                match support::thread(api.as_ref(), &mut ask).await {
                     Ok(t) => t,
                     Err(e) => {
                         support::say(api.as_ref(), &ask, &format!("I couldn't read this thread: {}", e.sentence())).await;
@@ -115,7 +115,7 @@ impl Hub {
                     }
                 }
             };
-            let brought = if mine { crate::slack_files::bring(api.as_ref(), &ask.files).await } else { Default::default() };
+            let brought = crate::slack_files::bring(api.as_ref(), &ask.files).await;
             if !brought.missed.is_empty() {
                 support::say(api.as_ref(), &ask, &brought.missed.join("\n")).await;
             }
@@ -139,8 +139,11 @@ impl Hub {
         if main {
             return self.dm_read(ask, existing, &thread, brought, api);
         }
+        let crate::slack_files::Brought { files, words, missed } = brought;
+        let lost = if missed.is_empty() { "" } else { LOST };
+        let said = support::with_shared(&ask);
         let (session, text) = match existing {
-            Some(s) => (s, support::follow_up(&asker, &ask.text)),
+            Some(s) => (s, support::follow_up(&asker, &said)),
             None => {
                 let cwd = self.cfg.paths.home.join("support");
                 let _ = std::fs::create_dir_all(&cwd);
@@ -149,7 +152,7 @@ impl Hub {
                 linked.retain(|r| Path::new(r).is_dir());
                 let c = Create { cmd_id: Uuid::new_v4(), cwd: cwd.clone(), goal: Some(title.clone()), prompt: None, attachments: Vec::new(), model: Some(self.settings.role("support")), parent: None, fork: None, task: None, linked, team: None };
                 let Ok(Response::Session { summary }) = self.create_session(c, cwd, None) else { return };
-                (summary.id, support::prompt(&asker, &ask.text, &thread))
+                (summary.id, support::prompt(&asker, &said, &thread))
             }
         };
         let since = self.sessions.get(&session).and_then(|l| l.state.items().iter().map(|i| i.seq).max()).unwrap_or(0);
@@ -157,18 +160,19 @@ impl Hub {
         self.asked_by.insert(session, key.clone());
         self.asked.insert(key, Asked { session, ask, out, since, pushed: std::time::Instant::now(), api: Some(api), put: HashSet::new(), main: false, owes: None });
         self.support_save();
-        if let Err(e) = self.send_user(session, Uuid::new_v4(), text, Vec::new()) {
+        if let Err(e) = self.send_user(session, Uuid::new_v4(), format!("{}{words}{lost}", text.trim_end()), files) {
             self.support_says(session, format!("I couldn't start: {}", e.message));
         }
     }
 
     fn dm_read(&mut self, ask: Ask, existing: Option<SessionId>, thread: &str, brought: crate::slack_files::Brought, api: Arc<dyn crate::slack::Api>) {
         let crate::slack_files::Brought { files, words, missed } = brought;
-        if ask.text.trim().is_empty() && files.is_empty() && words.is_empty() {
+        let whole = support::with_shared(&ask);
+        if whole.is_empty() && files.is_empty() && words.is_empty() {
             return;
         }
-        let said = if existing.is_some() { ask.text.trim().to_owned() } else { support::first_dm(&ask.text, thread) };
-        let lost = if missed.is_empty() { "" } else { "\n\nThey sent files that couldn't be opened too. They've been told why." };
+        let said = if existing.is_some() { whole } else { support::first_dm(&whole, thread) };
+        let lost = if missed.is_empty() { "" } else { LOST };
         let text = format!("{said}{words}{lost}").trim().to_owned();
         let about = if ask.text.trim().is_empty() { ask.files.first().map(|f| f.name.clone()).unwrap_or_default() } else { ask.text.trim().to_owned() };
         let key = ask.key();
@@ -476,7 +480,7 @@ impl Hub {
                         Err(e) => return done(None, None, Err(e.sentence())),
                     };
                     let (Some(channel), Some(ts)) = (made["channel"].as_str(), made["ts"].as_str()) else { return done(None, None, Err("Slack didn't say where it put the message".into())) };
-                    let mut ask = Ask { channel: channel.into(), thread: ts.into(), ts: ts.into(), user: me, team: String::new(), text: title, dm: true, place: String::new(), link: String::new(), files: Vec::new() };
+                    let mut ask = Ask { channel: channel.into(), thread: ts.into(), ts: ts.into(), user: me, team: String::new(), text: title, dm: true, place: String::new(), link: String::new(), files: Vec::new(), shared: String::new() };
                     support::place(api.as_ref(), &mut ask).await;
                     (ask, true)
                 }

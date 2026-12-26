@@ -33,9 +33,9 @@ pub struct Brought {
 
 pub fn sent(event: &Value) -> Vec<Sent> {
     let said = |f: &Value, k: &str| f[k].as_str().unwrap_or_default().to_owned();
-    event["files"]
-        .as_array()
-        .into_iter()
+    std::iter::once(event)
+        .chain(crate::slack::beside(event))
+        .filter_map(|m| m["files"].as_array())
         .flatten()
         .take(MOST)
         .map(|f| Sent {
@@ -227,5 +227,7 @@ mod tests {
         assert_eq!(got[0], Sent { name: "a.png".into(), kind: "image/png".into(), size: 12, url: "https://files.slack.com/a/download".into(), small: "https://files.slack.com/t7".into() });
         assert_eq!(got[1].name, "a file");
         assert!(sent(&json!({})).is_empty());
+        let forwarded = json!({"files": [{"name": "mine.txt"}], "attachments": [{"is_share": true, "files": [{"name": "theirs.md"}]}, {"from_url": "https://example.com", "files": [{"name": "a page's"}]}]});
+        assert_eq!(sent(&forwarded).iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["mine.txt", "theirs.md"]);
     }
 }
