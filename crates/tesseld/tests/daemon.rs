@@ -7927,3 +7927,17 @@ async fn a_page_whose_agent_is_still_finding_how_to_start_it_is_waited_for() {
     std::fs::write(ws.join(".tessel/settings.toml"), "[scripts.run.dev]\ncommand = \"exec python3 -m http.server $TESSEL_PORT --bind 127.0.0.1\"\n").unwrap();
     link_to_change(&c, &made).await;
 }
+
+#[tokio::test]
+async fn work_in_a_repository_with_no_remote_merges_here_or_stays_on_its_branch() {
+    use tessel_proto::task::TaskState;
+    for (merge, main_has_it) in [("auto", true), ("ask", false)] {
+        let d = Daemon::start(&["plain+"; 2]).await;
+        let (c, _) = d.client().await;
+        c.request(Request::SetSettings { patch: serde_json::json!({"land": "pr", "auto_merge": main_has_it, "autonomy": "full"}) }).await.unwrap();
+        let repo = task_repo(&d, "alone", &format!("[factory]\nmerge = \"{merge}\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n\n[scripts]\nsetup = \"sleep 1\"\n"));
+        let done = landed_page(&d, &c, &repo).await;
+        assert!(done.state == TaskState::Landed && done.pr.is_none() && done.landed.is_some(), "{done:?}");
+        assert_eq!(git(&repo, &["ls-tree", "--name-only", "main"]).contains("shop.txt"), main_has_it, "{:?}", done.landed);
+    }
+}

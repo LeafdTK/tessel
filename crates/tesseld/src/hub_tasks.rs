@@ -1778,7 +1778,12 @@ Then stop."
             let rounds = board::review_rounds(&t);
             let format = crate::evidence::format_for(&root, &self.settings.pr_format);
             let verify = crate::rules::config(&root).verify;
-            let mode = board::parse_land(&self.lands(&t));
+            let mode = match board::parse_land(&self.lands(&t)) {
+                board::Land::PullRequest if board::git(&root, &["remote"]).is_some_and(|r| r.is_empty()) => {
+                    if concerns.is_none() && self.finishes(&t) == "merge" { board::Land::Main } else { board::Land::Keep }
+                }
+                mode => mode,
+            };
             self.landing = Some(id.clone());
             self.landing_at = now_ms();
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
