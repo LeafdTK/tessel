@@ -504,7 +504,7 @@ impl Server {
                             }
                         };
                         match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: land_asked(&s("land"))?, accept: accept_ids(args), walk: false, about: s("about") }).await? {
-                            Response::Task { task } => format!("added {}", line(&task)),
+                            Response::Task { task } => format!("added {}{}", line(&task), waits_for_a_start(&task)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
@@ -1006,6 +1006,12 @@ fn own_task(want: &str, tasks: &[tessel_proto::task::Task], own: Option<String>)
     tasks.iter().find(|t| !want.is_empty() && t.id.to_lowercase().starts_with(want)).map(|t| t.id.clone()).or(own.filter(|o| !o.is_empty()))
 }
 
+fn waits_for_a_start(t: &tessel_proto::task::Task) -> &'static str {
+    if t.state == tessel_proto::task::TaskState::Draft { DRAFTED } else { "" }
+}
+
+const DRAFTED: &str = "\nIt's a draft: nobody works on it until it's started, and nobody is reminded of it. Unless they asked to look at it first, start it now with start (id) instead of asking them to.";
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1013,6 +1019,13 @@ mod tests {
         assert_eq!(super::land_asked("").unwrap(), None);
         assert_eq!(super::land_asked(" branch:next ").unwrap().as_deref(), Some("branch:next"));
         assert!(super::land_asked("branch:").is_err() && super::land_asked("master").is_err());
+    }
+
+    #[test]
+    fn work_filed_as_a_draft_says_that_nothing_starts_it() {
+        let said = |state: &str| super::waits_for_a_start(&serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "state": state, "created_ms": 1, "updated_ms": 1})).unwrap());
+        assert!(said("draft").contains("start it now"));
+        assert_eq!((said("ready"), said("running")), ("", ""));
     }
 
     #[test]
