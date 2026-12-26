@@ -285,6 +285,9 @@ impl ClaudeBackend {
             }
             // the note about how replies are shown grows a paragraph about the tools.
             note.push_str(wire::TOOLS_NOTE);
+            if !opts.tools.iter().any(|t| t.env.iter().any(|(k, _)| k == "TESSEL_FOREMAN")) {
+                note.push_str(wire::SERVERS_NOTE);
+            }
             if opts.env.iter().any(|(k, _)| k == "TESSEL_TASK") {
                 note.push_str(wire::TASK_NOTE);
             }
@@ -992,6 +995,11 @@ mod tests {
         assert_eq!(req["request"]["servers"]["linear"]["url"], "https://mcp.linear.app/mcp", "your own servers come along");
         assert!(args.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1].contains("I run Orchard.")), "and what you said about yourself");
         assert!(args.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1].contains("tessel_surface") && w[1].contains("```mermaid")), "one note, both parts");
+        let told = |env: &str| {
+            let tools = opts.tools.clone().map(|t| crate::backend::AgentTools { env: vec![(env.to_owned(), "here".to_owned())], ..t });
+            ClaudeBackend::args(&SpawnOpts { tools, ..opts.clone() }).iter().any(|a| a.contains("Start servers on this workspace's ports"))
+        };
+        assert!(told("TESSEL_SESSION") && !told("TESSEL_FOREMAN"), "who runs the board shows an app with a link, not a server of its own");
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         assert!(args.windows(2).any(|w| w == ["--allowedTools", "mcp__tessel"]), "they run without a permission prompt");
         assert!(ClaudeBackend::first_lines(&SpawnOpts { tools: None, ..opts.clone() }).is_empty());

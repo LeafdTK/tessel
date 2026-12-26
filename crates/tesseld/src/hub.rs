@@ -3082,6 +3082,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         // and which chat it is: everything it starts carries that, so what it
         // leaves running can be found and stopped (see `procs`).
         let mut workspace_env = self.workspace_env(session);
+        if self.is_foreman(session) {
+            workspace_env.retain(|(k, _)| k != "TESSEL_PORT");
+        }
         if let Some(t) = self.tasks.values().find(|t| t.session == Some(session) && !t.plan) {
             workspace_env.push(("TESSEL_TASK".into(), t.id.clone()));
         }

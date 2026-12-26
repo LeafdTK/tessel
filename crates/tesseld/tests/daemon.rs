@@ -6583,6 +6583,7 @@ async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     assert!(tools.note.contains("one or two short sentences") && tools.note.contains("Never a report nobody asked for"), "{}", tools.note);
     assert!(tools.note.contains(&format!("- shop ({})", shop.display())) && !tools.note.contains("just-a-folder"), "{}", tools.note);
     assert!(tools.env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "everywhere"));
+    assert!(!d.backend.spawned.lock().unwrap()[0].env.iter().any(|(k, _)| k == "TESSEL_PORT"), "it has no app of its own to serve");
 
     let add = |repo: &str| Request::TaskCreate { about: String::new(), repo: repo.into(), title: "Fix it".into(), spec: "It broke".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false };
     for nowhere in ["", &d.cfg.apps.to_string_lossy(), &d.cfg.apps.canonicalize().unwrap().to_string_lossy()] {
