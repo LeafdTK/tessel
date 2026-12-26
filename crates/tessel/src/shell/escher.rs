@@ -6,7 +6,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use std::collections::HashSet;
 use tessel_proto::item::ItemBody;
-use tessel_proto::slack::{self, ON_SCREEN, Said};
+use tessel_proto::slack::{self, ON_SCREEN};
 use tessel_proto::task::{Task, TaskState};
 use tessel_proto::{Item, Request, Response, RunState};
 
@@ -15,8 +15,6 @@ const STARTS: [&str; 3] = ["What needs me today?", "Build a new app", "Set up a 
 const LISTED: usize = 6;
 const QUOTED: (usize, usize) = (4, 320);
 pub(crate) const PLUS_OUT: f32 = -7.5;
-const LOADED: usize = 80;
-const STEPS_SAID: usize = 2;
 
 #[derive(Default)]
 pub(crate) struct Talk {
@@ -28,15 +26,6 @@ pub(crate) struct Talk {
     pub hint: String,
     pub all: bool,
     pub open: HashSet<String>,
-}
-
-enum Part<'a> {
-    Told(String),
-    You { id: &'a Item, said: Said, about: Option<String>, files: &'a [String] },
-    Says(&'a Item, &'a str),
-    Did(String, Vec<(String, String)>),
-    Drew(&'a str, &'a serde_json::Value),
-    Work(Vec<&'a Task>),
 }
 
 fn own_command(cmd: &str) -> Option<&'static str> {
@@ -68,11 +57,6 @@ fn task_op(op: &str) -> &'static str {
         "presence" => "Checked if you're around",
         _ => "Updated a task",
     }
-}
-
-fn starts_work(tool: &str, input: &serde_json::Value) -> bool {
-    let s = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or_default();
-    (tool.ends_with("tessel_task") && s("op") == "add") || own_command(s("command")) == Some("Started a task")
 }
 
 pub(crate) fn plain(text: &str) -> String {
@@ -361,107 +345,125 @@ impl Shell {
         out
     }
 
-    fn parts<'a>(&'a self, items: &'a [Item]) -> Vec<Part<'a>> {
-        let mine: Vec<&Task> = self.foreman.map(|f| self.tasks.iter().filter(|t| t.filed_by == Some(f)).collect()).unwrap_or_default();
-        let from = items.len().saturating_sub(LOADED);
-        let shown = &items[from..];
-        let starts: Vec<(usize, u64)> = shown.iter().enumerate().filter(|(_, it)| matches!(it.body, ItemBody::User { .. })).map(|(i, it)| (i, it.created_ms)).collect();
-        let work = |k: usize| -> Vec<&'a Task> {
-            let (since, until) = (starts[k].1, starts.get(k + 1).map_or(u64::MAX, |n| n.1));
-            let here = |t: &&&Task| (since..until).contains(&t.created_ms);
-            let ids: HashSet<&str> = mine.iter().filter(here).map(|t| t.id.as_str()).collect();
-            let mut all: Vec<&Task> = mine.iter().filter(here).filter(|t| t.parent.as_deref().is_none_or(|g| !ids.contains(g))).copied().collect();
-            all.sort_by_key(|t| (t.created_ms, t.id.clone()));
-            all
-        };
-        let mut out: Vec<Part> = Vec::new();
-        let mut turn: Option<usize> = None;
-        let mut cards: Vec<&Task> = Vec::new();
-        for (i, it) in shown.iter().enumerate() {
-            if let ItemBody::User { text, attachments } = &it.body {
-                if !cards.is_empty() {
-                    out.push(Part::Work(std::mem::take(&mut cards)));
-                }
-                turn = starts.iter().position(|(at, _)| *at == i);
-                cards = turn.map(work).unwrap_or_default();
-                out.push(match super::feed::engine_told(text) {
-                    Some(told) => Part::Told(told),
-                    None => {
-                        let said = slack::read(&plain(text));
-                        Part::You { id: it, said: Said { text: self.by_name(&said.text), ..said }, about: about_of(text), files: attachments }
-                    }
-                });
-                continue;
-            }
-            match &it.body {
-                ItemBody::Text { text, .. } if it.parent.is_none() && !text.trim().is_empty() => out.push(Part::Says(it, text.trim())),
-                ItemBody::Surface { surface, node, .. } if !node.is_null() => out.push(Part::Drew(surface, node)),
-                ItemBody::Tool { tool, input, .. } if it.parent.is_none() && !tool.ends_with("tessel_ask") => {
-                    if turn.is_some() && !cards.is_empty() && starts_work(tool, input) {
-                        continue;
-                    }
-                    let step = self.step_words(tool, input);
-                    match out.last_mut() {
-                        Some(Part::Did(_, steps)) => {
-                            if steps.last() != Some(&step) {
-                                steps.push(step);
-                            }
-                        }
-                        _ => out.push(Part::Did(it.id.to_string(), vec![step])),
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !cards.is_empty() {
-            out.push(Part::Work(cards));
-        }
-        out
+    pub(crate) fn talks_in(&self, session: SessionId) -> bool {
+        self.model.summary(session).is_some_and(|s| self.in_talk(s))
     }
 
-    fn step_words(&self, tool: &str, input: &serde_json::Value) -> (String, String) {
-        let s = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or_default();
-        if let Some(did) = own_command(s("command")) {
-            return (did.to_owned(), String::new());
+    fn work_of_turn(&self, session: SessionId, ix: usize) -> Vec<&Task> {
+        let Some(open) = self.model.open_of(session) else { return Vec::new() };
+        let said = |r: usize| open.row(r).filter(|(i, d)| super::turns::opens_turn(i, *d)).map(|(i, _)| i.created_ms);
+        if ix + 1 < open.len() && said(ix + 1).is_none() {
+            return Vec::new();
         }
+        let Some(since) = (0..=ix).rev().find_map(said) else { return Vec::new() };
+        let until = said(ix + 1).unwrap_or(u64::MAX);
+        let here: Vec<&Task> = self.tasks.iter().filter(|t| t.filed_by == Some(session) && (since..until).contains(&t.created_ms)).collect();
+        let ids: HashSet<&str> = here.iter().map(|t| t.id.as_str()).collect();
+        let mut all: Vec<&Task> = here.iter().filter(|t| t.parent.as_deref().is_none_or(|g| !ids.contains(g))).copied().collect();
+        all.sort_by_key(|t| (t.created_ms, t.id.clone()));
+        all
+    }
+
+    pub(crate) fn around_row(&self, session: SessionId, ix: usize, cx: &mut Context<Self>) -> (Option<AnyElement>, Vec<AnyElement>) {
+        if !self.talks_in(session) {
+            return (None, Vec::new());
+        }
+        let work = self.work_of_turn(session, ix);
+        let card = (!work.is_empty()).then(|| self.work_card(&work, cx));
+        let last = self.foreman == Some(session) && self.model.open_of(session).is_some_and(|o| ix + 1 == o.len());
+        (card, if last { self.talk_end(cx) } else { Vec::new() })
+    }
+
+    fn talk_end(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sent = self.talk.sent.clone().map(|text| self.said_by_you("sending", &text, Vec::new(), 0, None).into_any_element());
+        sent.into_iter().chain(self.draft_cards(cx)).chain(self.talk_doing()).collect()
+    }
+
+    fn talk_doing(&self) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let items = self.foreman.and_then(|s| self.items_of(s)).unwrap_or_default();
+        let asked = items.iter().any(|it| matches!(&it.body, ItemBody::Surface { node, .. } if super::surface::unanswered(node)));
+        let quiet = self.escher().filter(|s| s.run_state == RunState::Stalled);
+        if !(self.escher_busy() || quiet.is_some()) || asked {
+            return None;
+        }
+        let said = match quiet {
+            Some(s) => format!("Nothing new for {}", ago(s.activity_since_ms.unwrap_or(s.updated_ms), now_ms())),
+            None => self.escher().and_then(|s| s.activity.as_deref()).map_or_else(|| "Thinking".to_owned(), sentence),
+        };
+        let since = items.iter().rev().find(|i| super::turns::opens_turn(i, 0)).map(|i| i.created_ms).filter(|ms| *ms > 0 && self.talk.sent.is_none());
+        Some(
+            h_flex()
+                .id("talk-doing")
+                .test_support()
+                .w_full()
+                .min_h(theme::z(28.))
+                .gap(theme::z(8.))
+                .items_center()
+                .set(Type::Body)
+                .child(mark(Mark::Working, true, &p))
+                .child(div().min_w_0().truncate().text_color(p.secondary).child(said))
+                .children(since.map(|ms| div().flex_shrink_0().font_features(theme::tabular()).text_color(p.tertiary).child(ago(ms, now_ms()))))
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn own_words(&self, session: SessionId, tool: &str, input: &serde_json::Value) -> Option<(String, String)> {
+        let s = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or_default();
         if tool.ends_with("tessel_task") {
-            return (task_op(s("op")).to_owned(), String::new());
+            return Some((task_op(s("op")).to_owned(), String::new()));
         }
         if tool.ends_with("tessel_slack") {
-            return ("Looked in Slack".to_owned(), String::new());
+            return Some(("Looked in Slack".to_owned(), String::new()));
         }
-        if let Some(told) = self.handed(input) {
-            return told;
+        if !self.talks_in(session) {
+            return None;
         }
-        let (_, verb, what, _) = super::tool_parts(tool, input);
-        (verb, what)
+        own_command(s("command")).map(|did| (did.to_owned(), String::new())).or_else(|| self.handed(input))
     }
 
-    fn talk_log(&self, items: &[Item], cx: &mut Context<Self>) -> Div {
+    pub(crate) fn said_in_talk(&self, item: &Item, text: &str) -> AnyElement {
         let p = self.palette.get();
-        let t = self.transcript_opts;
-        let mut log = v_flex().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).py(theme::z(20.)).gap(theme::z(16.));
-        let live = self.escher_busy();
         let threaded = self.escher().is_some_and(is_thread);
-        let parts = self.parts(items);
-        let last = parts.len().saturating_sub(1);
-        for (i, part) in parts.into_iter().enumerate() {
-            log = match part {
-                Part::Told(told) => log.child(h_flex().w_full().justify_center().set(Type::Subheadline).text_color(p.secondary).child(told)),
-                Part::You { id, said, about, files } => {
-                    let quoted = [("shared", "Forwarded", &said.shared), ("before", "Earlier in the thread", &said.before)];
-                    log.children(quoted.into_iter().filter(|(_, _, t)| !t.is_empty()).map(|(key, name, t)| self.quoted(format!("{}-{key}", id.id), name, t, cx)).collect::<Vec<_>>()).child(self.you_said(&said, about, files))
-                }
-                Part::Says(it, text) => {
-                    let said = gpui_kit::component::text::TextView::markdown(SharedString::from(format!("talk-{}", it.id)), self.by_name(&if threaded { slack::marks(text) } else { text.to_owned() }));
-                    log.child(div().w_full().set(Type::Prose).text_color(p.label).child(said.selectable(true).style(theme::prose(&p))))
-                }
-                Part::Did(id, steps) => log.child(self.did_el(id, steps, live && i == last, cx)),
-                Part::Drew(surface, node) => log.children(self.foreman.map(|s| self.element(surface, s, node))),
-                Part::Work(tasks) => log.child(self.work_card(&tasks, cx)),
-            };
+        let said = gpui_kit::component::text::TextView::markdown(SharedString::from(format!("talk-{}", item.id)), self.by_name(&if threaded { slack::marks(text.trim()) } else { text.trim().to_owned() }));
+        div().w_full().set(Type::Prose).text_color(p.label).child(said.selectable(true).style(theme::prose(&p))).into_any_element()
+    }
+
+    pub(crate) fn you_in_talk(&self, item: &Item, text: &str, files: &[String], cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette.get();
+        if let Some(told) = super::feed::engine_told(text) {
+            return h_flex().w_full().justify_center().set(Type::Subheadline).text_color(p.secondary).child(told).into_any_element();
         }
-        log
+        let said = slack::read(&plain(text));
+        let quoted = [("shared", "Forwarded", &said.shared), ("before", "Earlier in the thread", &said.before)];
+        let tags: Vec<Div> = about_of(text).iter().map(|n| self.tag("folder", n)).chain(files.iter().chain(&said.files).map(|f| self.file_tag(f))).collect();
+        v_flex()
+            .w_full()
+            .gap(theme::z(12.))
+            .children(quoted.into_iter().filter(|(_, _, t)| !t.is_empty()).map(|(key, name, t)| self.quoted(format!("{}-{key}", item.id), name, t, cx)).collect::<Vec<_>>())
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(theme::z(5.))
+                    .children(said.who.clone().map(|who| h_flex().w_full().justify_end().pr(theme::z(4.)).gap(theme::z(5.)).items_center().set(Type::Subheadline).text_color(p.secondary).child(Icon::empty().path("icons/slack.svg").size(theme::z(11.))).child(who)))
+                    .child(self.said_by_you(item.id.as_str(), &self.by_name(&said.text), tags, item.created_ms, None)),
+            )
+            .into_any_element()
+    }
+
+    fn tag(&self, icon: &str, name: &str) -> Div {
+        let p = self.palette.get();
+        h_flex()
+            .gap(theme::z(5.))
+            .items_center()
+            .max_w(theme::z(260.))
+            .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(12.)).flex_shrink_0().text_color(p.secondary))
+            .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(name.to_owned()))
+    }
+
+    pub(crate) fn file_tag(&self, name: &str) -> Div {
+        let pictured = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"].iter().any(|e| name.to_lowercase().ends_with(e));
+        self.tag(if pictured { "image" } else { "file-text" }, name)
     }
 
     fn quoted(&self, id: String, name: &'static str, text: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -497,62 +499,6 @@ impl Shell {
                 )
             })
             .into_any_element()
-    }
-
-    fn you_said(&self, said: &Said, about: Option<String>, files: &[String]) -> Div {
-        let p = self.palette.get();
-        let tag = |icon: &str, name: &str| {
-            h_flex()
-                .gap(theme::z(5.))
-                .items_center()
-                .max_w(theme::z(260.))
-                .child(Icon::empty().path(format!("icons/{icon}.svg")).size(theme::z(12.)).flex_shrink_0().text_color(p.secondary))
-                .child(div().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(name.to_owned()))
-        };
-        let tags: Vec<Div> = about.iter().map(|n| tag("folder", n)).chain(files.iter().map(|f| tag(if f.to_lowercase().ends_with(".pdf") { "file-text" } else { "image" }, f))).chain(said.files.iter().map(|f| tag("file-text", f))).collect();
-        v_flex()
-            .w_full()
-            .items_end()
-            .gap(theme::z(5.))
-            .children(said.who.clone().map(|who| h_flex().pr(theme::z(6.)).gap(theme::z(5.)).items_center().set(Type::Subheadline).text_color(p.secondary).child(Icon::empty().path("icons/slack.svg").size(theme::z(11.))).child(who)))
-            .when(!said.text.is_empty(), |d| d.child(div().max_w(relative(0.8)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(p.fill).set(Type::Prose).text_color(p.label).child(said.text.clone())))
-            .when(!tags.is_empty(), |d| d.child(h_flex().max_w(relative(0.8)).pr(theme::z(6.)).flex_wrap().justify_end().gap(theme::z(12.)).children(tags)))
-    }
-
-    fn did_el(&self, id: String, steps: Vec<(String, String)>, live: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let line = |(verb, what): &(String, String)| {
-            h_flex()
-                .w_full()
-                .gap(theme::z(8.))
-                .items_center()
-                .child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(verb.clone()))
-                .when(!what.is_empty(), |d| d.child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.tertiary).child(what.clone())))
-        };
-        if steps.len() <= STEPS_SAID {
-            return v_flex().w_full().gap(theme::z(6.)).children(steps.iter().map(line)).into_any_element();
-        }
-        let open = self.talk.open.contains(&id);
-        let head = h_flex()
-            .id(SharedString::from(format!("talk-steps-{id}")))
-            .test_support()
-            .w_full()
-            .gap(theme::z(6.))
-            .items_center()
-            .cursor_pointer()
-            .text_color(p.secondary)
-            .hover(|d| d.text_color(p.label))
-            .child(Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(theme::z(12.)).flex_shrink_0())
-            .child(div().flex_shrink_0().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).font_features(theme::tabular()).child(format!("{} steps", steps.len())))
-            .when(live && !open, |d| d.children(steps.last().map(|s| div().flex_1().min_w_0().child(line(s)))))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                if !this.talk.open.remove(&id) {
-                    this.talk.open.insert(id.clone());
-                }
-                cx.notify();
-            }));
-        v_flex().w_full().gap(theme::z(6.)).child(head).when(open, |d| d.child(v_flex().w_full().pl(theme::z(18.)).gap(theme::z(6.)).children(steps.iter().map(line)))).into_any_element()
     }
 
     fn work_card(&self, tasks: &[&Task], cx: &mut Context<Self>) -> AnyElement {
@@ -597,35 +543,50 @@ impl Shell {
         v_flex().w_full().rounded(theme::z(theme::R_CARD)).border_1().border_color(p.separator).bg(p.raised).overflow_hidden().children(rows).into_any_element()
     }
 
-    pub(crate) fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let known = self.foreman.and_then(|s| self.items_of(s));
-        let items = known.map(|i| i.to_vec()).unwrap_or_default();
-        let t = self.transcript_opts;
-        let drafts = self.draft_cards(cx);
-        let busy = self.escher_busy();
-        let asked = items.iter().any(|it| matches!(&it.body, ItemBody::Surface { node, .. } if super::surface::unanswered(node)));
-        let quiet = self.escher().filter(|s| s.run_state == RunState::Stalled);
-        let doing = ((busy || quiet.is_some()) && !asked).then(|| {
-            let said = match quiet {
-                Some(s) => format!("Nothing new for {}", ago(s.activity_since_ms.unwrap_or(s.updated_ms), now_ms())),
-                None => self.escher().and_then(|s| s.activity.as_deref()).map_or_else(|| "Thinking".to_owned(), sentence),
-            };
-            h_flex().id("talk-doing").test_support().w_full().gap(theme::z(8.)).items_center().child(mark(Mark::Working, true, &p)).child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(said))
+    pub(crate) fn sync_talk(&mut self, cx: &mut Context<Self>) {
+        let now = self.foreman.and_then(|s| self.model.open_of(s)).map(|o| (o.id, o.len()));
+        if now.map(|n| n.0) == self.views.get(super::chats::TALK).map(|v| v.session) {
+            return;
+        }
+        if let Some(old) = self.views.remove(super::chats::TALK) {
+            self.transcripts.borrow_mut().remove(&(old.session, old.scroller.entity_id()));
+        }
+        let Some((session, n)) = now else { return };
+        let scroller = cx.new(|cx| gpui_kit::component::message_scroller::MessageScrollerState::new(0, cx));
+        scroller.update(cx, |s, cx| {
+            s.reset(n, cx);
+            s.scroll_to_end(cx);
         });
-        let sent = self.talk.sent.clone().map(|text| self.you_said(&Said { text, ..Said::default() }, None, &[]));
-        let blank = self.foreman.is_none() && sent.is_none();
-        let log = if blank && drafts.is_none() { self.escher_hello(cx) } else { self.talk_log(&items, cx).children(sent).children(drafts).children(doing).into_any_element() };
+        self.views.insert(super::chats::TALK.into(), super::chats::ChatView { session, scroller });
+    }
+
+    pub(crate) fn talk_el(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.transcript_opts;
+        let blank = self.foreman.is_none() && self.talk.sent.is_none();
+        let view = self.views.get(super::chats::TALK).filter(|v| self.foreman == Some(v.session) && self.model.open_of(v.session).is_some_and(|o| o.len() > 0));
+        let log = match view {
+            Some(v) => self.transcript_el_for(v.scroller.clone(), v.session, 0., cx).into_any_element(),
+            None => {
+                let end = self.talk_end(cx);
+                let inside = if blank && end.is_empty() { vec![self.escher_hello(cx)] } else { end };
+                div()
+                    .id("talk-start")
+                    .size_full()
+                    .overflow_x_hidden()
+                    .overflow_y_scroll()
+                    .child(v_flex().w_full().min_h(relative(1.)).when(blank, |d| d.justify_center()).child(v_flex().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).py(theme::z(20.)).gap(theme::z(12.)).children(inside)))
+                    .into_any_element()
+            }
+        };
         let field = self.talk_field(cx);
         let waiting = self.foreman.and_then(|s| self.model.open_of(s)).map(|o| o.pending.clone()).filter(|w| !w.is_empty());
         let cards = waiting.map(|w| self.prompt_cards(&w, cx));
-        let at = self.tail(&format!("talk-{}", self.foreman.map(|s| s.to_string()).unwrap_or_default()), items.len() + self.tasks.iter().filter(|t| self.foreman.is_some() && t.filed_by == self.foreman).count() + usize::from(busy));
         v_flex()
             .id("talk")
             .test_support()
             .size_full()
             .min_w_0()
-            .child(div().id("talk-log").flex_1().min_h_0().w_full().overflow_x_hidden().overflow_y_scroll().track_scroll(&at).child(v_flex().w_full().min_h(relative(1.)).when(blank, |d| d.justify_center()).child(log)))
+            .child(div().id("talk-log").flex_1().min_h_0().w_full().child(log))
             .child(div().flex_shrink_0().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).pt(theme::z(12.)).pb(theme::z(24.)).children(cards).child(field))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.talk_focus = true;
@@ -810,6 +771,9 @@ impl Shell {
             let named: Vec<String> = refs.iter().filter_map(|id| self.tasks.iter().find(|t| &t.id == id)).map(|t| format!("{} ({}, {:?})", t.id, t.title, t.state)).collect();
             text.push_str(&format!("\n\nTasks mentioned: {}", named.join("; ")));
         }
+        if let Some(v) = self.views.get(super::chats::TALK) {
+            v.scroller.clone().update(cx, |v, cx| v.scroll_to_end(cx));
+        }
         self.tell_escher(text, attachments);
         if matches!(self.stage_focus(), Focus::Now) {
             self.stage_pick_now(Some("talk".into()));
@@ -850,8 +814,7 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{about_of, own_command, plain, starts_work};
-    use serde_json::json;
+    use super::{about_of, own_command, plain};
     use std::prelude::v1::test;
 
     #[test]
@@ -863,10 +826,8 @@ mod tests {
     }
 
     #[test]
-    fn filing_work_is_told_from_reading_it() {
-        assert!(starts_work("mcp__tessel__tessel_task", &json!({"op": "add", "title": "x"})));
-        assert!(!starts_work("mcp__tessel__tessel_task", &json!({"op": "list"})));
-        assert!(starts_work("Bash", &json!({"command": "tesselctl task add 'x'"})));
+    fn its_own_commands_read_as_words() {
+        assert_eq!(own_command("tesselctl task add 'x'"), Some("Started a task"));
         assert_eq!(own_command("tesselctl --json task ls"), Some("Looked at the tasks"));
         assert_eq!(own_command("cargo test"), None);
     }

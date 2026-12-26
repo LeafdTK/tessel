@@ -49,6 +49,7 @@ pub struct Open {
     row_of: Vec<usize>,
     pub pending: Vec<PermissionRequest>,
     pub has_more: bool,
+    folds: crate::shell::turns::Kept,
 }
 
 /// what changed in the transcript, so the list can be told precisely.
@@ -72,7 +73,7 @@ impl Open {
         let mut items = snap.items;
         items.sort_by_key(|i| i.order);
         let index = items.iter().enumerate().map(|(i, item)| (item.id.clone(), i)).collect();
-        let mut open = Self { id: snap.summary.id, items, index, rows: Vec::new(), row_of: Vec::new(), pending: snap.pending, has_more: snap.has_more };
+        let mut open = Self { id: snap.summary.id, items, index, rows: Vec::new(), row_of: Vec::new(), pending: snap.pending, has_more: snap.has_more, folds: Default::default() };
         open.arrange();
         open
     }
@@ -98,6 +99,10 @@ impl Open {
     /// number of rows on screen.
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    pub(crate) fn folds(&self) -> std::rc::Rc<crate::shell::turns::Folds> {
+        self.folds.borrow_mut().get_or_insert_with(|| std::rc::Rc::new(crate::shell::turns::Folds::of(self))).clone()
     }
 
     /// the item on a row, and how deeply it is nested.
@@ -136,6 +141,7 @@ impl Open {
                 None => top.push(i),
             }
         }
+        self.folds.take();
         self.rows.clear();
         let mut stack: Vec<(usize, u8)> = top.into_iter().rev().map(|i| (i, 0)).collect();
         while let Some((i, depth)) = stack.pop() {
@@ -158,6 +164,7 @@ impl Open {
             }
             let moved = self.items[i].parent != item.parent;
             self.items[i] = item;
+            self.folds.take();
             if moved {
                 let before = self.row_ids();
                 self.arrange();

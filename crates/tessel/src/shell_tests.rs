@@ -3285,6 +3285,94 @@ fn the_agents_work_between_messages_folds_into_one_line(cx: &mut TestAppContext)
     assert!(rig.exists(cx, "tool-t2"), "and there on a click");
 }
 
+fn long_turn(done: bool) -> Vec<Item> {
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("q{k}").as_str()), parent: None, seq: k, order: k, created_ms: k * 1000, body };
+    let ran = |tool: &str, input: serde_json::Value| ItemBody::Tool { tool: tool.into(), input, status: ToolStatus::Ok, output: Some("one\ntwo".into()), started_ms: None, finished_ms: None };
+    let says = |text: &str| ItemBody::Text { text: text.into(), streaming: false };
+    let mut items = vec![
+        item(1, ItemBody::User { text: "what can we block at the edge".into(), attachments: vec![] }),
+        item(2, says("Looking at the config.")),
+        item(3, ran("Read", serde_json::json!({"file_path": "/w/edge.cfg"}))),
+        item(4, says("Nothing acts on it yet.")),
+        item(5, ran("Edit", serde_json::json!({"file_path": "/w/edge.cfg", "old_string": "a", "new_string": "b"}))),
+        item(6, ran("Bash", serde_json::json!({"command": "haproxy -c", "description": "check it parses"}))),
+    ];
+    if done {
+        items.push(item(7, says("By address, with three lines.")));
+        items.push(item(8, ItemBody::Turn { started_ms: 1000, finished_ms: 9000, duration_ms: Some(8000), cost_usd: None, model: None, fast: false, usage: None, files: vec![] }));
+    }
+    items
+}
+
+#[gpui_kit::test]
+fn a_finished_turn_is_its_answer_and_one_line_for_the_rest(cx: &mut TestAppContext) {
+    let a = session(1, "Edge", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, a.clone(), vec![]);
+    rig.feed(cx, vec![snapshot_of(a.clone(), long_turn(false), vec![])]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "tool-q3") && rig.exists(cx, "work-q5") && !rig.exists(cx, "tool-q5"), "while it works, only steps in a row fold");
+    rig.feed(cx, vec![snapshot_of(a, long_turn(true), vec![])]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "work-q2") && !rig.exists(cx, "tool-q3") && !rig.exists(cx, "work-q5"), "then all of it is one line");
+    rig.click(cx, "work-q2");
+    assert!(rig.exists(cx, "tool-q3") && rig.exists(cx, "tool-q5"));
+    assert!(!rig.exists(cx, "call-body-q5"));
+    rig.click(cx, "tool-q5");
+    assert!(rig.exists(cx, "call-body-q5"), "a step opens to what it changed");
+    rig.click(cx, "work-q2");
+    assert!(!rig.exists(cx, "tool-q3"));
+}
+
+fn drag_over(rig: &mut Rig, cx: &mut TestAppContext, id: &'static str) -> String {
+    use gpui_kit::InputEvent as _;
+    let b = cx.update_window(rig.window, |_, window, _| window.find(id).bounds()).unwrap();
+    let (from, to) = (gpui_kit::point(b.left() + gpui_kit::px(15.), b.top() + gpui_kit::px(18.)), gpui_kit::point(b.right() - gpui_kit::px(8.), b.top() + gpui_kit::px(18.)));
+    let events = [
+        gpui_kit::MouseDownEvent { button: gpui_kit::MouseButton::Left, position: from, modifiers: Default::default(), click_count: 1, first_mouse: false }.to_platform_input(),
+        gpui_kit::MouseMoveEvent { position: to, pressed_button: Some(gpui_kit::MouseButton::Left), modifiers: Default::default() }.to_platform_input(),
+        gpui_kit::MouseUpEvent { button: gpui_kit::MouseButton::Left, position: to, modifiers: Default::default(), click_count: 1 }.to_platform_input(),
+    ];
+    for event in events {
+        cx.update_window(rig.window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+        rig.settle(cx);
+    }
+    cx.update_window(rig.window, |_, window, cx| gpui_kit::base::TextSelection::selected_text(window, cx)).unwrap()
+}
+
+#[gpui_kit::test]
+fn what_you_said_can_be_selected(cx: &mut TestAppContext) {
+    let a = session(1, "Edge", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, a.clone(), vec![]);
+    rig.feed(cx, vec![snapshot_of(a, long_turn(true), vec![])]);
+    rig.settle(cx);
+    assert_eq!(drag_over(&mut rig, cx, "bubble-q1"), "what can we block at the edge");
+}
+
+#[gpui_kit::test]
+fn eschers_chat_is_a_chat_like_any_other(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let chat = session(7, "Edge", RunState::Idle, None);
+    rig.feed(cx, vec![UiEvent::Session(chat.clone())]);
+    escher_answers(&mut rig, cx, "foreman.chats", Some(chat.id), vec![chat.id]);
+    rig.click(cx, "stage-escher");
+    rig.feed(cx, vec![snapshot_of(chat.clone(), long_turn(true), vec![])]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "work-q2") && !rig.exists(cx, "tool-q3"));
+    assert_eq!(drag_over(&mut rig, cx, "bubble-q1"), "what can we block at the edge");
+    rig.click(cx, "work-q2");
+    assert!(rig.exists(cx, "tool-q3"));
+    say_to_escher(&mut rig, cx, "do it");
+    assert!(rig.shell.read_with(cx, |s, cx| s.views["talk"].scroller.read(cx).is_following_tail()), "sending takes you to the end");
+    let mut more = snapshot_of(chat, long_turn(true), vec![]);
+    if let UiEvent::Snapshot(s) = &mut more {
+        s.has_more = true;
+    }
+    rig.asked();
+    rig.feed(cx, vec![more]);
+    rig.settle(cx);
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "earlier", .. })), "older messages come in when there's room for them");
+}
+
 #[test]
 fn pictures_the_agent_points_at_are_pulled_out_of_its_words() {
     let (clean, found) = crate::shell::pictures_in("Here:\n\n![upload](/tmp/shots/07-upload.png)\n\nand ![web](https://x.test/a.png) and ![](shots/b.jpg)");

@@ -331,11 +331,10 @@ impl Shell {
     }
 
     /// a surface, or nothing for a removed one.
-    pub(crate) fn surface_el(&self, surface: &str, node: &Value) -> Option<AnyElement> {
+    pub(crate) fn surface_el(&self, session: SessionId, surface: &str, node: &Value) -> Option<AnyElement> {
         if node.is_null() {
             return None;
         }
-        let session = self.model.open.as_ref().map(|o| o.id)?;
         Some(self.element(surface, session, node))
     }
 
@@ -358,9 +357,9 @@ impl Shell {
             .open
             .as_ref()
             .into_iter()
-            .flat_map(|o| (0..o.len()).filter_map(|i| o.row(i)))
-            .filter_map(|(item, _)| match &item.body {
-                ItemBody::Surface { surface, node, region } if region == "pane" => self.surface_el(surface, node),
+            .flat_map(|o| (0..o.len()).filter_map(move |i| o.row(i).map(|(item, _)| (o.id, item))))
+            .filter_map(|(session, item)| match &item.body {
+                ItemBody::Surface { surface, node, region } if region == "pane" => self.surface_el(session, surface, node),
                 _ => None,
             })
             .collect();

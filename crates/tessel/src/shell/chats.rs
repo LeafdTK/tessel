@@ -20,6 +20,8 @@ use tessel_proto::{RunState, SessionId};
 /// how many chats are kept loaded besides the ones on screen.
 const WARM: usize = 6;
 
+pub(crate) const TALK: &str = "talk";
+
 /// a conversation pane that isn't the one you type into.
 pub(crate) struct ChatView {
     pub(crate) session: SessionId,
@@ -42,7 +44,7 @@ impl Shell {
             }
         }
         let focus = self.chat_pane.clone();
-        self.views.retain(|id, _| panes.contains(id) && Some(id) != focus.as_ref());
+        self.views.retain(|id, _| id == TALK || panes.contains(id) && Some(id) != focus.as_ref());
         for id in &panes {
             if Some(id) == focus.as_ref() || self.views.contains_key(id) {
                 continue;

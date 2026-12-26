@@ -499,6 +499,51 @@ fn talk_snapshot() -> UiEvent {
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
 }
 
+fn long_talk(live: bool) -> UiEvent {
+    use tessel_proto::item::ToolStatus::{Failed, Ok, Running};
+    let since = now() - 214_000;
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("g{k}").as_str()), parent: None, seq: k, order: k, created_ms: since + k * 9_000, body };
+    let tool = |k: u64, name: &str, input: serde_json::Value, output: &str| ItemBody::Tool { tool: name.into(), input, status: Ok, output: Some(output.into()), started_ms: Some(since + k * 9_000), finished_ms: Some(since + k * 9_000 + 700 + (k % 4) * 1_900) };
+    let run = |k: u64, about: &str, command: &str, output: &str| tool(k, "Bash", serde_json::json!({"command": command, "description": about}), output);
+    let says = |text: &str| ItemBody::Text { text: text.into(), streaming: false };
+    let mut items = vec![
+        item(1, ItemBody::User { text: "hey so datadog blocks nothing on the edge rn right? can u check what we have on haproxy and if we can block by ip there, and what would it take".into(), attachments: vec![] }),
+        item(2, ItemBody::Thinking { text: "The edge runs HAProxy, so I need its config, the version, and what the agent there reports.".into(), streaming: false }),
+        item(3, says("I'll look at the edge's config first, then at what Datadog sees.")),
+        item(4, run(4, "find the edge manifests", "cd /code/kubeops && git fetch -q origin && git grep -n -i haproxy origin/main -- clusters | head -40", "clusters/prod/edge/deployment.yaml:21:  image: haproxy:3.2.4-alpine\nclusters/prod/edge/haproxy.cfg:1:global\nclusters/prod/edge/haproxy.cfg:38:  stick-table type ipv6 size 200k expire 10m store http_req_rate(10s)")),
+        item(5, tool(5, "Read", serde_json::json!({"file_path": "/code/kubeops/clusters/prod/edge/haproxy.cfg"}), &"frontend https\n".repeat(162))),
+        item(6, tool(6, "Grep", serde_json::json!({"pattern": "spoe|coraza|appsec"}), "No matches found")),
+        item(7, tool(7, "WebSearch", serde_json::json!({"query": "Datadog App and API Protection HAProxy SPOE blocking"}), "docs.datadoghq.com")),
+        item(8, says("HAProxy already counts requests per address, but nothing acts on the count.")),
+        item(9, tool(9, "mcp__claude_ai_Datadog__get_datadog_security_aap_denylist", serde_json::json!({}), "[]")),
+        item(10, run(10, "check the running version and its filters", "kubectl -n edge exec deploy/edge -- haproxy -vv | sed -n 1,60p", "error: You must be logged in to the server (Unauthorized)")),
+        item(11, tool(11, "Edit", serde_json::json!({"file_path": "/work/kubeops/edge-denylist/clusters/prod/edge/haproxy.cfg", "old_string": "  http-request track-sc0 src\n  default_backend orchard", "new_string": "  http-request track-sc0 src\n  acl denied src -f /etc/haproxy/denylist.txt\n  http-request deny deny_status 403 if denied\n  default_backend orchard"}), "ok")),
+    ];
+    if let ItemBody::Tool { status, .. } = &mut items[9].body {
+        *status = Failed;
+    }
+    if live {
+        let mut last = run(12, "check the config still parses", "haproxy -c -f clusters/prod/edge/haproxy.cfg", "");
+        if let ItemBody::Tool { status, output, finished_ms, .. } = &mut last {
+            *status = Running;
+            *output = None;
+            *finished_ms = None;
+        }
+        items.push(item(12, last));
+    } else {
+        items.push(item(12, says("Right: nothing is blocked at the edge today. Datadog only watches, and its denylist is empty.\n\n| Where | Can block by address | What it takes |\n| --- | --- | --- |\n| HAProxy, with a file | Yes, today | 3 lines and a config map |\n| Datadog, through its HAProxy module | Yes, from their UI | a second container on each edge pod |\n| Cloudflare | Only for proxied names | nothing for the apps on our own addresses |\n\nI'd start with the file. It holds on every app at once, and it's this:\n\n```haproxy\nacl denied src -f /etc/haproxy/denylist.txt\nhttp-request deny deny_status 403 if denied\n```\n\nThe change is on a branch and parses. I couldn't check the running version, the cluster didn't let me in. Say so if you want the pull request.")));
+        items.push(item(13, ItemBody::Turn { started_ms: since, finished_ms: since + 134_000, duration_ms: Some(134_000), cost_usd: Some(0.61), model: Some("claude-opus-5-6".into()), fast: false, usage: None, files: vec![] }));
+    }
+    let mut summary = sessions(None).into_iter().find(|s| s.id == sid(4)).expect("a demo session");
+    summary.goal = "Block addresses at the edge".into();
+    if live {
+        summary.run_state = RunState::Working;
+        summary.activity = Some("checking the config still parses".into());
+        summary.activity_since_ms = Some(now() - 6_000);
+    }
+    UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
+}
+
 fn slack_chats() -> Vec<SessionSummary> {
     let from = |n: u128, goal: &str, label: &str, state: RunState| {
         let mut s = chat(n, goal, state, 0.4, None);
@@ -693,6 +738,9 @@ const SCREENS: &[Screen] = &[
     Screen { name: "teams-new-error", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("factory.show", r#"{"view": "teams"}"#)] },
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-long-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-long-live", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-question", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-fresh", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1393,7 +1441,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         }
         settle(cx, &window);
     }
-    if ["board-talk", "board-asked", "board-question"].contains(&screen.name) {
+    if ["board-talk", "board-asked", "board-question", "board-long", "board-long-open", "board-long-live"].contains(&screen.name) {
         let question = screen.name == "board-question";
         let talk = screen.name != "board-asked";
         let _ = window.update(cx, |s, _, _| {
@@ -1404,9 +1452,29 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             }
         });
         settle(cx, &window);
-        let _ = events.send(if question { question_snapshot() } else { talk_snapshot() });
+        let _ = events.send(match screen.name {
+            _ if question => question_snapshot(),
+            "board-long" | "board-long-open" => long_talk(false),
+            "board-long-live" => long_talk(true),
+            _ => talk_snapshot(),
+        });
         settle(cx, &window);
+        if screen.name == "board-long-live" {
+            let busy = |mut s: SessionSummary| {
+                if s.id == sid(4) {
+                    s.run_state = RunState::Working;
+                    s.activity = Some("checking the config still parses".into());
+                    s.activity_since_ms = Some(now() - 6_000);
+                }
+                s
+            };
+            let _ = events.send(UiEvent::Sessions(sessions(shot).into_iter().map(busy).collect()));
+            settle(cx, &window);
+        }
         let _ = window.update(cx, |s, _, cx| {
+            if screen.name.starts_with("board-long") {
+                return;
+            }
             let from = s.items_of(sid(4)).and_then(|i| i.iter().find(|i| i.seq == 8)).map_or(0, |i| i.created_ms);
             for t in s.tasks.iter_mut().filter(|t| t.id == "t3c4d" || t.title.contains("webhooks")) {
                 t.filed_by = Some(sid(4));
@@ -1414,6 +1482,16 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             }
             cx.notify();
         });
+    }
+    if screen.name == "board-long-open" {
+        let _ = window.update(cx, |s, _, cx| {
+            s.work_open.insert(ItemId::from("g2"));
+            s.toggle_tool(sid(4), ItemId::from("g4"), 3, cx);
+            s.toggle_tool(sid(4), ItemId::from("g11"), 10, cx);
+            s.remeasure_rows(sid(4), 0..13, cx);
+            cx.notify();
+        });
+        settle(cx, &window);
     }
     if screen.name == "board-team" {
         let _ = window.update(cx, |s, _, _| s.stage_pick = Some("team:/Users/you/code/shop".into()));

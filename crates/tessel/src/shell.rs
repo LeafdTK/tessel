@@ -31,6 +31,7 @@ mod palette;
 mod panel;
 mod proof;
 pub(crate) mod remarks;
+pub(crate) mod turns;
 mod viewer;
 mod unsent;
 mod following;
@@ -1228,11 +1229,11 @@ impl Shell {
         self.tools_open.contains(id)
     }
 
-    fn toggle_tool(&mut self, id: ItemId, row: usize, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_tool(&mut self, session: SessionId, id: ItemId, row: usize, cx: &mut Context<Self>) {
         if !self.tools_open.remove(&id) {
             self.tools_open.insert(id);
         }
-        self.scroller.update(cx, |s, cx| s.remeasure_items(row..row + 1, cx));
+        self.remeasure_rows(session, row..row + 1, cx);
         cx.notify();
     }
 
@@ -1442,6 +1443,7 @@ impl Shell {
                 let change = open.upsert(item);
                 let n = open.len();
                 self.relayout_in(session, change, n, cx);
+                self.turn_folded(session, cx);
                 if let Some(newest) = todo {
                     let older: Vec<usize> = self.model.open_of(session).map(|o| (0..o.len()).filter(|&r| o.row(r).is_some_and(|(i, _)| is_todo(i) && i.id != newest)).collect()).unwrap_or_default();
                     for r in older {
@@ -1758,11 +1760,11 @@ impl Shell {
     }
 
     /// open or close a finished thought. `row` is where it sits in the transcript.
-    fn toggle_thought(&mut self, id: ItemId, row: usize, cx: &mut Context<Self>) {
+    fn toggle_thought(&mut self, session: SessionId, id: ItemId, row: usize, cx: &mut Context<Self>) {
         if !self.thoughts_open.remove(&id) {
             self.thoughts_open.insert(id);
         }
-        self.scroller.update(cx, |s, cx| s.remeasure_items(row..row + 1, cx));
+        self.remeasure_rows(session, row..row + 1, cx);
         cx.notify();
     }
 
@@ -1795,7 +1797,7 @@ impl Shell {
             cx.notify();
             return;
         };
-        match self.views.iter().find(|(_, v)| v.session == next).map(|(pane, _)| pane.clone()) {
+        match self.views.iter().find(|(pane, v)| v.session == next && *pane != chats::TALK).map(|(pane, _)| pane.clone()) {
             Some(pane) => self.focus_chat_pane(&pane, cx),
             None => self.open(next, cx),
         }
@@ -2364,20 +2366,36 @@ impl Shell {
     }
 
     /// row `ix` of a chat on screen, focused or not.
-    fn row_in(&self, session: SessionId, ix: usize, me: &Entity<Self>, cx: &App) -> AnyElement {
-        let _ = cx;
+    pub(crate) fn row_in(&self, session: SessionId, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity();
+        let row = self.row_body(session, ix, &me, cx);
+        let (work, end) = self.around_row(session, ix, cx);
+        if work.is_none() && end.is_empty() {
+            return row;
+        }
+        let t = self.transcript_opts;
+        let column = |inside: Vec<AnyElement>| v_flex().w_full().max_w(px(t.width)).px(px(t.gutter)).pt(theme::z(4.)).pb(theme::z(10.)).gap(theme::z(12.)).children(inside).into_any_element();
+        let footer = self.model.open_of(session).and_then(|o| o.row(ix)).is_some_and(|(i, _)| matches!(i.body, ItemBody::Turn { .. }));
+        let work = work.map(|card| column(vec![card]));
+        let (first, then) = if footer { (work, Some(row)) } else { (Some(row), work) };
+        v_flex().w_full().items_center().children(first).children(then).when(!end.is_empty(), |d| d.child(column(end))).into_any_element()
+    }
+
+    fn row_body(&self, session: SessionId, ix: usize, me: &Entity<Self>, cx: &mut Context<Self>) -> AnyElement {
         let Some((item, depth)) = self.model.open_of(session).and_then(|o| o.row(ix)) else {
             return div().into_any_element();
         };
         let p = self.palette.get();
         let mut lead: Option<AnyElement> = None;
-        if let Some(run) = self.model.open_of(session).and_then(|o| work_run(o, ix)) {
-            let open = self.work_open.contains(&run.key);
+        let mut railed = false;
+        if let Some((run, key)) = self.fold_at(session, ix) {
+            let open = self.work_open.contains(&key);
             if ix != run.start && !open {
                 return div().into_any_element();
             }
+            railed = open;
             if ix == run.start {
-                let header = self.work_header(session, &run, open, me);
+                let header = self.fold_head(session, run, &key, open, me);
                 if !open {
                     let t = self.transcript_opts;
                     return h_flex().w_full().justify_center().child(div().w_full().max_w(px(t.width)).px(px(t.gutter)).pt(px(4.)).pb(px(4.)).child(header)).into_any_element();
@@ -2402,10 +2420,10 @@ impl Shell {
             ),
             // a pane surface is drawn in the Surfaces pane when one is open, here when not: never dropped.
             ItemBody::Surface { region, .. } if region == "pane" && self.surfaces_docked => None,
-            ItemBody::Surface { surface, node, .. } => self.surface_el(surface, node),
+            ItemBody::Surface { surface, node, .. } => self.surface_el(session, surface, node),
             // tessel's own tools: what they did (a surface, the window changing) is the record.
             // ("mcp__photon__" is how they were called before the rename.)
-            ItemBody::Tool { tool, status, .. } if (tool.starts_with("mcp__tessel__") || tool.starts_with("mcp__photon__")) && *status != ToolStatus::Failed => None,
+            ItemBody::Tool { tool, status, .. } if turns::silent(tool) && *status != ToolStatus::Failed => None,
             ItemBody::User { text, .. } if let Some((summary, ok)) = task_note(text) => Some(
                 h_flex()
                     .gap(px(8.))
@@ -2430,14 +2448,17 @@ impl Shell {
                     .child(div().ml(px(6.)).pl(px(14.)).border_l_1().border_color(p.separator).set(Type::Callout).text_color(p.secondary).line_clamp(6).child(report))
                     .into_any_element(),
             ),
+            ItemBody::User { text, attachments } if self.talks_in(session) => Some(self.you_in_talk(item, text, attachments, cx)),
             ItemBody::User { text, attachments } => {
-                // it hugs what you wrote; a full-width bar would read as a heading.
-                let bubble = div().max_w(relative(0.8)).px(px(16.)).py(px(10.)).rounded(px(18.)).bg(p.fill).set(Type::Prose).text_color(p.label).child(text.clone());
-                let sent = (!attachments.is_empty()).then(|| div().px_1().set(Type::Subheadline).text_color(p.secondary).child(format!("With {}", attachments.join(", "))));
-                let col = if self.transcript_opts.user_left { v_flex().items_start() } else { v_flex().items_end() };
-                Some(col.gap_1().when(!text.trim().is_empty(), |d| d.child(bubble)).children(sent).into_any_element())
+                let (me, said) = (me.downgrade(), item.id.clone());
+                let edit = cards::icon_button(&p, format!("edit-{}", item.id), "pencil").aria_label("Edit from here, in a new chat").tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Edit from here, in a new chat").build(w, cx)).on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let _ = me.update(cx, |this, cx| this.run_key("session.fork", serde_json::json!({ "before": said.as_str() }), window, cx));
+                });
+                Some(self.said_by_you(item.id.as_str(), text, attachments.iter().map(|f| self.file_tag(f)).collect(), item.created_ms, Some(edit.into_any_element())).into_any_element())
             }
             ItemBody::Text { text, .. } if text.is_empty() => None,
+            ItemBody::Text { text, .. } if self.talks_in(session) => Some(self.said_in_talk(item, text)),
             ItemBody::Text { text, .. } if self.model.open_of(session).is_some_and(|o| said_again(o, ix, text)) => None,
             // a reply with a diagram or display maths in it is drawn piece by piece.
             #[cfg(feature = "rich")]
@@ -2485,7 +2506,7 @@ impl Shell {
                         .aria_label(if open { "Thought, showing all of it" } else { "Thought, folded" })
                         .gap(px(6.))
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| me.update(cx, |this, cx| this.toggle_thought(id.clone(), ix, cx)))
+                        .on_click(move |_, _, cx| me.update(cx, |this, cx| this.toggle_thought(session, id.clone(), ix, cx)))
                         .child(
                             h_flex()
                                 .gap(px(4.))
@@ -2552,14 +2573,14 @@ impl Shell {
                 None
             }
             ItemBody::Tool { tool, input, status, output, started_ms, finished_ms } => {
-                // how long it ran, not how long ago it was asked for.
                 let ran = started_ms.zip(*finished_ms).map(|(s, f)| f.saturating_sub(s));
-                // what it printed is folded, like a thought, and opens on a click.
                 let out = output.as_deref().filter(|o| !o.trim().is_empty());
-                let open = out.is_some() && self.tools_open.contains(&item.id);
                 let repaired = input.as_str().map(|partial| tessel_proto::activity::close_partial_json(partial).unwrap_or_default());
                 let input = repaired.as_ref().unwrap_or(input);
-                let row = tool_row(tool, input, *status, out, open, ran, &p);
+                let call = turns::Call { id: &item.id, tool, input, status: *status, output: out, ran_ms: ran, words: self.own_words(session, tool, input) };
+                let opens = call.opens();
+                let open = opens && self.tools_open.contains(&item.id);
+                let row = turns::call_head(&call, open, &p);
                 let file = matches!(tool.as_str(), "Read" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit")
                     .then(|| input.get("file_path").or_else(|| input.get("notebook_path")).and_then(|v| v.as_str()).map(str::to_owned))
                     .flatten();
@@ -2588,19 +2609,21 @@ impl Shell {
                             .into_any_element()
                     }
                 };
-                Some(match out {
-                    None => row.into_any_element(),
-                    Some(_) => {
-                        let (me, id) = (me.clone(), item.id.clone());
-                        div()
-                            .id(ElementId::from(SharedString::from(format!("tool-{}", item.id))))
-                            .test_support()
-                            .aria_label(if open { "Tool output, showing" } else { "Tool output, folded" })
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| me.update(cx, |this, cx| this.toggle_tool(id.clone(), ix, cx)))
-                            .child(row)
-                            .into_any_element()
-                    }
+                Some(if opens {
+                    let (me, id) = (me.clone(), item.id.clone());
+                    let head = div()
+                        .id(ElementId::from(SharedString::from(format!("tool-{}", item.id))))
+                        .test_support()
+                        .aria_label(if open { "Tool output, showing" } else { "Tool output, folded" })
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            me.update(cx, |this, cx| this.toggle_tool(session, id.clone(), ix, cx))
+                        })
+                        .child(row);
+                    v_flex().w_full().child(head).when(open, |d| d.child(turns::call_body(&call, &p))).into_any_element()
+                } else {
+                    row
                 })
             }
             ItemBody::Turn { started_ms, finished_ms, duration_ms, cost_usd, model, fast, usage, files } => {
@@ -2632,35 +2655,25 @@ impl Shell {
             }
             ItemBody::Unknown => None,
         };
-        let Some(body) = body else { return div().into_any_element() };
+        let Some(body) = body else {
+            let t = self.transcript_opts;
+            return div().w_full().children(lead.map(|header| h_flex().w_full().justify_center().child(div().w_full().max_w(px(t.width)).px(px(t.gutter)).pt(px(4.)).child(header)))).into_any_element();
+        };
         // what was said can be copied: a button that appears over it on hover.
         let copy_text = match &item.body {
             ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
-            ItemBody::User { text, .. } if from_person(text) && !text.trim().is_empty() => Some(text.clone()),
             _ => None,
         };
         let body = match copy_text {
             None => body,
             Some(text) => {
                 let group = SharedString::from(format!("row-{}", item.id));
-                // yours can be said again differently: a new tab from just before it.
-                let edit = matches!(&item.body, ItemBody::User { .. }).then(|| {
-                    let (me, said) = (me.downgrade(), item.id.clone());
-                    Button::new(("edit", ix))
-                        .ghost()
-                        .small()
-                        .icon(gpui_kit::component::Icon::empty().path("icons/pencil.svg"))
-                        .tooltip("Edit from here, in a new chat")
-                        .on_click(move |_, window, cx| {
-                            let _ = me.update(cx, |this, cx| this.run_key("session.fork", serde_json::json!({ "before": said.as_str() }), window, cx));
-                        })
-                });
                 div()
                     .relative()
                     .group(group.clone())
                     .child(body)
                     .child(
-                        h_flex().absolute().top(px(-6.)).right(px(-6.)).invisible().group_hover(group, |s| s.visible()).children(edit).child(
+                        h_flex().absolute().top(px(-6.)).right(px(-6.)).invisible().group_hover(group, |s| s.visible()).child(
                             Button::new(("copy", ix))
                                 .ghost()
                                 .small()
@@ -2672,10 +2685,6 @@ impl Shell {
                     .into_any_element()
             }
         };
-        let body = match lead {
-            Some(header) => v_flex().gap(px(4.)).child(header).child(body).into_any_element(),
-            None => body,
-        };
         // work done inside a subagent hangs off its call, one step in per level.
         let row = if depth > 0 {
             let indent = px(18. * f32::from(depth.min(6)));
@@ -2684,14 +2693,19 @@ impl Shell {
             // a turn starts with what you said: room above it. the agent's
             // words breathe; its tool calls sit close, as one run of work.
             let (top, bottom) = match &item.body {
-                ItemBody::User { text, .. } if from_person(text) => (if ix == 0 { 8. } else { 28. }, 10.),
+                ItemBody::User { text, .. } if from_person(text) => (if ix == 0 { 8. } else { 20. }, 0.),
                 ItemBody::Text { .. } => (8., 8.),
                 ItemBody::Thinking { .. } => (6., 6.),
-                ItemBody::Tool { .. } => (3., 3.),
+                ItemBody::Tool { .. } => (1., 1.),
                 ItemBody::Turn { .. } => (2., 6.),
                 _ => (8., 8.),
             };
             div().pt(px(top)).pb(px(bottom)).child(body)
+        };
+        let row = if railed { div().child(div().ml(theme::z(6.5)).pl(theme::z(15.)).border_l_1().border_color(p.separator).child(row)) } else { row };
+        let row = match lead {
+            Some(header) => v_flex().w_full().pt(px(4.)).child(header).child(row),
+            None => row,
         };
         // the list spans the pane, so its scrollbar is at the pane's edge;
         // each row keeps to the reading column in the middle of it.
@@ -3183,6 +3197,7 @@ impl Shell {
             }
         }
         self.viewer.take_focus(window, cx);
+        self.sync_talk(cx);
         if std::mem::take(&mut self.focus_settings) {
             window.focus(&self.settings_focus, cx);
         }
@@ -3844,61 +3859,6 @@ fn is_command(s: &str) -> bool {
     TOOLS.contains(&first) || first.contains('/') || (!first.ends_with("ing") && !first.ends_with(':') && (s.contains(" && ") || s.contains(" | ") || words.any(flag)))
 }
 
-/// files the open session wrote or edited, most recently touched first, with how many times.
-fn tool_row(tool: &str, input: &serde_json::Value, status: ToolStatus, output: Option<&str>, open: bool, ran_ms: Option<Millis>, p: &Palette) -> impl IntoElement {
-    let (icon, kind, detail, mono) = tool_parts(tool, input);
-    // the tool's own icon, tinted while it runs: the one moving dot is the
-    // working line's, by the message box, so a running tool doesn't add another.
-    let own = |ink: Hsla| {
-        div()
-            .size(px(15.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(gpui_kit::component::Icon::empty().path(format!("icons/{icon}.svg")).size(px(15.)).text_color(ink))
-            .into_any_element()
-    };
-    let lead = match status {
-        ToolStatus::Ok => own(p.secondary),
-        ToolStatus::Pending | ToolStatus::Running => own(theme::working(p)),
-        ToolStatus::AwaitingPermission => mark(Mark::Diamond(theme::needs(p))).into_any_element(),
-        ToolStatus::Failed => mark(Mark::Cross(p.failed)).into_any_element(),
-        ToolStatus::Denied | ToolStatus::Aborted | ToolStatus::Unknown => mark(Mark::Ring(p.tertiary)).into_any_element(),
-    };
-    let note = match status {
-        ToolStatus::AwaitingPermission => Some("waiting for you"),
-        ToolStatus::Denied => Some("denied"),
-        ToolStatus::Aborted => Some("cut off"),
-        ToolStatus::Failed => Some("failed"),
-        _ => None,
-    };
-    let took = ran_ms.filter(|ms| *ms >= 1000).map(|ms| ago(0, ms));
-    let mut col = v_flex().gap(px(6.)).child(
-        h_flex()
-            .gap(px(8.))
-            .min_h(px(24.))
-            .set(Type::Callout)
-            .child(lead)
-            .child(div().flex_shrink_0().font_weight(FontWeight::SEMIBOLD).text_color(p.label).child(kind))
-            .child(div().flex_1().min_w_0().truncate().text_color(p.secondary).when(mono, |d| d.set(Type::Code)).child(detail))
-            .children(note.map(|n| div().flex_shrink_0().text_color(match status {
-                ToolStatus::Failed => p.failed,
-                ToolStatus::AwaitingPermission => theme::needs(p),
-                _ => p.tertiary,
-            }).child(n)))
-            .children(took.map(|t| div().flex_shrink_0().set(Type::Code).text_color(p.tertiary).child(t)))
-            // there's output to open: a chevron says so, and which way it is.
-            .when(output.is_some(), |d| {
-                d.child(gpui_kit::component::Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(p.tertiary))
-            }),
-    );
-    if open && let Some(out) = output {
-        col = col.child(div().ml(px(7.)).pl(px(16.)).border_l_1().border_color(p.separator).set(Type::Code).text_color(if status == ToolStatus::Failed { p.secondary } else { p.tertiary }).line_clamp(16).child(out.to_owned()));
-    }
-    col
-}
-
 /// a tool call as an icon, a word for what kind of thing it did, and what it
 /// did it to; and whether that last part is code (a command, a pattern).
 pub(crate) fn tool_parts(tool: &str, input: &serde_json::Value) -> (&'static str, String, String, bool) {
@@ -3921,6 +3881,7 @@ pub(crate) fn tool_parts(tool: &str, input: &serde_json::Value) -> (&'static str
         "Task" | "Agent" => ("users", "Task".into(), s("description").map(line).unwrap_or_default(), false),
         "TodoWrite" => ("list-checks", "To-dos".into(), String::new(), false),
         "ToolSearch" => ("wrench", "Tool".into(), "loading one".into(), false),
+        "mcp__tessel__tessel_task" => ("list-checks", "Tasks".into(), String::new(), false),
         "mcp__tessel__tessel_team" => match (s("op"), s("workflow")) {
             (Some("call"), Some(w)) => ("users", "Handed over".into(), sentence(&w.replace('/', ": ").replace('-', " ")), false),
             (Some("remember"), _) => ("users", "Remembered".into(), s("text").map(line).unwrap_or_default(), false),
@@ -4281,117 +4242,7 @@ pub(crate) fn without_cd(s: &str) -> String {
     out
 }
 
-pub(crate) struct WorkRun {
-    pub(crate) start: usize,
-    pub(crate) end: usize,
-    pub(crate) key: ItemId,
-}
-
-fn is_work(item: &tessel_proto::Item, depth: u8) -> bool {
-    if depth > 0 {
-        return true;
-    }
-    match &item.body {
-        ItemBody::Thinking { .. } => true,
-        ItemBody::Tool { tool, input, .. } => !(tool == "TodoWrite" || (tool == "ExitPlanMode" && input.get("plan").is_some())),
-        _ => false,
-    }
-}
-
-pub(crate) fn work_run(open: &crate::model::Open, ix: usize) -> Option<WorkRun> {
-    let (item, depth) = open.row(ix)?;
-    if !is_work(item, depth) {
-        return None;
-    }
-    let mut start = ix;
-    while start > 0 && open.row(start - 1).is_some_and(|(i, d)| is_work(i, d)) {
-        start -= 1;
-    }
-    let mut end = ix + 1;
-    while open.row(end).is_some_and(|(i, d)| is_work(i, d)) {
-        end += 1;
-    }
-    let top_level = (start..end).filter(|&r| open.row(r).is_some_and(|(_, d)| d == 0)).count();
-    if top_level < 2 {
-        return None;
-    }
-    let key = open.row(start)?.0.id.clone();
-    Some(WorkRun { start, end, key })
-}
-
 impl Shell {
-    fn work_header(&self, session: SessionId, run: &WorkRun, open: bool, me: &Entity<Self>) -> AnyElement {
-        let p = self.palette.get();
-        let Some(chat) = self.model.open_of(session) else { return div().into_any_element() };
-        let (mut commands, mut edits, mut reads, mut agents, mut thoughts, mut other, mut failed, mut waiting) = (0, 0, 0, 0, 0, 0, 0, 0);
-        let mut last: Option<String> = None;
-        for r in run.start..run.end {
-            let Some((item, depth)) = chat.row(r) else { continue };
-            if depth > 0 {
-                continue;
-            }
-            match &item.body {
-                ItemBody::Thinking { .. } => {
-                    thoughts += 1;
-                    last = Some("Thinking".into());
-                }
-                ItemBody::Tool { tool, input, status, .. } => {
-                    match tool.as_str() {
-                        "Bash" | "BashOutput" => commands += 1,
-                        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => edits += 1,
-                        "Read" | "Grep" | "Glob" => reads += 1,
-                        "Task" | "Agent" => agents += 1,
-                        _ => other += 1,
-                    }
-                    match status {
-                        ToolStatus::Failed => failed += 1,
-                        ToolStatus::AwaitingPermission => waiting += 1,
-                        _ => {}
-                    }
-                    let (_, kind, detail, _) = tool_parts(tool, input);
-                    last = Some(if detail.is_empty() { kind } else { format!("{kind} {detail}") });
-                }
-                _ => {}
-            }
-        }
-        let n = |k: usize, one: &str, many: &str| (k > 0).then(|| format!("{k} {}", if k == 1 { one } else { many }));
-        let parts: Vec<String> = [n(commands, "command", "commands"), n(edits, "edit", "edits"), n(reads, "read", "reads"), n(agents, "subagent", "subagents"), n(other, "other step", "other steps"), n(thoughts, "thought", "thoughts")].into_iter().flatten().collect();
-        let busy = self.model.summary(session).is_some_and(|s| s.run_state.is_busy());
-        let live = busy && run.end >= chat.len();
-        let (me, key, range) = (me.downgrade(), run.key.clone(), run.start..run.end);
-        h_flex()
-            .id(SharedString::from(format!("work-{}", run.key)))
-            .test_support()
-            .gap(px(8.))
-            .min_h(px(24.))
-            .set(Type::Callout)
-            .cursor_pointer()
-            .child(div().size(px(15.)).flex_shrink_0().flex().items_center().justify_center().child(if live {
-                frame::mark(frame::Mark::Working, true, &p).into_any_element()
-            } else {
-                gpui_kit::component::Icon::empty().path("icons/list-checks.svg").size(px(14.)).text_color(p.tertiary).into_any_element()
-            }))
-            .child(if live {
-                div().flex_1().min_w_0().truncate().text_color(p.secondary).child(sentence(last.as_deref().unwrap_or("Working"))).into_any_element()
-            } else {
-                div().flex_1().min_w_0().truncate().text_color(p.secondary).child(parts.join(" · ")).into_any_element()
-            })
-            .when(failed > 0, |d| d.child(div().flex_shrink_0().text_color(p.failed).child(format!("{failed} failed"))))
-            .when(waiting > 0, |d| d.child(div().flex_shrink_0().text_color(theme::needs(&p)).child("waiting for you")))
-            .when(live, |d| d.child(div().flex_shrink_0().text_color(p.tertiary).font_features(theme::tabular()).child(format!("{} steps", run.end - run.start))))
-            .child(gpui_kit::component::Icon::empty().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(12.)).text_color(p.tertiary))
-            .on_click(move |_, _, cx| {
-                let _ = me.update(cx, |this, cx| {
-                    if !this.work_open.remove(&key) {
-                        this.work_open.insert(key.clone());
-                    }
-                    this.remeasure_rows(session, range.clone(), cx);
-                    cx.notify();
-                });
-            })
-            .into_any_element()
-    }
-
     pub(crate) fn remeasure_rows(&mut self, session: SessionId, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
         let focused = self.model.open.as_ref().is_some_and(|o| o.id == session);
         let scrollers: Vec<_> = self.views.values().filter(|v| v.session == session).map(|v| v.scroller.clone()).chain(focused.then(|| self.scroller.clone())).collect();
@@ -4401,12 +4252,15 @@ impl Shell {
     }
 
     pub(crate) fn load_earlier_near_top(&mut self, cx: &mut Context<Self>) {
-        let Some(open) = self.model.open.as_ref().filter(|o| o.has_more) else { return };
-        let session = open.id;
-        if self.earlier_for.is_some() || self.scroller.read(cx).logical_scroll_top().item_ix > 3 {
+        if self.earlier_for.is_some() {
             return;
         }
-        self.load_earlier(session, cx);
+        let talk = self.views.get(chats::TALK).filter(|_| self.stage_pick.as_deref() == Some("talk")).map(|v| (v.session, v.scroller.clone()));
+        let open = self.model.open.as_ref().map(|o| (o.id, self.scroller.clone()));
+        let near = |(session, scroller): &(SessionId, Entity<MessageScrollerState>)| self.model.open_of(*session).is_some_and(|o| o.has_more) && scroller.read(cx).logical_scroll_top().item_ix <= 3;
+        if let Some((session, _)) = talk.into_iter().chain(open).find(near) {
+            self.load_earlier(session, cx);
+        }
     }
 }
 

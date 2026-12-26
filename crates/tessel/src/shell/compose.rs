@@ -663,7 +663,7 @@ impl Shell {
         let _ = cx;
         // the list's default puts 2rem under every row, which suits chat
         // bubbles and not a dense log of tool calls. rows space themselves.
-        let list = MessageScroller::new("transcript", scroller, move |ix, _window, cx| this.read(cx).row_in(session, ix, &this, cx))
+        let list = MessageScroller::new("transcript", scroller, move |ix, _window, cx| this.update(cx, |s, cx| s.row_in(session, ix, cx)))
             .with_row_style(StyleRefinement::default().pb_0().px_0())
             .with_list_style({
                 let mut st = StyleRefinement::default();
