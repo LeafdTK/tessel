@@ -7911,3 +7911,19 @@ async fn finished_work_is_built_into_a_file_that_downloads_from_a_link() {
     let Response::Downloads { files, .. } = c.request(ask(&first.id, false)).await.unwrap() else { panic!() };
     assert_eq!(files.len(), 1, "the one before is still there");
 }
+
+#[tokio::test]
+async fn a_page_whose_agent_is_still_finding_how_to_start_it_is_waited_for() {
+    let d = Daemon::start(&["plain+"; 4]).await;
+    let repo = task_repo(&d, "bare", "[factory]\nmerge = \"auto\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n\n[scripts]\nsetup = \"sleep 1\"\n");
+    let (c, _) = d.client().await;
+    let first = landed_page(&d, &c, &repo).await;
+    let ask = |id: &str| Request::AppLink { task: Some(id.to_owned()), session: None, port: None, close: false, edits: true, routes: vec![] };
+    let Response::AppLink { url: None, task: Some(made), .. } = c.request(ask(&first.id)).await.unwrap() else { panic!() };
+    let t = task_until(&c, &made, "a workspace", |t| t.session.is_some()).await;
+    let Response::AppLink { url: None, task: Some(same), .. } = c.request(ask(&made)).await.unwrap() else { panic!() };
+    assert_eq!(same, made, "it doesn't say how to start yet, and its agent is on it");
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+    std::fs::write(ws.join(".tessel/settings.toml"), "[scripts.run.dev]\ncommand = \"exec python3 -m http.server $TESSEL_PORT --bind 127.0.0.1\"\n").unwrap();
+    link_to_change(&c, &made).await;
+}

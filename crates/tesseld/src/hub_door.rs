@@ -18,6 +18,7 @@ pub struct Found {
 }
 
 const BLOCK: u16 = 10;
+const SETTLES: Millis = 60_000;
 
 fn is_dev(id: &str) -> bool {
     matches!(id, "dev" | "serve" | "start" | "web" | "app")
@@ -141,8 +142,23 @@ impl Hub {
             };
             return self.tweak_up(&task, result);
         }
+        let up = matches!(&result, Ok(Response::AppLink { running: true, .. }));
+        if asked.edits
+            && !up
+            && let Some(task) = self.still_coming(asked.session)
+        {
+            return self.respond(asked.client, asked.id, Ok(Response::AppLink { url: None, task: Some(task), port: 0, running: false }));
+        }
         let result = result.map_err(|e| RpcError::new(ErrorCode::Conflict, e));
         self.respond(asked.client, asked.id, result);
+    }
+
+    fn still_coming(&self, session: SessionId) -> Option<String> {
+        let id = self.task_of(session)?;
+        let t = self.tasks.get(&id).filter(|t| t.state == TaskState::Running && tessel_proto::task::hands_on(&t.spec))?;
+        let since = self.state_since.get(&id).copied().unwrap_or(t.updated_ms);
+        let busy = self.sessions.get(&session).is_some_and(|l| l.state.turn_open());
+        (busy || now_ms().saturating_sub(since) < SETTLES).then_some(id)
     }
 
     fn app_opened(&mut self, asked: &Asked, found: Found) -> Result<Response, String> {

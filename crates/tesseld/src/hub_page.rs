@@ -124,6 +124,12 @@ When they want versions to compare, or sliders and dropdowns to try values with,
     )
 }
 
+fn named(what: &str, of: &str) -> String {
+    let of = of.replace('?', "").split_whitespace().collect::<Vec<_>>().join(" ").replace(". ", ", ");
+    let room = 58 - what.chars().count();
+    if of.chars().count() <= room { format!("{what} {of}") } else { format!("{what} {}…", of.chars().take(room).collect::<String>().trim_end()) }
+}
+
 impl Up {
     pub fn now() -> Up {
         Up { since: now_ms(), asked: 0 }
@@ -400,10 +406,10 @@ impl Hub {
         let branch = gathered.or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
         let about = [t.about.clone().unwrap_or_default(), t.summary.clone().unwrap_or_default()].into_iter().map(|s| s.trim().chars().take(1500).collect::<String>()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         let (title, plain, spec) = match download {
-            None => (format!("Changes to {}", t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title)),
+            None => (named("Changes to", &t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title)),
             Some(note) => {
                 let note = if note.trim().is_empty() { String::new() } else { format!("\n\nThey said: {}", note.trim()) };
-                (format!("Download of {}", t.title), format!("You get {} as a file to open on your computer.", t.title), format!("{}{note}\n\nWhat it's for is “{}”. {about}", tessel_proto::task::BUILDS, t.title))
+                (named("Download of", &t.title), format!("You get {} as a file to open on your computer.", t.title), format!("{}{note}\n\nWhat it's for is “{}”. {about}", tessel_proto::task::BUILDS, t.title))
             }
         };
         let Response::Task { task } = self.task_create(t.repo.clone(), title, spec, Vec::new(), None, false, None, false, Vec::new())? else { return refuse("couldn't start it") };
@@ -422,6 +428,14 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_keeps_its_name_however_long_the_work_it_came_from_is_called() {
+        for of in ["Shop page", "Add a /health endpoint that answers {\"ok\": true} as JSON, with a test", "why is it slow? fix it. then test"] {
+            let n = named("Changes to", of);
+            assert!(n.starts_with("Changes to ") && !crate::titles::wants_title(&n), "{n}");
+        }
+    }
 
     #[test]
     fn a_pick_reaches_the_agent_with_what_it_is_and_where_it_lives() {
