@@ -478,7 +478,7 @@ impl Shell {
             let agent = self.agent_of(t);
             let (word, ink) = super::stage::task_state(t, &p);
             let doing = self.run_line(t);
-            let who = (super::live::busy(t.state) && !self.is_goal(t)).then(|| agent.role.clone());
+            let who = (super::live::busy(t.state) && !self.is_goal(t) && t.only_open().is_none()).then(|| agent.role.clone());
             let line: Vec<String> = [several.then(|| super::projects::folder_name(&t.repo)), who, Some(doing).filter(|d| !d.is_empty() && d != word && *d != t.title)].into_iter().flatten().collect();
             let id = t.id.clone();
             h_flex()

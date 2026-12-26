@@ -446,6 +446,7 @@ impl Shell {
                 Lane::Done => Mark::Done,
                 Lane::Working | Lane::Checking if self.factory_paused() => Mark::Paused,
                 Lane::Checking => Mark::Checking,
+                Lane::Working if t.only_open().is_some() => Mark::Rest,
                 Lane::Working => Mark::Working,
                 Lane::Snoozed => Mark::Snoozed,
                 Lane::Todo => Mark::Queued,
