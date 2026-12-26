@@ -2995,7 +2995,8 @@ impl Shell {
             }
             col = col.child(card);
         }
-        col.into_any_element()
+        let room = (self.viewport.1 - ASKS_LEAVE).max(ASKS_LEAST);
+        div().id("asks").test_support().w_full().max_h(px(room)).overflow_y_scroll().child(col).into_any_element()
     }
 
     /// advance everything that is moving. returns true while anything still is.
@@ -3333,6 +3334,9 @@ fn row_lines(s: &SessionSummary, in_queue: bool, now: Millis, usage: &[tessel_pr
 
 const ASK_INDENT: f32 = 22.;
 
+const ASKS_LEAVE: f32 = 300.;
+const ASKS_LEAST: f32 = 200.;
+
 fn ask_card(p: &Palette) -> Div {
     v_flex().relative().p(px(14.)).gap(px(10.)).rounded(px(theme::R_CARD)).border_1().border_color(p.separator)
 }
@@ -3547,11 +3551,25 @@ fn paint_ring(bounds: Bounds<Pixels>, core: Hsla, track: Hsla, window: &mut Wind
 #[derive(Clone, Copy)]
 enum Held {
     Ring { core: Hsla, track: Hsla },
+    Spot(crate::glass::Spot),
+    Float(usize, crate::glass::Spot),
 }
 
 fn paint_held(h: Held, bounds: Bounds<Pixels>, window: &mut Window) {
     match h {
         Held::Ring { core, track } => paint_ring(bounds, core, track, window),
+        Held::Spot(s) => crate::glass::spot(s),
+        Held::Float(i, s) => crate::glass::float(i, s),
+    }
+}
+
+fn hold_or_paint(part: Option<&'static str>, h: Held, bounds: Bounds<Pixels>, window: &mut Window) {
+    match part {
+        Some(key) => {
+            let mask = window.content_mask();
+            HELD.with(|r| r.borrow_mut().entry(key).or_default().push((h, bounds, mask)));
+        }
+        None => paint_held(h, bounds, window),
     }
 }
 
@@ -3559,13 +3577,7 @@ fn held_canvas(h: Held) -> Canvas<()> {
     let part = HOLDING.with(|k| k.get());
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| match part {
-            Some(key) => {
-                let mask = window.content_mask();
-                HELD.with(|r| r.borrow_mut().entry(key).or_default().push((h, bounds, mask)));
-            }
-            None => paint_held(h, bounds, window),
-        },
+        move |bounds, _, window, _| hold_or_paint(part, h, bounds, window),
     )
 }
 
@@ -4142,6 +4154,7 @@ pub(crate) fn glass_veil(radius: f32, p: &Palette) -> impl IntoElement {
 }
 
 fn glass_el(radius: f32, float: bool, tint: Option<Hsla>) -> impl IntoElement {
+    let part = holding();
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -4154,11 +4167,12 @@ fn glass_el(radius: f32, float: bool, tint: Option<Hsla>) -> impl IntoElement {
             crate::glass::set_scale(window.scale_factor());
             let spot = crate::glass::Spot { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height), radius, tint };
             if !float {
-                return crate::glass::spot(spot);
+                return hold_or_paint(part, Held::Spot(spot), b, window);
             }
             // the mark: over the glass, so all painted after it there is drawn
             // over the glass. clear, so never seen.
-            if let Some(i) = crate::glass::float(spot) {
+            if let Some(i) = crate::glass::next_float() {
+                hold_or_paint(part, Held::Float(i, spot), b, window);
                 window.paint_quad(gpui_kit::fill(b, gpui_kit::hsla(0., 0., 0., 0.0005)).border_color(crate::glass::mark(i)));
             }
         },

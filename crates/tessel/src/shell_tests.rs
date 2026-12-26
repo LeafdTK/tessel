@@ -3662,6 +3662,47 @@ fn what_escher_asks_shows_in_its_chat_and_on_home(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn requests_hold_still_and_can_be_pressed_at_any_height(cx: &mut TestAppContext) {
+    let mut rig = watching(cx, "busy");
+    let mut chat = session(7, "Orphaned staging deployment", RunState::NeedsPermission, Some(AttentionReason::NeedsPermission));
+    chat.activity = Some("wants to: scale it to zero".into());
+    let id = chat.id;
+    rig.feed(cx, vec![UiEvent::Session(chat.clone())]);
+    escher_answers(&mut rig, cx, "foreman.chats", Some(id), vec![id]);
+    rig.click(cx, "stage-escher");
+    rig.click(cx, format!("escher-chat-{id}"));
+    let run = |id: &str, command: String| PermissionRequest { input: serde_json::json!({"command": command, "description": "Scale it to zero"}), ..permission(id) };
+    let pending = vec![run("p1", "kubectl get deploy phantom -o wide && kubectl scale deployment/phantom --replicas=0 && sleep 8; kubectl get deploy,rs,pods".into()), run("p2", format!("python3 -c '\n{}'", "    print(i[\"kind\"], i[\"metadata\"][\"namespace\"], i[\"metadata\"][\"name\"])\n".repeat(24)))];
+    let said = |n: u64| Item { id: ItemId::from(format!("t{n}").as_str()), parent: None, seq: n, order: n, created_ms: n, body: ItemBody::Text { text: "It's still running and pointed at the production database.\n\n".repeat(6), streaming: false } };
+    rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: chat, items: (1..12).map(said).collect(), has_more: false, pending }))]);
+    for (w, h) in [(1440., 900.), (1100., 640.), (900., 560.)] {
+        cx.simulate_window_resize(rig.window, gpui_kit::size(gpui_kit::px(w), gpui_kit::px(h)));
+        rig.settle(cx);
+        let [input, first] = cx.update_window(rig.window, |_, window, _| ["talk-input", "allow-0"].map(|e| f32::from(window.find(e).bounds().bottom()))).unwrap();
+        assert!(input < h && first < input, "{w}x{h}: Allow ends at {first}, the box at {input}");
+    }
+    cx.update_window(rig.window, |_, window, cx| window.scroll("asks", gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-5000.))), cx)).unwrap();
+    rig.settle(cx);
+    rig.asked();
+    rig.click(cx, "allow-1");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Answer { request_id, .. } if request_id.0 == "p2")), "the last one is in reach");
+
+    cx.simulate_window_resize(rig.window, gpui_kit::size(gpui_kit::px(1440.), gpui_kit::px(1000.)));
+    crate::glass::force_liquid(true);
+    rig.shell.update(cx, |_, cx| cx.notify());
+    rig.settle(cx);
+    let glass = crate::glass::floats_shown();
+    let draw = |rig: &Rig, cx: &mut TestAppContext| cx.update_window(rig.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    draw(&rig, cx);
+    rig.shell.read_with(cx, |s, _| s.tick.clone()).update(cx, |_, cx| cx.notify());
+    draw(&rig, cx);
+    let again = crate::glass::floats_shown();
+    crate::glass::force_liquid(false);
+    assert!(glass >= 2, "both requests are glass: {glass}");
+    assert_eq!(again, glass, "a frame that only moves something else keeps them");
+}
+
+#[gpui_kit::test]
 fn a_message_that_did_not_arrive_comes_back(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     rig.click(cx, "stage-escher-new");

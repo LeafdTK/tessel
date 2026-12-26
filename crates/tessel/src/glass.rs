@@ -110,7 +110,21 @@ static DARK: AtomicBool = AtomicBool::new(true);
 
 /// the window's surfaces are liquid glass now (glass material, and the system has it).
 pub fn liquid() -> bool {
+    #[cfg(test)]
+    if FORCED.with(|f| f.get()) {
+        return true;
+    }
     LIQUID.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub fn force_liquid(on: bool) {
+    FORCED.with(|f| f.set(on));
 }
 
 pub fn set_liquid(on: bool, dark: bool) {
@@ -141,7 +155,8 @@ thread_local! {
     static SHOWN: RefCell<Vec<Spot>> = const { RefCell::new(Vec::new()) };
     /// the panes of glass floating over tessel's drawing this frame, in the
     /// order they're painted, and the last ones shown.
-    static FLOATS: RefCell<Vec<Spot>> = const { RefCell::new(Vec::new()) };
+    static FLOATS: RefCell<Vec<(usize, Spot)>> = const { RefCell::new(Vec::new()) };
+    static NEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FLOATS_SHOWN: RefCell<Option<Vec<Spot>>> = const { RefCell::new(None) };
 }
 
@@ -166,14 +181,18 @@ pub fn set_scale(scale: f32) {
 /// note a pane of glass that floats over what's drawn before it (a sheet, the
 /// message box): what's under it is bent through it, live. which one it is,
 /// for its mark; none once there are as many as a window takes.
-pub fn float(s: Spot) -> Option<usize> {
-    FLOATS.with(|f| {
-        let mut f = f.borrow_mut();
-        (f.len() < MAX_FLOATS).then(|| {
-            f.push(s);
-            f.len() - 1
-        })
-    })
+pub fn next_float() -> Option<usize> {
+    NEXT.with(|n| (n.get() < MAX_FLOATS).then(|| n.replace(n.get() + 1)))
+}
+
+pub fn float(i: usize, s: Spot) {
+    NEXT.with(|n| n.set(n.get().max(i + 1)));
+    FLOATS.with(|f| f.borrow_mut().push((i, s)));
+}
+
+#[cfg(test)]
+pub fn floats_shown() -> usize {
+    FLOATS_SHOWN.with(|s| s.borrow().as_ref().map_or(0, Vec::len))
 }
 
 /// the border colour of the mark painted where floating glass `i` is: the
@@ -203,7 +222,10 @@ pub fn available() -> bool {
 /// it: called once, after everything is painted.
 pub fn sync(view: usize) {
     let spots = SPOTS.with(|v| std::mem::take(&mut *v.borrow_mut()));
-    let floats = FLOATS.with(|f| std::mem::take(&mut *f.borrow_mut()));
+    let mut floats = FLOATS.with(|f| std::mem::take(&mut *f.borrow_mut()));
+    NEXT.with(|n| n.set(0));
+    floats.sort_by_key(|(i, _)| *i);
+    let floats: Vec<Spot> = floats.into_iter().map(|(_, s)| s).collect();
     if !available() {
         return;
     }
