@@ -1037,12 +1037,11 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
         }
         _ => None,
     };
+    if lab.is_none() {
+        p.later = places.later.iter().filter(|v| commands.iter().any(|(c, rule)| rule.is_none() && *c == v.command)).cloned().collect();
+    }
     for (command, rule) in commands {
-        if lab.is_none()
-            && rule.is_none()
-            && let Some(v) = places.later.iter().find(|v| v.command == command)
-        {
-            p.later.push(v.clone());
+        if rule.is_none() && p.later.iter().any(|v| v.command == command) {
             continue;
         }
         p.stage = format!("Running {command}");
