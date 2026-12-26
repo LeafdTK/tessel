@@ -966,6 +966,9 @@ fn show_task(t: &tessel_proto::task::Task) -> String {
             out.push(format!("{k}: {v}"));
         }
     }
+    if !t.shots.is_empty() {
+        out.push(format!("screenshots: {}", t.shots.join(", ")));
+    }
     for n in t.notes.iter().rev().take(8).rev() {
         out.push(format!("note by {}: {}", n.by, n.text));
     }
