@@ -265,6 +265,8 @@ pub enum Next {
 pub const MOST_ROUNDS: u32 = 2;
 
 pub const SENT_BACK: &str = "sent back by the reviewer: ";
+pub const ALSO: &str = "the reviewer read it along with the checks and wants more: ";
+pub const ALONG: &str = "The agent already gets everything below to fix, whatever you decide. Don't repeat any of it. Answer \"change\" only with what this list misses, and \"land\" when it misses nothing.\n\n";
 
 pub fn theirs_to_land(f: &Factory, risk: Option<Risk>) -> bool {
     risk == Some(Risk::High) && !f.risky_auto
@@ -427,7 +429,8 @@ pub fn final_review_prompt(t: &Task, report: &str, diff: &str, autonomy: &str, b
 Be the reviewer they would be: skeptical, specific, and on their side. Read the code yourself; the agent's account of what it did is a claim to check, not evidence. \
 Land it only if it does what was asked, completely, and clears every item of the bar below that applies. \
 Look for security problems on purpose, not only bugs: who may do this, where input ends up, secrets, and data shown to the wrong person. \
-Send it back with \"change\" when something specific is wrong or missing that the agent can fix: name the bar item it fails and say exactly what to do. ",
+Send it back with \"change\" when something specific is wrong or missing that the agent can fix: name the bar item it fails and say exactly what to do. \
+Read the whole change before you answer and list everything that has to change, numbered, worst first. Each problem you leave for later costs the person another full round of fixing and checking, so never stop at the first one. ",
     );
     const CHOOSE: &str = "When the task leaves a product or design choice open, pick the reading that best fits the task and the product as it is, land it, and say in \"why\" which choice you made. ";
     match mode {
@@ -467,7 +470,7 @@ Set \"visual\" to true only when the choice is about how something looks or read
         p.push_str(&format!("\n## What the agent says it did\n{s}\n"));
     }
     p.push_str(&format!("\n## What the checks found\n{report}\n"));
-    let before: Vec<&str> = t.notes.iter().filter(|n| n.by == "tessel").filter_map(|n| n.text.strip_prefix(SENT_BACK)).collect();
+    let before: Vec<&str> = t.notes.iter().filter(|n| n.by == "tessel").filter_map(|n| n.text.strip_prefix(SENT_BACK).or_else(|| n.text.strip_prefix(ALSO))).collect();
     if !before.is_empty() {
         p.push_str(&format!(
             "\n## What you already sent it back for\nCheck that these are fixed. Send it back again only for one that isn't, or for something new that breaks what the task asked for in normal use. A new edge case in a test script or a helper isn't worth another round: land it and name it in \"why\".\n{}\n",
@@ -483,9 +486,9 @@ Set \"visual\" to true only when the choice is about how something looks or read
     let diff: String = diff.chars().take(100_000).collect();
     p.push_str(&format!("\n## The change\n```diff\n{diff}\n```\n"));
     if full {
-        p.push_str("\n## Answer\nEnd with one ```json block and nothing after it: {\"decision\": \"land\" | \"change\", \"why\": \"one plain sentence the person reads\", \"change\": \"what to change, when you send it back\"}.\n");
+        p.push_str("\n## Answer\nEnd with one ```json block and nothing after it: {\"decision\": \"land\" | \"change\", \"why\": \"one plain sentence the person reads\", \"change\": \"everything to change, numbered, when you send it back\"}.\n");
     } else {
-        p.push_str("\n## Answer\nEnd with one ```json block and nothing after it: {\"decision\": \"land\" | \"change\" | \"ask\", \"why\": \"one plain sentence the person reads\", \"change\": \"what to change, when you send it back\", \"options\": [{\"label\": \"a few words\", \"what\": \"what this option does, concretely\"}], \"visual\": true | false}. Give options and visual only when you ask.\n");
+        p.push_str("\n## Answer\nEnd with one ```json block and nothing after it: {\"decision\": \"land\" | \"change\" | \"ask\", \"why\": \"one plain sentence the person reads\", \"change\": \"everything to change, numbered, when you send it back\", \"options\": [{\"label\": \"a few words\", \"what\": \"what this option does, concretely\"}], \"visual\": true | false}. Give options and visual only when you ask.\n");
     }
     p
 }

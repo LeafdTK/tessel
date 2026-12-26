@@ -13,6 +13,12 @@ pub const WORKER_PARALLEL: u32 = 8;
 
 pub(super) const PAUSED: &str = "paused";
 
+pub(super) struct Fix {
+    session: SessionId,
+    text: String,
+    said: String,
+}
+
 fn first_problem(p: &tessel_proto::proof::Proof) -> Option<String> {
     if let Some(v) = p.verify.iter().find(|v| !v.ok) {
         return Some(format!("`{}` fails", v.command));
@@ -1150,11 +1156,13 @@ impl Hub {
             Next::Fix(text) => {
                 self.tasks.get_mut(&id).unwrap().attempts += 1;
                 let said = format!("{word}: sent back to fix ({} of {}){problem}", t.attempts + 1, f.fix_rounds);
-                self.note(&id, "tessel", said.clone());
-                if self.tell_agent(session, text.clone()) {
-                    let _ = self.advance(&id, TaskState::Running, Kind::SentBack, said);
-                } else if !self.retry_or(&id, FailureClass::Infra, "couldn't send it back to its agent", Retry::Tell { session, text, at: TaskState::Proving, to: TaskState::Running }) {
-                    self.hold(&id, FailureClass::Infra, "couldn't send it back to its agent");
+                let fix = Fix { session, text, said };
+                match (!proof.reviewers.is_empty() && self.mode() != "me").then(|| self.read_change(&id, session, proof, true)).flatten() {
+                    Some(round) => {
+                        self.fixing.retain(|r, _| self.reviewing.values().any(|x| x == r));
+                        self.fixing.insert(round, fix);
+                    }
+                    None => self.send_to_fix(&id, fix),
                 }
             }
             Next::Review(why) => {
@@ -1176,6 +1184,29 @@ impl Hub {
         self.task_saved(&id);
         self.dispatch();
         self.pump_land();
+    }
+
+    fn send_to_fix(&mut self, id: &str, fix: Fix) {
+        let Fix { session, text, said } = fix;
+        self.note(id, "tessel", said.clone());
+        if self.tell_agent(session, text.clone()) {
+            let _ = self.advance(id, TaskState::Running, Kind::SentBack, said);
+        } else if !self.retry_or(id, FailureClass::Infra, "couldn't send it back to its agent", Retry::Tell { session, text, at: TaskState::Proving, to: TaskState::Running }) {
+            self.hold(id, FailureClass::Infra, "couldn't send it back to its agent");
+        }
+    }
+
+    fn read_along(&mut self, id: &str, mut fix: Fix, result: Result<(board::Decision, f64, tessel_proto::TurnUsage), String>) {
+        if let Ok((decision, cost, used)) = result {
+            self.tasks.get_mut(id).unwrap().proof_cost_usd += cost;
+            self.meter_task(id, "", &used);
+            if let board::Decision::Change(why, change) = decision {
+                self.note(id, "tessel", format!("{}{why}", board::ALSO));
+                self.record_fact(id, Fact::new(Kind::Review, format!("the reviewer wants more than the checks found: {why}")).cost(cost));
+                fix.text.push_str(&format!("\n\nThe final reviewer read it too. Fix this in the same go: {why}\n\n{change}"));
+            }
+        }
+        self.send_to_fix(id, fix);
     }
 
     pub(super) fn escalate(&mut self, id: &str, failure: Option<FailureClass>, why: String) {
@@ -1481,14 +1512,19 @@ Then stop."
             self.escalate(id, None, "Done and checked. You review finished work yourself (Factory settings).".into());
             return;
         }
-        let Some(t) = self.tasks.get(id).cloned() else { return };
-        let Some(ws) = self.sessions.get(&session).map(|l| std::path::PathBuf::from(&l.state.meta.cwd)) else {
+        if !self.sessions.contains_key(&session) {
             self.escalate(id, Some(FailureClass::EnvBlocked), "Its workspace is gone.".into());
             return;
-        };
+        }
         self.note(id, "tessel", "in final review");
-        self.record(id, Kind::Reviewing, "in final review");
-        let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), proof.report(), id.to_owned(), self.asks_as(&t), self.settings.bother.clone());
+        self.read_change(id, session, proof, false);
+    }
+
+    fn read_change(&mut self, id: &str, session: SessionId, proof: &tessel_proto::proof::Proof, along: bool) -> Option<Uuid> {
+        let t = self.tasks.get(id).cloned()?;
+        let ws = self.sessions.get(&session).map(|l| std::path::PathBuf::from(&l.state.meta.cwd))?;
+        self.record(id, Kind::Reviewing, if along { "the final reviewer reads it too, before it goes back" } else { "in final review" });
+        let (tx, backend, model, report, task, autonomy, bother) = (self.tx.clone(), self.backend.clone(), self.settings.role("review"), format!("{}{}", if along { board::ALONG } else { "" }, proof.report()), id.to_owned(), self.asks_as(&t), self.settings.bother.clone());
         let shots = self.task_shots(session, Some(proof));
         let mut bar = board::bar(&self.cfg.paths.home, std::path::Path::new(&t.repo), &ws, &shots);
         bar.trail = self.sessions.get(&session).map(|l| board::trail(l.state.items(), 80)).unwrap_or_default();
@@ -1505,6 +1541,7 @@ Then stop."
             let result = backend.job(job).await.map_err(|e| format!("{e:#}")).and_then(|r| board::decided(&r.text).map(|d| (d, r.cost_usd, r.usage)));
             let _ = tx.send(HubMsg::Reviewed { task, round, result });
         });
+        Some(round)
     }
 
     pub(super) fn task_shots(&self, session: SessionId, proof: Option<&tessel_proto::proof::Proof>) -> Vec<String> {
@@ -1534,7 +1571,14 @@ Then stop."
         self.reviewing.remove(&id);
         let Some(mut t) = self.tasks.get(&id).cloned() else { return };
         t.land = Some(self.lands(&t));
+        let fix = self.fixing.remove(&round);
         if t.state != TaskState::Proving {
+            return;
+        }
+        if let Some(fix) = fix {
+            self.read_along(&id, fix, result);
+            self.task_saved(&id);
+            self.dispatch();
             return;
         }
         let mut f = board::factory(std::path::Path::new(&t.repo));
