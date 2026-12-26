@@ -2211,10 +2211,14 @@ Then stop."
             tokio::spawn(async move {
                 use crate::ci::Ci;
                 let repo = std::path::PathBuf::from(repo);
-                let mut result = crate::ci::poll(&repo, &url, &mine).await;
+                let (mut result, theirs) = match crate::ci::poll_ours(&repo, &url, &mine).await {
+                    Ok((ci, theirs)) => (Ok(ci), theirs),
+                    Err(e) => (Err(e), Vec::new()),
+                };
+                let left = if theirs.is_empty() { String::new() } else { format!("{}{}", crate::ci::THEIRS, theirs.join(", ")) };
                 let mut why = match &result {
-                    Ok(Ci::Failed(failed)) => crate::ci::why(&repo, failed).await,
-                    _ => String::new(),
+                    Ok(Ci::Failed(failed)) => format!("{}{}", crate::ci::why(&repo, failed).await, if left.is_empty() { String::new() } else { format!("\n\nLeave this alone, it {left}") }),
+                    _ => left,
                 };
                 for (arepo, aurl, theirs_required) in also {
                     let arepo = std::path::PathBuf::from(arepo);
@@ -2329,7 +2333,13 @@ Then stop."
             Ok(Ci::Passed) if drafted(&t).is_some() => self.pr_ready(&id, "its draft pull request is ready: its checks pass, and what's still open is in its description"),
             Ok(Ci::Passed) => {
                 let f = board::factory(std::path::Path::new(&t.repo));
-                if board::merges(t.land.as_deref(), &f, self.settings.auto_merge, t.risk) {
+                let theirs: Vec<&str> = why.strip_prefix(crate::ci::THEIRS).into_iter().flat_map(|n| n.split(", ")).collect();
+                if !theirs.is_empty() {
+                    self.note(&id, "tessel", format!("{} on GitHub {}", theirs.join(", "), "fails without this change too, so it isn't sent back for it"));
+                }
+                if theirs.iter().any(|n| f.required_checks.iter().any(|r| r == n)) {
+                    self.pr_ready(&id, &format!("its pull request is ready, but {} has to pass and fails without this change too", theirs.join(", ")));
+                } else if board::merges(t.land.as_deref(), &f, self.settings.auto_merge, t.risk) {
                     self.note(&id, "tessel", "its checks passed: merging");
                     self.record(&id, Kind::Merging, "its checks passed: merging");
                     self.merge_pr(&id, t.pr.clone().unwrap_or_default());

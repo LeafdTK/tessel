@@ -37,6 +37,10 @@ pub fn wait(ci: &Ci, checking_ms: u64, merge_asked: bool) -> bool {
 }
 
 pub fn read(v: &serde_json::Value, required: &[String]) -> Ci {
+    read_past(v, required, &[])
+}
+
+pub fn read_past(v: &serde_json::Value, required: &[String], theirs: &[String]) -> Ci {
     match v["state"].as_str() {
         Some("MERGED") => return Ci::Merged(v["mergeCommit"]["oid"].as_str().map(|s| s.chars().take(7).collect()).unwrap_or_default()),
         Some("CLOSED") => return Ci::Closed,
@@ -56,6 +60,7 @@ pub fn read(v: &serde_json::Value, required: &[String]) -> Ci {
         let outcome = c["conclusion"].as_str().filter(|s| !s.is_empty()).or(c["state"].as_str()).unwrap_or("").to_ascii_uppercase();
         let done = c["status"].as_str().is_none_or(|s| s.eq_ignore_ascii_case("COMPLETED")) && !outcome.is_empty();
         match outcome.as_str() {
+            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" if done && theirs.contains(&name) => {}
             "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" if done => failed.push((name, link)),
             "SUCCESS" | "NEUTRAL" | "SKIPPED" if done => {}
             _ => waiting = true,
@@ -77,6 +82,86 @@ pub async fn poll(repo: &Path, url: &str, required: &[String]) -> Result<Ci, Str
     let out = gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,statusCheckRollup,mergeable"], 60).await?;
     let v: serde_json::Value = serde_json::from_str(&out).map_err(|e| format!("gh's answer: {e}"))?;
     Ok(read(&v, required))
+}
+
+pub const THEIRS: &str = "fails there without this change too: ";
+
+pub async fn poll_ours(repo: &Path, url: &str, required: &[String]) -> Result<(Ci, Vec<String>), String> {
+    let out = gh(repo, &["pr", "view", url, "--json", "state,mergeCommit,statusCheckRollup,mergeable,baseRefName"], 60).await?;
+    let v: serde_json::Value = serde_json::from_str(&out).map_err(|e| format!("gh's answer: {e}"))?;
+    let first = read(&v, required);
+    let Ci::Failed(failed) = &first else { return Ok((first, Vec::new())) };
+    let base = v["baseRefName"].as_str().unwrap_or_default();
+    let mut theirs = Vec::new();
+    for (name, link) in failed {
+        if fails_there_too(repo, base, name, link).await {
+            theirs.push(name.clone());
+        }
+    }
+    if theirs.is_empty() {
+        return Ok((first, theirs));
+    }
+    Ok((read_past(&v, required, &theirs), theirs))
+}
+
+async fn fails_there_too(repo: &Path, base: &str, name: &str, link: &str) -> bool {
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> = std::sync::LazyLock::new(Default::default);
+    if let Some(known) = KNOWN.lock().ok().and_then(|k| k.get(link).copied()) {
+        return known;
+    }
+    let Some(slug) = repo_of(link).filter(|_| job_id(link).is_some()) else { return false };
+    let Ok(main) = gh(repo, &["api", &format!("repos/{slug}"), "--jq", ".default_branch"], 30).await else { return false };
+    let mut branches = vec![base.trim().to_owned(), main.trim().to_owned()];
+    branches.retain(|b| !b.is_empty());
+    branches.dedup();
+    let mut there = None;
+    for b in branches {
+        there = last_run(repo, &slug, &b, name).await;
+        if there.is_some() {
+            break;
+        }
+    }
+    let same = match there {
+        Some((false, at)) => match (whole_log(repo, &slug, link).await, whole_log(repo, &slug, &at).await) {
+            (Some(here), Some(there)) => nothing_new(&here, &there),
+            _ => return false,
+        },
+        _ => false,
+    };
+    if let Ok(mut k) = KNOWN.lock() {
+        k.insert(link.to_owned(), same);
+    }
+    same
+}
+
+async fn last_run(repo: &Path, slug: &str, branch: &str, name: &str) -> Option<(bool, String)> {
+    let shas = gh(repo, &["api", "-X", "GET", &format!("repos/{slug}/commits"), "-f", &format!("sha={branch}"), "-f", "per_page=5", "--jq", ".[].sha"], 30).await.ok()?;
+    for sha in shas.lines() {
+        let Ok(out) = gh(repo, &["api", "-X", "GET", &format!("repos/{slug}/commits/{sha}/check-runs"), "-f", &format!("check_name={name}")], 30).await else { continue };
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap_or_default();
+        let done = v["check_runs"].as_array().into_iter().flatten().find(|r| matches!(r["conclusion"].as_str(), Some("success" | "failure")));
+        if let Some(r) = done {
+            return Some((r["conclusion"] == "success", r["details_url"].as_str().unwrap_or_default().to_owned()));
+        }
+    }
+    None
+}
+
+async fn whole_log(repo: &Path, slug: &str, link: &str) -> Option<String> {
+    let log = gh(repo, &["run", "view", "--job", job_id(link)?, "--log-failed", "--repo", slug], 60).await.ok()?;
+    Some(bare(&log)).filter(|l| !l.trim().is_empty())
+}
+
+fn shape(line: &str) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().map(|w| if w.chars().any(|c| c.is_ascii_digit()) { "#" } else { w }).collect();
+    let said = words.join(" ");
+    said.chars().any(char::is_alphabetic).then_some(said)
+}
+
+pub fn nothing_new(here: &str, there: &str) -> bool {
+    let known: std::collections::HashSet<String> = there.lines().filter_map(shape).collect();
+    let mut said = here.lines().filter_map(shape).peekable();
+    said.peek().is_some() && said.all(|l| known.contains(&l))
 }
 
 pub async fn open_pr(ws: &Path) -> Option<String> {
@@ -209,6 +294,19 @@ mod tests {
         assert_eq!(run_id("https://github.com/o/r/actions/runs/123/job/9"), Some("123"));
         assert_eq!(run_id("https://vercel.com/x"), None);
         assert_eq!((job_id("https://github.com/o/r/actions/runs/123/job/9?pr=1"), job_id("https://github.com/o/r/actions/runs/123")), (Some("9"), None));
+    }
+
+    #[test]
+    fn a_failure_the_base_has_too_isn_t_the_change_s_and_a_new_one_still_is() {
+        let main = "│ high │ parse5: denial of service │\n│ Package │ domutils │\nFound 154 paths in 3.2s\n##[error]Process completed with exit code 1.";
+        assert!(nothing_new("│ high │ parse5: denial of service │\nFound 161 paths in 2.9s\n##[error]Process completed with exit code 1.", main));
+        assert!(!nothing_new("│ high │ parse5: denial of service │\n│ Package │ left-pad │", main), "an advisory only this change brings in is its own");
+        assert!(!nothing_new("", main) && !nothing_new("12 34", main), "an empty log proves nothing");
+        let pr = json!({"state": "OPEN", "statusCheckRollup": [{"name": "audit", "status": "COMPLETED", "conclusion": "FAILURE"}, {"name": "test", "status": "IN_PROGRESS", "conclusion": ""}]});
+        assert_eq!(read_past(&pr, &[], &["audit".into()]), Ci::Pending, "the others are still waited for");
+        let red = json!({"state": "OPEN", "statusCheckRollup": [{"name": "audit", "status": "COMPLETED", "conclusion": "FAILURE"}, {"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"}]});
+        assert_eq!(read_past(&red, &[], &["audit".into()]), Ci::Failed(vec![("test".into(), String::new())]));
+        assert_eq!(read_past(&json!({"state": "OPEN", "statusCheckRollup": [{"name": "audit", "status": "COMPLETED", "conclusion": "FAILURE"}]}), &[], &["audit".into()]), Ci::Passed);
     }
 
     #[test]
