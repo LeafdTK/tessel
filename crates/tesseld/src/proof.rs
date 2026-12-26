@@ -73,6 +73,11 @@ pub async fn base_of(ws: &Path, main: &str) -> Option<String> {
     let mut candidates = Vec::new();
     if let Ok(branch) = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await {
         candidates.push(crate::worktree::base_ref(&branch));
+        if let Ok(up) = git(ws, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]).await
+            && up.trim().split_once('/').is_some_and(|(_, b)| b != branch.trim())
+        {
+            candidates.push(up.trim().to_owned());
+        }
     }
     candidates.push(crate::ship::home(ws).await.upstream);
     candidates.push(main.to_owned());
@@ -1487,6 +1492,37 @@ mod tests {
         let both = vec!["correctness".to_owned(), "scope".to_owned()];
         let f = parse_findings(&both, "```json\n[{\"lens\":\"scope\",\"file\":\"a\",\"title\":\"x\"},{\"lens\":\"made-up\",\"file\":\"a\",\"title\":\"y\"}]\n```", &[], &[]).unwrap();
         assert_eq!((f[0].lens.as_str(), f[1].lens.as_str()), ("scope", "correctness"));
+    }
+
+    #[tokio::test]
+    async fn a_step_moved_onto_a_shared_branch_is_only_its_own_work() {
+        let dir = std::env::temp_dir().join(format!("tessel-shared-{}", uuid::Uuid::new_v4()));
+        let (origin, ws) = (dir.join("origin.git"), dir.join("ws"));
+        std::fs::create_dir_all(&ws).unwrap();
+        let run = |at: &Path, args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(at).args(args).output().unwrap().status.success(), "{args:?}");
+        run(&dir, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["remote", "add", "origin", origin.to_str().unwrap()]] {
+            run(&ws, args);
+        }
+        let save = |name: &str| {
+            std::fs::write(ws.join(name), "x\n").unwrap();
+            run(&ws, &["add", "-A"]);
+            run(&ws, &["commit", "-q", "-m", "feat: x"]);
+        };
+        save("start.txt");
+        run(&ws, &["push", "-q", "-u", "origin", "main"]);
+        run(&ws, &["push", "-q", "origin", "main:feat/ui"]);
+        run(&ws, &["checkout", "-q", "-b", "tessel/t1", "--track", "origin/feat/ui"]);
+        run(&ws, &["update-ref", "refs/tessel/base/tessel/t1", "HEAD"]);
+        run(&ws, &["checkout", "-q", "-b", "other"]);
+        save("theirs.txt");
+        run(&ws, &["push", "-q", "origin", "other:feat/ui"]);
+        run(&ws, &["checkout", "-q", "tessel/t1"]);
+        save("mine.txt");
+        run(&ws, &["fetch", "-q", "origin"]);
+        run(&ws, &["rebase", "-q", "origin/feat/ui"]);
+        assert_eq!(change(&ws).await.unwrap().paths, ["mine.txt"], "what others landed there isn't this step's");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
