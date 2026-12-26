@@ -724,7 +724,8 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         use base64::Engine as _;
         base64::engine::general_purpose::STANDARD.encode(settings_to_send(home))
     };
-    let env = [("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim()), ("TASTE", taste.as_str()), ("STEER", steer.as_str()), ("SET", set.as_str())];
+    let cc = claude_here().await;
+    let env = [("CLAUDE_V", cc.as_str()), ("CLAUDE", claude.as_str()), ("GHT", gh.as_str()), ("REPO", task.repo.as_str()), ("URL", url.trim()), ("TASTE", taste.as_str()), ("STEER", steer.as_str()), ("SET", set.as_str())];
     match acct.run(&session.id, "sh", &["-c", SWAP], &[]).await {
         Ok((0, _)) => {}
         Ok((_, out)) => eprintln!("tesseld: {name} runs without swap: {}", out.trim().lines().last().unwrap_or("it didn't say why")),
@@ -805,7 +806,8 @@ async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Resul
     let built = async {
         let gh = std::fs::read_to_string(home.join("remote").join("gh-token")).unwrap_or_default().trim().to_owned();
         let url = crate::board::git(Path::new(repo), &["remote", "get-url", "origin"]).unwrap_or_default();
-        let env = [("GHT", gh.as_str()), ("REPO", repo), ("URL", url.trim())];
+        let cc = claude_here().await;
+        let env = [("GHT", gh.as_str()), ("REPO", repo), ("URL", url.trim()), ("CLAUDE_V", cc.as_str())];
         acct.start(&made.id, "sh", &["-c", &script(WARM)], &env).await?;
         let deadline = std::time::Instant::now() + WARM_FOR - Duration::from_secs(5 * 60);
         loop {
@@ -834,6 +836,22 @@ async fn warm(home: &Path, repo: &str, image: &str, vcpus: u32) -> anyhow::Resul
     Ok((name, said))
 }
 
+const SAME_CLAUDE: &str = r#"have=$(PATH="$HOME/.local/bin:$PATH" claude --version 2>/dev/null | cut -d' ' -f1)
+if [ -n "$CLAUDE_V" ] && [ "$have" != "$CLAUDE_V" ] && [ "$(printf '%s\n' "$have" "$CLAUDE_V" | sort -V | tail -n 1)" = "$CLAUDE_V" ]; then
+  mkdir -p "$HOME/.local"
+  npm install -g --prefix "$HOME/.local" --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_V" >/dev/null 2>&1 || true
+fi"#;
+
+async fn claude_here() -> String {
+    let out = tokio::process::Command::new("claude").arg("--version").stdin(std::process::Stdio::null()).output().await;
+    out.ok().filter(|o| o.status.success()).map(|o| version_said(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+}
+
+fn version_said(said: &str) -> String {
+    let v = said.split_whitespace().next().unwrap_or_default();
+    if !v.is_empty() && v.split('.').count() == 3 && v.chars().all(|c| c.is_ascii_digit() || c == '.') { v.to_owned() } else { String::new() }
+}
+
 const LEFTOVERS: &str = r#"ws="${TESSEL_WORKSPACES:-$HOME/tessel/workspaces}"
 for d in "$ws"/*/*; do
   [ -d "$d" ] || continue
@@ -844,7 +862,7 @@ mark="$HOME/.tessel/worker"
 [ -f "$mark" ] && find "${TMPDIR:-/tmp}" -mindepth 1 -maxdepth 1 ! -newer "$mark" -user "$(id -u)" -exec rm -rf {} + 2>/dev/null || true"#;
 
 fn script(body: &str) -> String {
-    body.replace("LEFTOVERS", LEFTOVERS)
+    body.replace("LEFTOVERS", LEFTOVERS).replace("SAME_CLAUDE", SAME_CLAUDE)
 }
 
 const WARM: &str = r#"mkdir -p "$HOME/.cache"
@@ -860,6 +878,7 @@ fi
 cd "$REPO"
 export CARGO_TARGET_DIR="$REPO/target"
 LEFTOVERS
+SAME_CLAUDE
 auth fetch -q origin
 git checkout -q --detach origin/HEAD 2>/dev/null || git checkout -q --detach origin/main
 : > "$HOME/.cache/tessel-warm.sum"
@@ -917,6 +936,7 @@ elif [ -d "$REPO/.git" ]; then
   git -C "$REPO" -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GHT; }; f" fetch -q origin || true
 fi
 LEFTOVERS
+SAME_CLAUDE
 TESSEL_HOME="$t" PATH="$t/bin:$HOME/.local/bin:$PATH" "$t/bin/tesselctl" daemon restart --now >/dev/null 2>&1 || true
 "#;
 
@@ -1123,6 +1143,28 @@ mod tests {
         assert!(std::fs::read_to_string(home.join(".cache/fetched")).unwrap().starts_with("ci --ignore-scripts"), "its packages are there before anyone needs them");
         assert!(sum.contains("packages 0") && sum.contains("warm.sh 0") && sum.contains("built "), "{sum}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_computer_gets_the_hubs_claude_code_when_its_own_is_older() {
+        assert_eq!((version_said("2.1.358 (Claude Code)\n"), version_said("command not found"), version_said("")), ("2.1.358".into(), String::new(), String::new()));
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let put = |name: &str, body: &str| {
+            std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        };
+        put("claude", "echo '2.1.99 (Claude Code)'");
+        put("npm", "echo \"$@\" >> \"$HOME/asked\"; exit 1");
+        let run = |cc: &str| {
+            let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+            let out = std::process::Command::new("sh").arg("-c").arg(script("set -e\nSAME_CLAUDE\necho on")).env("HOME", home.path()).env("PATH", path).env("CLAUDE_V", cc).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "on", "a computer with an older one still works");
+            std::fs::read_to_string(home.path().join("asked")).unwrap_or_default()
+        };
+        assert_eq!((run(""), run("2.1.99"), run("2.1.98")), (String::new(), String::new(), String::new()));
+        assert!(run("2.1.358").trim().ends_with("@anthropic-ai/claude-code@2.1.358"));
     }
 
     #[test]
