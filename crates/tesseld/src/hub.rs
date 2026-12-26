@@ -405,6 +405,7 @@ pub struct Hub {
     mentions_polled: Option<std::time::Instant>,
     asked: HashMap<String, support_state::Asked>,
     asked_by: HashMap<SessionId, String>,
+    landings: support_state::Landings,
     refused: HashMap<SessionId, (u32, Millis)>,
     heard_ts: VecDeque<String>,
     egress: Option<crate::egress::Egress>,
@@ -615,6 +616,7 @@ impl Hub {
             mentions_polled: None,
             asked: HashMap::new(),
             asked_by: HashMap::new(),
+            landings: HashMap::new(),
             refused: HashMap::new(),
             heard_ts: VecDeque::new(),
             egress: None,
@@ -1689,6 +1691,7 @@ impl Hub {
                     (Some(_), false) => Err(RpcError::new(ErrorCode::Conflict, "the agent is no longer running")),
                     (Some(req), true) => {
                         self.connection_yes(session, &req, &decision);
+                        self.landing_yes(session, &req, &decision);
                         if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
                             agent.answer(&req, &decision);
                         }

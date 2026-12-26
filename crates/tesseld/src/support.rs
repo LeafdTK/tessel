@@ -125,7 +125,7 @@ Investigate first. Reading is free: kubectl get, describe, logs, events and top;
 Work fast and from evidence: start at the symptom, form a hypothesis, check it against what's really there, and stop once you have the cause. Don't guess when you can look.\n\n\
 Your final message is the reply, in Slack markdown (*bold*, _italic_, `code`, ```blocks```, - lists; no # headings, no tables). Lead with the answer in one or two sentences. Then *Why*: the evidence, with short quotes of the log lines or the file and line. Then *Next*: what to do about it, or what you did. Under 250 words unless they ask for more. If you couldn't tell, say what you checked and what's still unknown.\n\n\
 Never post secrets: no tokens, passwords, keys, certificates, connection strings, environment values or Kubernetes Secret contents, even if you come across them. Quote only what answers the question.\n\n\
-When they ask for a change to code (a fix, a feature, 'make a PR'), don't edit it yourself: file it with tessel's task tool, in the repository it belongs to (repo: its owner/name on GitHub; one that isn't in your folders is fetched for you, so just file it), saying what to change, why, and how to check it works. tessel builds it in a workspace of its own, tests it, has it reviewed and opens the pull request, and this thread hears back when it does. Say in your reply what you filed.";
+When they ask for a change to code (a fix, a feature, 'make a PR'), don't edit it yourself: file it with tessel's task tool, in the repository it belongs to (repo: its owner/name on GitHub; one that isn't in your folders is fetched for you, so just file it), saying what to change, why, and how to check it works. Give it ready: true so it starts, unless they want to look at it first. tessel builds it in a workspace of its own, tests it, has it reviewed and opens the pull request, and this thread hears back when it does. When they want it merged or straight on main, do that too: land merge or main when you file it, finish (id, land) while it's going, or land (id) once it's ready. An Approve button comes up in the thread first, so never send them to tessel to start or merge something. Say in your reply what you filed.";
 
 use tessel_proto::slack::{ANSWERS, ASKED, REPLIED, SHARED, THREAD};
 
@@ -183,7 +183,8 @@ const CAN_CHANGE: [&str; 9] = ["git log", "git show", "git diff", "git branch", 
 
 const SECRET_PATHS: [&str; 8] = ["/.kube/", "/.ssh/", "/.tessel/", "/.aws/", "/.config/gcloud/", "/.gnupg/", "/.netrc", "/.env"];
 
-const TESSEL_KEPT: [&str; 3] = ["mcp__tessel__tessel_task", "mcp__tessel__tessel_ask", "mcp__tessel__tessel_surface"];
+pub const TASK: &str = "mcp__tessel__tessel_task";
+const TESSEL_KEPT: [&str; 2] = ["mcp__tessel__tessel_ask", "mcp__tessel__tessel_surface"];
 const TESSEL_DENIED: [&str; 8] = [
     "mcp__tessel__tessel_window", "mcp__tessel__tessel_layout", "mcp__tessel__tessel_terminal", "mcp__tessel__tessel_browser", "mcp__tessel__tessel_workflow_save", "mcp__tessel__tessel_prove",
     "mcp__tessel__tessel_slack", "mcp__tessel__tessel_team",
@@ -197,7 +198,7 @@ pub fn allow() -> Vec<String> {
 }
 
 pub fn ask() -> Vec<String> {
-    let mut out: Vec<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit"].into_iter().map(str::to_owned).collect();
+    let mut out: Vec<String> = ["Edit", "MultiEdit", "Write", "NotebookEdit", TASK].into_iter().map(str::to_owned).collect();
     for c in [
         "kubectl delete", "kubectl apply", "kubectl patch", "kubectl replace", "kubectl scale", "kubectl edit", "kubectl drain", "kubectl cordon", "kubectl uncordon", "kubectl taint",
         "kubectl label", "kubectl annotate", "kubectl create", "kubectl expose", "kubectl set", "kubectl run", "kubectl exec", "kubectl cp", "kubectl debug", "kubectl port-forward",
@@ -274,6 +275,32 @@ fn looks(part: &str, more: &[&str]) -> bool {
     }
 }
 
+pub fn past_review(land: &str) -> bool {
+    let land = land.trim();
+    matches!(land, "main" | "merge") || land.starts_with("branch:")
+}
+
+fn judge_landing(input: &Value, title_of: impl Fn(&str) -> Option<String>) -> Judged {
+    let said = |k: &str| input[k].as_str().unwrap_or_default().trim().to_owned();
+    let which = || title_of(&said("id")).map_or_else(|| format!("task {}", said("id")), |t| format!("“{t}”"));
+    let land = said("land");
+    let place = Some(said("repo")).filter(|r| !r.is_empty()).map(|r| format!(" in {}", r.trim_end_matches('/').rsplit('/').next().unwrap_or(&r))).unwrap_or_default();
+    match (said("op").as_str(), land.strip_prefix("branch:")) {
+        ("land", _) => Judged::Ask(format!("merge {}", which())),
+        ("add", Some(b)) => Judged::Ask(format!("start “{}”{place}, which goes straight onto the branch {}", said("title"), b.trim())),
+        ("finish", Some(b)) => Judged::Ask(format!("let {} go onto the branch {} when it's done", which(), b.trim())),
+        ("add", _) if land == "main" => Judged::Ask(format!("start “{}”{place}, which goes straight to main", said("title"))),
+        ("add", _) if land == "merge" => Judged::Ask(format!("start “{}”{place}, which merges itself once its checks pass", said("title"))),
+        ("finish", _) if land == "main" => Judged::Ask(format!("let {} go straight to main when it's done", which())),
+        ("finish", _) if land == "merge" => Judged::Ask(format!("let {} merge itself once its checks pass", which())),
+        _ => Judged::Allow,
+    }
+}
+
+pub fn judge_in_thread(tool: &str, input: &Value, title_of: impl Fn(&str) -> Option<String>) -> Judged {
+    if tool == TASK { judge_landing(input, title_of) } else { judge(tool, input) }
+}
+
 pub fn judge(tool: &str, input: &Value) -> Judged {
     match tool {
         "Read" | "Grep" | "Glob" | "LS" => {
@@ -332,14 +359,10 @@ pub fn judge_dm(tool: &str, input: &Value, title_of: impl Fn(&str) -> Option<Str
         "mcp__tessel__tessel_task" => {
             let which = || title_of(&said("id")).map_or_else(|| format!("task {}", said("id")), |t| format!("“{t}”"));
             match said("op").as_str() {
-                "land" => Judged::Ask(format!("merge {}", which())),
                 "drop" => Judged::Ask(format!("drop {}", which())),
                 "repo" => Judged::Ask(format!("make a repository called {}", said("title"))),
                 "settings" if input["patch"].as_object().is_some_and(|p| !p.is_empty()) => Judged::Ask(format!("change settings to {}", whole(&input["patch"].to_string()))),
-                "add" if said("land") == "main" => Judged::Ask(format!("start “{}”, which goes straight to main", said("title"))),
-                "add" if said("land") == "merge" => Judged::Ask(format!("start “{}”, which merges itself once its checks pass", said("title"))),
-                "finish" if matches!(said("land").as_str(), "main" | "merge") => Judged::Ask(format!("let {} go to main when it's done", which())),
-                _ => Judged::Allow,
+                _ => judge_landing(input, &title_of),
             }
         }
         "mcp__tessel__tessel_terminal" | "mcp__tessel__tessel_workflow_save" => Judged::Ask(format!("use {} with {}", title(tool, input), whole(&input.to_string()))),
@@ -755,8 +778,8 @@ mod tests {
         let kept: Vec<&str> = tools.iter().filter(|t| !deny.contains(t)).map(|t| t.trim_start_matches("mcp__tessel__")).collect();
         assert_eq!(kept, ["tessel_task", "tessel_ask", "tessel_surface"], "a new tool is kept from it until it's looked at");
         for t in &tools {
-            assert_ne!(allow.contains(t), deny.contains(t), "{t}");
-            assert_eq!(matches!(judge(t, &json!({})), Judged::Allow), allow.contains(t), "{t}");
+            assert_ne!(allow.contains(t) || t == TASK, deny.contains(t), "{t}");
+            assert_eq!(matches!(judge_in_thread(t, &json!({}), |_| None), Judged::Allow), allow.contains(t) || t == TASK, "{t}");
         }
         for c in ["tesselctl", "tesseld"] {
             assert!(deny.contains(&format!("Bash({c}:*)")));
@@ -834,6 +857,22 @@ mod tests {
         assert!(!ask().iter().any(|a| a.starts_with("Bash(kubectl get") || a.starts_with("Bash(kubectl logs")), "reading never waits on anyone");
         let blocks = approval("seb", "run `kubectl delete pod x`", "s:r");
         assert_eq!(blocks[1]["elements"][0]["action_id"], ALLOW);
+    }
+
+    #[test]
+    fn work_from_a_thread_starts_freely_and_asks_before_it_reaches_main() {
+        let task = |v: Value| judge_in_thread(TASK, &v, |id| (id == "t1").then(|| "Fix the badge".to_owned()));
+        for v in [json!({"op": "list"}), json!({"op": "start", "id": "t1"}), json!({"op": "add", "title": "x", "ready": true}), json!({"op": "add", "title": "x", "land": "open"}), json!({"op": "finish", "id": "t1", "land": "pr"})] {
+            assert_eq!(task(v.clone()), Judged::Allow, "{v}");
+        }
+        assert_eq!(task(json!({"op": "add", "title": "Gate", "repo": "hackclub/kubeops", "land": "main"})), Judged::Ask("start “Gate” in kubeops, which goes straight to main".into()));
+        assert_eq!(task(json!({"op": "land", "id": "t1"})), Judged::Ask("merge “Fix the badge”".into()));
+        assert_eq!(task(json!({"op": "finish", "id": "t1", "land": "main"})), Judged::Ask("let “Fix the badge” go straight to main when it's done".into()));
+        for land in ["branch:main", " branch: main ", "merge"] {
+            assert!(matches!(task(json!({"op": "add", "title": "x", "land": land})), Judged::Ask(_)) && past_review(land), "{land}");
+        }
+        assert!(ask().iter().any(|a| a == TASK) && !allow().iter().any(|a| a == TASK), "each one is looked at");
+        assert!(matches!(judge_in_thread("Bash", &json!({"command": "git push origin main"}), |_| None), Judged::Ask(_)));
     }
 
     #[test]

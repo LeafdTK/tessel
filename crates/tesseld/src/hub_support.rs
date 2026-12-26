@@ -21,6 +21,10 @@ struct Kept {
     main: Vec<SessionId>,
 }
 
+const YES_LASTS: std::time::Duration = std::time::Duration::from_secs(600);
+
+pub(super) type Landings = HashMap<SessionId, Vec<(std::time::Instant, serde_json::Value)>>;
+
 const LOST: &str = "\n\nThey sent files that couldn't be opened too. They've been told why.";
 
 impl Hub {
@@ -270,10 +274,27 @@ impl Hub {
     }
 
     fn dm_judge(&self, req: &tessel_proto::PermissionRequest) -> support::Judged {
-        support::judge_dm(&req.tool, &req.input, |id| {
-            let id = id.trim_start_matches('@').to_lowercase();
-            let mut hits = self.tasks.values().filter(|t| !id.is_empty() && t.id.starts_with(&id));
-            hits.next().filter(|_| hits.next().is_none()).map(|t| t.title.clone())
+        support::judge_dm(&req.tool, &req.input, |id| self.title_by(id))
+    }
+
+    fn title_by(&self, id: &str) -> Option<String> {
+        let id = id.trim_start_matches('@').to_lowercase();
+        let mut hits = self.tasks.values().filter(|t| !id.is_empty() && t.id.starts_with(&id));
+        hits.next().filter(|_| hits.next().is_none()).map(|t| t.title.clone())
+    }
+
+    pub(super) fn landing_yes(&mut self, session: SessionId, req: &tessel_proto::PermissionRequest, decision: &tessel_proto::PermissionDecision) {
+        if req.tool == support::TASK && matches!(decision, tessel_proto::PermissionDecision::Allow { .. }) && self.answers_as_support(session) {
+            let yes = self.landings.entry(session).or_default();
+            yes.retain(|(at, _)| at.elapsed() < YES_LASTS);
+            yes.push((std::time::Instant::now(), req.input.clone()));
+        }
+    }
+
+    fn may_land(&self, session: SessionId, op: &str, same: impl Fn(&dyn Fn(&str) -> String) -> bool) -> bool {
+        self.landings.get(&session).into_iter().flatten().filter(|(at, _)| at.elapsed() < YES_LASTS).any(|(_, input)| {
+            let said = |k: &str| input[k].as_str().unwrap_or_default().trim().to_owned();
+            said("op") == op && same(&said)
         })
     }
 
@@ -307,7 +328,7 @@ impl Hub {
         }
         let pending: Vec<tessel_proto::PermissionRequest> = self.sessions.get(&session).map(|l| l.state.pending().to_vec()).unwrap_or_default();
         for req in pending {
-            match if main { self.dm_judge(&req) } else { support::judge(&req.tool, &req.input) } {
+            match if main { self.dm_judge(&req) } else { support::judge_in_thread(&req.tool, &req.input, |id| self.title_by(id)) } {
                 support::Judged::Allow => self.support_answer(session, &req, tessel_proto::PermissionDecision::Allow { updated_input: None }),
                 support::Judged::Deny(message) => self.support_answer(session, &req, tessel_proto::PermissionDecision::Deny { message }),
                 support::Judged::Ask(_) if here => {}
@@ -367,6 +388,7 @@ impl Hub {
         };
         if let Some(req) = req {
             let decision = if allow { tessel_proto::PermissionDecision::Allow { updated_input: None } } else { tessel_proto::PermissionDecision::Deny { message: "They denied it in Slack: don't do it, and say what you'd suggest instead.".into() } };
+            self.landing_yes(session, &req, &decision);
             self.support_answer(session, &req, decision);
         }
         tokio::spawn(async move {
@@ -543,9 +565,15 @@ impl Hub {
         use tessel_proto::task::TaskAct;
         let Some(me) = self.support_asks(client) else { return Ok(()) };
         let filed = |id: &str| self.tasks.get(id).is_some_and(|t| t.filed_by == Some(me));
+        let named = |said: &dyn Fn(&str) -> String, id: &str| Some(said("id").trim_start_matches('@').to_lowercase()).is_some_and(|p| !p.is_empty() && id.starts_with(&p));
         let may = match req {
             Request::Hello { .. } | Request::Settings | Request::TaskList | Request::SessionList | Request::Presence => true,
-            Request::TaskCreate { from, land: None, walk: false, attachments, .. } => *from == Some(me) && attachments.is_empty(),
+            Request::TaskCreate { from, land, walk: false, attachments, title, spec, .. } => {
+                let past = land.as_deref().filter(|l| support::past_review(l));
+                *from == Some(me) && attachments.is_empty() && past.is_none_or(|l| self.may_land(me, "add", |said| said("land") == l && said("title") == title.trim() && said("spec") == spec.trim()))
+            }
+            Request::TaskAct { id, act: TaskAct::Land } => filed(id) && self.may_land(me, "land", |said| named(said, id)),
+            Request::TaskAct { id, act: TaskAct::Lands { land } } => filed(id) && (!support::past_review(land) || self.may_land(me, "finish", |said| said("land") == *land && named(said, id))),
             Request::TaskAct { id, act: TaskAct::Ready | TaskAct::Change { .. } } => filed(id),
             Request::TaskEdit { id, title: None, spec: None, resume: None, .. } => filed(id),
             Request::Ask { session, .. } | Request::SurfaceOp { session, .. } | Request::SessionNotify { session, .. } => *session == me,

@@ -5894,6 +5894,30 @@ async fn a_guarded_agent_gets_no_shell_and_no_more_access_out_of_tessel() {
     let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
     let own = tasks.iter().find(|t| t.filed_by == Some(s)).expect("its task").id.clone();
     assert_eq!(w.asks(s, &act(&own, TaskAct::Change { text: "and test it".into() })).await, "yes", "adds to what it filed");
+    c.request(Request::SetSettings { patch: serde_json::json!({"paused": true}) }).await.unwrap();
+    assert!(!w.asks(s, &act(&own, TaskAct::Ready)).await.contains(refused), "and starts it");
+
+    let tool = "mcp__tessel__tessel_task";
+    let press = |id: &str, allow: bool| HubMsg::SlackHeard(Box::new(tesseld::support::Heard::Pressed { user: "U0SEB".into(), allow, value: format!("{s}|{id}"), channel: "C0OPS".into(), ts: "5.0".into() }));
+    let straight = task(Some(s), Some("main".into()));
+    let input = serde_json::json!({"op": "add", "title": "Make it fast", "spec": "It's slow", "repo": "web", "land": "main"});
+    for (id, allow) in [("no", false), ("yes", true)] {
+        w.give(s, "says", &may_i(id, tool, input.clone()));
+        until(&c, s, "the question", |s| s.run_state == RunState::NeedsPermission).await;
+        w.running.hub.send(press(id, allow)).unwrap();
+        heard_by(&w, s, &format!(r#""request_id":"{id}""#)).await;
+        let said = w.asks(s, &straight).await;
+        assert!(if allow { said == "yes" } else { said.contains(refused) }, "main takes a person's yes: {said}");
+    }
+    let Request::TaskCreate { spec: _, about, repo: at, title, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk } = straight else { panic!() };
+    let other = Request::TaskCreate { spec: "something else".into(), about, repo: at, title, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk };
+    assert!(w.asks(s, &other).await.contains(refused), "and only for what was shown");
+    assert!(w.asks(s, &act(&own, TaskAct::Lands { land: "branch:main".into() })).await.contains(refused), "a branch is no way around it");
+    w.give(s, "says", &may_i("finish", tool, serde_json::json!({"op": "finish", "id": own, "land": "main"})));
+    until(&c, s, "the question", |s| s.run_state == RunState::NeedsPermission).await;
+    w.running.hub.send(press("finish", true)).unwrap();
+    heard_by(&w, s, r#""request_id":"finish""#).await;
+    assert_eq!(w.asks(s, &act(&own, TaskAct::Lands { land: "main".into() })).await, "yes");
     for (what, req) in [
         ("the board", Request::TaskList),
         ("the projects there are", Request::Settings),
