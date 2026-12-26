@@ -148,6 +148,7 @@ pub fn behaves(paths: &[String]) -> bool {
 }
 
 pub const SLOW_MS: u64 = 2 * 60 * 1000;
+pub const PATIENCE_MS: u64 = 45 * 1000;
 
 pub fn slow_ones(last: &Proof, slow_ms: u64) -> Vec<Verified> {
     let slow = |v: &&Verified| v.ok && v.rule.is_none() && v.ms >= slow_ms;
@@ -686,6 +687,7 @@ pub struct Places {
     pub taste: Option<String>,
     pub later: Vec<Verified>,
     pub settled: Option<PathBuf>,
+    pub patience_ms: u64,
 }
 
 impl Places {
@@ -1040,89 +1042,113 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     if lab.is_none() {
         p.later = places.later.iter().filter(|v| commands.iter().any(|(c, rule)| rule.is_none() && *c == v.command)).cloned().collect();
     }
-    for (command, rule) in commands {
-        if rule.is_none() && p.later.iter().any(|v| v.command == command) {
-            continue;
-        }
-        p.stage = format!("Running {command}");
-        tell(&p);
-        let mut v = match &lab {
-            Some(l) => l.run(&command, &[]).await,
-            None => run_check(&ws, &command, None).await,
-        };
-        v.rule = rule;
-        p.verify.push(v);
-        tell(&p);
-    }
-    if cfg.fail_before && lab.is_none() && !cfg.verify.is_empty() && p.verify.iter().all(|v| v.ok) {
-        let tests: Vec<String> = change.paths.iter().filter(|x| is_test(x) && ws.join(x).is_file()).cloned().collect();
-        let code = change.paths.iter().any(|x| !is_test(x) && !is_doc(x));
-        if !tests.is_empty() && code {
-            p.stage = "Running the new tests without the change".into();
-            tell(&p);
-            if let Some(v) = fail_before(&ws, &change.base, &tests, &cfg.verify).await {
-                p.verify.push(v);
-                tell(&p);
+    let testing: Vec<Scenario> = picked.iter().filter(|s| s.run.is_none() && !resolved).take(cfg.testers).cloned().collect();
+    let work = Work { backend: &backend, ws: &ws, root: &root, places: &places, ask: &ask, change: &change, cfg: &cfg, room };
+    let enough = room.used < 0.95 || room.anyway;
+    let (fine, passed) = tokio::sync::watch::channel(None::<bool>);
+    let checking = async {
+        for (command, rule) in commands {
+            if rule.is_none() && p.later.iter().any(|v| v.command == command) {
+                continue;
             }
-        } else if tests.is_empty() && code && !adds_inline_tests(&change.diff) {
-            p.findings.push(Finding {
-                lens: "tests".into(),
-                rule: None,
-                file: None,
-                line: None,
-                severity: Severity::Warn,
-                title: "No test in this change".into(),
-                why: "Nothing shows it works or keeps it working: add a test that fails without the change and passes with it.".into(),
-                confirmed: None,
-            });
-        }
-    }
-    for (folder, aws, aroot) in &places.also {
-        for command in crate::rules::config(aroot).verify {
-            p.stage = format!("Running {command} in {folder}");
+            p.stage = format!("Running {command}");
             tell(&p);
-            let mut v = run_check(aws, &command, None).await;
-            v.command = format!("{folder}: {command}");
+            let mut v = match &lab {
+                Some(l) => l.run(&command, &[]).await,
+                None => run_check(&ws, &command, None).await,
+            };
+            v.rule = rule;
+            fine.send_if_modified(|f| !v.ok && f.replace(false).is_none());
             p.verify.push(v);
             tell(&p);
         }
-    }
-    for sc in picked.iter().filter(|s| s.run.is_some()) {
-        let command = sc.run.clone().unwrap_or_default();
-        p.stage = format!("Trying {}", sc.title);
+        if cfg.fail_before && lab.is_none() && !cfg.verify.is_empty() && p.verify.iter().all(|v| v.ok) {
+            let tests: Vec<String> = change.paths.iter().filter(|x| is_test(x) && ws.join(x).is_file()).cloned().collect();
+            let code = change.paths.iter().any(|x| !is_test(x) && !is_doc(x));
+            if !tests.is_empty() && code {
+                p.stage = "Running the new tests without the change".into();
+                tell(&p);
+                if let Some(v) = fail_before(&ws, &change.base, &tests, &cfg.verify).await {
+                    p.verify.push(v);
+                    tell(&p);
+                }
+            } else if tests.is_empty() && code && !adds_inline_tests(&change.diff) {
+                p.findings.push(Finding {
+                    lens: "tests".into(),
+                    rule: None,
+                    file: None,
+                    line: None,
+                    severity: Severity::Warn,
+                    title: "No test in this change".into(),
+                    why: "Nothing shows it works or keeps it working: add a test that fails without the change and passes with it.".into(),
+                    confirmed: None,
+                });
+            }
+        }
+        for (folder, aws, aroot) in &places.also {
+            for command in crate::rules::config(aroot).verify {
+                p.stage = format!("Running {command} in {folder}");
+                tell(&p);
+                let mut v = run_check(aws, &command, None).await;
+                v.command = format!("{folder}: {command}");
+                p.verify.push(v);
+                tell(&p);
+            }
+        }
+        for sc in picked.iter().filter(|s| s.run.is_some()) {
+            let command = sc.run.clone().unwrap_or_default();
+            p.stage = format!("Trying {}", sc.title);
+            tell(&p);
+            let v = match &lab {
+                Some(l) => l.run(&command, &[]).await,
+                None => run_check(&ws, &command, None).await,
+            };
+            p.tried.push(scripted(sc, v));
+            tell(&p);
+        }
+        if look_now && !p.verify.iter().any(|v| !v.ok) {
+            let dir = places.shots.clone().unwrap_or_default();
+            p.stage = "Taking screenshots".into();
+            tell(&p);
+            let (shots, failed) = take_shots(lab.as_ref(), &ws, &cfg.look, &dir, places.port, &places.pages).await;
+            p.verify.extend(failed);
+            p.shots = shots.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+            tell(&p);
+        }
+        if let Some(l) = &lab {
+            l.close().await;
+        }
+        let ok = !p.verify.iter().any(|v| !v.ok) && !p.tried.iter().any(|t| !t.ok);
+        fine.send_replace(Some(ok));
+        if !ok || !enough {
+            return (ok, Part::default());
+        }
+        p.stage = "Using it and reviewing it".into();
         tell(&p);
-        let v = match &lab {
-            Some(l) => l.run(&command, &[]).await,
-            None => run_check(&ws, &command, None).await,
-        };
-        p.tried.push(scripted(sc, v));
-        tell(&p);
-    }
-    if look_now && !p.verify.iter().any(|v| !v.ok) {
-        let dir = places.shots.clone().unwrap_or_default();
-        p.stage = "Taking screenshots".into();
-        tell(&p);
-        let (shots, failed) = take_shots(lab.as_ref(), &ws, &cfg.look, &dir, places.port, &places.pages).await;
-        p.verify.extend(failed);
-        p.shots = shots.iter().map(|s| s.to_string_lossy().into_owned()).collect();
-        tell(&p);
-    }
-    if let Some(l) = &lab {
-        l.close().await;
-    }
-    if p.verify.iter().any(|v| !v.ok) || p.tried.iter().any(|t| !t.ok) {
-        return finish(p, Some("a check failed: fix that first, and the reviewers look after"));
-    }
-    if room.used >= 0.95 && !room.anyway {
+        (ok, use_it(&work, &applying, &testing, p.shots.iter().map(PathBuf::from).collect()).await)
+    };
+    let reading = async {
+        if !enough {
+            return None;
+        }
+        let mut passed = passed;
+        let known = tokio::time::timeout(std::time::Duration::from_millis(places.patience_ms), passed.wait_for(Option::is_some)).await.ok().and_then(|r| r.ok().and_then(|v| *v));
+        if known == Some(false) {
+            return None;
+        }
+        Some(read_it(&work, &applying, &knowledge, &book.guidance).await)
+    };
+    let ((ok, used), read) = tokio::join!(checking, reading);
+    if !enough && ok {
         p.skipped = true;
         return finish(p, Some(&format!("reviewers skipped: your usage limit is at {:.0}%", room.used * 100.0)));
     }
-
-    let testing: Vec<Scenario> = picked.into_iter().filter(|s| s.run.is_none() && !resolved).take(cfg.testers).collect();
-    p.stage = "Using it and reviewing it".into();
-    tell(&p);
-    let work = Work { backend: &backend, ws: &ws, root: &root, places: &places, ask: &ask, change: &change, cfg: &cfg, room };
-    let (used, read) = tokio::join!(use_it(&work, &applying, &testing, p.shots.iter().map(PathBuf::from).collect()), read_it(&work, &applying, &knowledge, &book.guidance));
+    let why = match (ok, &read) {
+        (true, _) => None,
+        (false, Some(_)) => Some("a check failed. What the reviewers found is here too: fix both in one go"),
+        (false, None) => Some("a check failed: fix that first, and the reviewers look after"),
+    };
+    let read = read.unwrap_or_default();
     for part in [used, read] {
         p.cost_usd += part.cost;
         p.tokens.add(&part.tokens);
@@ -1139,11 +1165,11 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     if resolved && p.shots.is_empty() {
         p.shots = places.shots.as_deref().map(collect_shots).unwrap_or_default().iter().map(|s| s.to_string_lossy().into_owned()).collect();
     }
-    if p.shots.is_empty() && !resolved && crate::tryout::visible(&ws, &change.paths) {
+    if ok && p.shots.is_empty() && !resolved && crate::tryout::visible(&ws, &change.paths) {
         p.findings.push(unseen(places.strict, &p.tried));
     }
     p.findings.sort_by_key(|f| (f.confirmed == Some(false), f.severity != Severity::Block, f.severity != Severity::Warn));
-    finish(p, None)
+    finish(p, why)
 }
 
 struct Work<'a> {
@@ -1407,7 +1433,7 @@ async fn read_it(w: &Work<'_>, applying: &[Rule], knowledge: &[Knowledge], guida
 }
 
 pub fn focus_after(last: &tessel_proto::proof::Proof) -> Option<Vec<String>> {
-    if last.verdict != tessel_proto::proof::Verdict::Failed {
+    if last.verdict != tessel_proto::proof::Verdict::Failed || last.reviewers.is_empty() {
         return None;
     }
     let mut lenses: Vec<String> = last.standing().filter(|f| f.severity == Severity::Block).map(|f| f.lens.clone()).filter(|l| crate::rules::LENSES.contains(&l.as_str())).collect();

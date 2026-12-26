@@ -2410,6 +2410,7 @@ Then stop."
             taste: board::taste(&self.cfg.paths.home),
             later: Vec::new(),
             settled: None,
+            patience_ms: crate::proof::PATIENCE_MS,
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

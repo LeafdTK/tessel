@@ -3401,6 +3401,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             taste: crate::board::taste(&self.cfg.paths.home),
             later,
             settled: task_id.as_deref().map(|id| crate::proof::settled_at(&self.cfg.paths.home, id)),
+            patience_ms: self.cfg.slow_ms.min(crate::proof::PATIENCE_MS),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         let job = tokio::spawn(async move {

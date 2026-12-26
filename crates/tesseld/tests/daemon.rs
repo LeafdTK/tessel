@@ -2148,6 +2148,33 @@ async fn a_failing_check_stops_a_proof_before_any_reviewer_is_paid_for() {
 }
 
 #[tokio::test]
+async fn reviewers_read_while_a_slow_check_runs_and_a_quick_failure_never_costs_the_next_round_its_reviewers() {
+    use tessel_proto::proof::Verdict;
+    let d = Daemon::start_with(&["plain"], |cfg| cfg.slow_ms = 300).await;
+    let repo = d.cfg.paths.home.join("repo");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[proof]\nverify = [\"sleep 1.5; echo 'error: too late' && false\"]\nlenses = [\"security\", \"correctness\"]\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    d.backend.reviews.lock().unwrap().push(("one thing only: security".to_owned(), "```json\n[{\"file\":\"a.txt\",\"line\":1,\"severity\":\"block\",\"title\":\"Anyone can read it\",\"why\":\"no check\"}]\n```".to_owned()));
+    std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+    let (c, _) = d.client().await;
+    let s = create(&c, &repo.to_string_lossy(), None).await;
+    c.request(Request::ProofRun { session: s.id, anyway: false }).await.unwrap();
+    let p = until(&c, s.id, "proved", |s| s.proof.as_ref().is_some_and(|p| p.verdict.done())).await.proof.unwrap();
+    assert_eq!(p.verdict, Verdict::Failed);
+    let report = p.report();
+    assert!(report.contains("error: too late") && report.contains("Anyone can read it") && report.contains("fix both in one go"), "{report}");
+    assert!(p.tried.is_empty(), "nobody tries by hand what already fails its checks");
+
+    let quick = tessel_proto::proof::Proof { reviewers: Vec::new(), ..p.clone() };
+    assert_eq!(tesseld::proof::focus_after(&quick), None, "nobody has read it yet, so the next round gets everyone");
+    assert!(tesseld::proof::focus_after(&p).is_some_and(|f| f.contains(&"security".to_owned())));
+}
+
+#[tokio::test]
 async fn new_tests_must_fail_without_a_fix_but_tests_alone_for_working_code_are_fine() {
     let d = Daemon::start(&["plain"]).await;
     let repo = d.cfg.paths.home.join("repo");
