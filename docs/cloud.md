@@ -178,6 +178,15 @@ commands, agents and the git identity.
 - With no port given: whatever answers on `$TESSEL_PORT` to `+9`, then any other web server the workspace started. With nothing running, `[scripts.run.dev]` (or `[proof] serve`) is started in a terminal, and the page waits for it.
 - Four at a time in a sandbox; a fifth takes the oldest one's address. They last until closed (`--close`) or until the sandbox goes, when its task lands or is dropped.
 - On a computer that isn't a sandbox the link is `http://localhost:PORT`.
+- There are two keys: one only shows the app, the other also adds the bar that changes it (`bar.js`). Only you and Escher get the second. What's said in the bar goes to `POST /__tessel/page` and on to the task's agent (`hub_page.rs`). The app's own server never sees either.
+- While its page is in use a task waits to be checked, until Done or ten minutes after it was last open. Finished work opens as a new task, "Changes to …".
+- An agent describes versions and controls in `~/.tessel/knobs/SESSION.json`; the bar sets them on `<html>` as `data-tessel-…` and `--tessel-…`.
+- An app whose content security policy refuses scripts shows no bar.
+
+## Downloads (running)
+
+- An agent puts a build in `$TESSEL_FILES`. The hub copies it home in 2 MB parts and keeps it for 30 days after its task ends: up to 10 files, 500 MB each. Hidden files and anything that looks like a key are left out.
+- The hub hands them out on one of its own addresses, each file behind a key of its own, so a link outlives the sandbox that built it.
 
 ## Goals (running)
 

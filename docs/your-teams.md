@@ -169,7 +169,43 @@ account you picked gets your main agent. Everyone else you let ask, and every
 channel, keeps the support agent. Whoever gets into that Slack account can give
 your main agent orders, so keep it signed in only where you trust.
 
-Pictures and files sent in Slack aren't read yet.
+Pictures and files work both ways. Send one and the agent gets it. Ask for
+screenshots, or any file an agent made, and it comes to the thread. Ask Escher to
+tell you there when something is done, or to ask you there, and you can close
+the laptop. This needs two permissions in the Slack app, `files:read` and
+`files:write` (OAuth & Permissions, then reinstall it).
+
+### Try it, change it, download it
+
+Ask Escher for a link to anything: a task, a goal, or work that's finished. The
+page is the running app with a bar at the bottom.
+
+- **Pick** an element and say what to change about it.
+- **Set** its color, size, spacing and corners by hand, then Keep.
+- **Compare**: ask for a few versions, or for sliders and dropdowns, flip
+  between them and keep one.
+- **Done** sends your changes to be checked. They end the way the work did:
+  merged, or on its pull request.
+
+Changes show up as you watch. If you open a page and change nothing, nothing is
+kept. "Open" on a task's page does the same, and `tesselctl task link ID --share`
+makes a link that only shows the app.
+
+For an app that isn't a website, ask for a download. It's built in a sandbox and
+you get a link to the file, also on the task's page and with
+`tesselctl task download ID`. Sandboxes run Linux, so a Mac app made with Xcode or
+Apple's frameworks can't be built there.
+
+### When work is done
+
+"When work is done" in Settings › Factory decides for everything, and you can say it for one
+task, to Escher or on its page: open a pull request and leave it, merge it, push
+straight to main, or keep it on a branch. The steps of a goal that opens or keeps
+its work gather on one branch.
+
+"Pull request format" on the same page is the text every pull request gets, with
+the screenshots and checks where you put them. A repository's own
+`.tessel/pull_request.md` wins over it.
 
 What a team buys you over one agent, and what it costs, is measured in
 [benchmark.md](benchmark.md).
