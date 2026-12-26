@@ -65,7 +65,7 @@ pub fn list_brief() -> String {
         "\n\nBefore you file any step, record the goal's acceptance list with tessel_task (op accept, items: a list). It's how everyone will know the goal is done: when every step has landed, someone who hasn't seen the code builds the app and does each item, and the goal only closes when they all work for real. \
 Write {LEAST} to {MOST} items, each one thing a person does with the finished app, in their words: \
 {{\"title\": \"Stop a server\", \"steps\": \"start `python3 -m http.server 8123`, find 8123 in the list, press Stop, confirm\", \"expect\": \"it leaves the list within two seconds and `lsof -i :8123` shows nothing\", \"needs\": [\"screen\"]}}. \
-`expect` names something to check outside the app too (a command, a file, the other end), so made-up data can't pass. `needs` is any of {}. \
+`expect` names something to check outside the app too (a command, a file, the other end), so made-up data can't pass. It's about the running app only: never a pull request, its screenshots, a review, a merge or a deploy, which all come after the item is tried. Keep an item to what one step finishes: five screens built by five steps are five items. `needs` is any of {}. \
 Cover the main job, the empty and the failing case, long names and lots of data, and changing the window's size when there is one. \
 Mark 2 or 3 of them \"hidden\": true: nobody building it sees those, so choose ones a careful builder would get right anyway. \
 Then give each step the ids it finishes with op add's accept. Every item that isn't hidden belongs to at least one step: the one after which it works from end to end. Never mention the hidden ones in a step.",
@@ -88,7 +88,7 @@ pub fn step_brief(list: &[Accept]) -> String {
     for a in list {
         out.push_str(&format!("- {}{}: {}\n", a.title, if a.steps.is_empty() { String::new() } else { format!(" ({})", a.steps) }, a.expect));
     }
-    out.push_str("\nMade-up data belongs in tests only. The app itself never shows sample data, a fake log or a pretend result: when something isn't connected yet, leave it out or say so on the screen. Try each item yourself first, on the running app.");
+    out.push_str("\nWhen one of these covers more than this task asks for, only your part of it is yours; the rest belongs to another task. Made-up data belongs in tests only. The app itself never shows sample data, a fake log or a pretend result: when something isn't connected yet, leave it out or say so on the screen. Try each item yourself first, on the running app.");
     out
 }
 

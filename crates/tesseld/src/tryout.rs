@@ -8,6 +8,8 @@ const EYES: &str = "look-at-it";
 
 pub const NOT_YOURS: &str = "Tessel, this machine's own services and you yourself run here too. Never stop, kill or restart a process you didn't start, with a command or through the app you're trying: that ends your own work. To try something that stops, kills or deletes, start one of your own first and use only that.";
 
+pub const AFTER_YOU: &str = "\nThe pull request, its description and pictures, the merge and the deploy all come after you, and only if this passes. When an item mentions them, leave that part out: never fail it, or call it not run, because they aren't there yet.\n";
+
 pub fn how_to_run(screen: bool) -> &'static str {
     if screen {
         "A native app runs on a screen of its own here: `tesselctl screen start --size 1440x900`, then `tesselctl screen run -- COMMAND`. `tesselctl screen shot PATH` saves a picture of it: open the picture with Read, and a point in it is the point to click. Then `tesselctl screen click X Y`, `type TEXT`, `key ctrl+f`, `scroll X Y LINES`, `drag X Y X2 Y2`, and `log` for what the app printed. \
@@ -34,8 +36,9 @@ pub fn prompt(items: &[Accept], screen: bool, shots: &str, task: Option<&str>, s
         "Use what's in this folder the way the person it's for would, and report exactly what happened, item by item. You didn't build it, and nobody's word about it counts, its README's included: only what you do and see.\n",
     );
     if let Some(t) = task {
-        p.push_str(&format!("\n## What this change was asked to do\n{t}\n\nJudge only this part. What another task builds may be missing or do nothing yet: don't fail an item for it, and leave it out of \"rough\". Something here that pretends to do it, with made-up data or a fake success, still counts.\n"));
+        p.push_str(&format!("\n## What this change was asked to do\n{t}\n\nJudge only this part. What another task builds may be missing or do nothing yet: don't fail an item for it, and leave it out of \"rough\". Something here that pretends to do it, with made-up data or a fake success, still counts.\n\nAn item can be wider than this part: it names five screens and only one of them was asked for here. Try what this part covers, pass it when that works, and say in \"said\" which of it you tried. When an item and what was asked above disagree, what was asked wins.\n"));
     }
+    p.push_str(AFTER_YOU);
     p.push_str("\n## What to try\n");
     for a in items {
         p.push_str(&format!("\n### `{}`: {}\n", a.id, a.title));
@@ -222,6 +225,16 @@ mod tests {
 
     fn item(id: &str) -> Accept {
         Accept { id: id.into(), title: id.into(), expect: "it works".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn nobody_is_asked_to_check_what_only_happens_once_they_pass() {
+        let mut a = item("screens");
+        a.expect = "five screens look alike, and the pictures are on the pull request".into();
+        let step = prompt(&[a.clone()], true, "/shots", Some("Move the dashboard over. It must look exactly as before."), None);
+        assert!(step.contains("come after you") && step.contains("An item can be wider than this part") && step.contains("what was asked wins"), "{step}");
+        let whole = prompt(&[a], true, "/shots", None, None);
+        assert!(whole.contains("come after you") && !whole.contains("wider than this part"), "a finished goal has no other part to leave to: {whole}");
     }
 
     #[test]
