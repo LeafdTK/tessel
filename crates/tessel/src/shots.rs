@@ -960,6 +960,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
     let (events, event_rx) = mpsc::unbounded_channel();
     let scratch = std::env::temp_dir().join(format!("tessel-shots-{}", uuid::Uuid::new_v4()));
     let _ = std::fs::create_dir_all(&scratch);
+    if let Some(look) = std::env::var_os("TESSEL_SHOTS_LOOK") {
+        std::fs::copy(&look, scratch.join("ui.json")).map_err(|e| format!("reading the look: {e}"))?;
+    }
     let launch = Launch { dark: Some(dark), ui: Some(scratch.join("ui.json")), ..(screen.launch)() };
     let window = cx
         .open_offscreen_window(shot_size(), move |window, cx| cx.new(|cx| Shell::new(Bridge { cmds: cmd_tx }, event_rx, launch, window, cx)))

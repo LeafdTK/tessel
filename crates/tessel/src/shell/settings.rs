@@ -954,7 +954,7 @@ fn pic_rail(p: &theme::Palette) -> Div {
 }
 
 fn frame_of(p: &theme::Palette) -> Hsla {
-    p.sidebar.opacity(1.0)
+    theme::solid(p.sidebar)
 }
 
 fn pic_islands(p: &theme::Palette) -> Div {

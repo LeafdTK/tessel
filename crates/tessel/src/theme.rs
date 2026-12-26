@@ -352,6 +352,10 @@ pub fn readable(fg: Hsla, bg: Hsla, target: f32) -> Hsla {
     best_ink(bg)
 }
 
+pub fn solid(c: Hsla) -> Hsla {
+    Hsla { a: 1., ..c }
+}
+
 /// pick light or dark (a forced choice, then the theme's, then the system's),
 /// build the theme's palette for it, and make the library's own controls
 /// (buttons, fields) agree with it and with mac sizing.
@@ -943,6 +947,12 @@ pub const CONTENT_MIN: f32 = 420.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_covers_the_window_is_solid_on_glass_too() {
+        let clear = ThemeSpec::default().palette(false).sidebar.opacity(0.);
+        assert_eq!((clear.opacity(1.).a, solid(clear).a), (0., 1.));
+    }
 
     #[test]
     fn text_meets_apples_contrast_floor_on_every_surface() {

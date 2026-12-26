@@ -793,7 +793,7 @@ impl Shell {
                 .inset_0()
                 .occlude()
                 .items_stretch()
-                .bg(p.sidebar.opacity(1.))
+                .bg(theme::solid(p.sidebar))
                 .track_focus(&self.viewer.focus)
                 .key_context("Viewer")
                 .on_action(cx.listener(|this, _: &crate::ViewerBack, window, cx| this.viewer_back(window, cx)))

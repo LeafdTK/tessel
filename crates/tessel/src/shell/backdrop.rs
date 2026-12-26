@@ -31,7 +31,7 @@ impl Shell {
     pub(crate) fn felt_el(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         // the frame was cleared to let the felt through; its colour is still in it.
-        let bg = rgb8(p.sidebar.opacity(1.0));
+        let bg = rgb8(p.sidebar);
         let dark = p.dark;
         // a point per pixel: the gpu's smoothing softens the grain, as cloth is soft.
         image_el(self.felt.clone(), cx.entity().downgrade(), 0.0, move |w, h, _| Some(Key { w: w.round() as u32, h: h.round() as u32, cell: 1, hue: 0.0, dark, bg, felt: true, field: 0, fade: false, meadow: false, frame: 0, frost: false, ox: 0, oy: 0, fw: 0, fh: 0 }))
