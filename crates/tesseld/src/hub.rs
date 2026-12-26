@@ -48,6 +48,8 @@ pub struct Config {
     pub limit_margin: Duration,
     pub tick: Duration,
     pub apps: std::path::PathBuf,
+    pub projects: std::path::PathBuf,
+    pub github: String,
     pub watch_every: Duration,
     pub events_every: Option<Duration>,
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
@@ -83,6 +85,8 @@ impl Config {
             limit_margin: Duration::from_secs(60),
             tick: Duration::from_millis(500),
             apps: crate::projects::expand("~/apps"),
+            projects: crate::projects::expand("~/tessel/projects"),
+            github: "https://github.com".into(),
             watch_every: Duration::from_secs(5),
             events_every: None,
             tools_bin: None,
@@ -139,6 +143,7 @@ pub enum HubMsg {
     Linked { wants: files_state::Wants, routes: Result<std::collections::BTreeMap<u16, String>, String> },
     TweakUp { task: String, result: Result<(String, Vec<String>), String> },
     PageUp { session: SessionId },
+    Brought { name: String, result: Result<String, String> },
     AppFound { asked: door_state::Asked, found: Result<door_state::Found, String> },
     Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
@@ -422,6 +427,7 @@ pub struct Hub {
     pages: HashMap<SessionId, page_state::Page>,
     tweaks_up: HashMap<String, page_state::Up>,
     openings: HashMap<SessionId, open_state::Opening>,
+    bringing: bring_state::Waiting,
     pages_shut: HashSet<String>,
     /// the account's usage limits, as an agent last said them.
     usage: Vec<tessel_proto::UsageWindow>,
@@ -629,6 +635,7 @@ impl Hub {
             pages: HashMap::new(),
             tweaks_up: HashMap::new(),
             openings: HashMap::new(),
+            bringing: HashMap::new(),
             pages_shut: HashSet::new(),
             browser,
             browser_watch: HashMap::new(),
@@ -1109,6 +1116,7 @@ impl Hub {
                 let result = result.map(|()| self.designs(None)).map_err(|e| RpcError::new(ErrorCode::Invalid, e));
                 self.respond(client, id, result);
             }
+            HubMsg::Brought { name, result } => self.brought(name, result),
             HubMsg::RepoMade { client, id, name, result } => self.repo_made(client, id, name, result),
             HubMsg::Reviewed { task, round, result } => self.task_reviewed(task, round, result),
             HubMsg::OutcomeChecked { task, result } => self.outcome_checked(task, result),
@@ -2045,6 +2053,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 }
                 self.start_proof(session, anyway, false);
                 Ok(Response::Ack)
+            }
+            Request::TaskCreate { ref repo, .. } if self.to_bring(repo).is_some() => {
+                let name = self.to_bring(repo).unwrap_or_default();
+                return self.bring_repo(client, id, name, req);
             }
             Request::TaskCreate { repo, title, spec, deps, parent, ready, budget_usd, plan, from, attachments, land, accept, walk, about } => {
                 let land = match tessel_proto::task::land_asked(land.as_deref().unwrap_or_default()) {
@@ -4347,6 +4359,8 @@ mod door_state;
 pub mod files_state;
 #[path = "hub_page.rs"]
 mod page_state;
+#[path = "hub_bring.rs"]
+mod bring_state;
 #[path = "hub_open.rs"]
 mod open_state;
 

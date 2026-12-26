@@ -32,6 +32,27 @@ pub fn slug(name: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
+pub fn on_github(repo: &str) -> Option<String> {
+    let repo = repo.trim();
+    let name = if repo.contains("github.com") { crate::ship::github_repo(repo)? } else { repo.trim_end_matches(".git").to_owned() };
+    let part = |p: &str| !p.is_empty() && !p.starts_with(['.', '-']) && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let (owner, rest) = name.split_once('/')?;
+    (part(owner) && part(rest)).then_some(name)
+}
+
+pub fn origin(repo: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(repo.join(".git").join("config")).ok()?;
+    let mut here = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            here = line == "[remote \"origin\"]";
+        } else if here && let Some((key, url)) = line.split_once('=') && key.trim() == "url" {
+            return crate::ship::github_repo(url);
+        }
+    }
+    None
+}
+
 fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
     let out = cmd.output().map_err(|e| format!("Couldn't run {what}: {e}."))?;
     if out.status.success() {
@@ -156,6 +177,16 @@ mod tests {
         assert_eq!(names, vec!["my-app"]);
         assert!(!repo);
         assert!(folders(&dir.to_string_lossy()).unwrap().2, "a repository says so");
+    }
+
+    #[test]
+    fn a_name_on_github_is_told_from_a_folder() {
+        for asked in ["hackclub/kubeops", " https://github.com/hackclub/kubeops.git ", "git@github.com:hackclub/kubeops"] {
+            assert_eq!(on_github(asked).as_deref(), Some("hackclub/kubeops"), "{asked}");
+        }
+        for asked in ["kubeops", "/code/kubeops", "~/kubeops", "./a", "../kubeops", "a/b/c", "a/--upload-pack", "a b/c", "hackclub/", "https://gitlab.com/a/b"] {
+            assert_eq!(on_github(asked), None, "{asked}");
+        }
     }
 
     #[test]

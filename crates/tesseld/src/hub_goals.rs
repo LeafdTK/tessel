@@ -190,17 +190,22 @@ impl Hub {
 
     pub(super) fn repo_made(&mut self, client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError>) {
         let result = result.map(|(path, url)| {
-            if !self.settings.groups.iter().any(|g| g.repos.contains(&path)) {
-                let mut next = self.settings.clone();
-                next.groups.push(tessel_proto::Group { name: name.clone(), repos: vec![path.clone()], links: Vec::new() });
-                if save_settings(&self.cfg.paths.settings(), &next).is_ok() {
-                    self.settings = next;
-                    self.tell_everyone(Event::Settings { settings: self.settings.clone() });
-                }
-            }
+            self.keep_project(&name, &path);
             Response::Repo { path, url }
         });
         self.respond(client, id, result);
+    }
+
+    pub(super) fn keep_project(&mut self, name: &str, path: &str) {
+        if self.settings.groups.iter().any(|g| g.repos.iter().any(|r| r == path)) {
+            return;
+        }
+        let mut next = self.settings.clone();
+        next.groups.push(tessel_proto::Group { name: name.to_owned(), repos: vec![path.to_owned()], links: Vec::new() });
+        if save_settings(&self.cfg.paths.settings(), &next).is_ok() {
+            self.settings = next;
+            self.tell_everyone(Event::Settings { settings: self.settings.clone() });
+        }
     }
 }
 

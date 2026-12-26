@@ -124,6 +124,8 @@ impl Daemon {
         cfg.tick = Duration::from_millis(20);
         cfg.page_linger = Duration::from_millis(200);
         cfg.apps = tmp.path().join("apps");
+        cfg.projects = tmp.path().join("projects");
+        cfg.github = format!("file://{}/github", tmp.path().display());
         std::fs::write(cfg.paths.settings(), r#"{"land": "main"}"#).unwrap();
         static STARTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let apart = (std::process::id() * 61 + STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) * 7) % 500;
@@ -2976,6 +2978,55 @@ fn fake_slack(messages: Arc<std::sync::Mutex<Vec<serde_json::Value>>>) -> Arc<dy
 }
 
 #[tokio::test]
+async fn work_for_a_repository_that_isnt_here_brings_it_in() {
+    let w = Working::start(|_| {}).await;
+    let home = w.cfg.paths.home.clone();
+    let made = |at: PathBuf, origin: Option<&str>| {
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("a.txt"), "one\n").unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+            git(&at, args);
+        }
+        if let Some(url) = origin {
+            git(&at, &["remote", "add", "origin", url]);
+        }
+        at
+    };
+    let orchard = made(home.join("code/orchard-two"), Some("https://github.com/HackClub/orchard.git"));
+    made(home.join("github/hackclub/kubeops"), None);
+    made(home.join("github/stranger/tool"), None);
+    let c = w.person().await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"groups": [{"name": "orchard", "repos": [orchard]}], "paused": true}) }).await.unwrap();
+    let s = create(&c, orchard.to_str().unwrap(), Some("hello")).await;
+    until(&c, s.id, "its agent", |s| s.warm).await;
+    let file = |repo: &str, title: &str| Request::TaskCreate { about: String::new(), repo: repo.into(), title: title.into(), spec: "x".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s.id), attachments: vec![], land: None, accept: vec![], walk: false };
+    let filed = async |title: &str| {
+        let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+        tasks.into_iter().find(|t| t.title == title).map(|t| PathBuf::from(t.repo))
+    };
+    let same = |a: Option<PathBuf>, b: PathBuf| assert_eq!(a.and_then(|p| p.canonicalize().ok()), b.canonicalize().ok());
+
+    assert_eq!(w.asks(s.id, &file("hackclub/orchard", "Badge")).await, "yes");
+    same(filed("Badge").await, orchard.clone());
+
+    let refused = w.asks(s.id, &file("stranger/tool", "Theirs")).await;
+    assert!(refused.contains("+ beside Projects") && !home.join("projects/tool").exists(), "an owner nobody here works with is for the person to add: {refused}");
+
+    assert_eq!(w.asks(s.id, &file("hackclub/kubeops", "Test copy")).await, "yes");
+    same(filed("Test copy").await, home.join("projects/kubeops"));
+    let Response::Settings { settings } = c.request(Request::Settings).await.unwrap() else { panic!() };
+    assert!(settings.groups.iter().any(|g| g.name == "kubeops"), "and it's a project from then on: {:?}", settings.groups);
+
+    let missing = c.request(file("hackclub/nothing", "Nowhere")).await.unwrap_err().to_string();
+    assert!(missing.contains("hackclub/nothing isn't on this machine"), "{missing}");
+    let (a, b) = tokio::join!(c.request(file("https://github.com/stranger/tool", "One")), c.request(file("stranger/tool", "Two")));
+    assert!(a.is_ok() && b.is_ok(), "a person brings in any, once for both: {a:?} {b:?}");
+    same(filed("One").await, home.join("projects/tool"));
+    same(filed("Two").await, home.join("projects/tool"));
+    w.stop().await;
+}
+
+#[tokio::test]
 async fn a_slack_channel_becomes_tasks_and_nothing_is_filed_twice() {
     use tessel_proto::task::TaskState;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
@@ -5700,6 +5751,8 @@ impl Working {
         cfg.secrets = Arc::new(tesseld::keys::InMemory::default());
         cfg.tick = Duration::from_millis(20);
         cfg.apps = tmp.path().join("apps");
+        cfg.projects = tmp.path().join("projects");
+        cfg.github = format!("file://{}/github", tmp.path().display());
         cfg.tools_bin = Some(PathBuf::from("/bin/echo"));
         tweak(&mut cfg);
         let jobs = tmp.path().join("jobs");
