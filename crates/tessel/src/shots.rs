@@ -522,7 +522,10 @@ fn long_talk(live: bool) -> UiEvent {
     if let ItemBody::Tool { status, .. } = &mut items[9].body {
         *status = Failed;
     }
-    if live {
+    if let Some(path) = std::env::var_os("TESSEL_SHOTS_CHAT") {
+        let text = std::fs::read(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+        items = serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{} isn't a list of messages: {e}", path.display()));
+    } else if live {
         let mut last = run(12, "check the config still parses", "haproxy -c -f clusters/prod/edge/haproxy.cfg", "");
         if let ItemBody::Tool { status, output, finished_ms, .. } = &mut last {
             *status = Running;
