@@ -813,7 +813,7 @@ mod tests {
     }
 
     fn task(id: &str, state: TaskState, deps: &[&str], at: u64) -> Task {
-        Task { about: None,
+        Task { about: None, tweaks: None,
             id: id.into(),
             title: format!("do {id}"),
             spec: String::new(),

@@ -749,6 +749,9 @@ impl Shell {
             facts = facts.child(fact(&p, "Due", if late { div().text_color(theme::needs(&p)).child(when).into_any_element() } else { told_text(&p, when) }));
         }
         facts = facts.children(self.finish_fact(goal, cx));
+        if self.has_app(goal) {
+            facts = facts.child(fact(&p, "App", self.app_fact(goal, &p, cx)));
+        }
         let took = self.how_long(goal, over.then(|| kids.iter().map(|k| self.goal_since(k)).max().unwrap_or_else(|| self.goal_since(goal))));
         facts = facts.child(fact(&p, took.0, told_text(&p, took.1)));
         if let Some(used) = self.goal_usage(goal, &kids) {

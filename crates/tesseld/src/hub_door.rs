@@ -1,11 +1,14 @@
 use super::*;
 use std::collections::BTreeMap;
+use tessel_proto::task::TaskState;
 
 pub struct Asked {
     pub client: ClientId,
     pub id: u64,
     pub session: SessionId,
     pub may_start: bool,
+    pub edits: bool,
+    pub tell: Option<String>,
 }
 
 pub struct Found {
@@ -55,25 +58,50 @@ async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, theirs:
 
 impl Hub {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn app_link(&mut self, client: ClientId, id: u64, task: Option<String>, session: Option<SessionId>, port: Option<u16>, close: bool, routes: Vec<(u16, String)>) -> Option<Result<Response, RpcError>> {
+    pub(super) fn app_link(&mut self, client: ClientId, id: u64, task: Option<String>, session: Option<SessionId>, port: Option<u16>, close: bool, edits: bool, routes: Vec<(u16, String)>) -> Option<Result<Response, RpcError>> {
         let refuse = |why: String| Some(Err(RpcError::new(ErrorCode::Conflict, why)));
-        if let Some(task) = &task {
-            if !self.tasks.contains_key(task) {
-                return Some(Err(RpcError::new(ErrorCode::NotFound, format!("there's no task {task}"))));
+        let edits = edits && self.asking_agent(client).is_none_or(|me| self.is_foreman(me));
+        let mut task = task;
+        if let Some(asked) = task.clone() {
+            let Some(t) = self.tasks.get(&asked) else {
+                return Some(Err(RpcError::new(ErrorCode::NotFound, format!("there's no task {asked}"))));
+            };
+            let here = self.placed.contains_key(&asked) || t.session.is_some_and(|s| self.sessions.contains_key(&s)) && !t.plan && t.landed.is_none() && t.state != TaskState::Dropped;
+            if edits && !close && !here {
+                match self.tweak(&asked, self.asking_agent(client)) {
+                    Ok(made) => task = Some(made),
+                    Err(e) => return Some(Err(e)),
+                }
             }
-            if let Some((at, fleet)) = self.placed.get(task).cloned().zip(self.fleet.clone()) {
-                let (answer, heard) = tokio::sync::oneshot::channel();
-                let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port, close, answer });
-                return self.later(client, id, async move { heard.await.unwrap_or_else(|_| Err("its sandbox is gone".into())) });
-            }
+        }
+        let coming = task.clone().filter(|t| edits && self.tasks.get(t).is_some_and(|t| t.tweaks.is_some() && !t.state.finished() && t.state != TaskState::Review));
+        if let Some(task) = &coming
+            && !self.placed.contains_key(task)
+            && self.tasks[task].session.is_none_or(|s| !self.sessions.contains_key(&s))
+        {
+            return Some(Ok(Response::AppLink { url: None, task: Some(task.clone()), port: 0, running: false }));
+        }
+        if let Some(task) = &task
+            && let Some((at, fleet)) = self.placed.get(task).cloned().zip(self.fleet.clone())
+        {
+            let (answer, heard) = tokio::sync::oneshot::channel();
+            let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port, close, edits, answer });
+            return self.later(client, id, async move {
+                let heard = heard.await.unwrap_or_else(|_| Err("its sandbox is gone".into()));
+                match (heard, coming) {
+                    (Ok(Response::AppLink { url: Some(url), port, running, .. }), task) => Ok(Response::AppLink { url: (running || task.is_none()).then_some(url), task, port, running }),
+                    (Err(_), Some(task)) => Ok(Response::AppLink { url: None, task: Some(task), port: 0, running: false }),
+                    (heard, _) => heard,
+                }
+            });
         }
         let session = session.or_else(|| task.as_ref().and_then(|t| self.tasks[t].session));
         let Some(live) = session.and_then(|s| self.sessions.get(&s)) else {
             return refuse("it has no workspace to run its app in: it hasn't started, or it's finished and cleaned up".into());
         };
-        let (session, cwd) = (live.state.meta.id, live.state.meta.cwd.clone());
+        let session = live.state.meta.id;
         if close {
-            return Some(self.doors.close(port).map(|_| Response::AppLink { url: None, port: port.unwrap_or(0), running: false }).map_err(|e| RpcError::new(ErrorCode::Internal, e)));
+            return Some(self.doors.close(port).map(|_| Response::AppLink { url: None, task: None, port: port.unwrap_or(0), running: false }).map_err(|e| RpcError::new(ErrorCode::Internal, e)));
         }
         let home = self.cfg.paths.home.clone();
         if !routes.is_empty()
@@ -81,18 +109,34 @@ impl Hub {
         {
             return refuse(format!("couldn't keep its addresses: {e}"));
         }
-        let asked = Asked { client, id, session, may_start: self.asking_agent(client).is_none_or(|me| !self.asks_first(me)) };
+        let asked = Asked { client, id, session, may_start: self.asking_agent(client).is_none_or(|me| !self.asks_first(me)), edits, tell: None };
+        self.find_app(asked, port);
+        None
+    }
+
+    pub(super) fn find_app(&mut self, asked: Asked, port: Option<u16>) {
+        let session = asked.session;
+        let Some(cwd) = self.sessions.get(&session).map(|l| l.state.meta.cwd.clone()) else { return };
+        let home = self.cfg.paths.home.clone();
         let (block, known, tx) = (self.ports.of(&cwd), self.known_procs(), self.tx.clone());
         tokio::spawn(async move {
             let theirs = move || crate::procs::list(&known).0.into_iter().filter(|p| p.session == Some(session)).flat_map(|p| p.ports).collect();
             let found = found(home, block, port, theirs).await;
             let _ = tx.send(HubMsg::AppFound { asked, found });
         });
-        None
     }
 
     pub(super) fn app_found(&mut self, asked: Asked, found: Result<Found, String>) {
-        let result = found.and_then(|f| self.app_opened(&asked, f)).map_err(|e| RpcError::new(ErrorCode::Conflict, e));
+        let result = found.and_then(|f| self.app_opened(&asked, f));
+        if let Some(task) = asked.tell {
+            let result = match result {
+                Ok(Response::AppLink { url: Some(url), running: true, .. }) => Ok(url),
+                Err(e) => Err(e),
+                _ => Err("its app isn't answering yet".into()),
+            };
+            return self.tweak_up(&task, result);
+        }
+        let result = result.map_err(|e| RpcError::new(ErrorCode::Conflict, e));
         self.respond(asked.client, asked.id, result);
     }
 
@@ -101,8 +145,10 @@ impl Hub {
             Some(p) => p,
             None => self.start_app(asked)?,
         };
-        let url = if found.routes.is_empty() { format!("http://localhost:{port}") } else { self.doors.open(port, &found.routes)? };
-        Ok(Response::AppLink { url: Some(url), port, running: found.running })
+        let bare = found.routes.is_empty() && !asked.edits;
+        let url = if bare { format!("http://localhost:{port}") } else { self.doors.open(port, &found.routes, asked.session, asked.edits)? };
+        let task = self.task_of(asked.session).filter(|t| self.tasks.get(t).is_some_and(|t| t.tweaks.is_some()));
+        Ok(Response::AppLink { url: Some(url), task, port, running: found.running })
     }
 
     fn start_app(&mut self, asked: &Asked) -> Result<u16, String> {

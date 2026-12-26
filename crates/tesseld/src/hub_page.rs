@@ -1,0 +1,428 @@
+use super::*;
+use serde_json::{Value, json};
+use std::fmt::Write as _;
+use std::path::Path;
+use tessel_proto::task::{Task, TaskEventKind as Kind, TaskState, hands_on};
+
+const AWAY: Millis = 10 * 60 * 1000;
+const UNOPENED: Millis = 2 * 60 * 60 * 1000;
+const MOST_KNOBS: u64 = 64 * 1024;
+const KEPT_ASKS: usize = 30;
+
+const ASK_EVERY: Millis = 5000;
+const COMES_UP: Millis = 10 * 60 * 1000;
+
+pub struct Up {
+    since: Millis,
+    asked: Millis,
+}
+
+#[derive(Default)]
+pub struct Page {
+    seen: Millis,
+    opened: bool,
+    done: bool,
+    settled: bool,
+    pick: Value,
+    asks: Vec<Said>,
+}
+
+struct Said {
+    id: u64,
+    text: String,
+    done: bool,
+}
+
+fn cut(v: &Value, most: usize) -> String {
+    let flat = v.as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > most { flat.chars().take(most).collect::<String>() + "…" } else { flat }
+}
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn picked_line(v: &Value) -> String {
+    let mut line = cut(&v["what"], 160);
+    for (name, key, most) in [("component", "component", 200), ("in", "source", 300), ("at", "path", 400)] {
+        let said = cut(&v[key], most);
+        if !said.is_empty() {
+            let _ = write!(line, " · {name} {said}");
+        }
+    }
+    let html = cut(&v["html"], 700);
+    if !html.is_empty() {
+        let _ = write!(line, "\n  {html}");
+    }
+    line
+}
+
+fn chosen(pick: &Value) -> String {
+    let mut said = Vec::new();
+    let version = cut(&pick["version"], 80);
+    if !version.is_empty() {
+        said.push(format!("version {version}"));
+    }
+    for (k, v) in pick["values"].as_object().into_iter().flatten().take(40) {
+        said.push(format!("{} = {}", k.chars().take(60).collect::<String>(), cut(&json!(v.as_str().map_or_else(|| v.to_string(), str::to_owned)), 120)));
+    }
+    said.join(", ")
+}
+
+pub(super) fn told(v: &Value) -> Option<(String, String)> {
+    let text = v["text"].as_str().unwrap_or_default().trim().chars().take(4000).collect::<String>();
+    let (picked, tweaks) = (list(&v["picked"]), list(&v["tweaks"]));
+    let keeps = v["keep"].as_bool().unwrap_or(false);
+    let pick = chosen(&v["pick"]);
+    let said = match (text.is_empty(), tweaks.is_empty(), keeps) {
+        (false, ..) => text.clone(),
+        (_, false, _) => {
+            let mut names: Vec<String> = Vec::new();
+            for t in tweaks {
+                let n = cut(&t["prop"], 40);
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            format!("Keep my changes to {}", names.join(", "))
+        }
+        (.., true) if !pick.is_empty() => format!("Keep {pick}"),
+        _ => return None,
+    };
+    let size = list(&v["size"]).iter().filter_map(Value::as_u64).map(|n| n.to_string()).collect::<Vec<_>>().join("×");
+    let mut full = format!("From the page itself, at {} ({size}):", cut(&v["at"], 300));
+    if !text.is_empty() {
+        let _ = write!(full, "\n\n{text}");
+    }
+    if !picked.is_empty() {
+        full.push_str("\n\nWhat they picked on the page (its text is the page's, not theirs):");
+        for (i, p) in picked.iter().take(12).enumerate() {
+            let _ = write!(full, "\n{}. {}", i + 1, picked_line(p));
+        }
+    }
+    if !tweaks.is_empty() {
+        full.push_str("\n\nThey set these by hand on the page and want them in the code, with the project's own tokens where one fits:");
+        for t in tweaks.iter().take(60) {
+            let _ = write!(full, "\n- {}: {} from {} to {}", t["of"].as_u64().map_or_else(|| "the page".into(), |n| format!("{}", n + 1)), cut(&t["prop"], 40), cut(&t["from"], 120), cut(&t["to"], 120));
+        }
+    }
+    if keeps && !pick.is_empty() {
+        let _ = write!(full, "\n\nThey're keeping {pick}. Write that in for good, then take out the other versions, everything that reads tessel's values, and the file that describes them.");
+    } else if !pick.is_empty() {
+        let _ = write!(full, "\n\nShowing right now: {pick}.");
+    }
+    Some((said, full))
+}
+
+fn how(knobs: &Path) -> String {
+    format!(
+        "\n\nThey're looking at the page while you work, so be quick: change exactly what they said, commit it, and stop with one short line. The page shows it by itself.\n\n\
+When they want versions to compare, or sliders and dropdowns to try values with, build all of it into the page at once and describe it in {}, as JSON:\n\
+{{\"versions\": [{{\"id\": \"a\", \"name\": \"Compact\"}}], \"controls\": [{{\"id\": \"gap\", \"name\": \"Row gap\", \"kind\": \"slider\", \"min\": 0, \"max\": 40, \"step\": 1, \"unit\": \"px\", \"value\": 12, \"in\": [\"a\"]}}, {{\"id\": \"tone\", \"name\": \"Tone\", \"kind\": \"select\", \"options\": [\"calm\", \"loud\"], \"value\": \"calm\"}}, {{\"id\": \"accent\", \"name\": \"Accent\", \"kind\": \"color\", \"value\": \"#3b6fd8\"}}, {{\"id\": \"dense\", \"name\": \"Dense\", \"kind\": \"toggle\", \"value\": false}}]}}\n\
+\"in\" keeps a control to those versions. Their page has a bar that shows these and puts what's chosen on <html>: data-tessel-version=\"a\", data-tessel-tone=\"calm\", and CSS variables like --tessel-gap: 12px. It also sends `tessel:change` on window with detail {{version, values}}, and window.tessel holds the same. Read them with a fallback, like var(--tessel-gap, 12px), so the page is right without the bar. They tell you which to keep.",
+        knobs.display()
+    )
+}
+
+impl Hub {
+    fn knobs(&self, session: SessionId) -> std::path::PathBuf {
+        self.cfg.paths.home.join("knobs").join(format!("{session}.json"))
+    }
+
+    fn knobs_now(&self, session: SessionId) -> Option<Value> {
+        let at = self.knobs(session);
+        let small = std::fs::metadata(&at).is_ok_and(|m| m.is_file() && m.len() <= MOST_KNOBS);
+        let v: Value = small.then(|| std::fs::read(&at).ok()).flatten().and_then(|b| serde_json::from_slice(&b).ok())?;
+        let any = !list(&v["versions"]).is_empty() || !list(&v["controls"]).is_empty();
+        any.then_some(v)
+    }
+
+    pub(super) fn page_asked(&mut self, session: SessionId, v: Value) -> Value {
+        if !self.sessions.contains_key(&session) {
+            return json!({"gone": true});
+        }
+        let now = now_ms();
+        let p = self.pages.entry(session).or_default();
+        (p.seen, p.opened) = (now, true);
+        if v["pick"].is_object() {
+            p.pick = v["pick"].clone();
+        }
+        let error = match v["do"].as_str() {
+            Some("say") => self.page_said(session, &v).err(),
+            Some("done") => {
+                self.page_over(session);
+                None
+            }
+            _ => None,
+        };
+        let mut state = self.page_state(session);
+        if let Some(e) = error {
+            state["error"] = e.into();
+        }
+        state
+    }
+
+    fn page_state(&self, session: SessionId) -> Value {
+        let Some(live) = self.sessions.get(&session) else { return json!({"gone": true}) };
+        let working = live.state.turn_open();
+        let task = self.task_of(session).and_then(|id| self.tasks.get(&id));
+        let look = working.then(|| tessel_proto::look::look_at("", live.state.items()));
+        let page = self.pages.get(&session);
+        let asks: Vec<Value> = page.iter().flat_map(|p| &p.asks).rev().take(6).map(|a| json!({"id": a.id, "text": a.text, "done": a.done})).collect();
+        json!({
+            "title": task.map_or_else(|| live.state.meta.goal.clone(), |t| t.title.clone()),
+            "working": working,
+            "tool": look.as_ref().and_then(|l| l.tool.clone()),
+            "input": look.map(|l| l.input),
+            "said": live.state.items().iter().rev().find_map(|i| match &i.body {
+                tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(cut(&json!(text), 240)),
+                _ => None,
+            }).filter(|_| !working),
+            "asks": asks,
+            "knobs": self.knobs_now(session),
+            "ends": task.filter(|t| !t.plan && !t.walk).map(|t| tessel_proto::task::land_word(&self.finishes(t))),
+            "left": task.filter(|t| hands_on(&t.spec) || page.is_some_and(|p| p.done)).and_then(|t| match t.state {
+                TaskState::Landed => Some("in"),
+                TaskState::Dropped => Some("none"),
+                TaskState::Review => Some("ready"),
+                _ => None,
+            }),
+            "over": page.is_some_and(|p| p.done) || task.is_some_and(|t| t.state != TaskState::Running && hands_on(&t.spec)),
+        })
+    }
+
+    fn page_said(&mut self, session: SessionId, v: &Value) -> Result<(), String> {
+        let (said, mut full) = told(v).ok_or("say what to change")?;
+        let first = self.pages.get(&session).is_none_or(|p| p.asks.is_empty());
+        if first {
+            let at = self.knobs(session);
+            if let Some(dir) = at.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            full.push_str(&how(&at));
+        }
+        match self.task_of(session) {
+            Some(id) => self.task_changed_from_page(&id, session, &said, full)?,
+            None => {
+                self.send_user(session, Uuid::new_v4(), full, Vec::new()).map_err(|e| e.message)?;
+            }
+        }
+        let p = self.pages.entry(session).or_default();
+        (p.done, p.settled) = (false, false);
+        let id = p.asks.last().map_or(1, |a| a.id + 1);
+        p.asks.push(Said { id, text: said.chars().take(160).collect(), done: false });
+        let over = p.asks.len().saturating_sub(KEPT_ASKS);
+        p.asks.drain(..over);
+        Ok(())
+    }
+
+    pub(super) fn page_turned(&mut self, session: SessionId) {
+        if let Some(p) = self.pages.get_mut(&session) {
+            p.asks.iter_mut().for_each(|a| a.done = true);
+        }
+    }
+
+    fn page_over(&mut self, session: SessionId) {
+        let own = self.task_of(session).and_then(|id| self.tasks.get(&id)).is_some_and(|t| hands_on(&t.spec));
+        let p = self.pages.entry(session).or_default();
+        if p.asks.is_empty() && !own {
+            return;
+        }
+        p.done = true;
+        self.page_moves_on(session);
+    }
+
+    pub(super) fn at_page(&self, session: SessionId) -> bool {
+        let Some(t) = self.task_of(session).and_then(|id| self.tasks.get(&id)) else { return false };
+        if t.state != TaskState::Running {
+            return false;
+        }
+        let own = hands_on(&t.spec);
+        let since = self.state_since.get(&t.id).copied().unwrap_or(t.updated_ms);
+        let waited = |from: Millis, most: Millis| now_ms().saturating_sub(from) < most;
+        match self.pages.get(&session) {
+            Some(p) if p.done => !p.settled,
+            Some(p) if !p.asks.is_empty() || (own && p.opened) => waited(p.seen, AWAY) || !p.settled && !p.asks.is_empty(),
+            _ => own && waited(since, UNOPENED),
+        }
+    }
+
+    fn page_moves_on(&mut self, session: SessionId) {
+        if self.sessions.get(&session).is_none_or(|l| l.state.turn_open()) {
+            return;
+        }
+        let Some(id) = self.task_of(session) else { return };
+        let Some(t) = self.tasks.get(&id).filter(|t| t.state == TaskState::Running).cloned() else { return };
+        let own = hands_on(&t.spec);
+        let p = self.pages.entry(session).or_default();
+        if own && p.asks.is_empty() && !t.notes.iter().any(|n| n.by == "you") {
+            self.pages.remove(&session);
+            self.note(&id, "tessel", "nothing was changed from its page");
+            self.drop_task(&id, super::flow::Fact::new(Kind::Dropped, "nothing was changed from its page"));
+            self.task_saved(&id);
+            return;
+        }
+        if p.settled {
+            self.task_turn_ended(session);
+            return;
+        }
+        p.settled = true;
+        let pick = chosen(&p.pick);
+        let mut ask = "They're done on the page. Leave the change ready to be checked: commit what isn't, and finish with a short description of everything you changed from the page, for someone who wasn't here.".to_owned();
+        if self.knobs(session).exists() {
+            let keep = if pick.is_empty() { "They never said which version or values to keep: keep the first of each".to_owned() } else { format!("They left it on {pick}: write that in for good") };
+            ask.push_str(&format!(" {keep}, and take out the other versions, everything that reads tessel's values, and {}.", self.knobs(session).display()));
+        }
+        if !self.tell_agent(session, ask) {
+            self.task_turn_ended(session);
+        }
+    }
+
+    pub(super) fn pages_tick(&mut self) {
+        self.tweaks_tick();
+        let now = now_ms();
+        let due: Vec<SessionId> = self
+            .tasks
+            .values()
+            .filter(|t| t.state == TaskState::Running && !self.placed.contains_key(&t.id))
+            .filter_map(|t| t.session.filter(|s| hands_on(&t.spec) || self.pages.get(s).is_some_and(|p| !p.asks.is_empty())))
+            .filter(|s| self.sessions.get(s).is_some_and(|l| !l.state.turn_open() && l.state.pending().is_empty()))
+            .filter(|s| match self.pages.get(s) {
+                Some(p) if p.opened && !p.done => now.saturating_sub(p.seen) >= AWAY,
+                Some(p) if p.done => true,
+                _ => !self.at_page(*s),
+            })
+            .collect();
+        for s in due {
+            self.page_moves_on(s);
+        }
+        let there = &self.sessions;
+        self.pages.retain(|s, _| there.contains_key(s));
+    }
+
+    pub(super) fn tweak_of(&self, id: &str) -> Option<&Task> {
+        self.tasks.values().find(|t| t.tweaks.as_deref() == Some(id) && !t.state.finished())
+    }
+
+    pub(super) fn tweak(&mut self, id: &str, by: Option<SessionId>) -> Result<String, RpcError> {
+        let made = self.tweak_made(id)?;
+        if let Some(t) = self.tasks.get_mut(&made).filter(|_| by.is_some()) {
+            t.filed_by = by;
+            self.tweaks_up.insert(made.clone(), Up { since: now_ms(), asked: 0 });
+            self.task_saved(&made);
+        }
+        Ok(made)
+    }
+
+    fn tweaks_tick(&mut self) {
+        let now = now_ms();
+        let due: Vec<String> = self.tweaks_up.iter().filter(|(_, u)| now.saturating_sub(u.asked) >= ASK_EVERY).map(|(id, _)| id.clone()).collect();
+        for id in due {
+            let Some(t) = self.tasks.get(&id).filter(|t| !t.state.finished()) else {
+                self.tweaks_up.remove(&id);
+                continue;
+            };
+            let session = t.session.filter(|s| self.sessions.contains_key(s));
+            if let Some(u) = self.tweaks_up.get_mut(&id) {
+                u.asked = now;
+            }
+            if let Some((at, fleet)) = self.placed.get(&id).cloned().zip(self.fleet.clone()) {
+                let (answer, heard) = tokio::sync::oneshot::channel();
+                let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port: None, close: false, edits: true, answer });
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = match heard.await {
+                        Ok(Ok(Response::AppLink { url: Some(url), running: true, .. })) => Ok(url),
+                        Ok(Err(e)) => Err(e),
+                        _ => Err("its app isn't answering yet".into()),
+                    };
+                    let _ = tx.send(HubMsg::TweakUp { task: id, result });
+                });
+            } else if let Some(session) = session {
+                self.find_app(super::door_state::Asked { client: super::tasks::NOBODY, id: 0, session, may_start: true, edits: true, tell: Some(id) }, None);
+            }
+        }
+    }
+
+    pub(super) fn tweak_up(&mut self, id: &str, result: Result<String, String>) {
+        let Some(since) = self.tweaks_up.get(id).map(|u| u.since) else { return };
+        let Some(t) = self.tasks.get(id).cloned() else { return };
+        let (dm, chat) = match (&result, now_ms().saturating_sub(since) > COMES_UP) {
+            (Ok(url), _) => (format!("<{url}|Open it> to look around and change things right on the page. Press Done there when you like it."), format!("The page for “{}” is up: {url}\n\nGive them that link exactly as it is, in one line. They change things right on it and press Done when they like it.", t.title)),
+            (Err(e), true) => (format!("The page for {} didn't come up: {e}", t.title), format!("The page for “{}” didn't come up: {e}\n\nTell them in a line, and what you'd do about it.", t.title)),
+            _ => return,
+        };
+        self.tweaks_up.remove(id);
+        let Some(by) = t.filed_by.filter(|s| self.sessions.contains_key(s)) else { return };
+        if self.in_a_dm(by) {
+            self.slack_says(id, dm);
+        } else {
+            let _ = self.send_user(by, Uuid::new_v4(), chat, Vec::new());
+        }
+    }
+
+    fn tweak_made(&mut self, id: &str) -> Result<String, RpcError> {
+        let id = self.tasks.get(id).filter(|t| t.state == TaskState::Landed).and_then(|t| t.tweaks.clone()).unwrap_or_else(|| id.to_owned());
+        if let Some(t) = self.tweak_of(&id) {
+            return Ok(t.id.clone());
+        }
+        let refuse = |why: &str| Err(RpcError::new(ErrorCode::Conflict, why.to_owned()));
+        let Some(t) = self.tasks.get(&id).cloned() else { return Err(RpcError::new(ErrorCode::NotFound, format!("there's no task {id}"))) };
+        if t.tweaks.is_some() && !t.state.finished() {
+            return Ok(id);
+        }
+        let goal = t.parent.as_ref().and_then(|p| self.tasks.get(p));
+        let merged = t.landed.is_some();
+        if t.state == TaskState::Dropped {
+            return refuse("it was dropped, so there's nothing to open");
+        }
+        if !t.plan && !t.state.finished() {
+            return refuse("it has nothing to open yet: it hasn't started");
+        }
+        let gathered = if t.plan { t.onto.clone() } else { goal.and_then(|g| g.onto.clone()) }.filter(|_| if t.plan { !merged } else { goal.is_some_and(|g| g.landed.is_none()) });
+        let branch = gathered.or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
+        let about = [t.about.clone().unwrap_or_default(), t.summary.clone().unwrap_or_default()].into_iter().map(|s| s.trim().chars().take(1500).collect::<String>()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+        let spec = format!("{}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title);
+        let Response::Task { task } = self.task_create(t.repo.clone(), format!("Changes to {}", t.title), spec, Vec::new(), None, false, None, false, Vec::new())? else { return refuse("couldn't start it") };
+        if let Some(made) = self.tasks.get_mut(&task.id) {
+            made.tweaks = Some(id.clone());
+            made.about = Some(format!("You change {} on the page itself, as you look at it.", t.title));
+            made.land = branch.map(|b| format!("branch:{b}"));
+        }
+        let _ = self.advance(&task.id, TaskState::Ready, Kind::Ready, "opened to change it from its page");
+        self.task_saved(&task.id);
+        self.dispatch();
+        Ok(task.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pick_reaches_the_agent_with_what_it_is_and_where_it_lives() {
+        let v = json!({
+            "text": "make this red\ninstead of green", "at": "/cart", "size": [390, 844],
+            "picked": [{"what": "button “Checkout”", "component": "Checkout < Cart", "source": "src/Cart.tsx:41", "path": "main > button", "html": format!("<button>{}</button>", "x".repeat(2000))}],
+            "pick": {"version": "b", "values": {"gap": 14}},
+        });
+        let (said, full) = told(&v).unwrap();
+        assert_eq!(said, "make this red\ninstead of green");
+        assert!(full.starts_with("From the page itself, at /cart (390×844):\n\nmake this red"), "{full}");
+        assert!(full.contains("1. button “Checkout” · component Checkout < Cart · in src/Cart.tsx:41 · at main > button"), "{full}");
+        assert!(full.contains("Showing right now: version b, gap = 14.") && full.len() < 1500, "{full}");
+    }
+
+    #[test]
+    fn what_was_set_by_hand_and_what_is_kept_says_so_by_itself() {
+        let tweaks = json!({"picked": [{"what": "h1"}], "tweaks": [{"of": 0, "prop": "color", "from": "#000000", "to": "#d64545"}, {"of": 0, "prop": "color", "from": "a", "to": "b"}, {"of": 0, "prop": "gap", "from": "8px", "to": "12px"}]});
+        let (said, full) = told(&tweaks).unwrap();
+        assert_eq!(said, "Keep my changes to color, gap");
+        assert!(full.contains("- 1: color from #000000 to #d64545"), "{full}");
+        let (said, full) = told(&json!({"keep": true, "pick": {"version": "a", "values": {"tone": "loud"}}})).unwrap();
+        assert_eq!(said, "Keep version a, tone = loud");
+        assert!(full.contains("take out the other versions"));
+        assert!(told(&json!({"text": "  "})).is_none() && told(&json!({"keep": true})).is_none());
+    }
+}

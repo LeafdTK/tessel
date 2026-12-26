@@ -126,7 +126,7 @@ pub enum Cmd {
     Watch { task: String, at: Placement },
     Act { worker: String, remote: String, act: TaskAct },
     Look { worker: String, remote: String, frame: bool, answer: tokio::sync::oneshot::Sender<Result<TaskLook, String>> },
-    Link { worker: String, remote: String, port: Option<u16>, close: bool, answer: tokio::sync::oneshot::Sender<Result<Response, String>> },
+    Link { worker: String, remote: String, port: Option<u16>, close: bool, edits: bool, answer: tokio::sync::oneshot::Sender<Result<Response, String>> },
     Retire { worker: String, keep: Option<Keep> },
     Warm { repo: String, image: String, vcpus: u32 },
 }
@@ -203,10 +203,10 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                         let _ = answer.send(look(link, &worker, &remote, frame).await);
                     });
                 }
-                Cmd::Link { worker, remote, port, close, answer } => {
+                Cmd::Link { worker, remote, port, close, edits, answer } => {
                     let (home, link) = (home.clone(), links.lock().unwrap().get(&worker).cloned());
                     tokio::spawn(async move {
-                        let _ = answer.send(app_link(&home, link, &worker, &remote, port, close).await);
+                        let _ = answer.send(app_link(&home, link, &worker, &remote, port, close, edits).await);
                     });
                 }
                 Cmd::Warm { repo, image, vcpus } => {
@@ -411,7 +411,7 @@ pub async fn look(link: Option<Arc<Client>>, worker: &str, remote: &str, frame: 
 
 const LINK: Duration = Duration::from_secs(45);
 
-async fn app_link(home: &Path, link: Option<Arc<Client>>, worker: &str, remote: &str, port: Option<u16>, close: bool) -> Result<Response, String> {
+async fn app_link(home: &Path, link: Option<Arc<Client>>, worker: &str, remote: &str, port: Option<u16>, close: bool, edits: bool) -> Result<Response, String> {
     let c = link.ok_or_else(|| format!("{worker} isn't reachable right now"))?;
     let mut routes = Vec::new();
     if !close {
@@ -419,7 +419,7 @@ async fn app_link(home: &Path, link: Option<Arc<Client>>, worker: &str, remote: 
         let acct = Account::load(home, &sb).map_err(|e| format!("{e:#}"))?;
         routes = acct.open_gates(&sb.name).await.map_err(|e| format!("couldn't get {worker} a public address: {e:#}"))?.into_iter().collect();
     }
-    match tokio::time::timeout(LINK, c.request(Request::AppLink { task: Some(remote.to_owned()), session: None, port, close, routes })).await {
+    match tokio::time::timeout(LINK, c.request(Request::AppLink { task: Some(remote.to_owned()), session: None, port, close, edits, routes })).await {
         Ok(Ok(r @ Response::AppLink { .. })) => Ok(r),
         Ok(Ok(_)) => Err(format!("{worker} answered something else")),
         Ok(Err(tessel_client::ClientError::Rpc(e))) if e.message.contains("does not know that request") => Err("its sandbox started before links existed: update it with `tesselctl host update`, or ask on the next task".into()),

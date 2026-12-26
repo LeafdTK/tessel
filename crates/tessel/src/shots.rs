@@ -109,7 +109,7 @@ fn proof(shot: Option<&Path>) -> Proof {
 }
 
 fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Option<&str>, risk: Option<Risk>, landed: Option<&str>, pr: Option<&str>) -> Task {
-    Task { about: None,
+    Task { about: None, tweaks: None,
         id: id.into(),
         title: title.into(),
         spec: String::new(),

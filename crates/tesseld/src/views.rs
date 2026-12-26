@@ -52,7 +52,7 @@ mod tests {
     use tessel_proto::task::{Task, TaskState};
 
     fn task(id: &str, state: TaskState, landed: Option<&str>) -> Task {
-        Task { about: None, id: id.into(), title: id.into(), spec: String::new(), repo: "/r".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.1, budget_usd: None, risk: None, landed: landed.map(str::to_owned), pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None, created_ms: 0, updated_ms: 0 }
+        Task { about: None, tweaks: None, id: id.into(), title: id.into(), spec: String::new(), repo: "/r".into(), state, deps: vec![], parent: None, session: None, notes: vec![], plan: false, attempts: 0, proof_cost_usd: 0.1, budget_usd: None, risk: None, landed: landed.map(str::to_owned), pr: None, issue: None, attachments: vec![], land: None, ask: None, summary: None, changes: vec![], review: None, cleared: false, shots: vec![], options: vec![], building: None, source: None, filed_by: None, link: None, failure: None, tokens: None, week_share: None, also: Vec::new(), outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None, created_ms: 0, updated_ms: 0 }
     }
 
     #[tokio::test]

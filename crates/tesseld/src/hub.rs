@@ -133,6 +133,8 @@ pub enum HubMsg {
     DesignAdded { client: ClientId, id: u64, result: Result<String, String> },
     DesignPut { client: ClientId, id: u64, result: Result<(), String> },
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
+    Page { session: SessionId, said: serde_json::Value, answer: tokio::sync::oneshot::Sender<serde_json::Value> },
+    TweakUp { task: String, result: Result<String, String> },
     AppFound { asked: door_state::Asked, found: Result<door_state::Found, String> },
     Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
@@ -413,6 +415,8 @@ pub struct Hub {
     /// each workspace's ten ports.
     ports: crate::setup::Ports,
     doors: crate::door::Doors,
+    pages: HashMap<SessionId, page_state::Page>,
+    tweaks_up: HashMap<String, page_state::Up>,
     /// the account's usage limits, as an agent last said them.
     usage: Vec<tessel_proto::UsageWindow>,
     meter: crate::meter::Meter,
@@ -494,7 +498,17 @@ impl Hub {
         tx: mpsc::UnboundedSender<HubMsg>,
     ) -> anyhow::Result<Self> {
         let ports_path = cfg.paths.home.join("ports.json");
-        let doors = crate::door::Doors::resume(&cfg.paths.home);
+        let doors = {
+            let tx = tx.clone();
+            crate::door::Doors::resume(
+                &cfg.paths.home,
+                Arc::new(move |session, said| {
+                    let (answer, heard) = tokio::sync::oneshot::channel();
+                    let _ = tx.send(HubMsg::Page { session, said, answer });
+                    heard
+                }),
+            )
+        };
         let browser = {
             let tx = tx.clone();
             Arc::new(crate::browser::Browser::new(cfg.paths.home.clone(), Arc::new(move |ev| {
@@ -606,6 +620,8 @@ impl Hub {
             pr_read: Default::default(),
             ports: crate::setup::Ports::load(ports_path),
             doors,
+            pages: HashMap::new(),
+            tweaks_up: HashMap::new(),
             browser,
             browser_watch: HashMap::new(),
             usage: Vec::new(),
@@ -1118,6 +1134,10 @@ impl Hub {
             HubMsg::Seen { key, workflow, cwd, files } => self.files_seen(key, workflow, cwd, files),
             HubMsg::Labeled { workflow, cwd, trigger, issues } => self.labeled(workflow, cwd, trigger, issues),
             HubMsg::Walked { task, walked } => self.walked(task, *walked),
+            HubMsg::Page { session, said, answer } => {
+                let _ = answer.send(self.page_asked(session, said));
+            }
+            HubMsg::TweakUp { task, result } => self.tweak_up(&task, result),
             HubMsg::AppFound { asked, found } => self.app_found(asked, found),
             HubMsg::ProofIdle { session } => {
                 self.proving.remove(&session);
@@ -2120,7 +2140,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
             Request::SlackSend { text, files, task } => return self.slack_send(client, id, text, files, task),
-            Request::AppLink { task, session, port, close, routes } => return self.app_link(client, id, task, session, port, close, routes),
+            Request::AppLink { task, session, port, close, edits, routes } => return self.app_link(client, id, task, session, port, close, edits, routes),
             Request::Learned { repo } => Ok(Response::Learned {
                 learned: match repo {
                     Some(repo) => crate::learned::told(&self.cfg.paths.home, &repo),
@@ -3063,7 +3083,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let lean = match &guard {
             Some(_) => Some(tessel_proto::LeanSetup { effort: None, web: limits.as_ref().is_none_or(|l| l.web), subagents: false, talks: false }),
             None if light => Some(tessel_proto::LeanSetup { effort: None, web: true, subagents: true, talks: true }),
-            None => self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else { "build" })),
+            None => self.tasks.values().find(|t| t.session == Some(session)).and_then(|t| self.settings.lean_for(if t.plan { "plan" } else if tessel_proto::task::hands_on(&t.spec) { "page" } else { "build" })),
         };
         if self.support_guard(session).is_some() && let Some(k) = self.support_kubeconfig() {
             workspace_env.push(("KUBECONFIG".into(), k));
@@ -3383,6 +3403,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             if done && !held {
                 self.lead_answered(session);
+            }
+            if done {
+                self.page_turned(session);
             }
             if done && !self.task_turn_ended(session) && !held {
                 self.maybe_auto_prove(session);
@@ -4034,6 +4057,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     fn tick(&mut self) {
         self.tasks_tick();
+        self.pages_tick();
         self.decide_for_away();
         self.decide_owned();
         self.keep_current();
@@ -4294,6 +4318,8 @@ mod look_state;
 
 #[path = "hub_door.rs"]
 mod door_state;
+#[path = "hub_page.rs"]
+mod page_state;
 
 #[path = "hub_goals.rs"]
 mod goals_state;

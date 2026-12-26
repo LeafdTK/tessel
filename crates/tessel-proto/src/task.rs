@@ -112,6 +112,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tweaks: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -515,6 +517,12 @@ pub fn owns(spec: &str) -> Vec<String> {
         .flat_map(|rest| rest.split([',', ';', '`']).map(|p| p.trim().trim_matches(['"', '\'', '.', ' ']).to_owned()).collect::<Vec<_>>())
         .filter(|p| !p.is_empty() && !p.contains(' ') && (p.contains('/') || p.contains('.')))
         .collect()
+}
+
+pub const HANDS_ON: &str = "The person changes this app from its own page: they open it in their browser, pick things on it, and say what to change or set it by hand. Get it running now: with [scripts.run.dev] in .tessel/settings.toml, or started on $TESSEL_PORT and kept up, with live reload if it has it. Change nothing else yet, and stop with one line once it answers. Each message after that is one change: make exactly that, commit it, and stop. Small ones need no tests and no screenshots.";
+
+pub fn hands_on(spec: &str) -> bool {
+    spec.starts_with(HANDS_ON)
 }
 
 pub fn tough(spec: &str) -> bool {

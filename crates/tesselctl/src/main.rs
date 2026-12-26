@@ -83,7 +83,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl task ls|ready|draft|land|drop|decide ID | finish ID open|merge|main|keep|branch:NAME
   tesselctl task pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
-  tesselctl task link ID [PORT] [--close]   a public URL to the dev server in its workspace, started if it has to be
+  tesselctl task link ID [PORT] [--share] [--close]   a page of its app you can change things on; --share only shows it
   tesselctl task due ID DATE                when it should be done: 2026-12-24, friday, 3d, or none
   tesselctl task clear [ID…]                take finished work off the board (or just these) (it stays in your history)
   tesselctl task events [ID] [--since N] [--limit N] [--follow] [--json]
@@ -968,13 +968,27 @@ async fn run() -> anyhow::Result<()> {
                 "link" => {
                     let id = args.next("a task")?;
                     let close = args.flag("--close");
+                    let share = args.flag("--share");
                     let port = args.rest.first().map(|p| p.parse::<u16>().context("which port? a number")).transpose()?;
                     let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
                     let task = Some(one_task(&tasks, &id)?.id.clone());
-                    match client.request(Request::AppLink { task, session: None, port, close, routes: Vec::new() }).await? {
-                        Response::AppLink { url: Some(url), port, running } => println!("{}", linked(&url, port, running)),
-                        Response::AppLink { .. } => println!("closed"),
-                        _ => bail!("unexpected reply"),
+                    let mut waits = 0;
+                    loop {
+                        match client.request(Request::AppLink { task: task.clone(), session: None, port, close, edits: !share, routes: Vec::new() }).await? {
+                            Response::AppLink { url: Some(url), port, running, .. } => println!("{}", linked(&url, port, running)),
+                            Response::AppLink { task: Some(made), .. } if waits < 150 => {
+                                if waits == 0 {
+                                    eprintln!("coming up in its own sandbox, as task {made}");
+                                }
+                                waits += 1;
+                                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                                continue;
+                            }
+                            Response::AppLink { task: Some(made), .. } => bail!("it hasn't come up yet: look at task {made}"),
+                            Response::AppLink { .. } => println!("closed"),
+                            _ => bail!("unexpected reply"),
+                        }
+                        break;
                     }
                 }
                 "restore" => {

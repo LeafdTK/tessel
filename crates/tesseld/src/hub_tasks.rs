@@ -3,7 +3,7 @@ use super::flow::{Fact, Retry};
 use crate::board::{self, Next};
 use tessel_proto::task::{Accept, FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskOption, TaskState};
 
-const NOBODY: ClientId = ClientId::MAX;
+pub(super) const NOBODY: ClientId = ClientId::MAX;
 
 pub const DEFAULT_PARALLEL: u32 = 3;
 const RESHAPE: &str = "asked its planner to run more at once: ";
@@ -237,7 +237,8 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None,
+            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None,
+            tweaks: None, worker: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -617,7 +618,7 @@ impl Hub {
         self.note(id, "you", text);
     }
 
-    fn drop_task(&mut self, id: &str, fact: Fact) {
+    pub(super) fn drop_task(&mut self, id: &str, fact: Fact) {
         let Some(t) = self.tasks.get(id).cloned() else { return };
         if !t.state.finished() {
             let why = format!("Dropped “{}”: {}", t.title, fact.text().trim_end_matches('.'));
@@ -760,7 +761,7 @@ impl Hub {
             goal: Some(title.clone()),
             prompt: Some(prompt),
             attachments,
-            model: Some(if t.walk { self.settings.role("review") } else { f.model.clone().unwrap_or_else(|| self.settings.role(if tessel_proto::task::tough(&t.spec) { "tough" } else { "build" })) }),
+            model: Some(if t.walk { self.settings.role("review") } else { f.model.clone().unwrap_or_else(|| self.settings.role(if tessel_proto::task::hands_on(&t.spec) { "page" } else if tessel_proto::task::tough(&t.spec) { "tough" } else { "build" })) }),
             parent: None,
             fork: None,
             task: Some(id.to_owned()),
@@ -978,6 +979,9 @@ impl Hub {
             self.walk_turned(&id, session);
             return true;
         }
+        if self.at_page(session) {
+            return true;
+        }
         let said = self.sessions.get(&session).and_then(|l| {
             l.state.items().iter().rev().find_map(|i| match &i.body {
                 tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(board::keep_ends(text.trim(), 6000)),
@@ -1010,6 +1014,28 @@ impl Hub {
 
     fn errored(&self, session: SessionId) -> bool {
         self.sessions.get(&session).and_then(|l| l.state.attention.as_ref()).is_some_and(|a| a.reason == tessel_proto::AttentionReason::Errored)
+    }
+
+    pub(super) fn task_changed_from_page(&mut self, id: &str, session: SessionId, said: &str, full: String) -> Result<(), String> {
+        let Some(t) = self.tasks.get(id).cloned() else { return Err("its task is gone".into()) };
+        let open_pr = t.state == TaskState::Landed && t.landed.is_none() && t.pr.is_some();
+        if !open_pr && !matches!(t.state, TaskState::Review | TaskState::Running | TaskState::Proving) {
+            return Err(if t.state.finished() { "it's finished: ask for a new link to change more" } else { "it's being merged right now" }.into());
+        }
+        if open_pr {
+            self.ci_polled.remove(id);
+        }
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.attempts = 0;
+        }
+        self.stop_swatches(id);
+        if t.state == TaskState::Proving {
+            self.stop_checking(id, session);
+        }
+        self.note(id, "you", said.to_owned());
+        self.advance(id, TaskState::Running, Kind::Changed, format!("you asked for a change on its page: {said}")).map_err(|e| format!("it can't be changed now: it's {}", e.from.word()))?;
+        self.task_saved(id);
+        if self.tell_agent(session, full) { Ok(()) } else { Err("its agent couldn't be reached".into()) }
     }
 
     pub(super) fn factory_paused(&mut self, paused: bool) {

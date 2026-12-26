@@ -503,6 +503,8 @@ pub enum Request {
         port: Option<u16>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         close: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        edits: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         routes: Vec<(u16, String)>,
     },
@@ -1048,6 +1050,7 @@ pub fn lean_default(role: &str) -> LeanSetup {
     let effort = |e: &str| Some(e.to_owned());
     match role {
         "build" | "tough" | "plan" => LeanSetup { effort: None, web: true, subagents: true, talks: false },
+        "page" => LeanSetup { effort: effort("low"), web: true, subagents: false, talks: false },
         "test" => LeanSetup { effort: effort("medium"), web: true, subagents: false, talks: false },
         "look" => LeanSetup { effort: effort("medium"), web: false, subagents: false, talks: false },
         "triage" => LeanSetup { effort: effort("low"), web: false, subagents: false, talks: false },
@@ -1101,9 +1104,10 @@ pub const MEDIUM: &str = "claude-sonnet-5-6";
 pub const CODING: &str = "claude-opus-5-6";
 pub const TOUGH: &str = "claude-fable-5-2";
 
-pub const ROLES: [(&str, &str, &str); 9] = [
+pub const ROLES: [(&str, &str, &str); 10] = [
     ("build", "Building", CODING),
     ("tough", "Tough work", TOUGH),
+    ("page", "Changes from a page", CODING),
     ("plan", "Escher and research", CODING),
     ("check", "Checking changes", "auto"),
     ("look", "Judging screenshots", CODING),
@@ -1342,6 +1346,8 @@ pub enum Response {
     AppLink {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
         #[serde(default)]
         port: u16,
         #[serde(default)]

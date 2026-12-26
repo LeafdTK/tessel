@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tessel_proto::SessionId;
 use tokio::net::{TcpListener, TcpStream};
 
 const COOKIE: &str = "tessel_app";
@@ -18,17 +19,36 @@ const BIND_WAIT: Duration = Duration::from_millis(100);
 const CONNECT: Duration = Duration::from_secs(5);
 const SAYS_HTTP: Duration = Duration::from_secs(3);
 
+const OURS: &str = "/__tessel/";
+const BAR: &str = include_str!("bar.js");
+const BAR_TAG: &str = "<script src=\"/__tessel/bar.js\"></script>";
+const MOST_SAID: usize = 256 * 1024;
+
 type Body = BoxBody<Bytes, hyper::Error>;
+pub type Ask = Arc<dyn Fn(SessionId, serde_json::Value) -> tokio::sync::oneshot::Receiver<serde_json::Value> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Door {
     port: u16,
     gate: u16,
     key: String,
+    #[serde(default)]
+    pen: String,
+    #[serde(default)]
+    session: Option<SessionId>,
+    #[serde(default)]
+    here: bool,
+}
+
+impl Door {
+    fn cookie(&self) -> String {
+        if self.here { format!("{COOKIE}_{}", self.gate) } else { COOKIE.to_owned() }
+    }
 }
 
 pub struct Doors {
     home: PathBuf,
+    ask: Ask,
     open: Vec<(Door, tokio::task::AbortHandle)>,
 }
 
@@ -45,8 +65,8 @@ pub fn save_routes(home: &Path, routes: &BTreeMap<u16, String>) -> std::io::Resu
 }
 
 impl Doors {
-    pub fn resume(home: &Path) -> Doors {
-        let mut doors = Doors { home: home.to_owned(), open: Vec::new() };
+    pub fn resume(home: &Path, ask: Ask) -> Doors {
+        let mut doors = Doors { home: home.to_owned(), ask, open: Vec::new() };
         let was: Vec<Door> = std::fs::read(kept(home)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         for d in was {
             doors.start(d);
@@ -55,7 +75,7 @@ impl Doors {
     }
 
     fn start(&mut self, door: Door) {
-        let job = tokio::spawn(serve(door.clone())).abort_handle();
+        let job = tokio::spawn(serve(door.clone(), self.ask.clone())).abort_handle();
         self.open.push((door, job));
     }
 
@@ -70,25 +90,33 @@ impl Doors {
         write().map_err(|e| format!("couldn't keep the link: {e}"))
     }
 
-    pub fn open(&mut self, port: u16, routes: &BTreeMap<u16, String>) -> Result<String, String> {
+    pub fn open(&mut self, port: u16, routes: &BTreeMap<u16, String>, session: SessionId, edits: bool) -> Result<String, String> {
         if routes.contains_key(&port) || port == tessel_remote::ws::PORT {
             return Err(format!("port {port} is tessel's own"));
         }
-        let link = |d: &Door, at: &str| format!("{}/?{ASKED}={}", at.trim_end_matches('/'), d.key);
-        if let Some((d, at)) = self.open.iter().find_map(|(d, _)| (d.port == port).then(|| routes.get(&d.gate).map(|at| (d, at))).flatten()) {
-            return Ok(link(d, at));
+        let here = routes.is_empty();
+        let at = |d: &Door| if here { d.here.then(|| format!("http://localhost:{}", d.gate)) } else { routes.get(&d.gate).cloned() };
+        let link = |d: &Door, at: &str| format!("{}/?{ASKED}={}", at.trim_end_matches('/'), if edits { &d.pen } else { &d.key });
+        if let Some((d, at)) = self.open.iter().filter(|(d, job)| d.port == port && d.session == Some(session) && !job.is_finished()).find_map(|(d, _)| at(d).map(|at| (d, at))) {
+            return Ok(link(d, &at));
         }
         self.shut(|d| d.port == port);
-        let free = |doors: &Doors| routes.iter().find(|(g, _)| !doors.open.iter().any(|(d, _)| d.gate == **g)).map(|(g, at)| (*g, at.clone()));
-        let (gate, at) = match free(self) {
-            Some(x) => x,
-            None => {
-                let oldest = self.open.first().map(|(d, _)| d.port).ok_or("this computer has no public address")?;
-                self.shut(|d| d.port == oldest);
-                free(self).ok_or("this computer has no public address")?
+        let gate = if here {
+            std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map_err(|e| format!("couldn't open a port for the link: {e}"))?.port()
+        } else {
+            let free = |doors: &Doors| routes.keys().find(|g| !doors.open.iter().any(|(d, _)| d.gate == **g)).copied();
+            match free(self) {
+                Some(g) => g,
+                None => {
+                    let oldest = self.open.iter().find(|(d, _)| routes.contains_key(&d.gate)).map(|(d, _)| d.port).ok_or("this computer has no public address")?;
+                    self.shut(|d| d.port == oldest);
+                    free(self).ok_or("this computer has no public address")?
+                }
             }
         };
-        let door = Door { port, gate, key: tessel_remote::ws::new_token().map_err(|e| e.to_string())? };
+        let key = || tessel_remote::ws::new_token().map_err(|e| e.to_string());
+        let door = Door { port, gate, key: key()?, pen: key()?, session: Some(session), here };
+        let at = at(&door).ok_or("this computer has no public address")?;
         let url = link(&door, &at);
         self.start(door);
         self.save()?;
@@ -140,10 +168,68 @@ pub async fn says_http(port: u16) -> bool {
     tokio::time::timeout(SAYS_HTTP, ask).await.ok().flatten().unwrap_or(false)
 }
 
-async fn serve(door: Door) {
+struct Tailed {
+    page: Body,
+    tail: Option<Bytes>,
+}
+
+impl hyper::body::Body for Tailed {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Result<hyper::body::Frame<Bytes>, hyper::Error>>> {
+        match std::pin::Pin::new(&mut self.page).poll_frame(cx) {
+            std::task::Poll::Ready(None) => std::task::Poll::Ready(self.tail.take().map(|t| Ok(hyper::body::Frame::data(t)))),
+            other => other,
+        }
+    }
+}
+
+fn wants_page(req: &Request<Incoming>) -> bool {
+    let head = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok());
+    let whole = head("sec-fetch-dest").map_or_else(|| head("accept").is_some_and(|a| a.contains("text/html")), |d| d == "document");
+    *req.method() == Method::GET && whole
+}
+
+fn with_bar(mut r: Response<Body>) -> Response<Body> {
+    let html = r.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html"));
+    let empty = matches!(r.status().as_u16(), 100..=199 | 204 | 304);
+    if !html || empty || r.headers().contains_key(header::CONTENT_ENCODING) {
+        return r;
+    }
+    for name in [header::CONTENT_LENGTH, header::ETAG, header::LAST_MODIFIED] {
+        r.headers_mut().remove(name);
+    }
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r.map(|page| Tailed { page, tail: Some(Bytes::from_static(BAR_TAG.as_bytes())) }.boxed())
+}
+
+fn plain(code: u16, kind: &'static str, body: impl Into<Bytes>) -> Response<Body> {
+    let mut r = Response::new(Full::new(body.into()).map_err(|never| match never {}).boxed());
+    *r.status_mut() = hyper::StatusCode::from_u16(code).unwrap_or_default();
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+async fn from_page(door: &Door, ask: &Ask, what: &str, req: Request<Incoming>) -> Response<Body> {
+    if what == "bar.js" && *req.method() == Method::GET {
+        return plain(200, "text/javascript; charset=utf-8", BAR);
+    }
+    let ours = req.headers().get("x-tessel-page").is_some() && *req.method() == Method::POST && what == "page";
+    let Some(session) = door.session.filter(|_| ours) else { return plain(404, "text/plain", "nothing here") };
+    let Ok(said) = http_body_util::Limited::new(req.into_body(), MOST_SAID).collect().await else { return plain(413, "text/plain", "that's too much at once") };
+    let Ok(said) = serde_json::from_slice(&said.to_bytes()) else { return plain(400, "text/plain", "that isn't json") };
+    match ask(session, said).await {
+        Ok(v) => plain(200, "application/json", v.to_string()),
+        Err(_) => plain(503, "text/plain", "tessel is restarting"),
+    }
+}
+
+async fn serve(door: Door, ask: Ask) {
     let mut tries = 0;
     let listener = loop {
-        match TcpListener::bind(("0.0.0.0", door.gate)).await {
+        match TcpListener::bind((if door.here { "127.0.0.1" } else { "0.0.0.0" }, door.gate)).await {
             Ok(l) => break l,
             Err(e) if tries >= BIND_TRIES => {
                 eprintln!("tesseld: the link to port {} is down: {e}", door.port);
@@ -164,11 +250,11 @@ async fn serve(door: Door) {
             continue;
         };
         let _ = tcp.set_nodelay(true);
-        let door = door.clone();
+        let (door, ask) = (door.clone(), ask.clone());
         guests.spawn(async move {
             let svc = hyper::service::service_fn(move |req| {
-                let door = door.clone();
-                async move { Ok::<_, hyper::Error>(answer(&door, req).await) }
+                let (door, ask) = (door.clone(), ask.clone());
+                async move { Ok::<_, hyper::Error>(answer(&door, &ask, req).await) }
             });
             let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(tcp), svc).with_upgrades().await;
         });
@@ -196,9 +282,9 @@ fn key_in(path: &str) -> Option<(String, String)> {
     Some((key, if rest.is_empty() { at } else { format!("{at}?{}", rest.join("&")) }))
 }
 
-fn take_cookie(headers: &mut HeaderMap) -> Option<String> {
+fn take_cookie(headers: &mut HeaderMap, name: &str) -> Option<String> {
     let all: Vec<String> = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect();
-    let mine = |c: &String| c.split_once('=').filter(|(k, _)| *k == COOKIE).map(|(_, v)| v.to_owned());
+    let mine = |c: &String| c.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| v.to_owned());
     let key = all.iter().find_map(mine);
     let rest: Vec<String> = all.iter().filter(|c| mine(c).is_none()).cloned().collect();
     headers.remove(header::COOKIE);
@@ -240,11 +326,13 @@ fn from_local(headers: &mut HeaderMap, port: u16) {
     headers.insert("x-robots-tag", HeaderValue::from_static("noindex"));
 }
 
-async fn answer(door: &Door, mut req: Request<Incoming>) -> Response<Body> {
+async fn answer(door: &Door, ask: &Ask, mut req: Request<Incoming>) -> Response<Body> {
+    let edits = |key: &str| !door.pen.is_empty() && tessel_remote::ws::same(key, &door.pen);
+    let opens = |key: &str| edits(key) || tessel_remote::ws::same(key, &door.key);
     let path = req.uri().path_and_query().map(|p| p.as_str().to_owned()).unwrap_or_else(|| "/".into());
-    if let Some((key, clean)) = key_in(&path).filter(|(key, _)| tessel_remote::ws::same(key, &door.key)) {
+    if let Some((key, clean)) = key_in(&path).filter(|(key, _)| opens(key)) {
         let mut r = page(302, "", false);
-        let set = format!("{COOKIE}={key}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}", KEPT.as_secs());
+        let set = format!("{}={key}; Path=/; HttpOnly;{} SameSite=Lax; Max-Age={}", door.cookie(), if door.here { "" } else { " Secure;" }, KEPT.as_secs());
         for (name, value) in [(header::LOCATION, clean), (header::SET_COOKIE, set), (header::REFERRER_POLICY, "no-referrer".to_owned())] {
             if let Ok(v) = HeaderValue::from_str(&value) {
                 r.headers_mut().insert(name, v);
@@ -252,8 +340,20 @@ async fn answer(door: &Door, mut req: Request<Incoming>) -> Response<Body> {
         }
         return r;
     }
-    if !take_cookie(req.headers_mut()).is_some_and(|k| tessel_remote::ws::same(&k, &door.key)) {
+    let key = take_cookie(req.headers_mut(), &door.cookie()).filter(|k| opens(k));
+    let Some(key) = key else {
         return page(401, "This link needs its key. Open the whole link you were sent, or ask for a new one.", false);
+    };
+    let edits = edits(&key);
+    if edits && let Some(what) = path.strip_prefix(OURS) {
+        let what = what.split('?').next().unwrap_or_default().to_owned();
+        return from_page(door, ask, &what, req).await;
+    }
+    let bar = edits && wants_page(&req);
+    if bar {
+        for name in [header::ACCEPT_ENCODING, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE] {
+            req.headers_mut().remove(name);
+        }
     }
     let reads = matches!(*req.method(), Method::GET | Method::HEAD);
     let Some(tcp) = reach(door.port).await else {
@@ -282,7 +382,8 @@ async fn answer(door: &Door, mut req: Request<Incoming>) -> Response<Body> {
         });
     }
     from_local(resp.headers_mut(), door.port);
-    resp.map(|b| b.boxed())
+    let resp = resp.map(|b| b.boxed());
+    if bar { with_bar(resp) } else { resp }
 }
 
 #[cfg(test)]
@@ -301,6 +402,14 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("nothing on {port}");
+    }
+
+    fn chat() -> SessionId {
+        SessionId(uuid::Uuid::from_u128(1))
+    }
+
+    fn nobody() -> Ask {
+        Arc::new(|_, _| tokio::sync::oneshot::channel().1)
     }
 
     fn free() -> u16 {
@@ -339,9 +448,9 @@ mod tests {
         for on in ["127.0.0.1", "::1"] {
             let (port, gate) = (app(on).await, free());
             let routes = BTreeMap::from([(gate, "https://sb-x.vercel.run".to_owned())]);
-            let mut doors = Doors::resume(home.path());
-            let url = doors.open(port, &routes).unwrap();
-            assert_eq!(doors.open(port, &routes).unwrap(), url, "asked again, it's the same link");
+            let mut doors = Doors::resume(home.path(), nobody());
+            let url = doors.open(port, &routes, chat(), false).unwrap();
+            assert_eq!(doors.open(port, &routes, chat(), false).unwrap(), url, "asked again, it's the same link");
             let key = url.strip_prefix("https://sb-x.vercel.run/?tessel=").unwrap().to_owned();
 
             let no = ask(gate, "GET / HTTP/1.1\nhost: sb-x.vercel.run\nconnection: close\n\n").await;
@@ -379,9 +488,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let (port, gate) = (free(), free());
         let routes = BTreeMap::from([(gate, "https://sb-x.vercel.run".to_owned())]);
-        let mut doors = Doors::resume(home.path());
-        assert!(doors.open(gate, &routes).is_err(), "not a door onto itself");
-        let url = doors.open(port, &routes).unwrap();
+        let mut doors = Doors::resume(home.path(), nobody());
+        assert!(doors.open(gate, &routes, chat(), false).is_err(), "not a door onto itself");
+        let url = doors.open(port, &routes, chat(), false).unwrap();
         let key = url.split_once("tessel=").unwrap().1.to_owned();
         let hello = format!("GET / HTTP/1.1\nhost: h\ncookie: tessel_app={key}\nconnection: close\n\n");
         let waits = ask(gate, &hello).await;
@@ -390,14 +499,64 @@ mod tests {
         drop(doors);
         tokio::time::sleep(Duration::from_millis(50)).await;
 
-        let mut doors = Doors::resume(home.path());
+        let mut doors = Doors::resume(home.path(), nobody());
         assert!(ask(gate, &hello).await.starts_with("HTTP/1.1 502"), "the same key still opens it");
-        assert_eq!(doors.open(port, &routes).unwrap(), url);
-        let other = doors.open(free(), &routes).unwrap();
+        assert_eq!(doors.open(port, &routes, chat(), false).unwrap(), url);
+        let other = doors.open(free(), &routes, chat(), false).unwrap();
         assert_ne!(other, url, "out of addresses, the newest link takes the oldest one's");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(ask(gate, &hello).await.starts_with("HTTP/1.1 401"), "and the old key is no good");
         assert_eq!(doors.close(None).unwrap(), 1);
-        assert_eq!(Doors::resume(home.path()).open.len(), 0);
+        assert_eq!(Doors::resume(home.path(), nobody()).open.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_link_that_edits_brings_a_bar_and_what_it_says_reaches_the_chat() {
+        let home = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let (mut head, mut b) = (Vec::new(), [0u8; 1]);
+                while !head.ends_with(b"\r\n\r\n") && s.read_exact(&mut b).await.is_ok() {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let kind = if head.starts_with("get /data") { "application/json" } else { "text/html; charset=utf-8" };
+                let body = if head.contains("accept-encoding") { "packed" } else { "<h1>shop</h1>" };
+                s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\netag: x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let ask: Ask = Arc::new(|s, v| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(serde_json::json!({"from": s.to_string(), "heard": v["text"]}));
+            rx
+        });
+        let mut doors = Doors::resume(home.path(), ask);
+        let none = BTreeMap::new();
+        let (sees, edits) = (doors.open(port, &none, chat(), false).unwrap(), doors.open(port, &none, chat(), true).unwrap());
+        assert_ne!(sees, edits);
+        let gate: u16 = edits.strip_prefix("http://localhost:").unwrap().split('/').next().unwrap().parse().unwrap();
+        let key = |url: &str| url.split_once("tessel=").unwrap().1.to_owned();
+        let (sees, edits) = (key(&sees), key(&edits));
+        let first = ask_for(gate, "/", &format!("GET /?tessel={edits} HTTP/1.1"), "", "").await;
+        assert!(first.contains(&format!("tessel_app_{gate}={edits}; Path=/; HttpOnly; SameSite")), "on this computer the cookie works without https: {first}");
+        let page = |key: String, path: &'static str| async move { ask_for(gate, path, &format!("GET {path} HTTP/1.1"), &key, "accept: text/html\naccept-encoding: gzip\n").await };
+        let theirs = page(edits.clone(), "/").await;
+        assert!(theirs.contains("<h1>shop</h1>") && theirs.contains(BAR_TAG) && !theirs.contains("etag") && !theirs.contains("content-length"), "{theirs}");
+        assert!(!page(edits.clone(), "/data").await.contains(BAR_TAG), "only on pages");
+        let shared = page(sees.clone(), "/").await;
+        assert!(shared.contains("packed") && !shared.contains(BAR_TAG), "who only sees gets the page as it is: {shared}");
+        assert!(ask_for(gate, "", "GET /__tessel/bar.js HTTP/1.1", &edits, "").await.contains("text/javascript"));
+        let say = |key: String, more: &'static str| async move { ask_for(gate, "", "POST /__tessel/page HTTP/1.1", &key, more).await };
+        let heard = say(edits.clone(), "x-tessel-page: 1\ncontent-length: 14\n").await;
+        assert!(heard.starts_with("HTTP/1.1 200") && heard.contains(r#""heard":"red""#) && heard.contains(&chat().to_string()), "{heard}");
+        assert!(say(edits, "content-length: 14\n").await.starts_with("HTTP/1.1 404"), "another site's form can't say anything");
+        assert!(!say(sees, "x-tessel-page: 1\ncontent-length: 14\n").await.contains("heard"), "seeing isn't changing");
+    }
+
+    async fn ask_for(gate: u16, _: &str, line: &str, key: &str, more: &str) -> String {
+        let body = if line.starts_with("POST") { r#"{"text":"red"}"# } else { "" };
+        ask(gate, &format!("{line}\nhost: localhost:{gate}\ncookie: tessel_app_{gate}={key}\n{more}connection: close\n\n{body}")).await
     }
 }

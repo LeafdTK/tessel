@@ -124,6 +124,10 @@ impl Daemon {
         cfg.tick = Duration::from_millis(20);
         cfg.apps = tmp.path().join("apps");
         std::fs::write(cfg.paths.settings(), r#"{"land": "main"}"#).unwrap();
+        static STARTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let apart = (std::process::id() * 61 + STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) * 7) % 500;
+        let held: std::collections::BTreeMap<String, u16> = (0..apart as u16).map(|n| (format!("/held/{n}"), 41000 + n * 10)).collect();
+        std::fs::write(cfg.paths.home.join("ports.json"), serde_json::to_string(&held).unwrap()).unwrap();
         tweak(&mut cfg);
         let mut d = Self { cfg, backend: Arc::new(ReplayBackend::new(vec![fixture("plain")])), running: None, _tmp: Some(tmp) };
         d.boot(fixtures).await;
@@ -7720,7 +7724,7 @@ async fn an_app_gets_a_link_and_its_dev_server_is_started_when_nothing_runs() {
     let (c, _) = d.client().await;
     let plain = task_repo(&d, "plain", "[proof]\nverify = \"true\"\n");
     let s = create(&c, plain.to_str().unwrap(), Some("hi")).await;
-    let ask = |session, port, close, routes| Request::AppLink { task: None, session: Some(session), port, close, routes };
+    let ask = |session, port, close, routes| Request::AppLink { task: None, session: Some(session), port, close, edits: false, routes };
     let no = c.request(ask(s.id, None, false, vec![])).await.unwrap_err().to_string();
     assert!(no.contains("[scripts.run.dev]"), "{no}");
 
@@ -7728,11 +7732,11 @@ async fn an_app_gets_a_link_and_its_dev_server_is_started_when_nothing_runs() {
     let s = create(&c, repo.to_str().unwrap(), Some("hi")).await;
     let gate = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let routes = vec![(gate, "https://sb-x.vercel.run".to_owned())];
-    let Response::AppLink { url: Some(url), port, running } = c.request(ask(s.id, None, false, routes)).await.unwrap() else { panic!() };
+    let Response::AppLink { url: Some(url), port, running, .. } = c.request(ask(s.id, None, false, routes)).await.unwrap() else { panic!() };
     assert!(!running && url.starts_with("https://sb-x.vercel.run/?tessel="), "{url}");
     let by = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let Response::AppLink { url: Some(again), port: at, running } = c.request(ask(s.id, None, false, vec![])).await.unwrap() else { panic!() };
+        let Response::AppLink { url: Some(again), port: at, running, .. } = c.request(ask(s.id, None, false, vec![])).await.unwrap() else { panic!() };
         assert_eq!((again.as_str(), at), (url.as_str(), port), "the same link, and its addresses are kept");
         if running {
             break;
@@ -7749,4 +7753,123 @@ async fn an_app_gets_a_link_and_its_dev_server_is_started_when_nothing_runs() {
         assert!(tokio::time::Instant::now() < by, "closed, nothing answers there");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+async fn page_says(gate: u16, key: &str, said: serde_json::Value) -> serde_json::Value {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let body = said.to_string();
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", gate)).await.unwrap();
+    let ask = format!("POST /__tessel/page HTTP/1.1\r\nhost: localhost:{gate}\r\ncookie: tessel_app_{gate}={key}\r\nx-tessel-page: 1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    tcp.write_all(ask.as_bytes()).await.unwrap();
+    let mut heard = String::new();
+    tcp.read_to_string(&mut heard).await.unwrap();
+    let (head, body) = heard.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{heard}");
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {heard}"))
+}
+
+fn site_repo(d: &Daemon) -> PathBuf {
+    let repo = task_repo(d, "site", "[factory]\nmerge = \"auto\"\nrisky = \"auto\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n\n[scripts.run.dev]\ncommand = \"exec python3 -m http.server $TESSEL_PORT --bind 127.0.0.1\"\n\n[scripts]\nsetup = \"sleep 1\"\n");
+    std::fs::write(repo.join("index.html"), "<h1>Shop</h1>\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "feat: page"]);
+    repo
+}
+
+async fn landed_page(d: &Daemon, c: &Client, repo: &Path) -> tessel_proto::task::Task {
+    use tessel_proto::task::TaskState;
+    let land = ("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned());
+    d.backend.reviews.lock().unwrap().extend([land.clone(), land.clone(), land]);
+    let Response::Task { task } = c.request(new_task(repo, "Shop page", vec![], None)).await.unwrap() else { panic!() };
+    let first = task_until(c, &task.id, "a workspace", |t| t.session.is_some()).await;
+    commit_in(c, first.session.unwrap(), "shop.txt").await;
+    task_until(c, &task.id, "landed", |t| t.state == TaskState::Landed).await
+}
+
+async fn commit_in(c: &Client, session: tessel_proto::SessionId, file: &str) {
+    let ws = PathBuf::from(list(c).await.into_iter().find(|s| s.id == session).unwrap().cwd);
+    std::fs::write(ws.join(file), "x\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: change it"]);
+}
+
+async fn link_to_change(c: &Client, task: &str) -> (String, u16, String) {
+    let ask = |id: &str| Request::AppLink { task: Some(id.to_owned()), session: None, port: None, close: false, edits: true, routes: vec![] };
+    let mut made = task.to_owned();
+    let by = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match c.request(ask(&made)).await.unwrap() {
+            Response::AppLink { url: Some(url), running: true, task, .. } => {
+                let (at, key) = url.strip_prefix("http://localhost:").unwrap().split_once("/?tessel=").unwrap();
+                return (task.unwrap_or(made), at.parse().unwrap(), key.to_owned());
+            }
+            Response::AppLink { task, .. } => made = task.unwrap_or(made),
+            other => panic!("{other:?}"),
+        }
+        assert!(tokio::time::Instant::now() < by, "its app never came up");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn finished_work_opens_on_its_own_page_is_changed_there_and_lands_when_you_say_done() {
+    use tessel_proto::task::{TaskState, hands_on};
+    let d = Daemon::start(&["plain+"; 4]).await;
+    let repo = site_repo(&d);
+    let (c, _) = d.client().await;
+    let first = landed_page(&d, &c, &repo).await;
+
+    let (made, gate, key) = link_to_change(&c, &first.id).await;
+    assert_ne!(made, first.id, "what landed stays as it was");
+    let t = task_until(&c, &made, "open", |t| t.session.is_some()).await;
+    assert!(t.title == "Changes to Shop page" && hands_on(&t.spec) && t.tweaks.as_deref() == Some(first.id.as_str()), "{t:?}");
+    let (again, ..) = link_to_change(&c, &first.id).await;
+    assert_eq!(again, made, "asked twice, it's the same page");
+    let state = page_says(gate, &key, serde_json::json!({"do": "look"})).await;
+    assert!(state["title"] == "Changes to Shop page" && state["over"] == false, "{state}");
+    assert_eq!(task_until(&c, &made, "there", |_| true).await.state, TaskState::Running, "it waits for you while you look");
+
+    let said = serde_json::json!({"do": "say", "text": "make this red instead of green", "at": "/", "size": [1200, 800], "picked": [{"what": "heading “Shop”", "path": "body > h1"}]});
+    let state = page_says(gate, &key, said).await;
+    assert!(state["error"].is_null() && state["asks"][0]["text"] == "make this red instead of green", "{state}");
+    let told = |what: &str| d.backend.written.lock().unwrap().iter().any(|l| l.contains(what));
+    let by = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !(told("make this red instead of green") && told("heading “Shop”") && told("versions")) {
+        assert!(tokio::time::Instant::now() < by, "its agent never heard what was picked");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    loop {
+        let state = page_says(gate, &key, serde_json::json!({"do": "look"})).await;
+        if state["asks"][0]["done"] == true && state["working"] == false {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < by, "{state}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    commit_in(&c, t.session.unwrap(), "red.txt").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(task_until(&c, &made, "there", |_| true).await.state, TaskState::Running, "one change in, you may have more");
+
+    page_says(gate, &key, serde_json::json!({"do": "done"})).await;
+    let done = task_until(&c, &made, "landed", |t| t.state == TaskState::Landed).await;
+    assert!(told("They're done on the page"), "it writes up what changed first");
+    assert!(done.landed.is_some() && git(&repo, &["ls-tree", "--name-only", "main"]).contains("red.txt"), "{done:?}");
+}
+
+#[tokio::test]
+async fn a_page_opened_and_left_as_it_was_leaves_nothing_behind_and_only_escher_hands_one_out() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"; 4]).await;
+    let repo = site_repo(&d);
+    let (c, _) = d.client().await;
+    let first = landed_page(&d, &c, &repo).await;
+    let (made, gate, key) = link_to_change(&c, &first.id).await;
+    page_says(gate, &key, serde_json::json!({"do": "look"})).await;
+    page_says(gate, &key, serde_json::json!({"do": "done"})).await;
+    let gone = task_until(&c, &made, "dropped", |t| t.state.finished()).await;
+    assert!(gone.state == TaskState::Dropped && gone.ask.is_none(), "{gone:?}");
+    let no = c.request(Request::AppLink { task: Some(made.clone()), session: None, port: None, close: false, edits: true, routes: vec![] }).await.unwrap_err().to_string();
+    assert!(no.contains("dropped"), "{no}");
+    let (next, ..) = link_to_change(&c, &first.id).await;
+    assert_ne!(next, made, "the page opens again from the work itself");
 }

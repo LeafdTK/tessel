@@ -375,7 +375,7 @@ pub struct Shell {
     pub(crate) stage_shot: Option<usize>,
     pub(crate) stage_open: HashSet<String>,
     pub(crate) goal: goal::GoalView,
-    pub(crate) app_wanted: Option<(String, bool)>,
+    pub(crate) app_wanted: Option<task_page::AppWanted>,
     pub(crate) left: dock::Left,
     pub(crate) stage_swatch: Option<usize>,
     pub(crate) board_issues: Option<(String, Result<Vec<tessel_proto::task::IssueInfo>, String>)>,

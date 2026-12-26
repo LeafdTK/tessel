@@ -19,6 +19,16 @@ const SHOT_LEAVES: f32 = 430.;
 const SHOT_LEAST: f32 = 240.;
 const SHOT_MOST: f32 = 620.;
 const SHOT_BUSY: f32 = 360.;
+const APP_ASKED_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
+const APP_COMES_UP: std::time::Duration = std::time::Duration::from_secs(600);
+
+#[derive(Clone)]
+pub(crate) struct AppWanted {
+    task: String,
+    asks: String,
+    copy: bool,
+    since: std::time::Instant,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Part {
@@ -751,11 +761,16 @@ impl Shell {
 
     pub(crate) fn has_app(&self, t: &Task) -> bool {
         let there = matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Review | TaskState::Landing | TaskState::Checking) || super::stage::pr_open(t);
-        there && !t.plan && !t.walk && (t.session.is_some() || t.worker.is_some())
+        there && !t.plan && !t.walk && (t.session.is_some() || t.worker.is_some()) || self.app_to_change(t)
     }
 
-    fn app_fact(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        if self.app_wanted.as_ref().is_some_and(|(id, _)| *id == t.id) {
+    fn app_to_change(&self, t: &Task) -> bool {
+        let landed = |t: &Task| t.state == TaskState::Landed && !t.walk && !t.shots.is_empty();
+        if t.plan { t.state != TaskState::Dropped && self.tasks.iter().any(|s| s.parent.as_ref() == Some(&t.id) && landed(s)) } else { landed(t) }
+    }
+
+    pub(crate) fn app_fact(&self, t: &Task, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.app_wanted.as_ref().is_some_and(|w| w.task == t.id) {
             return div().text_color(p.secondary).child("Opening…").into_any_element();
         }
         let ink = p.secondary;
@@ -775,24 +790,50 @@ impl Shell {
             .gap(theme::z(16.))
             .items_center()
             .child(act("task-app-open", false, h_flex().gap(theme::z(6.)).items_center().child("Open").child(glyph(p, "arrow-up-right")).into_any_element()))
-            .child(act("task-app-copy", true, div().child("Copy link").into_any_element()))
+            .when(!self.app_to_change(t), |x| x.child(act("task-app-copy", true, div().child("Copy link").into_any_element())))
             .into_any_element()
     }
 
     fn want_app(&mut self, task: String, copy: bool, cx: &mut Context<Self>) {
-        self.app_wanted = Some((task.clone(), copy));
-        self.cmd(Cmd::Ask { tag: "app.link", req: tessel_proto::Request::AppLink { task: Some(task), session: None, port: None, close: false, routes: Vec::new() } });
+        self.app_wanted = Some(AppWanted { asks: task.clone(), task, copy, since: std::time::Instant::now() });
+        self.ask_app();
         cx.notify();
     }
 
+    fn ask_app(&mut self) {
+        let Some(w) = &self.app_wanted else { return };
+        let req = tessel_proto::Request::AppLink { task: Some(w.asks.clone()), session: None, port: None, close: false, edits: !w.copy, routes: Vec::new() };
+        self.cmd(Cmd::Ask { tag: "app.link", req });
+    }
+
+    fn ask_app_again(&mut self, w: AppWanted, cx: &mut Context<Self>) {
+        let since = w.since;
+        self.app_wanted = Some(w);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(APP_ASKED_EVERY).await;
+            let _ = this.update(cx, |this, _| {
+                if this.app_wanted.as_ref().is_some_and(|w| w.since == since) {
+                    this.ask_app();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn app_link_answer(&mut self, result: Result<tessel_proto::Response, String>, cx: &mut Context<Self>) {
-        let Some((_, copy)) = self.app_wanted.take() else { return };
+        let Some(w) = self.app_wanted.take() else { return };
+        let copy = w.copy;
         match result {
             Ok(tessel_proto::Response::AppLink { url: Some(url), .. }) if copy => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
                 self.say("Link copied.");
             }
             Ok(tessel_proto::Response::AppLink { url: Some(url), .. }) => super::open_url(cx, &url),
+            Ok(tessel_proto::Response::AppLink { task: Some(made), .. }) if w.since.elapsed() < APP_COMES_UP => self.ask_app_again(AppWanted { asks: made, ..w }, cx),
+            Ok(tessel_proto::Response::AppLink { task: Some(made), .. }) => {
+                let title = self.tasks.iter().find(|t| t.id == made).map_or(made, |t| t.title.clone());
+                self.say(format!("The app didn't start. Look at “{title}”."));
+            }
             Ok(_) => {}
             Err(e) => self.say(e),
         }
