@@ -6185,7 +6185,7 @@ async fn pictures_you_dm_reach_the_main_agent_and_it_can_send_some_back() {
     if let HubMsg::SlackHeard(h) = &mut dm
         && let tesseld::support::Heard::Ask(a) = h.as_mut()
     {
-        a.files = vec![tesseld::slack_files::Sent { name: "badge.png".into(), kind: "image/png".into(), size: 9, url: "https://files.slack.com/badge".into(), small: String::new() }];
+        a.files = vec![tesseld::slack_files::Sent { name: "badge.png".into(), kind: "image/png".into(), size: 9, url: "https://files.slack.com/badge".into(), small: String::new(), id: String::new() }];
     }
     w.running.hub.send(dm).unwrap();
     let mut chat = None;

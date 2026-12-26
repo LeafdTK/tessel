@@ -289,9 +289,15 @@ mod tests {
         let session = tessel_proto::SessionId(uuid::Uuid::new_v4());
         // an "agent", running a command in a shell of its own (as claude runs Bash), that will outlive it.
         let agent = std::process::Command::new("/bin/sh").args(["-c", "/bin/sh -c 'sleep 30; true' & wait"]).spawn().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(300));
         let mut known = super::Known { folders: vec![], live: [(session, agent.id() as i32)].into(), seen: Default::default(), terms: Default::default() };
-        let (rows, seen) = super::list(&known);
+        let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let (rows, seen) = loop {
+            let found = super::list(&known);
+            if found.0.iter().any(|r| r.session == Some(session) && r.name == "sleep") || std::time::Instant::now() > by {
+                break found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
         let row = rows.iter().find(|r| r.session == Some(session)).expect("what's under a running agent is its chat's");
         assert_eq!(row.name, "sleep");
         assert!(!row.left_behind, "its agent is still running");
