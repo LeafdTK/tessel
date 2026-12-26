@@ -1186,6 +1186,7 @@ mod tests {
         opts.add_dirs = vec!["/work/other".into(), "/work/third".into()];
         let args = ClaudeBackend::args(&opts);
         assert!(args.windows(2).any(|w| w == ["--resume", "abc"]));
+        assert!(args.windows(2).any(|w| w == ["--system-prompt-snapshot", "off"]), "picked up again, it follows what it is told now and not on its first day");
         assert!(!args.iter().any(|a| a == "--session-id"));
         assert!(!args.iter().any(|a| a == "--fork-session"), "a resume carries on the same conversation");
         let forked = ClaudeBackend::args(&SpawnOpts { fork: true, ..opts.clone() });

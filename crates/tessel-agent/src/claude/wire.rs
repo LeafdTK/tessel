@@ -25,6 +25,8 @@ pub fn base_args() -> Vec<&'static str> {
         "summarized",
         // what each subagent says and thinks, not only the tools it calls.
         "--forward-subagent-text",
+        "--system-prompt-snapshot",
+        "off",
         // the agent can't know what its replies are shown in unless told.
         "--append-system-prompt",
         HOST_NOTE,
