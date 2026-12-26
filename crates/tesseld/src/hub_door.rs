@@ -69,7 +69,7 @@ async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, known: 
 
 impl Hub {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn app_link(&mut self, client: ClientId, id: u64, task: Option<String>, session: Option<SessionId>, port: Option<u16>, close: bool, edits: bool, routes: Vec<(u16, String)>) -> Option<Result<Response, RpcError>> {
+    pub(super) fn app_link(&mut self, client: ClientId, id: u64, task: Option<String>, session: Option<SessionId>, port: Option<u16>, close: bool, edits: bool, routes: Vec<(u16, String)>, see: &str) -> Option<Result<Response, RpcError>> {
         let refuse = |why: String| Some(Err(RpcError::new(ErrorCode::Conflict, why)));
         let edits = edits && self.asking_agent(client).is_none_or(|me| self.is_foreman(me));
         let mut task = task;
@@ -79,7 +79,7 @@ impl Hub {
             };
             let here = self.placed.contains_key(&asked) || t.session.is_some_and(|s| self.sessions.contains_key(&s)) && !t.plan && t.landed.is_none() && t.state != TaskState::Dropped;
             if edits && !close && !here {
-                match self.tweak(&asked, self.asking_agent(client)) {
+                match self.tweak(&asked, self.asking_agent(client), see) {
                     Ok(made) => task = Some(made),
                     Err(e) => return Some(Err(e)),
                 }

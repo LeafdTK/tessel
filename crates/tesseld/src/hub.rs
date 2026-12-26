@@ -2153,7 +2153,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
             Request::SlackSend { text, files, task } => return self.slack_send(client, id, text, files, task),
-            Request::AppLink { task, session, port, close, edits, routes } => return self.app_link(client, id, task, session, port, close, edits, routes),
+            Request::AppLink { task, session, port, close, edits, routes, see } => return self.app_link(client, id, task, session, port, close, edits, routes, &see),
             Request::Learned { repo } => Ok(Response::Learned {
                 learned: match repo {
                     Some(repo) => crate::learned::told(&self.cfg.paths.home, &repo),

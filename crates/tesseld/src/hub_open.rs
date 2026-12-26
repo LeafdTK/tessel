@@ -8,7 +8,7 @@ const GIVES_UP: Millis = 4 * 60 * 1000;
 const START: &str = "start";
 const WEB: [&str; 15] = ["vite", "next", "astro", "nuxt", "react-router", "remix", "webpack", "parcel", "gatsby", "ng ", "svelte-kit", "rsbuild", "http-server", "docusaurus", "vitepress"];
 
-const GET_UP: &str = "Get it running now, on $TESSEL_PORT and kept up, with live reload if it has it: [scripts.run.dev] in .tessel/settings.toml says how when it's there. Change nothing in the code for that. Once it answers, write how to $TESSEL_SHOTS/start, so next time it opens without you: on the first line the one command that starts it from a fresh checkout, its install step included, on the second the path of the page to look at. Then, if they haven't said what to change yet, stop with one line.";
+const GET_UP: &str = "Get it running now, on $TESSEL_PORT and kept up, with live reload if it has it: [scripts.run.dev] in .tessel/settings.toml says how when it's there. Start the one app that shows the work named above: for a component library that's its docs or gallery, not the product that uses it. Change nothing in the code for that. Once it answers, write how to $TESSEL_SHOTS/start, so next time it opens without you: on the first line the one command that starts it from a fresh checkout, its install step included, on the second the path of the page to look at. Then, if they haven't said what to change yet, stop with one line.";
 
 pub struct Opening {
     term: Option<TermId>,
@@ -100,7 +100,7 @@ impl Hub {
     pub(super) fn with_its_brief(&self, session: SessionId, text: String) -> String {
         let Some(t) = self.unopened(session) else { return text };
         let up = match self.openings.get(&session) {
-            Some(o) if o.state != Stage::Agent => format!("It's running already: tessel started it with `{}`, in a terminal of its own. Leave it up, and start it again only if it stops.", o.run),
+            Some(o) if o.state != Stage::Agent => format!("It's running already: tessel started it with `{}`, in a terminal of its own. Leave it up, and start it again only if it stops. If they want to see another app of this repository, start that one in its place on the same port, and write how to $TESSEL_SHOTS/start: the command on the first line, the path to look at on the second.", o.run),
             Some(o) if !o.run.is_empty() => format!("{GET_UP}\n\nTessel tried `{}` and nothing answered: find out why.", o.run),
             _ => GET_UP.to_owned(),
         };

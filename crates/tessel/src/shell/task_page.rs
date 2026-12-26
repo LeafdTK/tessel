@@ -869,7 +869,7 @@ impl Shell {
 
     fn ask_app(&mut self) {
         let Some(w) = &self.app_wanted else { return };
-        let req = tessel_proto::Request::AppLink { task: Some(w.asks.clone()), session: None, port: None, close: false, edits: !w.copy, routes: Vec::new() };
+        let req = tessel_proto::Request::AppLink { task: Some(w.asks.clone()), session: None, port: None, close: false, edits: !w.copy, routes: Vec::new(), see: String::new() };
         self.cmd(Cmd::Ask { tag: "app.link", req });
     }
 

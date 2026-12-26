@@ -997,7 +997,7 @@ async fn run() -> anyhow::Result<()> {
                     let task = Some(one_task(&tasks, &id)?.id.clone());
                     let mut waits = 0;
                     loop {
-                        match client.request(Request::AppLink { task: task.clone(), session: None, port, close, edits: !share, routes: Vec::new() }).await? {
+                        match client.request(Request::AppLink { task: task.clone(), session: None, port, close, edits: !share, routes: Vec::new(), see: String::new() }).await? {
                             Response::AppLink { url: Some(url), port, running, .. } => println!("{}", linked(&url, port, running)),
                             Response::AppLink { task: Some(made), .. } if waits < 150 => {
                                 if waits == 0 {

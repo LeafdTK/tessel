@@ -426,7 +426,7 @@ async fn app_link(home: &Path, link: Option<Arc<Client>>, worker: &str, remote: 
         let acct = Account::load(home, &sb).map_err(|e| format!("{e:#}"))?;
         routes = acct.open_gates(&sb.name).await.map_err(|e| format!("couldn't get {worker} a public address: {e:#}"))?.into_iter().collect();
     }
-    match tokio::time::timeout(LINK, c.request(Request::AppLink { task: Some(remote.to_owned()), session: None, port, close, edits, routes })).await {
+    match tokio::time::timeout(LINK, c.request(Request::AppLink { task: Some(remote.to_owned()), session: None, port, close, edits, routes, see: String::new() })).await {
         Ok(Ok(r @ Response::AppLink { .. })) => Ok(r),
         Ok(Ok(_)) => Err(format!("{worker} answered something else")),
         Ok(Err(tessel_client::ClientError::Rpc(e))) if e.message.contains("does not know that request") => Err("its sandbox started before links existed: update it with `tesselctl host update`, or ask on the next task".into()),

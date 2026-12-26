@@ -177,7 +177,7 @@ impl Hub {
             return None;
         }
         let of = t.tweaks.clone().filter(|_| own).unwrap_or_else(|| t.id.clone());
-        Some(self.tweak_made(&of, Some(note)).map(|made| {
+        Some(self.tweak_made(&of, Some(note), "").map(|made| {
             if let Some(t) = self.tasks.get_mut(&made).filter(|_| by.is_some()) {
                 t.filed_by = by;
                 self.tweaks_up.insert(made.clone(), Up::now());

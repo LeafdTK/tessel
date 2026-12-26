@@ -507,6 +507,8 @@ pub enum Request {
         edits: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         routes: Vec<(u16, String)>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        see: String,
     },
     Lessons {
         task: String,

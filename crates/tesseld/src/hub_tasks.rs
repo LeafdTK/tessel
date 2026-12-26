@@ -1000,6 +1000,10 @@ impl Hub {
         if self.at_page(session) {
             return true;
         }
+        if hands_on(&self.tasks[&id].spec) && self.untouched(session) {
+            self.page_unchanged(&id, session);
+            return true;
+        }
         let said = self.sessions.get(&session).and_then(|l| {
             l.state.items().iter().rev().find_map(|i| match &i.body {
                 tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(board::keep_ends(text.trim(), 6000)),

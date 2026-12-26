@@ -265,15 +265,11 @@ impl Hub {
         }
         let Some(id) = self.task_of(session) else { return };
         let Some(t) = self.tasks.get(&id).filter(|t| t.state == TaskState::Running).cloned() else { return };
-        let own = hands_on(&t.spec);
-        let p = self.pages.entry(session).or_default();
-        if own && p.asks.is_empty() && !t.notes.iter().any(|n| n.by == "you") {
-            self.pages.remove(&session);
-            self.note(&id, "tessel", "nothing was changed from its page");
-            self.drop_task(&id, super::flow::Fact::new(Kind::Dropped, "nothing was changed from its page"));
-            self.task_saved(&id);
+        if hands_on(&t.spec) && (t.only_open().is_some() || self.untouched(session)) {
+            self.page_unchanged(&id, session);
             return;
         }
+        let p = self.pages.entry(session).or_default();
         if p.settled {
             self.task_turn_ended(session);
             return;
@@ -288,6 +284,21 @@ impl Hub {
         if !self.tell_agent(session, ask) {
             self.task_turn_ended(session);
         }
+    }
+
+    pub(super) fn untouched(&self, session: SessionId) -> bool {
+        let Some(cwd) = self.sessions.get(&session).map(|l| l.state.meta.cwd.clone()) else { return false };
+        let git = |args: &[&str]| crate::board::git(Path::new(&cwd), args).map(|s| s.trim().to_owned());
+        let Some(on) = git(&["branch", "--show-current"]).filter(|b| !b.is_empty()) else { return false };
+        let (ours, pushed) = (format!("--exclude={on}"), format!("--exclude=*/{on}"));
+        git(&["status", "--porcelain"]).is_some_and(|s| s.is_empty()) && git(&["rev-list", "-n", "1", "HEAD", "--not", &ours, "--branches", &pushed, "--remotes"]).is_some_and(|s| s.is_empty())
+    }
+
+    pub(super) fn page_unchanged(&mut self, id: &str, session: SessionId) {
+        self.pages.remove(&session);
+        self.note(id, "tessel", "nothing was changed from its page");
+        self.drop_task(id, super::flow::Fact::new(Kind::Dropped, "nothing was changed from its page"));
+        self.task_saved(id);
     }
 
     fn pages_shut_tick(&mut self) {
@@ -347,8 +358,8 @@ impl Hub {
         self.tasks.values().find(|t| t.tweaks.as_deref() == Some(id) && !t.state.finished() && !builds(&t.spec))
     }
 
-    pub(super) fn tweak(&mut self, id: &str, by: Option<SessionId>) -> Result<String, RpcError> {
-        let made = self.tweak_made(id, None)?;
+    pub(super) fn tweak(&mut self, id: &str, by: Option<SessionId>, see: &str) -> Result<String, RpcError> {
+        let made = self.tweak_made(id, None, see)?;
         if let Some(t) = self.tasks.get_mut(&made).filter(|_| by.is_some()) {
             t.filed_by = by;
             self.tweaks_up.insert(made.clone(), Up::now());
@@ -411,7 +422,7 @@ impl Hub {
         }
     }
 
-    pub(super) fn tweak_made(&mut self, id: &str, download: Option<&str>) -> Result<String, RpcError> {
+    pub(super) fn tweak_made(&mut self, id: &str, download: Option<&str>, see: &str) -> Result<String, RpcError> {
         let id = self.tasks.get(id).filter(|t| t.state == TaskState::Landed).and_then(|t| t.tweaks.clone()).unwrap_or_else(|| id.to_owned());
         let going = match download {
             None => self.tweak_of(&id),
@@ -437,8 +448,10 @@ impl Hub {
         let branch = gathered.or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
         let about = [t.about.clone().unwrap_or_default(), t.summary.clone().unwrap_or_default()].into_iter().map(|s| s.trim().chars().take(1500).collect::<String>()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         let start = self.known_start(&id).map(|s| format!("\n\n{}", s.told())).unwrap_or_default();
+        let see = see.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect::<String>();
+        let see = if see.is_empty() { see } else { format!("They want to see: {see}\n\n") };
         let (title, plain, spec) = match download {
-            None => (named("Changes to", &t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}{start}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title)),
+            None => (named("Changes to", &t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}{start}\n\nWhat's on it is “{}”. {see}{about}", tessel_proto::task::HANDS_ON, t.title)),
             Some(note) => {
                 let note = if note.trim().is_empty() { String::new() } else { format!("\n\nThey said: {}", note.trim()) };
                 (named("Download of", &t.title), format!("You get {} as a file to open on your computer.", t.title), format!("{}{note}\n\nWhat it's for is “{}”. {about}", tessel_proto::task::BUILDS, t.title))
