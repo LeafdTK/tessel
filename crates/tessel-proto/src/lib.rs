@@ -24,6 +24,7 @@ pub mod profile;
 pub mod proof;
 pub mod browser;
 pub mod rpc;
+pub mod slack;
 pub mod state;
 pub mod surface;
 pub mod task;

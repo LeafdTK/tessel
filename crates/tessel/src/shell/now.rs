@@ -103,7 +103,7 @@ impl Shell {
     }
 
     pub(crate) fn open_chat(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_escher(id) {
+        if self.is_escher(id) || self.model.summary(id).is_some_and(|s| self.in_talk(s)) {
             self.talk_open(Some(id), cx);
             return;
         }

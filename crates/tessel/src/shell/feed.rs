@@ -202,7 +202,7 @@ impl Shell {
 
     pub(crate) fn goal_said(&self, goal: &Task) -> Vec<Said> {
         let mut all = said(self.goal.log(), |id| if id == goal.id { self.tasks.iter().find(|t| t.id == id).map(|t| (t, true)) } else { self.tasks.iter().find(|t| t.id == id && t.parent.as_deref() == Some(goal.id.as_str())).map(|t| (t, false)) });
-        all.extend(self.escher_said(self.chat_behind(goal).or(self.foreman), "project", &goal.repo).into_iter().filter(|s| s.at_ms >= goal.created_ms));
+        all.extend(self.escher_said(self.chat_behind(goal).or(self.own_chat()), "project", &goal.repo).into_iter().filter(|s| s.at_ms >= goal.created_ms));
         all.sort_by_key(|s| s.at_ms);
         all
     }

@@ -315,6 +315,12 @@ impl Hub {
     pub(super) fn foreman_asked(&mut self, repo: String, text: String, session: Option<SessionId>, fresh: bool, attachments: Vec<tessel_proto::Attachment>) -> Result<Response, RpcError> {
         let said = Said { text: text.trim().to_owned(), attachments };
         if let Some(s) = session {
+            if self.is_thread(s) && !every(&self.cfg.paths.home).contains(&s) {
+                if !said.nothing() {
+                    self.send_user(s, Uuid::new_v4(), said.text, said.attachments)?;
+                }
+                return Ok(self.foreman_is(Some(s)));
+            }
             if !self.sessions.contains_key(&s) || !every(&self.cfg.paths.home).contains(&s) {
                 return Err(RpcError::new(ErrorCode::NotFound, format!("that isn't one of {MAIN_AGENT}'s chats")));
             }

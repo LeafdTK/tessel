@@ -9,6 +9,7 @@ pub mod commands;
 pub mod drops;
 pub mod glass;
 pub mod graph;
+pub mod icons;
 pub mod model;
 pub mod motion;
 pub mod pdf;
@@ -241,7 +242,7 @@ pub fn run(mut launch: Launch) {
     // the whole lucide catalog, not the kit's default handful: a layout may name any icon.
     #[cfg(feature = "hot")]
     dioxus_devtools::connect_subsecond();
-    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
+    gpui_kit::application().with_assets(icons::Icons).run(move |cx| {
         gpui_kit::init(cx);
         #[cfg(feature = "hot")]
         {

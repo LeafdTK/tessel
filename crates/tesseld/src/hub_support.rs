@@ -34,8 +34,27 @@ impl Hub {
             if self.sessions.contains_key(&session) {
                 self.asked_by.insert(session, ask.key());
                 self.asked.insert(ask.key(), Asked { session, ask, out: None, since: 0, pushed: std::time::Instant::now(), api: None, put: HashSet::new(), main: kept.main.contains(&session), owes: None });
+                self.support_named(session);
             }
         }
+    }
+
+    fn support_named(&self, session: SessionId) {
+        let Some(l) = self.sessions.get(&session).filter(|l| l.state.meta.goal.starts_with(tessel_proto::slack::UNNAMED) && !l.state.turn_open()) else { return };
+        let items = l.state.items();
+        let Some(answer) = support::answer(items, 0) else { return };
+        let asked = items.iter().find_map(|i| if let tessel_proto::ItemBody::User { text, .. } = &i.body { Some(text.as_str()) } else { None }).unwrap_or_default();
+        let part = |s: &str, most: usize| s.chars().take(most).collect::<String>();
+        self.name_session(session, l.state.meta.goal.clone(), format!("{}\n\nWhat came of it:\n{}", part(asked, 700), part(&answer, 1200)));
+    }
+
+    pub(super) fn is_thread(&self, session: SessionId) -> bool {
+        self.sessions.contains_key(&session) && self.asked_by.contains_key(&session)
+    }
+
+    fn asked_in_tessel(&self, session: SessionId) -> bool {
+        let said = self.sessions.get(&session).and_then(|l| l.state.items().iter().rev().find_map(|i| if let tessel_proto::ItemBody::User { text, .. } = &i.body { Some(text) } else { None }));
+        self.asked_in(session).is_some_and(|a| a.out.is_none()) && said.is_some_and(|t| tessel_proto::slack::read(t).who.is_none())
     }
 
     fn support_save(&self) {
@@ -133,7 +152,7 @@ impl Hub {
                 ask.link = before.ask.link.clone();
             }
         }
-        let title = format!("Slack: {}", crate::activity::truncate(if ask.text.trim().is_empty() { "debug this" } else { ask.text.trim() }));
+        let title = format!("{}{}", tessel_proto::slack::UNNAMED, crate::activity::truncate(if ask.text.trim().is_empty() { "debug this" } else { ask.text.trim() }));
         let existing = self.asked.get(&key).map(|a| a.session).filter(|s| self.sessions.contains_key(s));
         let main = existing.map_or_else(|| ask.dm && crate::profile::load(&self.cfg.paths.home).is_me(&ask.user), |s| self.in_a_dm(s));
         if main {
@@ -282,6 +301,7 @@ impl Hub {
     pub(super) fn support_permits(&mut self, session: SessionId) {
         let Some(key) = self.asked_by.get(&session).cloned() else { return };
         let main = self.in_a_dm(session);
+        let here = self.asked_in_tessel(session);
         if main && self.asked.get(&key).is_none_or(|a| a.out.is_none()) {
             return;
         }
@@ -290,6 +310,7 @@ impl Hub {
             match if main { self.dm_judge(&req) } else { support::judge(&req.tool, &req.input) } {
                 support::Judged::Allow => self.support_answer(session, &req, tessel_proto::PermissionDecision::Allow { updated_input: None }),
                 support::Judged::Deny(message) => self.support_answer(session, &req, tessel_proto::PermissionDecision::Deny { message }),
+                support::Judged::Ask(_) if here => {}
                 support::Judged::Ask(what) => {
                     let later = self.slack_api();
                     let Some(a) = self.asked.get_mut(&key) else { continue };
@@ -357,7 +378,7 @@ impl Hub {
     pub(super) fn origin_of(&self, session: SessionId) -> Option<tessel_proto::Origin> {
         if let Some(a) = self.asked_by.get(&session).and_then(|k| self.asked.get(k)) {
             let label = if a.ask.place.is_empty() { (if a.ask.dm { "Slack DM" } else { "Slack thread" }).to_owned() } else { a.ask.place.clone() };
-            return Some(tessel_proto::Origin { kind: "slack".into(), label, link: (!a.ask.link.is_empty()).then(|| a.ask.link.clone()) });
+            return Some(tessel_proto::Origin { kind: "slack".into(), label, link: (!a.ask.link.is_empty()).then(|| a.ask.link.clone()), thread: true });
         }
         if let Some(t) = self.tasks.values().find(|t| t.session == Some(session)) {
             if let Some(o) = t.source.as_deref().or(t.issue.as_deref()).and_then(tessel_proto::Origin::of_link) {
@@ -368,11 +389,11 @@ impl Hub {
                     return Some(o);
                 }
                 let label = self.sessions.get(&by).map(|l| l.state.meta.goal.clone()).unwrap_or_else(|| "an agent".into());
-                return Some(tessel_proto::Origin { kind: "agent".into(), label, link: None });
+                return Some(tessel_proto::Origin { kind: "agent".into(), label, link: None, thread: false });
             }
-            return Some(tessel_proto::Origin { kind: "you".into(), label: "You".into(), link: None });
+            return Some(tessel_proto::Origin { kind: "you".into(), label: "You".into(), link: None, thread: false });
         }
-        self.sessions.get(&session).and_then(|l| l.state.meta.parent).map(|p| tessel_proto::Origin { kind: "agent".into(), label: self.sessions.get(&p).map(|l| l.state.meta.goal.clone()).unwrap_or_default(), link: None })
+        self.sessions.get(&session).and_then(|l| l.state.meta.parent).map(|p| tessel_proto::Origin { kind: "agent".into(), label: self.sessions.get(&p).map(|l| l.state.meta.goal.clone()).unwrap_or_default(), link: None, thread: false })
     }
 
     pub(super) fn stamp(&self, mut s: SessionSummary) -> SessionSummary {
@@ -549,6 +570,7 @@ impl Hub {
             a.owes = if waits { Some(last) } else { a.owes.filter(|o| !told(*o)) };
             let _ = out.send(Op::Done { text, steps });
             a.out = None;
+            self.support_named(session);
         } else if a.pushed.elapsed() >= std::time::Duration::from_millis(1500) && !steps.is_empty() {
             a.pushed = std::time::Instant::now();
             let _ = out.send(Op::Steps(steps));

@@ -434,7 +434,7 @@ const INFRA: &str = "https://hackclub.slack.com/archives/C0INFRA/p1765500000";
 
 fn slack_answer() -> SessionSummary {
     let mut s = chat(6, "Debug: PVC alert on msw", RunState::Working, 0.21, None);
-    s.origin = Some(tessel_proto::Origin { kind: "slack".into(), label: "#infra".into(), link: Some(INFRA.into()) });
+    s.origin = Some(tessel_proto::Origin { kind: "slack".into(), label: "#infra".into(), link: Some(INFRA.into()), thread: true });
     s.activity = Some("wants to: running kubectl rollout restart deploy/msw-api -n msw".into());
     s.asking = Some(tessel_proto::RequestId("r1".into()));
     s
@@ -497,6 +497,40 @@ fn talk_snapshot() -> UiEvent {
     let mut summary = sessions(None).into_iter().find(|s| s.id == sid(4)).expect("a demo session");
     summary.goal = "Stock badge and webhook retries".into();
     UiEvent::Snapshot(Box::new(SessionSnapshot { summary, items, has_more: false, pending: vec![] }))
+}
+
+fn slack_chats() -> Vec<SessionSummary> {
+    let from = |n: u128, goal: &str, label: &str, state: RunState| {
+        let mut s = chat(n, goal, state, 0.4, None);
+        s.origin = Some(tessel_proto::Origin { kind: "slack".into(), label: label.into(), link: Some(INFRA.into()), thread: true });
+        s
+    };
+    vec![
+        from(61, "Registry hostname can be claimed by an app", "Slack DM", RunState::Idle),
+        from(62, "Slack: can we fix this plz", "Slack DM", RunState::Working),
+        from(63, "Expedition database has no instances left", "#orchard-logs", RunState::Idle),
+        from(64, "Attend deploys fail while pushing the image", "Slack DM", RunState::Idle),
+    ]
+}
+
+fn slack_snapshot() -> UiEvent {
+    use tessel_proto::slack::{ASKED, REPLIED, SHARED, THREAD};
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("k{k}").as_str()), parent: None, seq: k, order: k, created_ms: now() - 90_000 + k * 1000, body };
+    let tool = |name: &str, input: serde_json::Value| ItemBody::Tool { tool: name.into(), input, status: tessel_proto::item::ToolStatus::Ok, output: None, started_ms: None, finished_ms: None };
+    let user = |text: String| ItemBody::User { text, attachments: vec![] };
+    let says = |text: &str| ItemBody::Text { text: text.into(), streaming: false };
+    let items = vec![
+        item(1, user(format!("lfd{ASKED}plz investigate\n\n{SHARED}\n\n---\nmiggy (Direct Message): anyone can add registry.orchard.dev as a custom domain of their app, and pushes start going to them. I wrote down how to do it, with the requests.\n---\n\n{THREAD}\n\n---\nana: two pushes failed today with a certificate error\nmiggy: that's probably me testing, sorry\nana: which app?\nmiggy: a throwaway one, I took the domain off again\nana: ok so this is real\nmiggy: yes. it needs no special rights either\nana: @lfd can someone look\n---\n\nThe file registry-hostname-takeover.md:\n\n````\nAdd the name to the reserved ones.\n````"))),
+        item(2, tool("Grep", serde_json::json!({"pattern": "reserved"}))),
+        item(3, tool("Read", serde_json::json!({"file_path": "/code/orchard/internal/domains/reserved.go"}))),
+        item(4, tool("Bash", serde_json::json!({"command": "git log --oneline -5 -- internal/domains"}))),
+        item(5, says("It's real: any project can claim the registry's own hostname.\n\n*Why*: `reserved.go` lists the dashboard and the API, and the registry's name is only added when `REGISTRY_HOST` is set, which production doesn't do.\n\n*Next*: I filed a task that always reserves it. See <https://github.com/hackclub/orchard/pull/88|pull request 88>.")),
+        item(6, user(format!("ana{REPLIED}does it need a restart?"))),
+        item(7, says("No. The list is read on each request, so it holds as soon as the new version is out.")),
+        item(8, user("Write me one line I can post in #announcements".into())),
+        item(9, says("The registry's hostname can no longer be claimed as a custom domain. Nobody but miggy did it.")),
+    ];
+    UiEvent::Snapshot(Box::new(SessionSnapshot { summary: slack_chats().remove(0), items, has_more: false, pending: vec![] }))
 }
 
 fn keys() -> Response {
@@ -664,6 +698,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-many", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-many-all", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-decided", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-slack", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-asked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-blocked", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -898,7 +933,7 @@ impl Scene {
 
 fn test_app() -> VisualTestAppContext {
     let platform = gpui_kit::platform::current_platform(false);
-    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(gpui_kit::assets::AllAssets));
+    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(crate::icons::Icons));
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::add_fonts(cx);
@@ -1337,6 +1372,17 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             s.board_attachments = vec![tessel_proto::Attachment { name: "stock-badge.png".into(), media_type: "image/png".into(), data: String::new(), element: None }];
         });
     }
+    if screen.name == "board-slack" {
+        let _ = window.update(cx, |s, _, _| {
+            s.talk.chats = [4, 5].map(sid).to_vec();
+            s.foreman = Some(sid(61));
+            s.stage_pick = Some("talk".into());
+        });
+        let _ = events.send(UiEvent::Sessions(sessions(shot).into_iter().chain(slack_chats()).collect()));
+        settle(cx, &window);
+        let _ = events.send(slack_snapshot());
+        settle(cx, &window);
+    }
     if ["board-talk", "board-asked", "board-question"].contains(&screen.name) {
         let question = screen.name == "board-question";
         let talk = screen.name != "board-asked";
@@ -1595,7 +1641,7 @@ fn pct(mut v: Vec<f64>, p: f64) -> f64 {
 
 pub fn bench_scroll() -> Result<String, String> {
     let platform = gpui_kit::platform::current_platform(false);
-    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(gpui_kit::assets::AllAssets));
+    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(crate::icons::Icons));
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::add_fonts(cx);
@@ -1671,7 +1717,7 @@ pub fn bench_scroll() -> Result<String, String> {
 
 pub fn bench_render() -> Result<String, String> {
     let platform = gpui_kit::platform::current_platform(false);
-    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(gpui_kit::assets::AllAssets));
+    let mut cx = VisualTestAppContext::with_asset_source(platform, Arc::new(crate::icons::Icons));
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::add_fonts(cx);

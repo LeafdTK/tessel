@@ -72,6 +72,8 @@ pub struct Origin {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thread: bool,
 }
 
 impl Origin {
@@ -81,10 +83,10 @@ impl Origin {
             let parts: Vec<&str> = rest.split(['/', '#', '?']).collect();
             let (owner, repo, kind, n) = (parts.first()?, parts.get(1)?, parts.get(2).copied().unwrap_or_default(), parts.get(3).copied().unwrap_or_default());
             let label = if matches!(kind, "issues" | "pull") && !n.is_empty() { format!("{repo}#{n}") } else { format!("{owner}/{repo}") };
-            return Some(Origin { kind: "github".into(), label, link: Some(url.to_owned()) });
+            return Some(Origin { kind: "github".into(), label, link: Some(url.to_owned()), thread: false });
         }
         if url.contains(".slack.com/archives/") {
-            return Some(Origin { kind: "slack".into(), label: "Slack thread".into(), link: Some(url.to_owned()) });
+            return Some(Origin { kind: "slack".into(), label: "Slack thread".into(), link: Some(url.to_owned()), thread: false });
         }
         None
     }

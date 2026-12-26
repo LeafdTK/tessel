@@ -3598,6 +3598,39 @@ fn escher_has_as_many_chats_as_you_start(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn slack_threads_are_chats_under_escher(cx: &mut TestAppContext) {
+    use tessel_proto::Request;
+    use tessel_proto::item::{Item, ItemBody};
+    use tessel_proto::slack::{ASKED, THREAD};
+    let mut rig = watching(cx, "busy");
+    let from = |thread: bool| Some(tessel_proto::Origin { kind: "slack".into(), label: "#ops".into(), link: Some("https://x.slack.com/archives/C0/p1".into()), thread });
+    let own = session(7, "Weekly plan", RunState::Idle, None);
+    let mut asked = session(8, "Slack: plz investigate", RunState::Idle, None);
+    asked.origin = from(true);
+    let mut built = session(9, "Reserve the hostname", RunState::Idle, None);
+    built.origin = from(false);
+    let (a, b, builder) = (own.id, asked.id, built.id);
+    rig.feed(cx, vec![UiEvent::Session(own), UiEvent::Session(asked.clone()), UiEvent::Session(built)]);
+    escher_answers(&mut rig, cx, "foreman.chats", None, vec![a]);
+    assert!(rig.exists(cx, format!("escher-chat-{a}")) && rig.exists(cx, format!("escher-chat-{b}")));
+    assert!(!rig.exists(cx, format!("escher-chat-{builder}")), "what builds work asked for there isn't the thread");
+    rig.click(cx, "stage-escher");
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.foreman), Some(a), "Escher opens on a chat of your own");
+    rig.click(cx, format!("escher-chat-{b}"));
+    let ask = format!("lfd{ASKED}plz investigate\n\n{THREAD}\n\n---\n{}---\n", "ana: it fails again\n".repeat(9));
+    let items = vec![Item { id: ItemId::from("k1"), parent: None, seq: 1, order: 1, created_ms: 1, body: ItemBody::User { text: ask, attachments: vec![] } }];
+    rig.feed(cx, vec![UiEvent::Snapshot(Box::new(SessionSnapshot { summary: asked, items, has_more: false, pending: vec![] }))]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "talk-slack") && rig.exists(cx, "talk-from"));
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.talk_title()), "Plz investigate");
+    rig.click(cx, "talk-quoted-k1-before");
+    assert!(rig.shell.read_with(cx, |s, _| s.talk.open.contains("k1-before")), "a long thread opens up");
+    let Request::Foreman { session, fresh, .. } = say_to_escher(&mut rig, cx, "say it shorter") else { panic!() };
+    assert_eq!((session, fresh), (Some(b), false), "what you write goes on in that thread's chat");
+    assert_eq!(rig.shell.read_with(cx, |s, _| (s.own_chat(), s.run_chats().filter(|x| x.id == b).count())), (None, 0));
+}
+
+#[gpui_kit::test]
 fn what_escher_asks_shows_in_its_chat_and_on_home(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
     let mut chat = session(7, "A UI library", RunState::NeedsInput, Some(AttentionReason::NeedsInput));

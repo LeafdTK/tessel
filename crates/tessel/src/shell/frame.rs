@@ -391,7 +391,7 @@ impl Shell {
                 Some(going) => *going && part_asks(s),
                 None => !asked.contains(&s.id) || crate::model::asks_you(s),
             })
-            .filter(|s| !self.is_escher(s.id) || crate::model::asks_you(s))
+            .filter(|s| !self.in_talk(s) || crate::model::asks_you(s))
             .filter(|s| !self.tasks.iter().any(|t| t.session == Some(s.id)))
             .filter(move |s| !matches!(self.chat_mark(s), Mark::Done | Mark::Fix) || super::goal::days_apart(s.updated_ms, now) == 0)
     }
@@ -405,7 +405,7 @@ impl Shell {
 
     pub(crate) fn chat_title(&self, s: &SessionSummary) -> String {
         let top = self.run_behind(s).unwrap_or(s);
-        let Some(run) = &top.run else { return top.goal.clone() };
+        let Some(run) = &top.run else { return tessel_proto::slack::title(&top.goal) };
         let name = run_name(top, run);
         let mut alike = self.model.sessions.iter().filter(|x| x.id != top.id).filter_map(|x| x.run.as_ref().filter(|r| r.workflow == run.workflow && run_name(x, r) == name)).peekable();
         if name != run.name && alike.peek().is_none() {
@@ -515,7 +515,7 @@ impl Shell {
         match self.stage_focus() {
             Focus::Now => Place { acts: if self.factory_paused() && self.disk_left().is_none() { vec![] } else { vec![self.pause_button(cx)] }, ..Place::named("Home") },
             Focus::All => Place { crumbs: vec![Crumb { id: "work-back".into(), project: false, long: false, label: "Home".into(), go: to("now") }], ..Place::named("All tasks") },
-            Focus::Talk => Place { lead: Some(super::face::face(super::escher::NAME, theme::z(18.), self.talk_mood(), &p).into_any_element()), side: self.talk_said(), acts: self.talk_acts(cx), ..Place::named(&self.talk_title()) },
+            Focus::Talk => Place { lead: Some(super::face::face(super::escher::NAME, theme::z(18.), self.talk_mood(), &p).into_any_element()), side: self.talk_said().or_else(|| self.talk_from()), acts: self.talk_acts(cx), ..Place::named(&self.talk_title()) },
             Focus::Shelf => Place { acts: vec![self.new_team_button(self.bar_tight(), cx)], ..Place::named("Add a team") },
             Focus::Room(t) => Place { crumbs: Vec::new(), lead: Some(super::teams::tile(t, 18., &p).into_any_element()), title: t.name.clone(), side: None, acts: self.room_acts(t, cx) },
             Focus::Team(repo) => {

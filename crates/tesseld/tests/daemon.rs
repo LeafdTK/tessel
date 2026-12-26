@@ -3660,6 +3660,18 @@ async fn asking_tessel_in_slack_answers_in_the_thread_read_only_and_only_for_peo
     let answerer = list(&c).await.into_iter().find(|s| s.origin.as_ref().is_some_and(|o| o.kind == "slack")).expect("the Slack answer says where it was asked");
     let origin = answerer.origin.clone().unwrap();
     assert_eq!((origin.label.as_str(), origin.link.as_deref()), ("#ops", Some("https://hackclub.slack.com/archives/C0OPS/p1000")));
+    assert!(origin.thread, "and is told from the work it starts");
+    let answers = method_calls("chat.stopStream").len();
+    let Response::Foreman { session, chats } = c.request(Request::Foreman { repo: String::new(), text: "say it shorter".into(), session: Some(answerer.id), fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
+    assert_eq!((session, chats.len()), (Some(answerer.id), 0), "the thread goes on from the app, and isn't one of the main agent's chats");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !d.backend.written.lock().unwrap().iter().any(|w| w.contains("say it shorter")) {
+        assert!(tokio::time::Instant::now() < deadline, "it never reached the agent");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    until(&c, answerer.id, "that turn", |s| s.run_state == RunState::Idle).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(method_calls("chat.stopStream").len(), answers, "what's asked in the app is answered in the app");
     let Response::Task { task } = c
         .request(Request::TaskCreate { about: String::new(), repo: repo.to_string_lossy().into_owned(), title: "Release the stuck volume".into(), spec: "restart it".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(answerer.id), attachments: vec![], land: None, accept: Vec::new(), walk: false })
         .await
@@ -6164,6 +6176,21 @@ async fn your_own_slack_dms_are_chats_with_the_main_agent() {
     heard_by(&w, support, "why is it slow?").await;
     assert!(args(support).contains("support agent"), "everyone else keeps the one that only looks");
     assert_eq!(chats().await.1.len(), 1);
+    let delete = |id: &str| may_i(id, "Bash", serde_json::json!({"command": "kubectl delete pod api-1"}));
+    w.give(support, "says", &delete("theirs"));
+    slack_got(&calls, "chat.postMessage", "kubectl delete pod api-1").await;
+    c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: support, request_id: tessel_proto::RequestId("theirs".into()), decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    w.give(support, "says", &a_turn("It was one pod."));
+    slack_got(&calls, "chat.stopStream", "It was one pod.").await;
+    until(&c, support, "the end of the turn", |s| s.run_state == RunState::Idle).await;
+    c.request(Request::Foreman { repo: String::new(), text: "and the other pod".into(), session: Some(support), fresh: false, attachments: vec![] }).await.unwrap();
+    heard_by(&w, support, "and the other pod").await;
+    let puts = || calls.lock().unwrap().iter().filter(|(m, _)| m == "chat.postMessage").count();
+    let before = puts();
+    w.give(support, "says", &delete("mine"));
+    until(&c, support, "a question for the app", |s| s.run_state == RunState::NeedsPermission).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(puts(), before, "asked from the app, leave is given in the app");
 
     std::fs::write(home.join("profile.json"), r#"{"slack_askers": ["U0ANA", "U0SEB"]}"#).unwrap();
     hub.send(a_dm("U0SEB", "D0SEB", "1.0", "4.0", "still there?")).unwrap();
