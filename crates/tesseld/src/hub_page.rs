@@ -290,8 +290,38 @@ impl Hub {
         }
     }
 
+    fn pages_shut_tick(&mut self) {
+        let (now, linger) = (now_ms(), self.cfg.page_linger.as_millis() as Millis);
+        let over: Vec<(String, SessionId)> = self
+            .tasks
+            .values()
+            .filter(|t| t.tweaks.is_some() && t.state.finished() && !self.pages_shut.contains(&t.id) && now.saturating_sub(t.updated_ms) >= linger)
+            .filter_map(|t| Some((t.id.clone(), t.session?)))
+            .filter(|(_, s)| self.sessions.get(s).is_none_or(|l| !l.state.turn_open()))
+            .collect();
+        if over.is_empty() {
+            return;
+        }
+        let mut whose = HashSet::new();
+        for (id, session) in over {
+            if let Some(agent) = self.sessions.get(&session).and_then(|l| l.agent.as_ref()) {
+                agent.kill();
+            }
+            self.pages_shut.insert(id);
+            whose.insert(session);
+        }
+        let mut known = self.known_procs();
+        known.live.retain(|s, _| !whose.contains(s));
+        tokio::task::spawn_blocking(move || {
+            for p in crate::procs::list(&known).0.iter().filter(|p| p.session.is_some_and(|s| whose.contains(&s))) {
+                let _ = crate::procs::stop(&known, p.pid, false);
+            }
+        });
+    }
+
     pub(super) fn pages_tick(&mut self) {
         self.tweaks_tick();
+        self.pages_shut_tick();
         let now = now_ms();
         let due: Vec<SessionId> = self
             .tasks

@@ -122,6 +122,7 @@ impl Daemon {
         let mut cfg = Config::new(Paths::at(tmp.path()));
         cfg.secrets = Arc::new(tesseld::keys::InMemory::default());
         cfg.tick = Duration::from_millis(20);
+        cfg.page_linger = Duration::from_millis(200);
         cfg.apps = tmp.path().join("apps");
         std::fs::write(cfg.paths.settings(), r#"{"land": "main"}"#).unwrap();
         static STARTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -7850,10 +7851,21 @@ async fn finished_work_opens_on_its_own_page_is_changed_there_and_lands_when_you
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(task_until(&c, &made, "there", |_| true).await.state, TaskState::Running, "one change in, you may have more");
 
+    let running = async || {
+        let Response::Processes { procs } = c.request(Request::Processes).await.unwrap() else { panic!() };
+        procs.into_iter().filter(|p| p.session == t.session && !p.ports.is_empty()).count()
+    };
+    assert_eq!(running().await, 1, "its app is up while you're there");
+
     page_says(gate, &key, serde_json::json!({"do": "done"})).await;
     let done = task_until(&c, &made, "landed", |t| t.state == TaskState::Landed).await;
     assert!(told("They're done on the page"), "it writes up what changed first");
     assert!(done.landed.is_some() && git(&repo, &["ls-tree", "--name-only", "main"]).contains("red.txt"), "{done:?}");
+    let by = tokio::time::Instant::now() + Duration::from_secs(10);
+    while running().await > 0 {
+        assert!(tokio::time::Instant::now() < by, "its app was left running");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 #[tokio::test]

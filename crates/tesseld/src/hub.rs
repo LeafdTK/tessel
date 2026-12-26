@@ -39,6 +39,7 @@ pub struct Config {
     /// stop an agent process that has had nothing to do for this long. the
     /// session stays; its next message starts a new process that resumes it.
     pub idle_reap: Duration,
+    pub page_linger: Duration,
     pub room: fn(usize) -> bool,
     pub disk: fn(&Path) -> (u64, u64),
     /// how long an interrupt gets before we stop the process outright.
@@ -74,6 +75,7 @@ impl Config {
             paths,
             build: env!("CARGO_PKG_VERSION").to_owned(),
             idle_reap: Duration::from_secs(15 * 60),
+            page_linger: Duration::from_secs(2 * 60),
             room: crate::guard::room,
             disk: crate::views::disk,
             interrupt_grace: Duration::from_secs(8),
@@ -418,6 +420,7 @@ pub struct Hub {
     doors: crate::door::Doors,
     pages: HashMap<SessionId, page_state::Page>,
     tweaks_up: HashMap<String, page_state::Up>,
+    pages_shut: HashSet<String>,
     /// the account's usage limits, as an agent last said them.
     usage: Vec<tessel_proto::UsageWindow>,
     meter: crate::meter::Meter,
@@ -623,6 +626,7 @@ impl Hub {
             doors,
             pages: HashMap::new(),
             tweaks_up: HashMap::new(),
+            pages_shut: HashSet::new(),
             browser,
             browser_watch: HashMap::new(),
             usage: Vec::new(),
