@@ -130,6 +130,21 @@ fn named(what: &str, of: &str) -> String {
     if of.chars().count() <= room { format!("{what} {of}") } else { format!("{what} {}…", of.chars().take(room).collect::<String>().trim_end()) }
 }
 
+fn said_branch(t: &Task) -> Option<String> {
+    match crate::board::parse_land(t.land.as_deref()?) {
+        crate::board::Land::Branch(b) => Some(b),
+        _ => None,
+    }
+}
+
+fn still_ahead(repo: &Path, branch: &str, going: bool) -> bool {
+    let git = |args: &[&str]| crate::board::git(repo, args);
+    let at = [format!("refs/remotes/origin/{branch}"), format!("refs/heads/{branch}")].into_iter().find(|r| git(&["show-ref", "--verify", "--quiet", r]).is_some());
+    let main = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].into_iter().find(|r| git(&["rev-parse", "--verify", "--quiet", r]).is_some());
+    let Some(at) = at else { return going };
+    main.is_none_or(|m| git(&["merge-base", "--is-ancestor", &at, m]).is_none())
+}
+
 impl Up {
     pub fn now() -> Up {
         Up { since: now_ms(), asked: 0 }
@@ -445,7 +460,7 @@ impl Hub {
             return refuse(if download.is_some() { "it isn't finished: ask again when it is, or tell its agent to put what they want to download in $TESSEL_FILES" } else { "it has nothing to open yet: it hasn't started" });
         }
         let gathered = if t.plan { t.onto.clone() } else { goal.and_then(|g| g.onto.clone()) }.filter(|_| if t.plan { !merged } else { goal.is_some_and(|g| g.landed.is_none()) });
-        let branch = gathered.or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
+        let branch = gathered.or_else(|| said_branch(&t).or_else(|| said_branch(goal?)).filter(|b| still_ahead(Path::new(&t.repo), b, goal.unwrap_or(&t).state == TaskState::Planned))).or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
         let about = [t.about.clone().unwrap_or_default(), t.summary.clone().unwrap_or_default()].into_iter().map(|s| s.trim().chars().take(1500).collect::<String>()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         let start = self.known_start(&id).map(|s| format!("\n\n{}", s.told())).unwrap_or_default();
         let see = see.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect::<String>();

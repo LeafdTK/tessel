@@ -7965,7 +7965,7 @@ async fn work_that_says_how_to_open_it_opens_there_without_an_agent() {
     let (c, _) = d.client().await;
     let land = ("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned());
     d.backend.reviews.lock().unwrap().extend([land.clone(), land]);
-    let Response::Task { task } = c.request(new_task(&repo, "Library", vec![], None)).await.unwrap() else { panic!() };
+    let Response::Task { task } = c.request(new_task(&repo, "Library", vec![], Some("branch:library"))).await.unwrap() else { panic!() };
     let first = task_until(&c, &task.id, "a workspace", |t| t.session.is_some()).await;
     let shots = d.cfg.paths.home.join("shots").join(format!("{}-agent", first.session.unwrap()));
     std::fs::create_dir_all(&shots).unwrap();
@@ -7987,6 +7987,9 @@ async fn work_that_says_how_to_open_it_opens_there_without_an_agent() {
     };
     assert!(url.contains("/library.html?tessel="), "it opens on what was built");
     let t = task_until(&c, &made, "open", |t| t.session.is_some()).await;
+    assert!(!git(&repo, &["ls-tree", "--name-only", "main"]).contains("library.html"), "it isn't on main yet");
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+    assert!(ws.join("library.html").is_file() && t.land.as_deref() == Some("branch:library"), "the page is of the branch the work is on: {t:?}");
     assert_eq!(agents_in(&d, &c, &t).await, 0);
 }
 
