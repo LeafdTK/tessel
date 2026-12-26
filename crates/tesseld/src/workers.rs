@@ -741,7 +741,7 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
 
 fn settings_to_send(home: &Path) -> Vec<u8> {
     let ours: tessel_proto::DaemonSettings = std::fs::read(home.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let theirs = tessel_proto::DaemonSettings { roles: ours.roles, lean: ours.lean, lean_roles: ours.lean_roles, models: ours.models, no_comments: ours.no_comments, autonomy: ours.autonomy, bother: ours.bother, ..Default::default() };
+    let theirs = tessel_proto::DaemonSettings { roles: ours.roles, lean: ours.lean, lean_roles: ours.lean_roles, models: ours.models, no_comments: ours.no_comments, autonomy: ours.autonomy, bother: ours.bother, pr_format: ours.pr_format, ..Default::default() };
     serde_json::to_vec_pretty(&theirs).unwrap_or_default()
 }
 

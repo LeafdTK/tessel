@@ -2530,6 +2530,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                 if let Err(e) = notify_state::check(&self.settings, &mut next, patch.get("notify"), now_ms()) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, e)));
                 }
+                next.pr_format = crate::evidence::tidy_format(&next.pr_format);
                 if let Err(e) = tidy_groups(&mut next.groups) {
                     return Some(Err(RpcError::new(ErrorCode::Invalid, e)));
                 }

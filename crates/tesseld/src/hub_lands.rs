@@ -161,9 +161,10 @@ impl Hub {
         told.summary = Some([goal.about.clone().unwrap_or_default(), list].join("\n\n").trim().to_owned());
         let proof = tessel_proto::proof::Proof { tried: goal.tried.clone(), ..Default::default() };
         let (tx, goal) = (self.tx.clone(), id.to_owned());
+        let format = crate::evidence::format_for(Path::new(&told.repo), &self.settings.pr_format);
         tokio::spawn(async move {
             let shots = crate::evidence::publish(Path::new(&told.repo), &web.unwrap_or_default(), &told.id, &shots).await;
-            let body = crate::evidence::body(&told, Some(&proof), &shots, 0);
+            let body = crate::evidence::body(&format, &told, Some(&proof), &shots, 0);
             let mut opened = Vec::new();
             let mut result = Ok(());
             for repo in repos {

@@ -1012,6 +1012,8 @@ pub struct DaemonSettings {
     #[serde(default = "pull_request")]
     pub land: String,
     #[serde(default)]
+    pub pr_format: String,
+    #[serde(default)]
     pub watchdog: Watchdog,
     #[serde(default = "yes")]
     pub lean: bool,
@@ -1076,6 +1078,24 @@ fn agent() -> String {
 fn pull_request() -> String {
     "pr".into()
 }
+
+pub const PR_FORMAT: &str = "{summary}
+
+**Root cause:** {root_cause}
+
+### Screenshots
+{screenshots}
+
+### Checks
+{checks}
+
+### Still open from review
+{open}
+
+### Review
+{review}
+
+<sub>{cost}</sub>";
 
 pub const MEDIUM: &str = "claude-sonnet-5-6";
 pub const CODING: &str = "claude-opus-5-6";
@@ -1142,7 +1162,7 @@ pub const MAX_FAVORITES: usize = 5;
 impl Default for DaemonSettings {
     fn default() -> Self {
         let fav = |m: &str, effort: &str| FavoriteModel { model: m.into(), effort: Some(effort.into()), fast: false };
-        Self { agent_tools: true, models: vec![fav(CODING, "high"), fav(TOUGH, "high"), fav(MEDIUM, "high"), fav("haiku", "medium")], projects: Some(Vec::new()), groups: Vec::new(), auto_merge: false, parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default(), week_cap: None, notify: Some(crate::Notify::default()) }
+        Self { agent_tools: true, models: vec![fav(CODING, "high"), fav(TOUGH, "high"), fav(MEDIUM, "high"), fav("haiku", "medium")], projects: Some(Vec::new()), groups: Vec::new(), auto_merge: false, parallel: None, no_comments: false, paused: false, roles: Default::default(), autonomy: agent(), bother: String::new(), land: pull_request(), pr_format: String::new(), watchdog: Watchdog::default(), lean: true, lean_roles: Default::default(), week_cap: None, notify: Some(crate::Notify::default()) }
     }
 }
 

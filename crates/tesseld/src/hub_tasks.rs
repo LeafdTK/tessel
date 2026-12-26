@@ -1744,6 +1744,7 @@ Then stop."
             let shots = t.session.map(|s| self.task_shots(s, proof.as_ref())).unwrap_or_default();
             let web = crate::ship::web_url(&t.repo);
             let rounds = board::review_rounds(&t);
+            let format = crate::evidence::format_for(&root, &self.settings.pr_format);
             let verify = crate::rules::config(&root).verify;
             let mode = board::parse_land(&self.lands(&t));
             self.landing = Some(id.clone());
@@ -1760,9 +1761,9 @@ Then stop."
                 let evidence = match &web {
                     Some(web) if as_pr => {
                         let placed = crate::evidence::publish(&root, web, &id, &shots).await;
-                        Some(crate::evidence::body(&t, proof.as_ref(), &placed, rounds))
+                        Some(crate::evidence::body(&format, &t, proof.as_ref(), &placed, rounds))
                     }
-                    None if as_pr => Some(crate::evidence::body(&t, proof.as_ref(), &[], rounds)),
+                    None if as_pr => Some(crate::evidence::body(&format, &t, proof.as_ref(), &[], rounds)),
                     _ => None,
                 };
                 if since.is_none()

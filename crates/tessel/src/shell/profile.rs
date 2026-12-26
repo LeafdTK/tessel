@@ -5,6 +5,7 @@ use tessel_proto::{Request, Response};
 
 pub(crate) struct ProfileForm {
     pub about: Entity<TextareaState>,
+    pub pr_format: Entity<TextareaState>,
     pub link_name: Entity<InputState>,
     pub link_url: Entity<InputState>,
     pub link_note: Entity<InputState>,
@@ -16,6 +17,7 @@ impl ProfileForm {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             about: cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 14).placeholder("Who you are, what you run, how you like things done")),
+            pr_format: cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 24).placeholder("{summary}")),
             link_name: cx.new(|cx| InputState::new(window, cx).placeholder("Platform docs")),
             link_url: cx.new(|cx| InputState::new(window, cx).placeholder("https://docs.example.com")),
             link_note: cx.new(|cx| InputState::new(window, cx).placeholder("Optional")),
@@ -286,6 +288,49 @@ impl Shell {
         page.child(about).child(docs).children(calendar)
     }
 
+    fn saved_format(&self) -> &str {
+        self.daemon_settings.as_ref().map(|d| d.pr_format.trim()).filter(|f| !f.is_empty()).unwrap_or(tessel_proto::PR_FORMAT)
+    }
+
+    pub(crate) fn format_came(&mut self, before: &str, cx: &App) {
+        let typed = self.format_fill.clone().unwrap_or_else(|| self.profile_inputs.pr_format.read(cx).value().to_string());
+        if typed.trim().is_empty() || typed.trim() == before {
+            self.format_fill = Some(self.saved_format().to_owned());
+        }
+    }
+
+    pub(crate) fn format_before(&self) -> String {
+        self.saved_format().to_owned()
+    }
+
+    fn save_format(&mut self, format: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(e) = self.exec("daemon.set", &serde_json::json!({"pr_format": format}), window, cx) {
+            self.error = Some(e);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn format_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use super::cards::*;
+        let p = self.palette.get();
+        let typed = self.profile_inputs.pr_format.read(cx).value().trim().to_owned();
+        let mut ends = Vec::new();
+        if typed != tessel_proto::PR_FORMAT {
+            ends.push(
+                button(&p, "pr-format-reset", "Reset", None, theme::ButtonKind::Ghost)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.format_fill = Some(tessel_proto::PR_FORMAT.to_owned());
+                        this.save_format(String::new(), window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if typed != self.saved_format() {
+            ends.push(button(&p, "pr-format-save", "Save", None, theme::ButtonKind::Primary).on_click(cx.listener(move |this, _, window, cx| this.save_format(typed.clone(), window, cx))).into_any_element());
+        }
+        card(&p, "factory-pr-format", "Pull request format", ends).child(card_body().pb(theme::z(16.)).child(edge(&p).px(theme::z(2.)).child(Textarea::new(&self.profile_inputs.pr_format).appearance(false))))
+    }
+
     pub(crate) fn agents_profile(&self, cx: &mut Context<Self>) -> Div {
         use super::cards::*;
         let p = self.palette.get();
@@ -379,6 +424,9 @@ impl Shell {
     pub(crate) fn fill_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(about) = self.profile_fill.take() {
             self.profile_inputs.about.update(cx, |s, cx| s.set_value(about, window, cx));
+        }
+        if let Some(format) = self.format_fill.take() {
+            self.profile_inputs.pr_format.update(cx, |s, cx| s.set_value(format, window, cx));
         }
         self.connection_fields(window, cx);
         if std::mem::take(&mut self.design_page.clear) {

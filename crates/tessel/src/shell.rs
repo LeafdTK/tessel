@@ -392,6 +392,7 @@ pub struct Shell {
     pub(crate) profile_inputs: profile::ProfileForm,
     pub(crate) profile: Option<tessel_proto::profile::Profile>,
     pub(crate) profile_fill: Option<String>,
+    pub(crate) format_fill: Option<String>,
     pub(crate) profile_found: Option<Vec<tessel_proto::profile::FoundServer>>,
     pub(crate) settings_adding: Option<&'static str>,
     pub(crate) keys: Option<(Vec<tessel_proto::keys::KeyInfo>, Vec<tessel_proto::keys::KeyUse>)>,
@@ -1009,6 +1010,7 @@ impl Shell {
             profile_inputs,
             profile: None,
             profile_fill: None,
+            format_fill: None,
             profile_found: None,
             settings_adding: None,
             keys: None,
@@ -1474,7 +1476,9 @@ impl Shell {
             UiEvent::DaemonSettings(d) => {
                 self.model.projects = d.projects.clone().unwrap_or_default();
                 self.notify_settings_came(d.notify.as_ref());
+                let format = self.format_before();
                 self.daemon_settings = Some(d);
+                self.format_came(&format, cx);
                 self.remember_projects();
                 self.reflow_sidebar();
             }

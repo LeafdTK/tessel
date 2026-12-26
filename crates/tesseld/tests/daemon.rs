@@ -5906,6 +5906,7 @@ async fn the_main_agent_changes_any_setting_and_no_other_agent_does() {
         serde_json::json!({"paused": true}),
         serde_json::json!({"paused": false}),
         serde_json::json!({"groups": [{"name": "Shop", "repos": [cwd]}]}),
+        serde_json::json!({"pr_format": "## Why\n{summary}\n"}),
         serde_json::json!({"week_cap": 80, "parallel": 3, "roles": {"build": "opus"}, "no_comments": true}),
     ];
     for patch in told {
@@ -5914,6 +5915,7 @@ async fn the_main_agent_changes_any_setting_and_no_other_agent_does() {
     let Response::Settings { settings } = c.request(Request::Settings).await.unwrap() else { panic!() };
     assert_eq!((settings.land.as_str(), settings.autonomy.as_str(), settings.auto_merge, settings.groups.len()), ("main", "custom", true, 1));
     assert_eq!((settings.week_cap, settings.parallel, settings.no_comments), (Some(80), Some(3), true));
+    assert_eq!(settings.pr_format, "## Why\n{summary}");
 
     for patch in [serde_json::json!({"land": "main"}), serde_json::json!({"week_cap": 100})] {
         let said = w.asks(worker, &set(patch.clone())).await;

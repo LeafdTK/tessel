@@ -725,7 +725,7 @@ impl Shell {
                 "",
                 choice("week-cap", chosen, &caps, false, std::rc::Rc::new(|v: &str| if v == "own" { json!({}) } else { json!({"week_cap": v.parse::<u32>().ok()}) }), cx),
             ));
-        page.child(decisions).child(models).child(card(&p, "factory-limits", "Limits", vec![]).child(rows(limits)))
+        page.child(decisions).child(models).child(card(&p, "factory-limits", "Limits", vec![]).child(rows(limits))).child(self.format_card(cx))
     }
 
     pub(crate) fn finish_menu(&self, id: impl Into<SharedString>, land: &str, offers: &[&str], width: Option<f32>, pick: super::select::Pick, cx: &mut Context<Self>) -> AnyElement {
