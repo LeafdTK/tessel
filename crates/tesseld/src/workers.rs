@@ -867,6 +867,13 @@ if [ -f Cargo.toml ]; then
   cargo test --workspace --no-run --keep-going && t=0 || t=$?
   echo "cargo build $b, test build $t" >> "$HOME/.cache/tessel-warm.sum"
 fi
+fetch=
+if [ -f pnpm-lock.yaml ]; then fetch="pnpm fetch"
+elif [ -f yarn.lock ]; then fetch="yarn install --frozen-lockfile --ignore-scripts"
+elif [ -f bun.lock ] || [ -f bun.lockb ]; then fetch="bun install --frozen-lockfile --ignore-scripts"
+elif [ -f package-lock.json ]; then fetch="npm ci --ignore-scripts --no-audit --no-fund"
+fi
+if [ -n "$fetch" ]; then CI=1 $fetch && p=0 || p=$?; echo "packages $p" >> "$HOME/.cache/tessel-warm.sum"; fi
 if [ -x .tessel/warm.sh ]; then ./.tessel/warm.sh && w=0 || w=$?; echo "warm.sh $w" >> "$HOME/.cache/tessel-warm.sum"; fi
 echo "built $(du -sm "$CARGO_TARGET_DIR" 2>/dev/null | cut -f1) MB" >> "$HOME/.cache/tessel-warm.sum"
 ) > "$HOME/.cache/tessel-warm.log" 2>&1
@@ -1094,8 +1101,13 @@ mod tests {
         git(&origin, &["init", "-q", "-b", "main"]);
         std::fs::write(origin.join(".tessel/warm.sh"), "#!/bin/sh\necho warmed > \"$HOME/.cache/ran\"\n").unwrap();
         std::fs::set_permissions(origin.join(".tessel/warm.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(origin.join("package-lock.json"), "{}\n").unwrap();
         git(&origin, &["add", "-A"]);
         git(&origin, &["commit", "-qm", "start"]);
+        let npm = home.join(".local/bin/npm");
+        std::fs::create_dir_all(npm.parent().unwrap()).unwrap();
+        std::fs::write(&npm, "#!/bin/sh\necho \"$@\" > \"$HOME/.cache/fetched\"\n").unwrap();
+        std::fs::set_permissions(&npm, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::create_dir_all(repo.parent().unwrap()).unwrap();
         git(&root, &["clone", "-q", origin.to_str().unwrap(), repo.to_str().unwrap()]);
         std::fs::write(origin.join("new.txt"), "later\n").unwrap();
@@ -1107,7 +1119,8 @@ mod tests {
         assert!(repo.join("new.txt").is_file(), "it builds what's on main now, not what the image had");
         assert_eq!(std::fs::read_to_string(home.join(".cache/ran")).unwrap().trim(), "warmed");
         let sum = std::fs::read_to_string(home.join(".cache/tessel-warm.sum")).unwrap();
-        assert!(sum.contains("warm.sh 0") && sum.contains("built "), "{sum}");
+        assert!(std::fs::read_to_string(home.join(".cache/fetched")).unwrap().starts_with("ci --ignore-scripts"), "its packages are there before anyone needs them");
+        assert!(sum.contains("packages 0") && sum.contains("warm.sh 0") && sum.contains("built "), "{sum}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
