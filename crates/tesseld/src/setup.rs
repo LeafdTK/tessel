@@ -305,11 +305,15 @@ impl Ports {
         if let Some(p) = self.taken.get(workspace) {
             return *p;
         }
-        let used: std::collections::BTreeSet<u16> = self.taken.values().copied().collect();
-        let port = (0..).map(|n: u16| FIRST + n * BLOCK).take_while(|p| *p < LAST).find(|p| !used.contains(p) && nothing_on(*p)).unwrap_or(FIRST);
+        let port = self.next(nothing_on);
         self.taken.insert(workspace.to_owned(), port);
         self.save();
         port
+    }
+
+    fn next(&self, free: impl Fn(u16) -> bool) -> u16 {
+        let used: std::collections::BTreeSet<u16> = self.taken.values().copied().collect();
+        (FIRST..LAST).step_by(BLOCK as usize).find(|p| !used.contains(p) && free(*p)).unwrap_or(FIRST)
     }
 
     /// a workspace removed gives its ports back.
@@ -405,11 +409,12 @@ mod tests {
         assert!(a >= FIRST && b >= a + BLOCK, "{a} {b}");
         assert_eq!(Ports::load(path.clone()).of("/w/a"), a, "across restarts");
         ports.release("/w/a");
-        let stale = std::net::TcpListener::bind(("127.0.0.1", a + 3)).unwrap();
-        let c = ports.of("/w/c");
-        assert!(c != a && c != b, "something is still running there");
-        drop(stale);
-        assert_eq!(ports.of("/w/d"), a, "a freed block is used again");
+        let taken = ports.taken.values().copied().collect::<Vec<_>>();
+        let first = (FIRST..LAST).step_by(BLOCK as usize).find(|p| !taken.contains(p)).unwrap();
+        assert_eq!(ports.next(|_| true), first, "a freed block is used again");
+        assert_ne!(ports.next(|p| p != first), first, "not while something still runs there");
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(!nothing_on(l.local_addr().unwrap().port().saturating_sub(3)));
         let env = env("/w/b", "/repo", b);
         assert!(env.contains(&("TESSEL_PORT".into(), b.to_string())) && env.contains(&("TESSEL_WORKSPACE_NAME".into(), "b".into())));
         let _ = std::fs::remove_file(path);
