@@ -7994,6 +7994,47 @@ async fn work_that_says_how_to_open_it_opens_there_without_an_agent() {
 }
 
 #[tokio::test]
+async fn a_page_switches_to_another_of_the_apps_by_name_and_remembers_it() {
+    let d = Daemon::start(&["plain+"; 4]).await;
+    let repo = task_repo(&d, "two", "[factory]\nmerge = \"auto\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n\n[scripts]\nsetup = \"sleep 1\"\n\n[scripts.run.dev]\ncommand = \"exec python3 -m http.server $TESSEL_PORT --bind 127.0.0.1\"\n\n[scripts.run.docs]\ncommand = \"cd docs && exec python3 -m http.server $TESSEL_PORT --bind 127.0.0.1\"\n");
+    std::fs::create_dir_all(repo.join("docs")).unwrap();
+    std::fs::write(repo.join("docs/library.html"), "<h1>Library</h1>\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "feat: docs"]);
+    let (c, _) = d.client().await;
+    let first = landed_page(&d, &c, &repo).await;
+    let up = async |task: &str, see: &str| {
+        let (mut made, by) = (task.to_owned(), tokio::time::Instant::now() + Duration::from_secs(20));
+        loop {
+            let ask = Request::AppLink { task: Some(made.clone()), session: None, port: None, close: false, edits: true, routes: vec![], see: see.to_owned() };
+            match c.request(ask).await.unwrap() {
+                Response::AppLink { url: Some(_), running: true, apps, port, .. } => {
+                    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    tcp.write_all(b"GET /library.html HTTP/1.0\r\n\r\n").await.unwrap();
+                    let mut heard = String::new();
+                    tcp.read_to_string(&mut heard).await.unwrap();
+                    return (made, apps, heard.contains("<h1>Library</h1>"));
+                }
+                Response::AppLink { task, .. } => made = task.unwrap_or(made),
+                other => panic!("{other:?}"),
+            }
+            assert!(tokio::time::Instant::now() < by, "its app never came up");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let (made, apps, library) = up(&first.id, "").await;
+    assert!(apps == ["docs"] && !library, "the usual one, and it says what else there is: {apps:?}");
+    let (same, apps, library) = up(&made, "the component library docs").await;
+    assert!(same == made && apps == ["dev"] && library, "{apps:?}");
+    let t = task_until(&c, &made, "there", |t| t.starts.is_some()).await;
+    assert_eq!(agents_in(&d, &c, &t).await, 0, "no agent for that either");
+    c.request(Request::TaskAct { id: made.clone(), act: tessel_proto::task::TaskAct::Drop { why: String::new() } }).await.unwrap();
+    let (next, _, library) = up(&first.id, "").await;
+    assert!(next != made && library, "next time it opens on what they chose");
+}
+
+#[tokio::test]
 async fn an_app_that_wont_start_goes_to_an_agent_with_what_was_tried() {
     let d = Daemon::start(&["plain+"; 4]).await;
     let repo = task_repo(&d, "broken", "[factory]\nmerge = \"auto\"\n\n[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n\n[scripts.run.dev]\ncommand = \"echo no database; exit 3\"\n\n[scripts]\nsetup = \"sleep 1\"\n");

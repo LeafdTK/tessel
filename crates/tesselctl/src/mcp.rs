@@ -590,7 +590,7 @@ impl Server {
                         let session = self.session.filter(|_| task.is_none());
                         let port = args.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
                         match self.ask(Request::AppLink { task, session, port, close: false, edits: !args.get("share").and_then(Value::as_bool).unwrap_or(false), routes: Vec::new(), see: s("text") }).await? {
-                            Response::AppLink { url: Some(url), port, running, .. } => crate::linked(&url, port, running),
+                            Response::AppLink { url: Some(url), port, running, apps, .. } => crate::linked(&url, port, running) + &tessel_proto::task::other_apps(&apps),
                             Response::AppLink { task: Some(t), .. } => format!("It's coming up in its own sandbox as task {t}. The link reaches you here by itself as soon as the app answers: say so in a line and stop."),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }

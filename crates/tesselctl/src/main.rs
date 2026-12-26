@@ -83,7 +83,7 @@ const HELP: &str = "tesselctl: drive the tessel daemon
   tesselctl task ls|ready|draft|land|drop|decide ID | finish ID open|merge|main|keep|branch:NAME
   tesselctl task pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
-  tesselctl task link ID [PORT] [--share] [--close]   a page of its app you can change things on; --share only shows it
+  tesselctl task link ID [PORT] [--app NAME] [--share] [--close]   a page of its app you can change things on; --app picks one of several, --share only shows it
   tesselctl task download ID [--fresh]   what it makes, as a file to open here; --fresh builds it again
   tesselctl task due ID DATE                when it should be done: 2026-12-24, friday, 3d, or none
   tesselctl task clear [ID…]                take finished work off the board (or just these) (it stays in your history)
@@ -992,13 +992,19 @@ async fn run() -> anyhow::Result<()> {
                     let id = args.next("a task")?;
                     let close = args.flag("--close");
                     let share = args.flag("--share");
+                    let see = args.opt("--app")?.unwrap_or_default();
                     let port = args.rest.first().map(|p| p.parse::<u16>().context("which port? a number")).transpose()?;
                     let Response::Tasks { tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
                     let task = Some(one_task(&tasks, &id)?.id.clone());
                     let mut waits = 0;
                     loop {
-                        match client.request(Request::AppLink { task: task.clone(), session: None, port, close, edits: !share, routes: Vec::new(), see: String::new() }).await? {
-                            Response::AppLink { url: Some(url), port, running, .. } => println!("{}", linked(&url, port, running)),
+                        match client.request(Request::AppLink { task: task.clone(), session: None, port, close, edits: !share, routes: Vec::new(), see: see.clone() }).await? {
+                            Response::AppLink { url: Some(url), port, running, apps, .. } => {
+                                println!("{}", linked(&url, port, running));
+                                if !apps.is_empty() {
+                                    println!("Also here: {} (--app NAME opens it instead)", apps.join(", "));
+                                }
+                            }
                             Response::AppLink { task: Some(made), .. } if waits < 150 => {
                                 if waits == 0 {
                                     eprintln!("coming up in its own sandbox, as task {made}");

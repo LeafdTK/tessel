@@ -20,7 +20,7 @@ pub struct Found {
 const BLOCK: u16 = 10;
 const SETTLES: Millis = 60_000;
 
-fn is_dev(id: &str) -> bool {
+pub(super) fn is_dev(id: &str) -> bool {
     matches!(id, "dev" | "serve" | "start" | "web" | "app")
 }
 
@@ -85,23 +85,30 @@ impl Hub {
                 }
             }
         }
+        if edits
+            && !close
+            && !see.trim().is_empty()
+            && let Some(answer) = self.other_app(client, task.as_deref(), see)
+        {
+            return Some(Ok(answer));
+        }
         let coming = task.clone().filter(|t| edits && self.tasks.get(t).is_some_and(|t| t.tweaks.is_some() && !t.state.finished() && t.state != TaskState::Review));
         if let Some(task) = &coming
             && !self.placed.contains_key(task)
             && self.tasks[task].session.is_none_or(|s| !self.sessions.contains_key(&s))
         {
-            return Some(Ok(Response::AppLink { url: None, task: Some(task.clone()), port: 0, running: false }));
+            return Some(Ok(Response::AppLink { url: None, task: Some(task.clone()), port: 0, running: false, apps: Vec::new() }));
         }
         if let Some(task) = &task
             && let Some((at, fleet)) = self.placed.get(task).cloned().zip(self.fleet.clone())
         {
             let (answer, heard) = tokio::sync::oneshot::channel();
-            let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port, close, edits, answer });
+            let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port, close, edits, see: see.to_owned(), answer });
             return self.later(client, id, async move {
                 let heard = heard.await.unwrap_or_else(|_| Err("its sandbox is gone".into()));
                 match (heard, coming) {
-                    (Ok(Response::AppLink { url: Some(url), port, running, .. }), task) => Ok(Response::AppLink { url: (running || task.is_none()).then_some(url), task, port, running }),
-                    (Err(_), Some(task)) => Ok(Response::AppLink { url: None, task: Some(task), port: 0, running: false }),
+                    (Ok(Response::AppLink { url: Some(url), port, running, apps, .. }), task) => Ok(Response::AppLink { url: (running || task.is_none()).then_some(url), task, port, running, apps }),
+                    (Err(_), Some(task)) => Ok(Response::AppLink { url: None, task: Some(task), port: 0, running: false, apps: Vec::new() }),
                     (heard, _) => heard,
                 }
             });
@@ -112,7 +119,7 @@ impl Hub {
         };
         let session = live.state.meta.id;
         if close {
-            return Some(self.doors.close(port).map(|_| Response::AppLink { url: None, task: None, port: port.unwrap_or(0), running: false }).map_err(|e| RpcError::new(ErrorCode::Internal, e)));
+            return Some(self.doors.close(port).map(|_| Response::AppLink { url: None, task: None, port: port.unwrap_or(0), running: false, apps: Vec::new() }).map_err(|e| RpcError::new(ErrorCode::Internal, e)));
         }
         let home = self.cfg.paths.home.clone();
         if !routes.is_empty()
@@ -139,19 +146,19 @@ impl Hub {
     pub(super) fn app_found(&mut self, asked: Asked, found: Result<Found, String>) {
         let result = found.and_then(|f| self.app_opened(&asked, f));
         if let Some(task) = asked.tell {
-            let result = match result {
-                Ok(Response::AppLink { url: Some(url), running: true, .. }) => Ok(url),
+            let result = match result.and_then(|r| if self.coming_up(asked.session) { Err("its app is still coming up".into()) } else { Ok(r) }) {
+                Ok(Response::AppLink { url: Some(url), running: true, apps, .. }) => Ok((url, apps)),
                 Err(e) => Err(e),
                 _ => Err("its app isn't answering yet".into()),
             };
             return self.tweak_up(&task, result);
         }
-        let up = matches!(&result, Ok(Response::AppLink { running: true, .. }));
+        let up = matches!(&result, Ok(Response::AppLink { running: true, .. })) && !self.coming_up(asked.session);
         if asked.edits
             && !up
             && let Some(task) = self.still_coming(asked.session)
         {
-            return self.respond(asked.client, asked.id, Ok(Response::AppLink { url: None, task: Some(task), port: 0, running: false }));
+            return self.respond(asked.client, asked.id, Ok(Response::AppLink { url: None, task: Some(task), port: 0, running: false, apps: Vec::new() }));
         }
         let result = result.map_err(|e| RpcError::new(ErrorCode::Conflict, e));
         self.respond(asked.client, asked.id, result);
@@ -171,10 +178,12 @@ impl Hub {
             None => self.start_app(asked)?,
         };
         let bare = found.routes.is_empty() && !asked.edits;
-        let at = self.task_of(asked.session).and_then(|id| self.tasks.get(&id)).and_then(|t| tessel_proto::task::Start::in_page(&t.spec).or_else(|| t.starts.clone())).map(|s| s.at).unwrap_or_default();
+        let start = self.start_of(asked.session).ok().map(|(_, s)| s);
+        let apps = if asked.edits { self.apps_beside(asked.session, start.as_ref()) } else { Vec::new() };
+        let at = start.map(|s| s.at).unwrap_or_default();
         let url = if bare { format!("http://localhost:{port}{at}") } else { super::open_state::at_page(self.doors.open(port, &found.routes, asked.session, asked.edits)?, &at) };
         let task = self.task_of(asked.session).filter(|t| self.tasks.get(t).is_some_and(|t| t.tweaks.is_some()));
-        Ok(Response::AppLink { url: Some(url), task, port, running: found.running })
+        Ok(Response::AppLink { url: Some(url), task, port, running: found.running, apps })
     }
 
     fn start_app(&mut self, asked: &Asked) -> Result<u16, String> {
@@ -190,11 +199,11 @@ impl Hub {
         self.start_of(session).is_ok_and(|(_, s)| self.running_it(session, &s.run).is_some())
     }
 
-    fn running_it(&self, session: SessionId, run: &str) -> Option<TermId> {
+    pub(super) fn running_it(&self, session: SessionId, run: &str) -> Option<TermId> {
         self.terms.iter().find(|(_, t)| t.info.session == Some(session) && t.info.exited.is_none() && t.info.command.first().is_some_and(|c| c == run)).map(|(id, _)| *id)
     }
 
-    fn start_of(&self, session: SessionId) -> Result<(String, tessel_proto::task::Start), String> {
+    pub(super) fn start_of(&self, session: SessionId) -> Result<(String, tessel_proto::task::Start), String> {
         let live = self.sessions.get(&session).ok_or("its workspace is gone")?;
         let cwd = live.state.meta.cwd.clone();
         let root = live.state.meta.worktree.as_ref().map_or_else(|| cwd.clone(), |w| w.repo.clone());

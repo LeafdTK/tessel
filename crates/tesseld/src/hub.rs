@@ -137,7 +137,7 @@ pub enum HubMsg {
     RepoMade { client: ClientId, id: u64, name: String, result: Result<(String, String), RpcError> },
     Page { session: SessionId, said: serde_json::Value, answer: tokio::sync::oneshot::Sender<serde_json::Value> },
     Linked { wants: files_state::Wants, routes: Result<std::collections::BTreeMap<u16, String>, String> },
-    TweakUp { task: String, result: Result<String, String> },
+    TweakUp { task: String, result: Result<(String, Vec<String>), String> },
     PageUp { session: SessionId },
     AppFound { asked: door_state::Asked, found: Result<door_state::Found, String> },
     Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },

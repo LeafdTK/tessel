@@ -531,6 +531,21 @@ pub fn hands_on(spec: &str) -> bool {
     spec.starts_with(FROM_ITS_PAGE)
 }
 
+const TO_SEE: &str = "They want to see: ";
+
+pub fn other_apps(apps: &[String]) -> String {
+    if apps.is_empty() { String::new() } else { format!("\nThis repository also opens: {}. When one of those is what they mean, ask for the link again with its name as text, before you give them this one.", apps.join(", ")) }
+}
+
+pub fn to_see(see: &str) -> String {
+    let see = see.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect::<String>();
+    if see.is_empty() { see } else { format!("\n\n{TO_SEE}{see}") }
+}
+
+pub fn wants_to_see(spec: &str) -> Option<&str> {
+    hands_on(spec).then(|| spec.split("\n\n").skip(1).take(2).find_map(|p| p.strip_prefix(TO_SEE)))?
+}
+
 const STARTS_WITH: &str = "Start it with: ";
 const LOOK_AT: &str = "Look at: ";
 const LONGEST_START: usize = 600;
@@ -652,6 +667,8 @@ mod owns_tests {
         assert_eq!(Start::in_page("Start it with: pnpm dev"), None, "only on a page");
         assert_eq!(Start::read("pnpm dev\n//evil.example").unwrap().at, "");
         assert_eq!(Start::read("\n \n"), None);
+        let asked = format!("{HANDS_ON}\n\nStart it with: x{}\n\nWhat's on it", super::to_see("the  library's\ndocs"));
+        assert_eq!(super::wants_to_see(&asked), Some("the library's docs"));
         assert!(hands_on("The person changes this app from its own page: they open it in their browser. Get it running now."), "pages opened before still count");
     }
 }

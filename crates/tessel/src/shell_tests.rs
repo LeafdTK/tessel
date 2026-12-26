@@ -4762,7 +4762,7 @@ fn a_tasks_app_opens_from_its_page_and_its_link_can_be_copied(cx: &mut TestAppCo
     rig.click(cx, "task-app-copy-gb06");
     assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "app.link", req: Request::AppLink { task: Some(id), close: false, .. } } if id == "gb06")));
     assert!(!rig.exists(cx, "task-app-open-gb06"), "asked once, not twice");
-    let link = Response::AppLink { url: Some("https://sb-x.vercel.run/?tessel=k".into()), task: None, port: 41000, running: true };
+    let link = Response::AppLink { url: Some("https://sb-x.vercel.run/?tessel=k".into()), task: None, port: 41000, running: true, apps: vec![] };
     rig.feed(cx, vec![UiEvent::Answer { tag: "app.link", result: Ok(link) }]);
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("https://sb-x.vercel.run/?tessel=k"));
     rig.click(cx, "task-app-open-gb06");
@@ -4787,7 +4787,7 @@ fn finished_work_with_a_screen_opens_to_be_changed_once_its_app_answers(cx: &mut
     rig.click(cx, "task-app-open-gb06");
     let asked = |rig: &mut Rig, of: &str| rig.asked().iter().any(|c| matches!(c, Cmd::Ask { tag: "app.link", req: Request::AppLink { task: Some(id), edits: true, .. } } if id == of));
     assert!(asked(&mut rig, "gb06"));
-    let coming = Response::AppLink { url: None, task: Some("made1".into()), port: 0, running: false };
+    let coming = Response::AppLink { url: None, task: Some("made1".into()), port: 0, running: false, apps: vec![] };
     rig.feed(cx, vec![UiEvent::Answer { tag: "app.link", result: Ok(coming) }]);
     assert!(!rig.exists(cx, "task-app-open-gb06") && !asked(&mut rig, "made1"), "it's on its way");
     cx.executor().advance_clock(std::time::Duration::from_secs(5));

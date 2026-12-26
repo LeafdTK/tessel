@@ -147,7 +147,7 @@ fn still_ahead(repo: &Path, branch: &str, going: bool) -> bool {
 
 impl Up {
     pub fn now() -> Up {
-        Up { since: now_ms(), asked: 0 }
+        Up { since: now_ms(), asked: now_ms() }
     }
 }
 
@@ -374,8 +374,9 @@ impl Hub {
     }
 
     pub(super) fn tweak(&mut self, id: &str, by: Option<SessionId>, see: &str) -> Result<String, RpcError> {
+        let open = self.tweak_of(id).map(|t| t.id.clone());
         let made = self.tweak_made(id, None, see)?;
-        if let Some(t) = self.tasks.get_mut(&made).filter(|_| by.is_some()) {
+        if let Some(t) = self.tasks.get_mut(&made).filter(|_| by.is_some() && open.as_ref() != Some(&made)) {
             t.filed_by = by;
             self.tweaks_up.insert(made.clone(), Up::now());
             self.task_saved(&made);
@@ -404,11 +405,11 @@ impl Hub {
             }
             if let Some((at, fleet)) = self.placed.get(&id).cloned().zip(self.fleet.clone()) {
                 let (answer, heard) = tokio::sync::oneshot::channel();
-                let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port: None, close: false, edits: true, answer });
+                let _ = fleet.send(crate::workers::Cmd::Link { worker: at.worker, remote: at.remote, port: None, close: false, edits: true, see: String::new(), answer });
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     let result = match heard.await {
-                        Ok(Ok(Response::AppLink { url: Some(url), running: true, .. })) => Ok(url),
+                        Ok(Ok(Response::AppLink { url: Some(url), running: true, apps, .. })) => Ok((url, apps)),
                         Ok(Err(e)) => Err(e),
                         _ => Err("its app isn't answering yet".into()),
                     };
@@ -420,11 +421,11 @@ impl Hub {
         }
     }
 
-    pub(super) fn tweak_up(&mut self, id: &str, result: Result<String, String>) {
+    pub(super) fn tweak_up(&mut self, id: &str, result: Result<(String, Vec<String>), String>) {
         let Some(since) = self.tweaks_up.get(id).map(|u| u.since) else { return };
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let (dm, chat) = match (&result, now_ms().saturating_sub(since) > COMES_UP) {
-            (Ok(url), _) => (format!("<{url}|Open it> to look around and change things right on the page. Press Done there when you like it."), format!("The page for “{}” is up: {url}\n\nGive them that link exactly as it is, in one line. They change things right on it and press Done when they like it.", t.title)),
+            (Ok((url, apps)), _) => (format!("<{url}|Open it> to look around and change things right on the page. Press Done there when you like it."), format!("The page for “{}” is up: {url}\n\nGive them that link exactly as it is, in one line. They change things right on it and press Done when they like it.{}", t.title, tessel_proto::task::other_apps(apps))),
             (Err(e), true) => (format!("The page for {} didn't come up: {e}", t.title), format!("The page for “{}” didn't come up: {e}\n\nTell them in a line, and what you'd do about it.", t.title)),
             _ => return,
         };
@@ -463,10 +464,9 @@ impl Hub {
         let branch = gathered.or_else(|| said_branch(&t).or_else(|| said_branch(goal?)).filter(|b| still_ahead(Path::new(&t.repo), b, goal.unwrap_or(&t).state == TaskState::Planned))).or_else(|| t.branch.clone().filter(|_| !t.plan && !merged && t.pr.is_some()));
         let about = [t.about.clone().unwrap_or_default(), t.summary.clone().unwrap_or_default()].into_iter().map(|s| s.trim().chars().take(1500).collect::<String>()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         let start = self.known_start(&id).map(|s| format!("\n\n{}", s.told())).unwrap_or_default();
-        let see = see.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect::<String>();
-        let see = if see.is_empty() { see } else { format!("They want to see: {see}\n\n") };
+        let see = tessel_proto::task::to_see(see);
         let (title, plain, spec) = match download {
-            None => (named("Changes to", &t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}{start}\n\nWhat's on it is “{}”. {see}{about}", tessel_proto::task::HANDS_ON, t.title)),
+            None => (named("Changes to", &t.title), format!("You change {} on the page itself, as you look at it.", t.title), format!("{}{start}{see}\n\nWhat's on it is “{}”. {about}", tessel_proto::task::HANDS_ON, t.title)),
             Some(note) => {
                 let note = if note.trim().is_empty() { String::new() } else { format!("\n\nThey said: {}", note.trim()) };
                 (named("Download of", &t.title), format!("You get {} as a file to open on your computer.", t.title), format!("{}{note}\n\nWhat it's for is “{}”. {about}", tessel_proto::task::BUILDS, t.title))

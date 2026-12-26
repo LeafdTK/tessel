@@ -1375,6 +1375,8 @@ pub enum Response {
         port: u16,
         #[serde(default)]
         running: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        apps: Vec<String>,
     },
     Lessons {
         lessons: Vec<crate::task::Lesson>,
