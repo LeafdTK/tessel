@@ -3,6 +3,7 @@ use serde_json::Value;
 use tessel_proto::activity::COMMAND_IN_A_ROW;
 
 const TALL: f32 = 330.;
+const TALL_OF_SEVERAL: f32 = 160.;
 const LONGEST: usize = 20_000;
 
 pub(crate) fn told_whole(s: &SessionSummary) -> bool {
@@ -90,17 +91,18 @@ pub(super) fn title(req: &PermissionRequest) -> (String, String) {
     (kind, what)
 }
 
-pub(super) fn whole_el(ix: usize, req: &PermissionRequest, at: &gpui::ScrollHandle, p: &Palette) -> Option<AnyElement> {
+pub(super) fn whole_el(ix: usize, several: bool, req: &PermissionRequest, at: &gpui::ScrollHandle, p: &Palette) -> Option<AnyElement> {
     let parts = parts(&req.tool, &req.input);
     if parts.is_empty() {
         return None;
     }
-    let more = if at.bounds().size.height > px(0.) { at.max_offset().y + at.offset().y > px(4.) } else { height(&parts) > TALL };
+    let tall = if several { TALL_OF_SEVERAL } else { TALL };
+    let more = if at.bounds().size.height > px(0.) { at.max_offset().y + at.offset().y > px(4.) } else { height(&parts) > tall };
     let tile = v_flex()
         .id(SharedString::from(format!("ask-whole-{ix}")))
         .test_support()
         .w_full()
-        .max_h(px(TALL))
+        .max_h(px(tall))
         .overflow_y_scroll()
         .track_scroll(at)
         .px(px(10.))

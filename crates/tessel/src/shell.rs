@@ -2901,7 +2901,7 @@ impl Shell {
     /// the composer so it is always in the same place.
     fn prompt_cards(&self, pending: &[PermissionRequest], cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
-        let mut col = v_flex().w_full().pb_2().gap_2();
+        let mut col = v_flex().w_full().gap_2();
         for (ix, req) in pending.iter().enumerate() {
             // orchard's card: raised on a hairline, a soft shadow; what it needs from
             // you is said by the blue dot and the words, not by a coloured frame.
@@ -2981,7 +2981,7 @@ impl Shell {
                     .child(
                         ask_head(&p, kind).child(div().min_w_0().truncate().text_color(p.secondary).child(what)),
                     )
-                    .children(asks::whole_el(ix, req, self.ask_scrolls.borrow_mut().entry(req.request_id.clone()).or_default(), &p))
+                    .children(asks::whole_el(ix, pending.len() > 1, req, self.ask_scrolls.borrow_mut().entry(req.request_id.clone()).or_default(), &p))
                     .children(self.always_el(ix, req, cx))
                     .child(
                         ask_foot()
@@ -2996,7 +2996,7 @@ impl Shell {
             col = col.child(card);
         }
         let room = (self.viewport.1 - ASKS_LEAVE).max(ASKS_LEAST);
-        div().id("asks").test_support().w_full().max_h(px(room)).overflow_y_scroll().child(col).into_any_element()
+        div().w_full().pb_2().child(div().id("asks").test_support().w_full().max_h(px(room)).overflow_y_scroll().child(col)).into_any_element()
     }
 
     /// advance everything that is moving. returns true while anything still is.
