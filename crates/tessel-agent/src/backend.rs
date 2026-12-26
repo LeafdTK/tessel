@@ -132,6 +132,13 @@ pub struct Job {
     pub minutes: u64,
     pub env: Vec<(String, String)>,
     pub lean: Option<tessel_proto::LeanSetup>,
+    pub after: Option<Heard>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub session: String,
+    pub cost_usd: f64,
 }
 
 impl Job {
@@ -148,6 +155,7 @@ impl Job {
             minutes: 15,
             env: Vec::new(),
             lean: None,
+            after: None,
         }
     }
 }
@@ -157,6 +165,7 @@ pub struct Reviewed {
     pub text: String,
     pub cost_usd: f64,
     pub usage: tessel_proto::TurnUsage,
+    pub session: String,
 }
 
 pub struct Spawned {
@@ -181,6 +190,9 @@ pub trait Backend: Send + Sync + 'static {
     fn job(&self, job: Job) -> Pin<Box<dyn Future<Output = anyhow::Result<Reviewed>> + Send>> {
         let _ = job;
         Box::pin(async { anyhow::bail!("this agent can't review") })
+    }
+    fn carries_on(&self) -> bool {
+        false
     }
     fn own_servers(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<Vec<OwnServer>>> + Send>> {
         Box::pin(async { Ok(Vec::new()) })

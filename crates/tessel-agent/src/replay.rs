@@ -30,6 +30,8 @@ pub struct ReplayBackend {
     pub reviews: Arc<Mutex<Vec<(String, String)>>>,
     pub jobs: Arc<Mutex<Vec<(String, bool, Vec<std::path::PathBuf>, bool)>>>,
     again: bool,
+    pub shares: Arc<AtomicBool>,
+    pub carried: Arc<Mutex<Vec<(String, Option<String>)>>>,
 }
 
 impl ReplayBackend {
@@ -45,6 +47,8 @@ impl ReplayBackend {
             reviews: Default::default(),
             jobs: Default::default(),
             again: false,
+            shares: Default::default(),
+            carried: Default::default(),
         }
     }
 
@@ -68,10 +72,16 @@ impl Backend for ReplayBackend {
 
     fn job(&self, job: crate::backend::Job) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<crate::backend::Reviewed>> + Send>> {
         let prompt = job.prompt;
+        self.carried.lock().unwrap().push((prompt.clone(), job.after.map(|h| h.session)));
+        let session = format!("job-{}", self.carried.lock().unwrap().len());
         let answer = self.reviews.lock().unwrap().iter().find(|(key, _)| prompt.contains(key.as_str())).map(|(_, a)| a.clone()).unwrap_or_else(|| "```json\n[]\n```".into());
         self.jobs.lock().unwrap().push((job.tools, job.act, job.dirs, job.sandbox.is_some()));
         self.asked.lock().unwrap().push((prompt, job.model));
-        Box::pin(async move { Ok(crate::backend::Reviewed { text: answer, cost_usd: 0.01, usage: tessel_proto::TurnUsage { input: 10, output: 5, cache_read: 0, cache_write: 0 } }) })
+        Box::pin(async move { Ok(crate::backend::Reviewed { text: answer, cost_usd: 0.01, usage: tessel_proto::TurnUsage { input: 10, output: 5, cache_read: 0, cache_write: 0 }, session }) })
+    }
+
+    fn carries_on(&self) -> bool {
+        self.shares.load(Ordering::SeqCst)
     }
 
     fn models(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<tessel_proto::Catalog>> + Send>> {

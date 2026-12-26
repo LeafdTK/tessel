@@ -2126,6 +2126,41 @@ async fn a_change_is_proved_against_the_house_rules_and_a_failed_proof_holds_the
 }
 
 #[tokio::test]
+async fn a_panel_reads_the_change_once_and_each_reviewer_only_hears_what_to_look_for() {
+    let d = Daemon::start(&["plain"]).await;
+    let repo = d.cfg.paths.home.join("repo");
+    std::fs::create_dir_all(repo.join(".tessel")).unwrap();
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    std::fs::write(repo.join(".tessel/settings.toml"), "[proof]\nverify = \"true\"\nlenses = [\"security\", \"correctness\"]\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["add", "-A"], &["commit", "-q", "-m", "feat: start"]] {
+        git(&repo, args);
+    }
+    d.backend.reviews.lock().unwrap().push(("one thing only: security".to_owned(), "```json\n[{\"file\":\"a.txt\",\"line\":1,\"severity\":\"block\",\"title\":\"Anyone can read it\",\"why\":\"no check\"}]\n```".to_owned()));
+    std::fs::write(repo.join("a.txt"), "only this line changed\n").unwrap();
+    let (c, _) = d.client().await;
+    let s = create(&c, &repo.to_string_lossy(), None).await;
+    for shares in [true, false] {
+        d.backend.shares.store(shares, std::sync::atomic::Ordering::SeqCst);
+        d.backend.carried.lock().unwrap().clear();
+        c.request(Request::ProofRun { session: s.id, anyway: false }).await.unwrap();
+        let p = until(&c, s.id, "proved", |s| s.proof.as_ref().is_some_and(|p| p.verdict.done())).await.proof.unwrap();
+        assert!(p.reviewers.iter().all(|r| r.error.is_none()) && p.reviewers.len() == 3, "{:?}", p.reviewers);
+        let asked = d.backend.carried.lock().unwrap().clone();
+        let (whole, short): (Vec<_>, Vec<_>) = asked.into_iter().partition(|(q, _)| q.contains("only this line changed"));
+        if shares {
+            assert_eq!(whole.len(), 1, "the change is sent once");
+            assert!(whole[0].0.ends_with("reply with only: ok\n") && whole[0].1.is_none());
+            assert_eq!(short.len(), 3, "two reviewers and the recheck");
+            assert!(short.iter().all(|(q, after)| after.as_deref() == Some("job-1") && q.contains("## What to look for")), "{short:?}");
+        } else {
+            assert_eq!((whole.len(), short.len()), (3, 0), "an agent that can't carry on gets all of it each time");
+            assert!(whole.iter().all(|(q, after)| after.is_none() && q.contains("## What to look for")));
+        }
+        std::fs::write(repo.join("a.txt"), "again only this line changed\n").unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_failing_check_stops_a_proof_before_any_reviewer_is_paid_for() {
     use tessel_proto::proof::Verdict;
     let d = Daemon::start(&["plain"]).await;
@@ -2144,7 +2179,7 @@ async fn a_failing_check_stops_a_proof_before_any_reviewer_is_paid_for() {
     assert_eq!(p.verdict, Verdict::Failed);
     assert!(p.verify[0].output.contains("error: it broke"));
     assert!(p.reviewers.is_empty() && p.cost_usd == 0.0);
-    assert!(!d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("reviewing a change")), "no reviewer was asked");
+    assert!(!d.backend.asked.lock().unwrap().iter().any(|(q, _)| q.contains("about to review a change")), "no reviewer was asked");
 }
 
 #[tokio::test]
@@ -2216,7 +2251,7 @@ async fn a_repository_that_opts_in_is_proved_after_each_turn_but_never_twice_for
     let (c, _) = d.client().await;
     let s = create(&c, &repo.to_string_lossy(), Some("change it")).await;
     let first = until(&c, s.id, "proved by itself", |s| s.proof.as_ref().is_some_and(|p| p.verdict.done())).await.proof.unwrap();
-    let reviews = || d.backend.asked.lock().unwrap().iter().filter(|(q, _)| q.contains("reviewing a change")).count();
+    let reviews = || d.backend.asked.lock().unwrap().iter().filter(|(q, _)| q.contains("about to review a change")).count();
     assert_eq!(reviews(), 1);
 
     c.request(Request::SessionSend { cmd_id: Uuid::new_v4(), session: s.id, text: "anything else?".into(), attachments: vec![], queue: false }).await.unwrap();

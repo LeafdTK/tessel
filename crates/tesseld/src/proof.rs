@@ -466,19 +466,8 @@ fn lens_brief(lens: &str) -> &'static str {
     }
 }
 
-pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Rule], knowledge: &[&Knowledge], guidance: &[String], cap: usize) -> String {
-    let mut p = match lenses {
-        [one] => format!("You are reviewing a change for one thing only: {one}.\n{}\n", lens_brief(one)),
-        many => {
-            let mut p = format!("You are reviewing a change for these things: {}.\n", many.join(", "));
-            for l in many {
-                p.push_str(&format!("\n- {l}: {}", lens_brief(l)));
-            }
-            p.push('\n');
-            p
-        }
-    };
-    p.push_str("\nSomebody else made this change and you haven't seen it before: go by the code, not by what anyone says it does.\n");
+pub fn review_context(ask: &Ask, change: &Change, knowledge: &[&Knowledge], guidance: &[String], cap: usize) -> String {
+    let mut p = String::from("You are about to review a change to this repository. Somebody else made it and you haven't seen it before: go by the code, not by what anyone says it does.\n");
     p.push_str("\nYou can read any file in this repository (Read, Grep, Glob). You can't change anything. Read only what you need.\n");
     p.push_str(&format!("\n## What was asked\n{}\n", ask.goal));
     for s in ask.said.iter().take(4) {
@@ -493,6 +482,25 @@ pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Ru
             p.push_str(&format!("\n### {} ({})\n{}\n", k.title, k.path, k.body.chars().take(6000).collect::<String>()));
         }
     }
+    let diff = cut_diff(&change.diff, cap);
+    p.push_str(&format!("\n## The change ({} files)\n```diff\n{diff}\n```\n", change.paths.len()));
+    p
+}
+
+const HEAR_IT_FIRST: &str = "\nWhat to look for comes next. Read no files yet, and reply with only: ok\n";
+
+pub fn review_prompt(lenses: &[String], rules: &[&Rule]) -> String {
+    let mut p = match lenses {
+        [one] => format!("\n## What to look for\nReview the change above for one thing only: {one}.\n{}\n", lens_brief(one)),
+        many => {
+            let mut p = format!("\n## What to look for\nReview the change above for these things: {}.\n", many.join(", "));
+            for l in many {
+                p.push_str(&format!("\n- {l}: {}", lens_brief(l)));
+            }
+            p.push('\n');
+            p
+        }
+    };
     let judged: Vec<&&Rule> = rules.iter().filter(|r| r.check == Check::Judge).collect();
     if !judged.is_empty() {
         p.push_str("\n## House rules\nThey apply to the lines this change adds or edits (the + lines). Code that was already there isn't this change's problem, even in a file it touches.\n");
@@ -505,8 +513,6 @@ pub fn review_prompt(lenses: &[String], ask: &Ask, change: &Change, rules: &[&Ru
             p.push_str(&format!("\n### `{}` ({sev}): {}\n{}\n", r.id, r.title, r.body.chars().take(4000).collect::<String>()));
         }
     }
-    let diff = cut_diff(&change.diff, cap);
-    p.push_str(&format!("\n## The change ({} files)\n```diff\n{diff}\n```\n", change.paths.len()));
     p.push_str(
         "\n## Answer\nEnd with a JSON array in a ```json block, and nothing after it. One object per problem:\n\
 {\"lens\": \"which of the things above\", \"file\": \"path as in the diff\", \"line\": 42, \"severity\": \"block\" | \"warn\" | \"note\", \"rule\": \"rule id or null\", \"title\": \"under 80 characters\", \"why\": \"the evidence: what goes wrong, and when\"}\n\
@@ -516,9 +522,9 @@ Every problem cites a file and a line in the new code. No style preferences unle
     p
 }
 
-pub fn recheck_prompt(change: &Change, findings: &[Finding], cap: usize) -> String {
+pub fn recheck_prompt(findings: &[Finding]) -> String {
     let mut p = String::from(
-        "Other reviewers reported the problems below in a change. Check each one against the code (Read, Grep, Glob; you can't change anything). \
+        "\n## What to look for\nOther reviewers reported the problems below in the change above. Check each one against the code (Read, Grep, Glob; you can't change anything). \
 For each, decide whether the claim is true: does the code really behave the way they say? Refute it only when the code shows the claim is wrong (it misreads the code, the case can't happen, or something else already handles it). Don't refute something because it seems small: lower its severity instead. Refute anything about code this change didn't add or edit.\n\n## Reported\n",
     );
     for (n, f) in findings.iter().enumerate() {
@@ -531,10 +537,51 @@ For each, decide whether the claim is true: does the code really behave the way 
             f.why
         ));
     }
-    let diff = cut_diff(&change.diff, cap / 2);
-    p.push_str(&format!("\n## The change\n```diff\n{diff}\n```\n"));
     p.push_str("\n## Answer\nEnd with a JSON array in a ```json block: one {\"n\": 0, \"real\": true, \"severity\": \"block\" | \"warn\" | \"note\", \"note\": \"why\"} per reported problem.\n");
     p
+}
+
+#[derive(Clone)]
+struct Briefed {
+    backend: Arc<dyn Backend>,
+    ws: PathBuf,
+    model: String,
+    lean: Option<tessel_proto::LeanSetup>,
+    context: String,
+    heard: Option<tessel_agent::backend::Heard>,
+}
+
+const GONE_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+impl Briefed {
+    fn job(&self, prompt: String) -> tessel_agent::backend::Job {
+        tessel_agent::backend::Job { lean: self.lean.clone(), ..tessel_agent::backend::Job::review(prompt, self.ws.clone(), &self.model) }
+    }
+
+    async fn hear(&mut self, out: &mut Part) {
+        if !self.backend.carries_on() {
+            return;
+        }
+        match self.backend.job(self.job(format!("{}{HEAR_IT_FIRST}", self.context))).await {
+            Ok(r) => {
+                out.cost += r.cost_usd;
+                out.tokens.add(&r.usage);
+                self.heard = (!r.session.is_empty()).then_some(tessel_agent::backend::Heard { session: r.session, cost_usd: r.cost_usd });
+            }
+            Err(e) => eprintln!("tesseld: every reviewer reads the change for itself: {e:#}"),
+        }
+    }
+
+    async fn ask(&self, what: String) -> anyhow::Result<tessel_agent::backend::Reviewed> {
+        if self.heard.is_some() {
+            let start = Instant::now();
+            match self.backend.job(tessel_agent::backend::Job { after: self.heard.clone(), ..self.job(what.clone()) }).await {
+                Err(e) if start.elapsed() < GONE_WITHIN => eprintln!("tesseld: a reviewer starts over with the whole change: {e:#}"),
+                got => return got,
+            }
+        }
+        self.backend.job(self.job(format!("{}{what}", self.context))).await
+    }
 }
 
 pub fn json_tail(text: &str) -> Option<serde_json::Value> {
@@ -925,6 +972,7 @@ pub async fn try_scenario(backend: &Arc<dyn Backend>, ws: &Path, root: &Path, pl
         minutes: 15,
         env: crate::worktree::shared_build(ws, root),
         lean: places.test_lean.clone(),
+        after: None,
     };
     let got = backend.job(job).await;
     put_back(ws, &before).await;
@@ -1342,6 +1390,7 @@ async fn try_items(w: &Work<'_>, items: &[tessel_proto::task::Accept], shots: &P
         minutes: 25,
         env,
         lean: w.places.test_lean.clone(),
+        after: None,
     };
     let got = w.backend.job(job).await;
     put_back(w.ws, &before).await;
@@ -1373,19 +1422,23 @@ async fn read_it(w: &Work<'_>, applying: &[Rule], knowledge: &[Knowledge], guida
     };
     let order: Vec<String> = calls.iter().flatten().cloned().collect();
     let rule_ids: Vec<String> = applying.iter().map(|r| r.id.clone()).collect();
+    let know_refs: Vec<&Knowledge> = knowledge.iter().collect();
+    let context = review_context(w.ask, change, &know_refs, guidance, places.diff_cap());
+    let mut panel = Briefed { backend: w.backend.clone(), ws: w.ws.to_path_buf(), model, lean: places.check_lean.clone(), context, heard: None };
+    if calls.len() > 1 {
+        panel.hear(&mut out).await;
+    }
     let mut reviewers = tokio::task::JoinSet::new();
     for lenses in calls {
         let rule_refs: Vec<&Rule> = applying
             .iter()
             .filter(|r| lenses.iter().any(|l| l == "rules") || (r.check == Check::Judge && r.severity == Severity::Block && lenses.iter().any(|l| l == "security")))
             .collect();
-        let know_refs: Vec<&Knowledge> = knowledge.iter().collect();
-        let prompt = review_prompt(&lenses, w.ask, change, &rule_refs, &know_refs, guidance, places.diff_cap());
-        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(prompt, w.ws.to_path_buf(), &model) };
-        let (b, changed, ids) = (w.backend.clone(), change.paths.clone(), rule_ids.clone());
+        let what = review_prompt(&lenses, &rule_refs);
+        let (panel, changed, ids) = (panel.clone(), change.paths.clone(), rule_ids.clone());
         reviewers.spawn(async move {
             let start = Instant::now();
-            let got = b.job(job).await;
+            let got = panel.ask(what).await;
             let ms = start.elapsed().as_millis() as u64;
             let lens = lenses.join(" · ");
             match got {
@@ -1414,8 +1467,7 @@ async fn read_it(w: &Work<'_>, applying: &[Rule], knowledge: &[Knowledge], guida
     if !weighty.is_empty() {
         let start = Instant::now();
         let mut checking: Vec<Finding> = weighty.iter().map(|&i| found[i].clone()).collect();
-        let job = tessel_agent::backend::Job { lean: places.check_lean.clone(), ..tessel_agent::backend::Job::review(recheck_prompt(change, &checking, places.diff_cap()), w.ws.to_path_buf(), &model) };
-        match w.backend.job(job).await {
+        match panel.ask(recheck_prompt(&checking)).await {
             Ok(r) => {
                 out.tokens.add(&r.usage);
                 apply_recheck(&mut checking, &r.text);
@@ -1587,7 +1639,7 @@ mod tests {
         let change = |changed: usize, paths: &[&str]| Change { changed, paths: paths.iter().map(|p| (*p).to_owned()).collect(), ..Default::default() };
         let small = change(12, &["src/list.rs"]);
         assert_eq!(panel(&cfg(None), &small, false), vec![vec!["correctness".to_owned(), "security".to_owned(), "scope".to_owned()]], "a small change is one reviewer, who looks at security too");
-        let asked = review_prompt(&panel(&cfg(None), &small, false)[0], &Ask::default(), &small, &[], &[], &[], 1000);
+        let asked = format!("{}{}", review_context(&Ask::default(), &small, &[], &[], 1000), review_prompt(&panel(&cfg(None), &small, false)[0], &[]));
         for look in ["missing authorization", "injection", "secrets", "untrusted input", "private data", "you haven't seen it before"] {
             assert!(asked.contains(look), "{look}: {asked}");
         }

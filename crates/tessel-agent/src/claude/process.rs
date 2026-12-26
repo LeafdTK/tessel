@@ -331,6 +331,9 @@ impl ClaudeBackend {
         if let Some(effort) = job.lean.as_ref().and_then(|l| l.effort.as_ref()) {
             args.extend(["--effort".into(), effort.clone()]);
         }
+        if let Some(heard) = &job.after {
+            args.extend(["--resume".into(), heard.session.clone(), "--fork-session".into()]);
+        }
         if job.act {
             args.extend(["--permission-mode".into(), "bypassPermissions".into()]);
         }
@@ -356,6 +359,11 @@ impl ClaudeBackend {
         let servers = serde_json::Value::Object(all);
         vec![wire::mcp_set_servers("tessel-tools", &servers).to_string()]
     }
+}
+
+pub fn own_cost(result: &serde_json::Value, before: f64) -> f64 {
+    let all = result.get("total_cost_usd").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+    if all >= before { all - before } else { all }
 }
 
 pub fn usage_of(result: &serde_json::Value) -> tessel_proto::TurnUsage {
@@ -475,7 +483,10 @@ impl Backend for ClaudeBackend {
             }
             cmd.envs(super::lean::env());
         }
-        let (prompt, minutes) = (job.prompt, job.minutes.max(1));
+        if !job.act {
+            cmd.env(super::lean::CACHE_FOR.0, super::lean::CACHE_FOR.1);
+        }
+        let (prompt, minutes, before) = (job.prompt, job.minutes.max(1), job.after.map_or(0.0, |h| h.cost_usd));
         Box::pin(async move {
             let mut child = cmd.spawn().context("could not start the agent")?;
             let mut stdin = child.stdin.take().context("no stdin")?;
@@ -489,8 +500,13 @@ impl Backend for ClaudeBackend {
             if v.get("is_error").and_then(serde_json::Value::as_bool) == Some(true) {
                 anyhow::bail!("the agent failed: {text}");
             }
-            Ok(crate::backend::Reviewed { text, cost_usd: v.get("total_cost_usd").and_then(serde_json::Value::as_f64).unwrap_or(0.0), usage: usage_of(&v) })
+            let session = v.get("session_id").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+            Ok(crate::backend::Reviewed { text, cost_usd: own_cost(&v, before), usage: usage_of(&v), session })
         })
+    }
+
+    fn carries_on(&self) -> bool {
+        true
     }
 
     fn models(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<tessel_proto::Catalog>> + Send>> {
@@ -1163,6 +1179,19 @@ mod tests {
         assert_eq!(value_of(&review, "--tools"), Some("Read,Grep,Glob"));
         let off = tessel_proto::DaemonSettings { lean: false, ..Default::default() };
         assert!(off.lean_for("build").is_none(), "lean can be turned off");
+    }
+
+    #[test]
+    fn a_job_can_carry_on_from_what_another_one_was_told() {
+        let backend = ClaudeBackend { program: "claude".into(), env: None, extra_args: vec![] };
+        let job = crate::backend::Job::review("p".into(), "/tmp".into(), "sonnet");
+        let alone = backend.job_args(&job);
+        assert!(!alone.iter().any(|a| a == "--resume" || a == "--fork-session"));
+        let after = backend.job_args(&crate::backend::Job { after: Some(crate::backend::Heard { session: "abc".into(), cost_usd: 0.2 }), ..job });
+        assert!(after.windows(3).any(|w| w == ["--resume", "abc", "--fork-session"]));
+        assert_eq!(after.iter().filter(|a| !["--resume", "abc", "--fork-session"].contains(&a.as_str())).cloned().collect::<Vec<_>>(), alone, "anything else that differs would read it all again");
+        let cost = |all: f64| own_cost(&serde_json::json!({"total_cost_usd": all}), 0.2);
+        assert!((cost(0.25) - 0.05).abs() < 1e-9 && (cost(0.05) - 0.05).abs() < 1e-9, "what it carried on from is only counted once");
     }
 
     #[test]
