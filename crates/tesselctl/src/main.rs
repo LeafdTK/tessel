@@ -254,6 +254,10 @@ global: --no-start   do not start a daemon if none is running
         --host HOST  talk to a host's daemon instead of this machine's (also $TESSEL_HOST)
 env:    TESSEL_HOME  which daemon (default ~/.tessel)";
 
+fn state_word(t: &tessel_proto::task::Task) -> String {
+    if t.state == tessel_proto::task::TaskState::Landed && t.landed.is_none() && t.pr.is_some() { "pr ready".into() } else { format!("{:?}", t.state).to_lowercase() }
+}
+
 fn main() {
     // as a visual-mode agent's shell prefix: before anything else, so the
     // shells it only passes on cost one exec and nothing more.
@@ -786,7 +790,7 @@ async fn run() -> anyhow::Result<()> {
                 let after = if t.deps.is_empty() { String::new() } else { format!("  after {}", t.deps.join(", ")) };
                 let spent = spent_word(t).map(|w| format!("  {w}")).unwrap_or_default();
                 let due = t.due_ms.filter(|_| !t.state.finished()).map(|d| format!("  due {}", due_word(d))).unwrap_or_default();
-                format!("{}  {:<8} {}{after}{cost}{spent}{due}", t.id, format!("{:?}", t.state).to_lowercase(), t.title)
+                format!("{}  {:<8} {}{after}{cost}{spent}{due}", t.id, state_word(t), t.title)
             };
             let sub = if cmd == "tasks" { "ls".to_owned() } else { args.next("ls, add, events, ready, draft, land, walk, change, choose or drop")? };
             let one = |r: Response| match r {
@@ -1913,7 +1917,7 @@ async fn follow_events(events: &mut Events, json: bool) {
         match ev {
             Event::SessionUpdated { summary } => println!("{}", summary_line(&summary)),
             Event::SessionRemoved { session } => println!("removed {session}"),
-            Event::TaskUpdated { task } => println!("task {} {:?} {}", task.id, task.state, task.title),
+            Event::TaskUpdated { task } => println!("task {} {} {}", task.id, state_word(&task), task.title),
             Event::TaskEvent { entry } => println!("{}", event_line(&entry)),
             Event::ItemUpserted { item, .. } => println!("{}", item_line(&item)),
             Event::ItemDelta { text, .. } => println!("  + {}", one_line(&text, 100)),
@@ -2857,5 +2861,16 @@ mod tests {
         assert_eq!(super::file_spec("/nowhere/a.rs:7"), ("/nowhere/a.rs".into(), Some(7), None));
         assert_eq!(super::file_spec("/nowhere/notes"), ("/nowhere/notes".into(), None, None));
         assert_eq!(super::file_spec("/nowhere/a:b.rs:3"), ("/nowhere/a:b.rs".into(), Some(3), None), "a colon in the name stays in the name");
+    }
+}
+
+#[cfg(test)]
+mod state_words {
+    #[test]
+    fn a_pull_request_that_waits_is_not_landed() {
+        let mut t: tessel_proto::task::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "x", "repo": "/r", "state": "landed", "pr": "https://github.com/a/b/pull/1", "created_ms": 0, "updated_ms": 0})).unwrap();
+        assert_eq!(super::state_word(&t), "pr ready");
+        t.landed = Some("abc".into());
+        assert_eq!(super::state_word(&t), "landed");
     }
 }
