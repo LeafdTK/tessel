@@ -287,6 +287,12 @@ pub struct Ports {
 /// where the blocks start, and how many ports each has.
 const FIRST: u16 = 41000;
 const BLOCK: u16 = 10;
+const LAST: u16 = 49000;
+
+fn nothing_on(block: u16) -> bool {
+    let answers = |at: std::net::SocketAddr| std::net::TcpStream::connect_timeout(&at, std::time::Duration::from_millis(50)).is_ok();
+    (block..block + BLOCK).all(|p| !answers((std::net::Ipv4Addr::LOCALHOST, p).into()) && !answers((std::net::Ipv6Addr::LOCALHOST, p).into()))
+}
 
 impl Ports {
     pub fn load(path: PathBuf) -> Self {
@@ -300,7 +306,7 @@ impl Ports {
             return *p;
         }
         let used: std::collections::BTreeSet<u16> = self.taken.values().copied().collect();
-        let port = (0..).map(|n: u16| FIRST + n * BLOCK).find(|p| !used.contains(p)).unwrap_or(FIRST);
+        let port = (0..).map(|n: u16| FIRST + n * BLOCK).take_while(|p| *p < LAST).find(|p| !used.contains(p) && nothing_on(*p)).unwrap_or(FIRST);
         self.taken.insert(workspace.to_owned(), port);
         self.save();
         port
@@ -396,12 +402,16 @@ mod tests {
         let path = std::env::temp_dir().join(format!("tessel-ports-{}.json", uuid::Uuid::new_v4()));
         let mut ports = Ports::load(path.clone());
         let (a, b) = (ports.of("/w/a"), ports.of("/w/b"));
-        assert_eq!((a, b), (FIRST, FIRST + BLOCK));
+        assert!(a >= FIRST && b >= a + BLOCK, "{a} {b}");
         assert_eq!(Ports::load(path.clone()).of("/w/a"), a, "across restarts");
         ports.release("/w/a");
-        assert_eq!(ports.of("/w/c"), FIRST, "a freed block is used again");
+        let stale = std::net::TcpListener::bind(("127.0.0.1", a + 3)).unwrap();
+        let c = ports.of("/w/c");
+        assert!(c != a && c != b, "something is still running there");
+        drop(stale);
+        assert_eq!(ports.of("/w/d"), a, "a freed block is used again");
         let env = env("/w/b", "/repo", b);
-        assert!(env.contains(&("TESSEL_PORT".into(), "41010".into())) && env.contains(&("TESSEL_WORKSPACE_NAME".into(), "b".into())));
+        assert!(env.contains(&("TESSEL_PORT".into(), b.to_string())) && env.contains(&("TESSEL_WORKSPACE_NAME".into(), "b".into())));
         let _ = std::fs::remove_file(path);
     }
 
