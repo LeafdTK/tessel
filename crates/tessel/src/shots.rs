@@ -120,7 +120,7 @@ fn task(id: &str, title: &str, state: TaskState, session: Option<u128>, note: Op
         session: session.map(sid),
         notes: note.map(|n| vec![TaskNote { at_ms: now() - 30_000, by: "tessel".into(), text: n.into() }]).unwrap_or_default(),
         plan: false,
-        attempts: 0,
+        attempts: 0, troubles: vec![],
         proof_cost_usd: 0.03,
         budget_usd: None,
         risk,

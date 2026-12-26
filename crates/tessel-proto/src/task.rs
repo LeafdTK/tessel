@@ -91,6 +91,8 @@ pub struct Task {
     pub plan: bool,
     #[serde(default)]
     pub attempts: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub troubles: Vec<String>,
     #[serde(default)]
     pub proof_cost_usd: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -263,6 +263,7 @@ pub enum Next {
 }
 
 pub const MOST_ROUNDS: u32 = 2;
+pub const MOST_WHILE_SHRINKING: u32 = 5;
 
 pub const SENT_BACK: &str = "sent back by the reviewer: ";
 pub const ALSO: &str = "the reviewer read it along with the checks and wants more: ";
@@ -336,22 +337,27 @@ pub fn merged_by_someone_later(task: &Task, f: &Factory) -> bool {
     someone_merges_it(task, f) && (task.land.as_deref() == Some("open") || (!f.decides_itself && !f.merge_auto))
 }
 
-pub fn more_rounds(attempts: u32, f: &Factory, fresh: bool) -> bool {
-    let _ = fresh;
-    attempts < f.fix_rounds.min(MOST_ROUNDS)
+pub fn more_rounds(attempts: u32, f: &Factory, shrinking: bool) -> bool {
+    let most = if shrinking && f.fix_rounds > 0 { MOST_WHILE_SHRINKING } else { f.fix_rounds.min(MOST_ROUNDS) };
+    attempts < most
 }
 
-pub fn problems(p: &Proof) -> String {
+pub fn shrinking(before: &[String], now: &[String]) -> bool {
+    !now.is_empty() && now.len() < before.len()
+}
+
+pub fn problems(p: &Proof) -> Vec<String> {
     let mut all: Vec<String> = p.standing().filter(|f| f.severity == tessel_proto::proof::Severity::Block).map(|f| format!("{} {}", f.file.as_deref().unwrap_or(""), f.title)).collect();
     all.extend(p.verify.iter().filter(|v| !v.ok).map(|v| v.command.clone()));
     all.extend(p.tried.iter().filter(|t| !t.ok && !t.broken).map(|t| t.title.clone()));
     all.sort();
-    all.join("\n")
+    all.dedup();
+    all
 }
 
-pub fn after_proof(task: &Task, p: &Proof, f: &Factory, fresh: bool) -> Next {
+pub fn after_proof(task: &Task, p: &Proof, f: &Factory, shrinking: bool) -> Next {
     match p.verdict {
-        Verdict::Failed if more_rounds(task.attempts, f, fresh) && !p.skipped => Next::Fix(format!(
+        Verdict::Failed if more_rounds(task.attempts, f, shrinking) && !p.skipped => Next::Fix(format!(
             "Checking your change found problems. Fix the ones that are real and say in a line which aren't and why, commit, then stop: it's checked again.\n\n{}",
             p.report()
         )),
@@ -864,7 +870,7 @@ mod tests {
             session: None,
             notes: vec![],
             plan: false,
-            attempts: 0,
+            attempts: 0, troubles: vec![],
             proof_cost_usd: 0.0,
             budget_usd: None,
             risk: None,
@@ -1133,12 +1139,17 @@ mod tests {
         let f = Factory { model: None, land: Some(Land::Main), lands: None, auto_land: true, fix_rounds: 2, checkup_ready: true, issues: None, required_checks: Vec::new(), review_rounds: 3, merge_auto: false, risky_auto: false, decides_itself: false, actions_off: false };
         let failed = Proof { verdict: Verdict::Failed, ..Default::default() };
         let mut t = task("a", TaskState::Proving, &[], 0);
-        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(m) if m.contains("Fix the ones that are real")));
+        assert!(matches!(after_proof(&t, &failed, &f, false), Next::Fix(m) if m.contains("Fix the ones that are real")));
         t.attempts = 2;
-        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Review(Some(_))), "two failed attempts: it stops and reports instead of stacking commits");
+        assert!(matches!(after_proof(&t, &failed, &f, false), Next::Review(Some(_))), "two failed attempts: it stops and reports instead of stacking commits");
+        assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(_)), "fewer problems than last time: it's nearly there");
+        let list = |n: usize| (0..n).map(|i| format!("problem {i}")).collect::<Vec<_>>();
+        assert!(shrinking(&list(6), &list(1)) && !shrinking(&list(1), &list(1)) && !shrinking(&list(1), &list(3)) && !shrinking(&[], &list(1)));
+        assert!(!more_rounds(MOST_WHILE_SHRINKING, &f, true), "and even that ends");
+        assert!(!more_rounds(0, &Factory { fix_rounds: 0, ..f.clone() }, true), "a repository that wants none gets none");
         let skipped = Proof { skipped: true, ..failed.clone() };
         t.attempts = 0;
-        assert!(matches!(after_proof(&t, &skipped, &f, true), Next::Review(_)), "a proof that skipped its reviewers isn't worth another round");
+        assert!(matches!(after_proof(&t, &skipped, &f, false), Next::Review(_)), "a proof that skipped its reviewers isn't worth another round");
     }
 
     #[test]
@@ -1204,18 +1215,18 @@ mod tests {
         let tested = vec![tessel_proto::proof::Verified { command: "cargo test".into(), ok: true, output: String::new(), ms: 1, rule: None }];
         let clean = Proof { verdict: Verdict::Proven, files: 2, verify: tested, ..Default::default() };
         assert_eq!(risk(&clean), Risk::Low);
-        assert_eq!(after_proof(&t, &clean, &f, true), Next::Land, "a passing proof goes on to the final review");
+        assert_eq!(after_proof(&t, &clean, &f, false), Next::Land, "a passing proof goes on to the final review");
         let untested = Proof { verify: Vec::new(), ..clean.clone() };
-        assert_eq!(after_proof(&t, &untested, &f, true), Next::Review(Some(UNTESTED.into())), "reviewers alone never send a change on to land");
+        assert_eq!(after_proof(&t, &untested, &f, false), Next::Review(Some(UNTESTED.into())), "reviewers alone never send a change on to land");
         let to = |land: &str| Task { land: Some(land.into()), ..t.clone() };
         for (land, by_itself, goes_on) in [("keep", false, true), ("keep", true, true), ("branch:tessel/t1-x", false, true), ("branch:tessel/t1-x", true, false), ("branch:feat/ui-library", false, true), ("branch:feat/ui-library", true, false), ("branch:release/2.0", false, false), ("branch:staging", false, false), ("main", false, false)] {
             for f in [Factory { decides_itself: by_itself, ..f.clone() }, Factory { merge_auto: by_itself, ..f.clone() }] {
-                assert_eq!(after_proof(&to(land), &untested, &f, true) == Next::Land, goes_on, "{land} {by_itself}");
+                assert_eq!(after_proof(&to(land), &untested, &f, false) == Next::Land, goes_on, "{land} {by_itself}");
             }
         }
-        assert_eq!(after_proof(&to("pr"), &untested, &f, true), Next::Land, "a pull request is where someone looks, so missing tests don't hold it");
-        assert_eq!(after_proof(&to("pr"), &untested, &Factory { merge_auto: true, ..f.clone() }, true), Next::Land, "it still merges only once GitHub's checks pass");
-        assert_eq!(after_proof(&to("pr"), &untested, &Factory { decides_itself: true, ..f.clone() }, true), Next::Review(Some(UNTESTED.into())), "nobody looks at one it merges on its own proof");
+        assert_eq!(after_proof(&to("pr"), &untested, &f, false), Next::Land, "a pull request is where someone looks, so missing tests don't hold it");
+        assert_eq!(after_proof(&to("pr"), &untested, &Factory { merge_auto: true, ..f.clone() }, false), Next::Land, "it still merges only once GitHub's checks pass");
+        assert_eq!(after_proof(&to("pr"), &untested, &Factory { decides_itself: true, ..f.clone() }, false), Next::Review(Some(UNTESTED.into())), "nobody looks at one it merges on its own proof");
         let near_auth = Proof { risky: true, ..clean.clone() };
         assert_eq!(risk(&near_auth), Risk::High);
         let warned = Proof { findings: vec![Finding { lens: "scope".into(), rule: None, file: None, line: None, severity: Severity::Warn, title: "x".into(), why: String::new(), confirmed: None }], ..clean.clone() };

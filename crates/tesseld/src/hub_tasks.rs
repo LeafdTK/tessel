@@ -218,7 +218,7 @@ impl Hub {
             session: None,
             notes: Vec::new(),
             plan,
-            attempts: 0,
+            attempts: 0, troubles: vec![],
             proof_cost_usd: 0.0,
             budget_usd,
             risk: None,
@@ -1138,12 +1138,12 @@ impl Hub {
         f.land.get_or_insert_with(|| board::parse_land(&self.settings.land));
         let unchanged = !proof.fingerprint.is_empty() && self.seen_heads.insert(id.clone(), proof.fingerprint.clone()).is_some_and(|h| h == proof.fingerprint);
         let seen = board::problems(proof);
-        let fresh = self.seen_problems.get(&id).is_none_or(|s| *s != seen);
-        self.seen_problems.insert(id.clone(), seen);
-        let next = board::after_proof(&t, proof, &f, fresh);
+        let shrinking = board::shrinking(&t.troubles, &seen);
+        let next = board::after_proof(&t, proof, &f, shrinking);
         {
             let t = self.tasks.get_mut(&id).unwrap();
             t.proof_cost_usd += proof.cost_usd;
+            t.troubles = seen;
             t.risk = Some(board::risk(proof));
             t.changes = proof.changes.clone();
             t.shots = proof.shots.clone();
@@ -1156,7 +1156,7 @@ impl Hub {
             Next::Fix(_) if unchanged && !self.tie_broken(&id) && self.tiebreak(&id, &format!("Its agent changed nothing and says the findings are wrong: {}", first_problem(proof).unwrap_or_else(|| word.clone()))) => {}
             Next::Fix(text) => {
                 self.tasks.get_mut(&id).unwrap().attempts += 1;
-                let said = format!("{word}: sent back to fix ({} of {}){problem}", t.attempts + 1, f.fix_rounds);
+                let said = format!("{word}: sent back to fix ({}){problem}", if board::more_rounds(t.attempts, &f, false) { format!("{} of {}", t.attempts + 1, f.fix_rounds.min(board::MOST_ROUNDS)) } else { format!("{}, fewer problems than before", t.attempts + 1) });
                 let fix = Fix { session, text, said };
                 match (!proof.reviewers.is_empty() && self.mode() != "me").then(|| self.read_change(&id, session, proof, true)).flatten() {
                     Some(round) => {
