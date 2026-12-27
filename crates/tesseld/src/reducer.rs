@@ -401,14 +401,21 @@ impl SessionState {
 
     /// a tool still running long past what its kind takes: stuck, most likely.
     fn overdue_tool(&self, now: Millis) -> bool {
-        self.open.iter().filter_map(|id| self.item(id)).any(|i| match &i.body {
-            ItemBody::Tool { tool, started_ms, .. } => {
-                let quick = tool.starts_with("mcp__") || matches!(tool.as_str(), "WebFetch" | "WebSearch");
-                let limit = if quick { STUCK_QUICK_MS } else { STUCK_SLOW_MS };
-                now.saturating_sub(started_ms.unwrap_or(i.created_ms)) > limit
-            }
-            _ => false,
-        })
+        let open: Vec<(bool, bool)> = self
+            .open
+            .iter()
+            .filter_map(|id| self.item(id))
+            .filter_map(|i| match &i.body {
+                ItemBody::Tool { tool, started_ms, .. } => {
+                    let quick = tool.starts_with("mcp__") || matches!(tool.as_str(), "WebFetch" | "WebSearch");
+                    let limit = if quick { STUCK_QUICK_MS } else { STUCK_SLOW_MS };
+                    Some((quick, now.saturating_sub(started_ms.unwrap_or(i.created_ms)) > limit))
+                }
+                _ => None,
+            })
+            .collect();
+        let held_by_a_slow_one = open.iter().any(|(quick, over)| !quick && !over);
+        open.iter().any(|(quick, over)| *over && !(*quick && held_by_a_slow_one))
     }
 
     fn has_open_tool(&self) -> bool {

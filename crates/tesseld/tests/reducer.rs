@@ -329,6 +329,10 @@ fn a_tool_server_call_that_never_answers_is_stuck_after_minutes() {
     s.apply(call("b", "mcp__tessel__tessel_browser"), T0 + 1);
     assert_eq!(s.run_state(T0 + 4 * 60_000), RunState::Working, "a slow page is still working");
     assert_eq!(s.run_state(T0 + 6 * 60_000), RunState::Stalled, "five minutes on one browser step is stuck");
+    s.apply(call("t", "Bash"), T0 + 2);
+    assert_eq!(s.run_state(T0 + 9 * 60_000), RunState::Working, "asked together, answered together: the test run holds it");
+    s.apply(Input::Agent(AgentEvent::ToolResult { item_id: ItemId::from("t"), ok: true, output: String::new() }), T0 + 5 * 60_000);
+    assert_eq!(s.run_state(T0 + 6 * 60_000), RunState::Stalled);
     // its answer, however late, is work again.
     s.apply(Input::Agent(AgentEvent::ToolResult { item_id: ItemId::from("b"), ok: false, output: "timed out".into() }), T0 + 6 * 60_000);
     assert_eq!(s.run_state(T0 + 6 * 60_000 + 1), RunState::Working);
