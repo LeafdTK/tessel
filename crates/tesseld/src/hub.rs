@@ -1040,6 +1040,9 @@ impl Hub {
         match msg {
             HubMsg::Connected { client, tx, peer } => {
                 let (who, chat) = (self.who_is(peer), self.chat_of(peer));
+                if who == crate::peer::Who::Unknown {
+                    eprintln!("tesseld: can't tell who process {} is, so it can't change what only a person can", peer.unwrap_or(0));
+                }
                 self.clients.insert(client, Client { tx, ready: false, summary: false, detail: Vec::new(), lagged: false, stale: false, dead: false, window: None, agent: false, who, chat, person: false, drafts_seen: HashMap::new(), ui_kinds: None, hosts_pages: false });
             }
             HubMsg::Disconnected { client } => {

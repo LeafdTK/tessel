@@ -260,6 +260,11 @@ fn state_word(t: &tessel_proto::task::Task) -> String {
     if t.state == tessel_proto::task::TaskState::Landed && t.landed.is_none() && t.pr.is_some() { "pr ready".into() } else { format!("{:?}", t.state).to_lowercase() }
 }
 
+fn reaches_the_daemon_for_others(args: &[String]) -> bool {
+    let word = |i: usize| args.get(i).map(String::as_str);
+    word(0) == Some("bridge") || word(0) == Some("remote") && matches!(word(1), Some("serve" | "serve-ws" | "keep"))
+}
+
 fn main() {
     // as a visual-mode agent's shell prefix: before anything else, so the
     // shells it only passes on cost one exec and nothing more.
@@ -269,6 +274,9 @@ fn main() {
     }
     if args.iter().any(|a| a == "task" || a == "--help") {
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
+    if reaches_the_daemon_for_others(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        tessel_remote::service::be_ordinary();
     }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
     if let Err(e) = rt.block_on(run()) {

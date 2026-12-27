@@ -42,6 +42,20 @@ pub async fn bridge(home: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+pub fn be_ordinary() {
+    const VERSION_3: u32 = 0x2008_0522;
+    let head = [VERSION_3, 0];
+    let none = [0u32; 6];
+    let gave_up = unsafe { libc::geteuid() == 0 || (libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) == 0 && libc::syscall(libc::SYS_capset, head.as_ptr(), none.as_ptr()) == 0) };
+    if !gave_up {
+        eprintln!("tessel remote: kept its extra powers, so the daemon can't tell who comes through it: {}", std::io::Error::last_os_error());
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn be_ordinary() {}
+
 const UNIT: &str = "tessel-remote.service";
 
 /// keep `tesselctl remote serve --port PORT` running from now on, and through
@@ -100,4 +114,15 @@ pub fn install(home: &Path, port: u16) -> anyhow::Result<String> {
     }
     said.push(format!("fingerprint {}", id.fingerprint()));
     Ok(said.join("\n"))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod ordinary {
+    #[test]
+    fn what_reaches_the_daemon_keeps_no_powers_of_its_own() {
+        super::be_ordinary();
+        let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+        let has = |k: &str| status.lines().find_map(|l| l.strip_prefix(k)).unwrap().trim().trim_matches('0').len();
+        assert!(unsafe { libc::geteuid() } == 0 || has("CapPrm:") + has("CapEff:") + has("CapAmb:") == 0, "{status}");
+    }
 }
