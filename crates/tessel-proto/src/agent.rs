@@ -103,6 +103,8 @@ pub enum AgentEvent {
     ContextUsed { tokens: u64 },
     /// how many tokens the current model can hold.
     ContextWindow { tokens: u64 },
+    Summing { on: bool },
+    Summed { tokens: Option<u64> },
     /// the agent process is gone. produced by whoever supervises the process,
     /// never by a parser.
     Exited { code: Option<i32> },

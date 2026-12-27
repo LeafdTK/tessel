@@ -239,6 +239,11 @@ impl ClaudeBackend {
         if lean.is_some() {
             super::lean::settings(user, &mut settings);
         }
+        let foreman = opts.tools.iter().any(|t| t.env.iter().any(|(k, _)| k == "TESSEL_FOREMAN"));
+        if foreman || lean.is_some() {
+            settings["autoCompactEnabled"] = serde_json::json!(true);
+            args.extend(["--autocompact".to_owned(), super::lean::COMPACT_AT.to_string()]);
+        }
         let guard = opts.tools.as_ref().and_then(|t| t.guard.as_ref());
         if lean.is_some_and(|l| l.talks || guard.is_some()) {
             settings["claudeMdExcludes"] = serde_json::json!(super::lean::left_out());
@@ -256,7 +261,6 @@ impl ClaudeBackend {
             args.extend(
                 ["--setting-sources", if guard.is_some_and(|g| g.strict) { "" } else { "project" }, "--strict-mcp-config", "--exclude-dynamic-system-prompt-sections"].into_iter().map(str::to_owned),
             );
-            args.extend(["--autocompact".to_owned(), super::lean::COMPACT_AT.to_string()]);
             args.extend(["--disallowedTools".to_owned(), super::lean::denied(l).join(",")]);
         }
         match (guard, &opts.permission_mode) {
@@ -285,7 +289,7 @@ impl ClaudeBackend {
             }
             // the note about how replies are shown grows a paragraph about the tools.
             note.push_str(wire::TOOLS_NOTE);
-            if !opts.tools.iter().any(|t| t.env.iter().any(|(k, _)| k == "TESSEL_FOREMAN")) {
+            if !foreman {
                 note.push_str(wire::SERVERS_NOTE);
             }
             if opts.env.iter().any(|(k, _)| k == "TESSEL_TASK") {
@@ -1016,6 +1020,14 @@ mod tests {
             ClaudeBackend::args(&SpawnOpts { tools, ..opts.clone() }).iter().any(|a| a.contains("Start servers on this workspace's ports"))
         };
         assert!(told("TESSEL_SESSION") && !told("TESSEL_FOREMAN"), "who runs the board shows an app with a link, not a server of its own");
+        let sums_up = |env: &str| {
+            let tools = opts.tools.clone().map(|t| crate::backend::AgentTools { env: vec![(env.to_owned(), "here".to_owned())], ..t });
+            let args = ClaudeBackend::args(&SpawnOpts { tools, ..opts.clone() });
+            let on = args.windows(2).any(|w| w[0] == "--settings" && w[1].contains(r#""autoCompactEnabled":true"#));
+            (on, args.windows(2).any(|w| w == ["--autocompact", "300000"]))
+        };
+        assert_eq!(sums_up("TESSEL_FOREMAN"), (true, true), "the size alone does nothing where the machine's settings turn it off");
+        assert_eq!(sums_up("TESSEL_SESSION"), (false, false), "your own chats follow your own settings");
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         assert!(args.windows(2).any(|w| w == ["--allowedTools", "mcp__tessel"]), "they run without a permission prompt");
         assert!(ClaudeBackend::first_lines(&SpawnOpts { tools: None, ..opts.clone() }).is_empty());

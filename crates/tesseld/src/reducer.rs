@@ -172,6 +172,7 @@ pub struct SessionState {
     pub visual: bool,
     context_used: Option<u64>,
     context_window: Option<u64>,
+    summing: Option<Millis>,
     mcp: Vec<McpServer>,
     /// the agent's own id for this conversation, used to resume it.
     pub agent_session_id: Option<String>,
@@ -249,6 +250,7 @@ impl SessionState {
             visual: false,
             context_used: None,
             context_window: None,
+            summing: None,
             mcp: Vec::new(),
             agent_session_id: None,
             cost_base: 0.0,
@@ -476,6 +478,9 @@ impl SessionState {
         }
         if self.form.is_some() {
             return Some(("asked you a question".to_owned(), self.attention.as_ref().map_or(self.updated_ms, |a| a.since_ms)));
+        }
+        if let Some(since) = self.summing {
+            return Some(("summing up the chat so far".to_owned(), since));
         }
         // the newest unfinished thing is the best description of "now".
         let newest_open = self
@@ -854,6 +859,19 @@ impl SessionState {
                     fx.summary_changed = true;
                 }
             }
+            AgentEvent::Summing { on } => {
+                self.last_output_ms = now;
+                if on != self.summing.is_some() {
+                    self.summing = on.then_some(now);
+                    fx.summary_changed = true;
+                }
+            }
+            AgentEvent::Summed { tokens } => {
+                self.summing = None;
+                self.context_used = tokens.or(self.context_used);
+                self.notice(NoticeLevel::Info, "summed up the chat so far to make room".into(), now, fx);
+                fx.summary_changed = true;
+            }
             AgentEvent::RequestFailed { message } => self.notice(NoticeLevel::Warn, message, now, fx),
             AgentEvent::Phase { phase } => match phase {
                 // a turn can start with nobody asking: a background task
@@ -1037,6 +1055,7 @@ impl SessionState {
     /// turn ended; we tidy up but don't raise anything.
     fn end_turn(&mut self, outcome: Option<TurnOutcome>, now: Millis, fx: &mut Effects) {
         self.turn_open = false;
+        self.summing = None;
         self.form = None;
         self.close_open_items(now, fx);
         if !self.pending.is_empty() {
@@ -1073,6 +1092,7 @@ impl SessionState {
     fn process_gone(&mut self, now: Millis, fx: &mut Effects) {
         self.alive = false;
         self.starting = false;
+        self.summing = None;
         self.idle_owed = false;
         self.taking_next = None;
         self.cost_base += self.cost_process;

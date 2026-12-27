@@ -1182,7 +1182,9 @@ fn an_api_error_is_said_in_plain_words() {
     assert_eq!(plain_error("API Error: 529 {\"type\":\"error\"}"), Some("Claude is overloaded"));
     assert_eq!(plain_error("API Error: Overloaded"), Some("Claude is overloaded"));
     assert_eq!(plain_error("API Error: 503 upstream"), Some("Claude isn't answering right now"));
-    assert_eq!(plain_error("API Error: 400 prompt is too long"), None);
+    assert_eq!(plain_error("API Error: 400 prompt is too long"), Some("This chat is full"));
+    assert_eq!(plain_error("Prompt is too long"), Some("This chat is full"));
+    assert_eq!(plain_error("API Error: 400 prompt is too long for this tool"), None);
     assert_eq!(plain_error("the agent stopped before this turn finished"), None);
 }
 
@@ -3346,6 +3348,31 @@ fn what_you_said_can_be_selected(cx: &mut TestAppContext) {
     rig.feed(cx, vec![snapshot_of(a, long_turn(true), vec![])]);
     rig.settle(cx);
     assert_eq!(drag_over(&mut rig, cx, "bubble-q1"), "what can we block at the edge");
+}
+
+#[gpui_kit::test]
+fn a_full_chat_says_so_once_and_sums_up_to_go_on(cx: &mut TestAppContext) {
+    let a = session(1, "Edge", RunState::Errored, None);
+    let mut rig = Rig::with_sessions(cx, a.clone(), vec![]);
+    let item = |k: u64, body: ItemBody| Item { id: ItemId::from(format!("f{k}").as_str()), parent: None, seq: k, order: k, created_ms: k * 1000, body };
+    let said = |k: u64, text: &str| item(k, ItemBody::User { text: text.into(), attachments: vec![] });
+    let full = |k: u64| [item(k, ItemBody::Text { text: "Prompt is too long".into(), streaming: false }), item(k + 1, ItemBody::Notice { level: tessel_proto::NoticeLevel::Error, text: "Prompt is too long".into() })];
+    let items: Vec<Item> = [said(1, "what's taking so long?")].into_iter().chain(full(2)).collect();
+    rig.feed(cx, vec![snapshot_of(a.clone(), items.clone(), vec![])]);
+    rig.settle(cx);
+    assert!(rig.exists(cx, "failed-sum-up") && !rig.exists(cx, "failed-retry") && !rig.exists(cx, "failed-edit"), "nothing that can only fail again");
+    assert!(!rig.exists(cx, "copy-f2"), "said once");
+    rig.asked();
+    rig.click(cx, "failed-sum-up");
+    let sent: Vec<(String, bool)> = rig.asked().iter().filter_map(|c| if let Cmd::Send { text, queue, .. } = c { Some((text.clone(), *queue)) } else { None }).collect();
+    assert_eq!(sent, [("/compact".to_owned(), false), ("what's taking so long?".to_owned(), true)]);
+    let again: Vec<Item> = items.into_iter().chain([said(4, "/compact")]).chain(full(5)).collect();
+    rig.feed(cx, vec![snapshot_of(a, again, vec![])]);
+    rig.settle(cx);
+    assert!(!rig.exists(cx, "bubble-f4"), "summing up isn't something you said");
+    rig.asked();
+    rig.click(cx, "failed-sum-up");
+    assert!(rig.asked().iter().any(|c| matches!(c, Cmd::Send { text, queue: true, .. } if text == "what's taking so long?")));
 }
 
 fn a_bit_copies(rig: &mut Rig, cx: &mut TestAppContext, id: &'static str, all: &str) {

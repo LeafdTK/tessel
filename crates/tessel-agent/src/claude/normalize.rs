@@ -146,10 +146,15 @@ impl ClaudeNormalizer {
             }
             // the agent reports a mode change here too: approving a plan
             // drops it out of plan mode by itself.
-            Some("status") => match str_at(v, "permissionMode") {
-                Some(mode) => vec![AgentEvent::ModeChanged { mode: mode.to_owned() }],
-                None => Vec::new(),
-            },
+            Some("status") => {
+                let mode = str_at(v, "permissionMode").map(|mode| AgentEvent::ModeChanged { mode: mode.to_owned() });
+                let summing = match str_at(v, "status") {
+                    Some("compacting") => Some(true),
+                    _ => v.get("compact_result").map(|_| false),
+                };
+                mode.into_iter().chain(summing.map(|on| AgentEvent::Summing { on })).collect()
+            }
+            Some("compact_boundary") => vec![AgentEvent::Summed { tokens: v.get("compact_metadata").and_then(|m| m.get("post_tokens")).and_then(Value::as_u64) }],
             // hook_started, hook_response, thinking_tokens, ui_log,
             // commands_changed, background_tasks_changed: nothing we act on yet.
             _ => Vec::new(),

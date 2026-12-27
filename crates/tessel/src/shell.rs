@@ -2451,6 +2451,7 @@ impl Shell {
                     .child(div().ml(px(6.)).pl(px(14.)).border_l_1().border_color(p.separator).set(Type::Callout).text_color(p.secondary).line_clamp(6).child(report))
                     .into_any_element(),
             ),
+            ItemBody::User { text, .. } if text.trim() == tessel_proto::SUM_UP => None,
             ItemBody::User { text, attachments } if self.talks_in(session) => Some(self.you_in_talk(item, text, attachments, cx)),
             ItemBody::User { text, attachments } => {
                 let (me, said) = (me.downgrade(), item.id.clone());
@@ -2461,8 +2462,8 @@ impl Shell {
                 Some(self.said_by_you(item.id.as_str(), text, attachments.iter().map(|f| self.file_tag(f)).collect(), item.created_ms, Some(edit.into_any_element())).into_any_element())
             }
             ItemBody::Text { text, .. } if text.is_empty() => None,
-            ItemBody::Text { text, .. } if self.talks_in(session) => Some(self.said_in_talk(item, text)),
             ItemBody::Text { text, .. } if self.model.open_of(session).is_some_and(|o| said_again(o, ix, text)) => None,
+            ItemBody::Text { text, .. } if self.talks_in(session) => Some(self.said_in_talk(item, text)),
             // a reply with a diagram or display maths in it is drawn piece by piece.
             #[cfg(feature = "rich")]
             ItemBody::Text { text, .. } if crate::rich::has_rich(text) => {
@@ -2649,10 +2650,10 @@ impl Shell {
                     .when_some(raw, |d, raw| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(raw.clone()).build(w, cx)));
                 let line = if failed { h_flex().w_full().items_start().gap(px(8.)).child(div().flex_shrink_0().mt(px(1.)).child(frame::mark(frame::Mark::Failed, false, &p))).child(line).into_any_element() } else { line.into_any_element() };
                 // the turn that failed is the last thing here: ways out of it.
-                let last = failed && self.model.open_of(session).is_some_and(|o| ((ix + 1)..o.len()).all(|j| !o.row(j).is_some_and(|(i, d)| d == 0 && matches!(&i.body, ItemBody::User { text, .. } if from_person(text)))));
+                let last = failed && self.model.open_of(session).is_some_and(|o| ((ix + 1)..o.len()).all(|j| !o.row(j).is_some_and(|(i, d)| d == 0 && matches!(&i.body, ItemBody::User { text, .. } if from_person(text) || text.trim() == tessel_proto::SUM_UP))));
                 let said = self.model.open_of(session).and_then(last_said);
                 Some(match (last, said) {
-                    (true, Some((said_id, _))) => v_flex().w_full().gap(px(10.)).child(line).child(self.failed_actions(said_id, me)).into_any_element(),
+                    (true, Some((said_id, _))) => v_flex().w_full().gap(px(10.)).child(line).child(self.failed_actions(said_id, is_full(text), me)).into_any_element(),
                     _ => line,
                 })
             }
@@ -3387,6 +3388,9 @@ fn plan_button(p: &Palette, ix: usize, approve: bool) -> gpui_kit::base::test_su
 }
 
 pub(crate) fn plain_error(text: &str) -> Option<&'static str> {
+    if is_full(text) {
+        return Some("This chat is full");
+    }
     let low = text.to_lowercase();
     let after = low.split("api error").nth(1)?;
     let code: String = after.trim_start_matches([':', ' ']).chars().take_while(char::is_ascii_digit).collect();
@@ -3399,9 +3403,13 @@ pub(crate) fn plain_error(text: &str) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn is_full(text: &str) -> bool {
+    text.trim().trim_end_matches('.').to_lowercase().ends_with("prompt is too long")
+}
+
 fn said_again(open: &Open, ix: usize, text: &str) -> bool {
     let said = text.trim();
-    said.to_lowercase().contains("api error") && ((ix + 1)..open.len().min(ix + 4)).any(|j| open.row(j).is_some_and(|(i, _)| matches!(&i.body, ItemBody::Notice { level: NoticeLevel::Error, text } if text.trim() == said)))
+    ((ix + 1)..open.len().min(ix + 4)).any(|j| open.row(j).is_some_and(|(i, _)| matches!(&i.body, ItemBody::Notice { level: NoticeLevel::Error, text } if text.trim() == said)))
 }
 
 fn card_reason(s: &SessionSummary) -> Option<String> {
@@ -3719,7 +3727,7 @@ fn task_note(text: &str) -> Option<(String, bool)> {
 
 /// written by the person, not something the harness put in their place.
 fn from_person(text: &str) -> bool {
-    handback(text).is_none() && task_note(text).is_none() && !text.starts_with("<surface-event")
+    text.trim() != tessel_proto::SUM_UP && handback(text).is_none() && task_note(text).is_none() && !text.starts_with("<surface-event")
 }
 
 fn handback(text: &str) -> Option<String> {
@@ -4049,9 +4057,15 @@ pub(crate) fn last_said(open: &crate::model::Open) -> Option<(ItemId, String)> {
 impl Shell {
     /// under a turn that failed (a refusal, an error): send it again, send it
     /// to another model, or say it differently from just before it.
-    fn failed_actions(&self, said: ItemId, me: &Entity<Self>) -> AnyElement {
+    fn failed_actions(&self, said: ItemId, full: bool, me: &Entity<Self>) -> AnyElement {
         let p = self.palette.get();
         let weak = me.downgrade();
+        if full {
+            let sum = theme::button(&p, "failed-sum-up", "Sum up and try again", Some("rotate-ccw"), theme::ButtonKind::Secondary).test_support().on_click(move |_, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.run_key("session.retry", serde_json::json!({ "sum_up": true }), window, cx));
+            });
+            return h_flex().pl(px(22.)).child(sum).into_any_element();
+        }
         let current = self.model.open_summary().and_then(|s| s.model.clone());
         let others: Vec<(String, String)> = self.favorites().into_iter().filter(|f| current.as_deref() != Some(f.model.as_str())).map(|f| (f.model.clone(), self.model_name(&f.model))).collect();
         let retry = {

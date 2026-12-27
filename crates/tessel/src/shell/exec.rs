@@ -274,7 +274,11 @@ impl Shell {
                 if let Some(model) = arg(args, "model") {
                     self.cmd(Cmd::SetModel { session: id, model: model.to_owned() });
                 }
-                self.cmd(Cmd::Send { session: id, text, attachments: Vec::new(), queue: false });
+                let sums = args.get("sum_up").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                if sums {
+                    self.cmd(Cmd::Send { session: id, text: tessel_proto::SUM_UP.into(), attachments: Vec::new(), queue: false });
+                }
+                self.cmd(Cmd::Send { session: id, text, attachments: Vec::new(), queue: sums });
                 done
             }
             "session.mode" => {

@@ -60,7 +60,7 @@ pub static COMMANDS: &[Spec] = &[
     q("session.delete", "Delete a session", "session"),
     q("session.model", "Change the model", "model, session?"),
     c("session.fork", "Fork to a new chat", "message-square-plus", None, "{}", "workspace?: true for a new worktree; before?: a message of yours (item id), to start from just before it with it in the message box; session?. carries the conversation on, and opens it"),
-    c("session.retry", "Try the last message again", "rotate-ccw", None, "{}", "model?: with this model instead; session?. sends your last message again"),
+    c("session.retry", "Try the last message again", "rotate-ccw", None, "{}", "model?: with this model instead; sum_up?: true to sum up a full chat first; session?. sends your last message again"),
     c("session.tab", "New chat in this workspace", "plus", None, "{}", "a new session in the open session's folder"),
     c("session.fork", "Fork to a new workspace", "git-fork", None, r#"{"workspace":true}"#, ""),
     c("model.favorite", "Use starred model 1", "box", Some("⌃ ⌘ 1"), r#"{"n":1}"#, "n: 1-5, the starred model's place; session?"),

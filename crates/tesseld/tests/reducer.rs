@@ -1051,3 +1051,19 @@ fn a_slash_command_the_agent_never_repeats_still_ends_its_turn() {
     s.apply(turn_done(TurnOutcome::Completed), T0 + 4);
     assert_eq!(s.run_state(T0 + 4), RunState::Idle, "its own result ends it");
 }
+
+#[test]
+fn a_chat_says_when_it_sums_itself_up() {
+    let mut s = SessionState::new(meta());
+    s.apply(Input::UserSent { item_id: ItemId("u1".into()), text: "go on".into(), attachments: vec![] }, T0);
+    s.apply(Input::Agent(AgentEvent::Summing { on: true }), T0 + 10);
+    assert_eq!(s.activity(), Some(("summing up the chat so far".to_owned(), T0 + 10)));
+    s.apply(Input::Agent(AgentEvent::Summing { on: true }), T0 + 60_000);
+    assert_eq!(s.activity().unwrap().1, T0 + 10, "it's still the same one");
+    s.apply(Input::Agent(AgentEvent::Summed { tokens: Some(32_000) }), T0 + 90_000);
+    assert_ne!(s.activity().unwrap().0, "summing up the chat so far");
+    let sum = s.summary(T0 + 90_000);
+    assert_eq!(sum.context_used, Some(32_000));
+    let notes = s.items().iter().filter(|i| matches!(&i.body, ItemBody::Notice { level: NoticeLevel::Info, .. })).count();
+    assert_eq!(notes, 1);
+}

@@ -443,3 +443,14 @@ fn paying_past_a_limit_is_not_being_stopped_by_it() {
     assert_eq!(heard(false), "rejected");
     assert_eq!(heard(true), "overage");
 }
+
+#[test]
+fn summing_up_is_followed_from_start_to_end() {
+    let mut n = ClaudeNormalizer::new();
+    let on = n.push_line(r#"{"type":"system","subtype":"status","status":"compacting","compact_output_chars":0,"session_id":"s"}"#);
+    assert_eq!(on, [AgentEvent::Summing { on: true }]);
+    let off = n.push_line(r#"{"type":"system","subtype":"status","status":null,"compact_result":"success","session_id":"s"}"#);
+    assert_eq!(off, [AgentEvent::Summing { on: false }]);
+    let done = n.push_line(r#"{"type":"system","subtype":"compact_boundary","session_id":"s","compact_metadata":{"trigger":"auto","pre_tokens":967783,"post_tokens":31975}}"#);
+    assert_eq!(done, [AgentEvent::Summed { tokens: Some(31975) }]);
+}

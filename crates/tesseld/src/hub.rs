@@ -3098,6 +3098,9 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     }
 
     pub(super) fn send_user(&mut self, session: SessionId, cmd_id: Uuid, text: String, attachments: Vec<Attachment>) -> Result<(), RpcError> {
+        if text.trim() == tessel_proto::SUM_UP {
+            return self.send_as_is(session, cmd_id, text, attachments);
+        }
         let said = !text.trim().is_empty() || !attachments.is_empty();
         let text = if said { self.with_its_brief(session, text) } else { text };
         let text = self.with_the_thread(session, text);
