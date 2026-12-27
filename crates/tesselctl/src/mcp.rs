@@ -130,10 +130,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "land": {"type": "string"},
                 "share": {"type": "boolean"},
                 "download": {"type": "boolean"},
-                "fresh": {"type": "boolean"},
-                "path": {"type": "string"},
-                "run": {"type": "string"},
-                "page": {"type": "string"}
+                "fresh": {"type": "boolean"}
             }, "required": ["op"]}
         },
         {
@@ -819,9 +816,14 @@ pub async fn serve() -> anyhow::Result<()> {
             "ping" => Ok(json!({})),
             "tools/list" => {
                 let ruled = std::env::current_dir().is_ok_and(|d| tessel_proto::proof::has_house_rules(&d));
-                let all = tools();
+                let mut all = tools();
                 let slack = !cfg!(target_os = "macos") || std::fs::read_to_string(tessel_proto::local::home().join("keys.toml")).is_ok_and(|k| k.lines().any(|l| l.trim().trim_start_matches("name").trim_start_matches([' ', '=']).trim_matches('"') == "slack"));
                 let (teamed, foreman) = (std::env::var_os("TESSEL_TEAM").is_some(), std::env::var_os("TESSEL_FOREMAN").is_some());
+                if foreman && let Some(t) = all.as_array_mut().into_iter().flatten().find(|t| t["name"] == "tessel_task") {
+                    for more in ["path", "run", "page"] {
+                        t["inputSchema"]["properties"][more] = json!({"type": "string"});
+                    }
+                }
                 let listed: Vec<&Value> = all
                     .as_array()
                     .into_iter()
@@ -1053,7 +1055,7 @@ fn waits_for_a_start(t: &tessel_proto::task::Task) -> &'static str {
     if t.state == tessel_proto::task::TaskState::Draft { DRAFTED } else { "" }
 }
 
-const OWN_APP_COMES_UP: Duration = Duration::from_secs(150);
+const OWN_APP_COMES_UP: Duration = Duration::from_secs(120);
 const OWN_APP_ASKS: Duration = Duration::from_millis(1500);
 
 fn own_linked(url: &str, port: u16, edits: bool, versions: &str) -> String {

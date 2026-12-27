@@ -72,6 +72,9 @@ fn the_main_agent_gets_the_teams_tool_and_reads_how_a_team_is_written() {
     let tools = out[0]["result"]["tools"].as_array().unwrap();
     let team: Vec<&Value> = tools.iter().filter(|t| t["name"] == "tessel_team").collect();
     assert!(team.len() == 1 && team[0]["description"].as_str().unwrap().contains("propose"), "{team:?}");
+    let path = |tools: &[Value]| tools.iter().find(|t| t["name"] == "tessel_task").unwrap()["inputSchema"]["properties"]["path"].is_object();
+    let others = talk(&[], &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})]);
+    assert!(path(tools) && !path(others[0]["result"]["tools"].as_array().unwrap()), "only the main agent opens a copy of its own");
     let guide = out[1]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(guide.contains("## TEAM.yaml") && guide.contains("steps: a list"), "{guide}");
 }
