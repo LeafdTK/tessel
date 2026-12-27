@@ -480,7 +480,7 @@ impl Shell {
             .border_color(p.separator)
             .gap(theme::z(4.))
             .child(div().set(Type::Subheadline).font_weight(FontWeight::MEDIUM).text_color(p.secondary).child(name))
-            .children(shown.lines().map(|l| div().w_full().set(Type::Body).text_color(p.label).child(l.to_owned())))
+            .child(div().w_full().set(Type::Body).text_color(p.label).cursor_text().child(super::words::Words::new(SharedString::from(format!("quoted-{id}")), shown)))
             .when(long, |d| {
                 d.child(
                     div()
@@ -590,9 +590,11 @@ impl Shell {
             .min_w_0()
             .child(div().id("talk-log").flex_1().min_h_0().w_full().child(log))
             .child(div().flex_shrink_0().w_full().max_w(px(t.width)).mx_auto().px(px(t.gutter)).pt(theme::z(12.)).pb(theme::z(24.)).children(cards).child(field))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.talk_focus = true;
-                cx.notify();
+            .on_click(cx.listener(|this, _, window, cx| {
+                if !gpui_kit::base::TextSelection::has_selection(window, cx) {
+                    this.talk_focus = true;
+                    cx.notify();
+                }
             }))
             .into_any_element()
     }

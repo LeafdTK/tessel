@@ -1889,6 +1889,23 @@ pub fn bench_render() -> Result<String, String> {
         cx.advance_clock(Duration::from_millis(16));
         streaming.push(frame(&mut cx));
     }
+    let mut selecting = Vec::new();
+    let own = (0..100u64).rev().map(|k| gpui_kit::ElementId::from(gpui_kit::SharedString::from(format!("bubble-b{}", k * 4 + 1)))).find_map(|id| cx.update_window(window.into(), |_, window, _| window.try_find(id).map(|b| b.bounds())).ok().flatten());
+    if let Some(b) = own {
+        use gpui_kit::InputEvent as _;
+        let send = |cx: &mut VisualTestAppContext, ev: gpui_kit::PlatformInput| {
+            let _ = cx.update_window(window.into(), |_, window, cx| window.dispatch_event(ev, cx));
+        };
+        let at = |x: f32| gpui_kit::point(b.left() + px(15. + x), b.top() + px(18.));
+        send(&mut cx, gpui_kit::MouseDownEvent { button: gpui_kit::MouseButton::Left, position: at(0.), modifiers: Default::default(), click_count: 1, first_mouse: false }.to_platform_input());
+        for k in 0..60 {
+            let start = std::time::Instant::now();
+            send(&mut cx, gpui_kit::MouseMoveEvent { position: at(k as f32 * 4.), pressed_button: Some(gpui_kit::MouseButton::Left), modifiers: Default::default() }.to_platform_input());
+            let moved = start.elapsed().as_secs_f64() * 1000.0;
+            selecting.push(moved + frame(&mut cx));
+        }
+        send(&mut cx, gpui_kit::MouseUpEvent { button: gpui_kit::MouseButton::Left, position: at(240.), modifiers: Default::default(), click_count: 1 }.to_platform_input());
+    }
     let ids: Vec<String> = window.update(&mut cx, |s, _, _| s.tasks.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
     let mut pages: Vec<(f64, String)> = Vec::new();
     for page in ["now", "all", "talk", "teams"].map(String::from).into_iter().chain(ids) {
@@ -1900,7 +1917,10 @@ pub fn bench_render() -> Result<String, String> {
     let _ = window.update(&mut cx, |_, window, _| window.remove_window());
     let _ = std::fs::remove_dir_all(&scratch);
     Ok(format!(
-        "{{\"pages\": {}, \"page_ms_p50\": {:.1}, \"slowest_page_ms\": \"{slowest}\", \"idle_renders_per_s\": {:.1}, \"idle_part_renders_per_s\": {:.1}, \"part_renders_per_forced_frame\": {:.2}, \"idle_transcript_renders_per_s\": {:.1}, \"idle_frame_ms_p50\": {:.2}, \"idle_shell_render_ms\": {:.2}, \"frame_ms_p50\": {:.2}, \"frame_ms_p95\": {:.2}, \"streaming_frame_ms_p50\": {:.2}, \"streaming_frame_ms_p95\": {:.2}}}",
+        "{{\"selecting_moves\": {}, \"selecting_ms_p50\": {:.1}, \"selecting_ms_p95\": {:.1}, \"pages\": {}, \"page_ms_p50\": {:.1}, \"slowest_page_ms\": \"{slowest}\", \"idle_renders_per_s\": {:.1}, \"idle_part_renders_per_s\": {:.1}, \"part_renders_per_forced_frame\": {:.2}, \"idle_transcript_renders_per_s\": {:.1}, \"idle_frame_ms_p50\": {:.2}, \"idle_shell_render_ms\": {:.2}, \"frame_ms_p50\": {:.2}, \"frame_ms_p95\": {:.2}, \"streaming_frame_ms_p50\": {:.2}, \"streaming_frame_ms_p95\": {:.2}}}",
+        selecting.len(),
+        pct(selecting.clone(), 0.5),
+        pct(selecting, 0.95),
         pages.len(),
         pct(pages.iter().map(|p| p.0).collect(), 0.5),
         idle as f64 / (120.0 * 0.016),

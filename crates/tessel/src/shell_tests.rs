@@ -3348,6 +3348,46 @@ fn what_you_said_can_be_selected(cx: &mut TestAppContext) {
     assert_eq!(drag_over(&mut rig, cx, "bubble-q1"), "what can we block at the edge");
 }
 
+fn a_bit_copies(rig: &mut Rig, cx: &mut TestAppContext, id: &'static str, all: &str) {
+    use gpui_kit::InputEvent as _;
+    let b = cx.update_window(rig.window, |_, window, _| window.find(id).bounds()).unwrap();
+    let at = |x: f32| gpui_kit::point(b.left() + gpui_kit::px(x), b.top() + gpui_kit::px(18.));
+    let press = gpui_kit::MouseDownEvent { button: gpui_kit::MouseButton::Left, position: at(15.), modifiers: Default::default(), click_count: 1, first_mouse: false }.to_platform_input();
+    cx.update_window(rig.window, |_, window, cx| window.dispatch_event(press, cx)).unwrap();
+    rig.settle(cx);
+    let mut said = Vec::new();
+    for x in [60., 90., 120.] {
+        let moved = gpui_kit::MouseMoveEvent { position: at(x), pressed_button: Some(gpui_kit::MouseButton::Left), modifiers: Default::default() }.to_platform_input();
+        let now = cx.update_window(rig.window, |_, window, cx| {
+            window.dispatch_event(moved, cx);
+            gpui_kit::base::TextSelection::selected_text(window, cx)
+        });
+        said.push(now.unwrap());
+        cx.run_until_parked();
+        let shown = crate::shell::words::SHOWN.with(|s| s.borrow().clone());
+        assert_eq!(shown, Some(0..said.last().unwrap().len()), "the highlight is where the mouse is, with nothing else to redraw it");
+    }
+    assert!(all.starts_with(&said[2]) && said[0].len() < said[1].len() && said[1].len() < said[2].len() && said[2].len() < all.len(), "{said:?}");
+    let up = gpui_kit::MouseUpEvent { button: gpui_kit::MouseButton::Left, position: at(120.), modifiers: Default::default(), click_count: 1 }.to_platform_input();
+    cx.update_window(rig.window, |_, window, cx| window.dispatch_event(up, cx)).unwrap();
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+    rig.press(cx, "cmd-c");
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some(said[2].trim()));
+}
+
+#[gpui_kit::test]
+fn a_bit_of_what_you_said_follows_the_mouse_and_copies(cx: &mut TestAppContext) {
+    let a = session(1, "Edge", RunState::Idle, None);
+    let mut rig = Rig::with_sessions(cx, a.clone(), vec![]);
+    rig.feed(cx, vec![snapshot_of(a, long_turn(true), vec![])]);
+    rig.shell.update(cx, |s, cx| {
+        s.focus_composer_next = true;
+        cx.notify();
+    });
+    rig.settle(cx);
+    a_bit_copies(&mut rig, cx, "bubble-q1", "what can we block at the edge");
+}
+
 #[gpui_kit::test]
 fn eschers_chat_is_a_chat_like_any_other(cx: &mut TestAppContext) {
     let mut rig = watching(cx, "busy");
@@ -3359,6 +3399,18 @@ fn eschers_chat_is_a_chat_like_any_other(cx: &mut TestAppContext) {
     rig.settle(cx);
     assert!(rig.exists(cx, "work-q2") && !rig.exists(cx, "tool-q3"));
     assert_eq!(drag_over(&mut rig, cx, "bubble-q1"), "what can we block at the edge");
+    cx.update_window(rig.window, |_, window, cx| gpui_kit::Focusable::focus_handle(rig.shell.read(cx).talk_input.read(cx), cx).focus(window, cx)).unwrap();
+    rig.settle(cx);
+    a_bit_copies(&mut rig, cx, "bubble-q1", "what can we block at the edge");
+    cx.update_window(rig.window, |_, window, cx| window.double_click("bubble-q1", cx)).unwrap();
+    rig.settle(cx);
+    let word = cx.update_window(rig.window, |_, window, cx| gpui_kit::base::TextSelection::selected_text(window, cx)).unwrap();
+    assert!(!word.is_empty() && !word.contains(' '), "{word:?}");
+    rig.press(cx, "cmd-c");
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(word));
+    rig.click(cx, "bubble-q1");
+    rig.typed(cx, "and then");
+    assert_eq!(rig.shell.read_with(cx, |s, cx| s.talk_input.read(cx).value().to_string()), "and then", "a plain click still puts you in the box");
     rig.click(cx, "work-q2");
     assert!(rig.exists(cx, "tool-q3"));
     say_to_escher(&mut rig, cx, "do it");

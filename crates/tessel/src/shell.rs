@@ -33,6 +33,7 @@ mod proof;
 pub(crate) mod remarks;
 pub(crate) mod turns;
 mod viewer;
+pub(crate) mod words;
 mod unsent;
 mod following;
 mod standing;

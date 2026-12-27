@@ -1,6 +1,6 @@
+use super::words::Words;
 use super::*;
 use crate::model::Open;
-use gpui_kit::base::SelectableText;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use serde_json::Value;
@@ -218,7 +218,7 @@ pub(crate) fn call_head(c: &Call, open: bool, p: &Palette) -> Div {
 }
 
 pub(crate) fn call_body(c: &Call, p: &Palette) -> AnyElement {
-    let part = |key: &str, text: String| div().w_full().child(SelectableText::new(SharedString::from(format!("call-{key}-{}", c.id)), text));
+    let part = |key: &str, text: String| div().w_full().child(Words::new(SharedString::from(format!("call-{key}-{}", c.id)), text));
     let lines = changed(c.tool, c.input);
     let inside = if lines.is_empty() {
         let short = |o: &str| {
@@ -320,7 +320,7 @@ impl Shell {
                         .set(Type::Prose)
                         .text_color(p.label)
                         .cursor_text()
-                        .child(SelectableText::new(SharedString::from(format!("said-text-{id}")), text.to_owned())),
+                        .child(Words::new(SharedString::from(format!("said-text-{id}")), text.to_owned())),
                 )
             })
             .when(!under.is_empty(), |d| d.child(h_flex().max_w(relative(0.8)).px(theme::z(4.)).flex_wrap().justify_end().gap(theme::z(12.)).children(under)))
