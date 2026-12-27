@@ -31,6 +31,37 @@ struct Said {
     id: u64,
     text: String,
     done: bool,
+    at: Millis,
+    took: Millis,
+    from: Option<String>,
+    files: Option<usize>,
+    answer: Option<String>,
+    failed: bool,
+}
+
+const ANSWER: usize = 1600;
+
+fn head(at: &Path) -> Option<String> {
+    crate::board::git(at, &["rev-parse", "HEAD"]).map(|h| h.trim().to_owned())
+}
+
+fn files_since(at: &Path, from: &str) -> Option<usize> {
+    crate::board::git(at, &["diff", "--name-only", from]).map(|out| out.lines().filter(|l| !l.trim().is_empty()).count())
+}
+
+fn last_words(items: &[tessel_proto::Item]) -> Option<String> {
+    items
+        .iter()
+        .rev()
+        .take_while(|i| !matches!(i.body, tessel_proto::ItemBody::User { .. }))
+        .find_map(|i| match &i.body {
+            tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(text.trim().to_owned()),
+            _ => None,
+        })
+}
+
+fn shortened(text: &str, most: usize) -> String {
+    if text.chars().count() > most { text.chars().take(most).collect::<String>() + "…" } else { text.to_owned() }
 }
 
 fn cut(v: &Value, most: usize) -> String {
@@ -116,7 +147,7 @@ pub(super) fn told(v: &Value) -> Option<(String, String)> {
 
 fn how(knobs: &Path) -> String {
     format!(
-        "\n\nThey're looking at the page while you work, so be quick: change exactly what they said, commit it, and stop with one short line. The page shows it by itself.\n\n\
+        "\n\nThey're looking at the page while you work, and every file you save shows there at once. So save a first version early and look at it after, with one or two looks at the page in the browser. Change exactly what they said. When they point at something they gave you or liked before, open it first. Don't run test suites or builds and don't script screenshots: all of that runs by itself once they're done. Then commit it and stop with one to three plain sentences: what looks different now, and what you left alone that they may have meant. No steps to try it: they're looking at it.\n\n\
 When they want versions to compare, or sliders and dropdowns to try values with, build all of it into the page at once and describe it in {}, as JSON:\n\
 {{\"versions\": [{{\"id\": \"a\", \"name\": \"Compact\"}}], \"controls\": [{{\"id\": \"gap\", \"name\": \"Row gap\", \"kind\": \"slider\", \"min\": 0, \"max\": 40, \"step\": 1, \"unit\": \"px\", \"value\": 12, \"in\": [\"a\"]}}, {{\"id\": \"tone\", \"name\": \"Tone\", \"kind\": \"select\", \"options\": [\"calm\", \"loud\"], \"value\": \"calm\"}}, {{\"id\": \"accent\", \"name\": \"Accent\", \"kind\": \"color\", \"value\": \"#3b6fd8\"}}, {{\"id\": \"dense\", \"name\": \"Dense\", \"kind\": \"toggle\", \"value\": false}}]}}\n\
 \"in\" keeps a control to those versions. Their page has a bar that shows these and puts what's chosen on <html>: data-tessel-version=\"a\", data-tessel-tone=\"calm\", and CSS variables like --tessel-gap: 12px. It also sends `tessel:change` on window with detail {{version, values}}, and window.tessel holds the same. Read them with a fallback, like var(--tessel-gap, 12px), so the page is right without the bar. They tell you which to keep.",
@@ -195,16 +226,14 @@ impl Hub {
         let task = self.task_of(session).and_then(|id| self.tasks.get(&id));
         let look = working.then(|| tessel_proto::look::look_at("", live.state.items()));
         let page = self.pages.get(&session);
-        let asks: Vec<Value> = page.iter().flat_map(|p| &p.asks).rev().take(6).map(|a| json!({"id": a.id, "text": a.text, "done": a.done})).collect();
+        let asks: Vec<Value> = page.iter().flat_map(|p| &p.asks).rev().take(6).map(|a| json!({"id": a.id, "text": a.text, "done": a.done, "ms": if a.done { a.took } else { now_ms().saturating_sub(a.at) }, "files": a.files, "answer": a.answer, "failed": a.failed})).collect();
         json!({
             "title": task.map_or_else(|| live.state.meta.goal.clone(), |t| t.title.clone()),
             "working": working,
             "tool": look.as_ref().and_then(|l| l.tool.clone()),
+            "running": look.as_ref().is_some_and(|l| l.running),
             "input": look.map(|l| l.input),
-            "said": live.state.items().iter().rev().find_map(|i| match &i.body {
-                tessel_proto::ItemBody::Text { text, .. } if !text.trim().is_empty() => Some(cut(&json!(text), 240)),
-                _ => None,
-            }).filter(|_| !working),
+            "saying": last_words(live.state.items()).filter(|_| working).map(|t| cut(&json!(t), 240)),
             "asks": asks,
             "knobs": self.knobs_now(session),
             "ends": task.filter(|t| !t.plan && !t.walk).map(|t| tessel_proto::task::land_word(&self.finishes(t))),
@@ -234,18 +263,25 @@ impl Hub {
                 self.send_user(session, Uuid::new_v4(), full, Vec::new()).map_err(|e| e.message)?;
             }
         }
+        let from = self.sessions.get(&session).and_then(|l| head(Path::new(&l.state.meta.cwd)));
         let p = self.pages.entry(session).or_default();
         (p.done, p.settled) = (false, false);
         let id = p.asks.last().map_or(1, |a| a.id + 1);
-        p.asks.push(Said { id, text: said.chars().take(160).collect(), done: false });
+        p.asks.push(Said { id, text: shortened(&said, 160), done: false, at: now_ms(), took: 0, from, files: None, answer: None, failed: false });
         let over = p.asks.len().saturating_sub(KEPT_ASKS);
         p.asks.drain(..over);
         Ok(())
     }
 
     pub(super) fn page_turned(&mut self, session: SessionId) {
-        if let Some(p) = self.pages.get_mut(&session) {
-            p.asks.iter_mut().for_each(|a| a.done = true);
+        let Some(live) = self.sessions.get(&session) else { return };
+        let Some(p) = self.pages.get_mut(&session) else { return };
+        let now = now_ms();
+        let answer = last_words(live.state.items()).map(|t| shortened(&t, ANSWER));
+        let failed = matches!(live.state.run_state(now), tessel_proto::RunState::Errored | tessel_proto::RunState::Limited { .. });
+        for a in p.asks.iter_mut().filter(|a| !a.done) {
+            a.files = a.from.as_deref().and_then(|from| files_since(Path::new(&live.state.meta.cwd), from));
+            (a.done, a.took, a.answer, a.failed) = (true, now.saturating_sub(a.at), answer.clone(), failed);
         }
     }
 

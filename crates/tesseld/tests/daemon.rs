@@ -8218,6 +8218,8 @@ async fn finished_work_opens_on_its_own_page_is_changed_there_and_lands_when_you
     loop {
         let state = page_says(gate, &key, serde_json::json!({"do": "look"})).await;
         if state["asks"][0]["done"] == true && state["working"] == false {
+            let a = &state["asks"][0];
+            assert!(a["answer"].as_str().is_some_and(|t| !t.is_empty()) && a["files"] == 0 && a["failed"] == false && a["ms"].is_u64(), "the bar says what came of it: {state}");
             break;
         }
         assert!(tokio::time::Instant::now() < by, "{state}");

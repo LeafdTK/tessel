@@ -19,6 +19,7 @@
   let note = "";
   let noteAt = 0;
   let changedAt = 0;
+  let stateAt = 0;
   const tweaks = new Map();
   const sent = new Map();
   const pick = kept.pick || { version: null, values: {} };
@@ -55,12 +56,25 @@ textarea::placeholder{color:var(--soft)}
 .send[disabled]{background:var(--well);color:var(--soft);opacity:1;cursor:default}
 .text{height:32px;padding:0 10px;border-radius:9px;font-weight:500;flex:none}
 .text:hover{background:var(--well)}
-.log{padding:4px 12px}
-.row{display:flex;align-items:center;gap:8px;min-height:28px}
+.log{padding:4px 6px 4px 12px;max-height:min(50vh,420px);overflow:auto}
+.row{display:flex;align-items:center;gap:8px;min-height:32px}
+.row.tall{align-items:flex-start;padding:6px 0}
+.row.tall .dot{height:18px}
+.body{flex:1;min-width:0}
+.now{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.answer{white-space:pre-wrap;overflow-wrap:anywhere}
+.answer.cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.time{flex:none;color:var(--soft);font-variant-numeric:tabular-nums;padding-right:6px}
+.foot{display:flex;gap:10px;margin-top:2px;color:var(--soft)}
+.foot button{color:var(--ink);font-weight:500}
+.foot button:hover{text-decoration:underline}
+.row .icon{width:24px;height:24px;border-radius:7px;margin:-3px 0}
+.row .icon svg{width:12px;height:12px}
+.dot.none svg{stroke:var(--soft)}
+.dot.bad svg{stroke:var(--red)}
 .row+.row{border-top:1px solid var(--line)}
-.row b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
-.row i{font-style:normal;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 0;text-align:right}
-.row.bad b{color:var(--red);white-space:normal}
+.row.bad{color:var(--red)}
 .dot{width:14px;height:14px;flex:none;display:grid;place-items:center}
 .dot svg{width:14px;height:14px;stroke:var(--green);stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--blue);animation:turn .8s linear infinite}
@@ -130,6 +144,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     x: ["M6 6l12 12", "M18 6L6 18"],
     down: ["M6 9l6 6 6-6"],
     check: ["M5 12.500l4.500 4.500L19 7.500"],
+    same: ["M6 12h12"],
   };
   const OVER = { in: "Your changes are in", ready: "Your changes are ready to look at in Tessel", none: "Nothing was changed" };
   const icon = (name) => {
@@ -291,6 +306,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
   const heard = (next) => {
     const was = state;
     state = next;
+    stateAt = Date.now();
     gone = Boolean(next.gone);
     if (next.error) say(next.error);
     const finished = was && next.asks && next.asks.some((a) => a.done && was.asks && was.asks.some((b) => b.id === a.id && !b.done));
@@ -306,11 +322,13 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     draw();
   };
   let askedAt = 0;
+  let saying = "";
   const say = (words) => { note = words; noteAt = Date.now(); setTimeout(draw, 6100); };
   const context = () => ({ at: location.pathname + location.search, size: [innerWidth, innerHeight], pick: versions().length || controls().length ? window.tessel : undefined });
   const send = async (more) => {
     if (sending) return;
     sending = true;
+    saying = more.text || (more.keep ? "Keep this one" : "Keep my changes");
     askedAt = Date.now();
     draw();
     try {
@@ -414,25 +432,54 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
       ...controls().map(turn));
   };
 
-  const DOING = { Edit: "Editing", Write: "Writing", MultiEdit: "Editing", Read: "Reading", Bash: "Running a command", Grep: "Searching", Glob: "Searching" };
+  const DOING = { Edit: "Editing", Write: "Writing", MultiEdit: "Editing", Read: "Reading", Grep: "Searching the code", Glob: "Searching the code", WebFetch: "Reading a web page", WebSearch: "Searching the web" };
+  const COMMANDS = [[/\bgit commit\b/, "Saving the change"], [/\b(test|vitest|playwright|jest)\b/, "Running tests"], [/\b(lint|check|tsc)\b/, "Checking the code"], [/\bsed -i\b|\bapply_patch\b|>\s*[\w./-]+\.\w+/, "Editing the code"], [/^\s*(cd [^;&]*(;|&&)\s*)*(cat|sed -n|head|tail|ls|grep|rg|find|wc|git (show|log|diff|ls-files|status))\b/, "Reading the code"]];
   const doing = () => {
-    if (!state || !state.tool) return "Working";
-    const file = state.input && (state.input.file_path || state.input.path);
+    if (!state || !state.tool) return "Reading what you asked";
+    if (!state.running) return "Thinking";
+    const input = state.input || {};
+    if (/browser/.test(state.tool)) return "Looking at the page";
+    if (state.tool === "Bash") return input.description || (COMMANDS.find(([is]) => is.test(input.command || "")) || [0, "Running a command"])[1];
+    const file = input.file_path || input.path;
     const word = DOING[state.tool] || "Working";
     return file && /Editing|Writing|Reading/.test(word) ? `${word} ${String(file).split("/").pop()}` : word;
   };
+  const long = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+  const plain = (t) => String(t).replace(/```[\s\S]*?```/g, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^#+\s*/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  let clock = null;
+  let whole = null;
+  const working = (a, line, sub) => {
+    clock = el("span", { class: "time" }, long(a.ms + Date.now() - stateAt));
+    clock.from = Date.now() - a.ms - (Date.now() - stateAt);
+    return el("div", { class: "row tall" }, el("span", { class: "dot" }, el("span", { class: "spin" })), el("div", { class: "body" }, el("div", { class: "now" }, line), el("div", { class: "sub" }, sub)), clock);
+  };
+  const ended = (a) => {
+    const same = a.files === 0;
+    const answer = plain(a.answer || "") || (a.failed ? "It stopped before it was done. Send it again." : same ? "Nothing was changed." : "It's on the page.");
+    const did = a.failed ? "Stopped" : same ? "No files changed" : a.files ? `${a.files} file${a.files === 1 ? "" : "s"} changed` : "Done";
+    const open = whole === a.id;
+    const cut = answer.length > 210 || answer.split("\n").length > 3;
+    return el("div", { class: "row tall" }, el("span", { class: `dot${a.failed ? " bad" : same ? " none" : ""}` }, icon(a.failed ? "x" : same ? "same" : "check")),
+      el("div", { class: "body" }, el("div", { class: `answer${cut && !open ? " cut" : ""}` }, cut && !open ? answer.replace(/\s*\n+\s*/g, " ") : answer),
+        el("div", { class: "foot" }, el("span", {}, `${did} · ${long(a.ms)}`), cut ? el("button", { onclick: () => { whole = open ? null : a.id; draw(true); } }, open ? "Less" : "More") : null)),
+      el("button", { class: "icon", "aria-label": "Hide", title: "Hide", onclick: () => { kept.hid = [...(kept.hid || []), a.id].slice(-30); save(); draw(true); } }, icon("x")));
+  };
   const log = () => {
     const rows = [];
-    if (note && Date.now() - noteAt < 6000) rows.push(el("div", { class: "row bad", role: "alert" }, el("b", {}, note)));
+    clock = null;
+    if (note && Date.now() - noteAt < 6000) rows.push(el("div", { class: "row bad", role: "alert" }, note));
     const asks = (state && state.asks) || [];
     const open = asks.filter((a) => !a.done);
-    for (const a of open.slice(0, 3)) rows.push(el("div", { class: "row" }, el("span", { class: "dot" }, el("span", { class: "spin" })), el("b", {}, a.text), el("i", {}, a === open[open.length - 1] ? doing() : "Next")));
-    const last = asks.find((a) => a.done);
-    if (!open.length && last && !kept.hid?.includes(last.id)) {
-      rows.push(el("div", { class: "row", title: (state && state.said) || "" }, el("span", { class: "dot" }, icon("check")), el("b", {}, last.text), el("i", {}, (state && state.said) || "Done")));
+    if (sending && saying) rows.push(working({ ms: Date.now() - askedAt }, "Sending", saying));
+    for (const a of [...open].reverse().slice(0, 3)) {
+      if (a === open[open.length - 1]) rows.push(working(a, doing(), (state && state.saying) || a.text));
+      else rows.push(el("div", { class: "row" }, el("span", { class: "dot" }), el("div", { class: "body sub" }, a.text), el("span", { class: "time" }, "Next")));
     }
+    const last = asks.find((a) => a.done);
+    if (!open.length && !sending && last && !kept.hid?.includes(last.id)) rows.push(ended(last));
     return rows.length ? el("div", { class: "card log", "aria-live": "polite" }, ...rows) : null;
   };
+  setInterval(() => { if (clock && clock.isConnected) clock.textContent = long(Date.now() - clock.from); }, 1000);
 
   let shape = "";
   let panelShape = "";
@@ -444,7 +491,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     const tuned = vs.length + controls().length;
     if (panel === "knobs" && state && !tuned) panel = null;
     if (panel === "style" && !picked.length) panel = null;
-    const now = JSON.stringify([gone, kept.small, picking, picked.length, panel, tuned, note && Date.now() - noteAt < 6000 ? note : "", state && [state.asks, state.working, state.tool, state.input, state.over, state.left, state.ends, state.said], sending]);
+    const now = JSON.stringify([gone, kept.small, picking, picked.length, panel, tuned, note && Date.now() - noteAt < 6000 ? note : "", state && [state.asks && state.asks.map((a) => [a.id, a.done, a.text]), state.working && [doing(), state.saying], state.over, state.left, state.ends], sending]);
     const wantPanel = JSON.stringify([panel, picked.map(where), knobs(), tuned, panel === "knobs" ? pick.version : ""]);
     if (!force && now === shape && wantPanel === panelShape) return;
     shape = now;
