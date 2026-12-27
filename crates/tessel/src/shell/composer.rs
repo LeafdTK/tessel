@@ -128,6 +128,31 @@ impl Shell {
 
     /// add files to the message being written. images and pdfs go along with
     /// it; anything else is named in the text, for the agent to open itself.
+    pub(crate) fn dropped(&mut self, what: crate::drops::Dropped, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::drops::Dropped;
+        match what {
+            Dropped::Over(on) => self.drop_over = on,
+            Dropped::Files(paths) => self.take_files(paths, window, cx),
+            Dropped::Failed => self.error = Some("macOS didn't hand that file over. Save it first, then drop it or paste it.".into()),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn with_escher(&self) -> bool {
+        self.factory_view && self.factory_on()
+    }
+
+    pub(crate) fn take_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.with_escher() {
+            return self.attach_paths(paths, window, cx);
+        }
+        if !matches!(self.stage_focus(), super::stage::Focus::Now | super::stage::Focus::Talk) {
+            self.talk_open(None, cx);
+        }
+        self.board_attach_paths(paths, cx);
+        self.talk_input.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     pub(crate) fn attach_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         // the box being written in: a new session's, or the open chat's.

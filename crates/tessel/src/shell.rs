@@ -244,7 +244,8 @@ pub struct Shell {
     pub(crate) unsent_waits: Option<gpui_kit::Task<()>>,
     /// pictures and promised files dropped on the window, handed over as paths
     /// (see `drops`); installed once the window has its view.
-    drops: Option<tokio::sync::mpsc::UnboundedSender<Vec<PathBuf>>>,
+    drops: Option<tokio::sync::mpsc::UnboundedSender<crate::drops::Dropped>>,
+    pub(crate) drop_over: bool,
     /// when each session's last turn ended, for the green that fades under glass.
     pub(crate) done_at: HashMap<SessionId, Millis>,
     /// a draft to put in the message box at the next frame (it needs the window).
@@ -928,6 +929,7 @@ impl Shell {
             unsent_waits: None,
             done_at: HashMap::new(),
             drops: None,
+            drop_over: false,
             draft_to_set: None,
             focus_composer_next: false,
             followed: Vec::new(),
@@ -1184,11 +1186,11 @@ impl Shell {
         }
         {
             // what's dropped that gpui doesn't take (pictures, promised files) comes here.
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<PathBuf>>();
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<crate::drops::Dropped>();
             this.drops = Some(tx);
             let task = cx.spawn_in(window, async move |this, cx| {
-                while let Some(paths) = rx.recv().await {
-                    if in_window(&this, cx, |this, window, cx| this.attach_paths(paths, window, cx)).is_err() {
+                while let Some(what) = rx.recv().await {
+                    if in_window(&this, cx, |this, window, cx| this.dropped(what, window, cx)).is_err() {
                         break;
                     }
                 }
@@ -2317,7 +2319,7 @@ impl Shell {
         };
         let places = theme::tray(&p).child(segment("in-place", "This folder", !worktree, false)).child(segment("worktree-toggle", "New workspace", worktree, true));
         let size = self.ui.theme.message_size.unwrap_or(crate::ui::MESSAGE_SIZE);
-        let card = composer::message_box(&p)
+        let card = composer::message_box(&p).when(self.drop_over, |d| d.border_color(p.accent))
             .children(composer::box_glass())
             .children(chips)
             .child(div().text_size(theme::z(size)).child(Input::new(&self.new_prompt).id("new-prompt").appearance(false).on_paste(move |item, window, cx| paste.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))))
@@ -3268,7 +3270,7 @@ impl Shell {
                 this.pane_move_end(window, cx);
             }))
             // drop a file anywhere on the window to send it with the next message.
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.attach_paths(paths.paths().to_vec(), window, cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.take_files(paths.paths().to_vec(), window, cx)))
             // a click outside a page takes the keyboard back from it.
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, window, cx| this.page_focus(ev.position, window, cx)))
             .children(root)

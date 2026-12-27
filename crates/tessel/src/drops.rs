@@ -10,12 +10,19 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+#[derive(Debug, PartialEq)]
+pub enum Dropped {
+    Over(bool),
+    Files(Vec<PathBuf>),
+    Failed,
+}
+
 /// where dropped things are handed to the window.
-static SINK: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<PathBuf>>>> = Mutex::new(None);
+static SINK: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Dropped>>> = Mutex::new(None);
 
 /// take drops for windows from now on, handing their files to `sink`, and
 /// let `view`'s window take promised files and pictures too.
-pub fn install(view: usize, sink: tokio::sync::mpsc::UnboundedSender<Vec<PathBuf>>) {
+pub fn install(view: usize, sink: tokio::sync::mpsc::UnboundedSender<Dropped>) {
     *SINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
     #[cfg(target_os = "macos")]
     unsafe {
@@ -26,12 +33,9 @@ pub fn install(view: usize, sink: tokio::sync::mpsc::UnboundedSender<Vec<PathBuf
     let _ = view;
 }
 
-fn hand(paths: Vec<PathBuf>) {
-    if paths.is_empty() {
-        return;
-    }
+fn hand(what: Dropped) {
     if let Some(tx) = SINK.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = tx.send(paths);
+        let _ = tx.send(what);
     }
 }
 
@@ -44,7 +48,7 @@ fn drop_dir() -> Option<PathBuf> {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{drop_dir, hand};
+    use super::{Dropped, drop_dir, hand};
     use objc2::ffi;
     use objc2::msg_send;
     use objc2::rc::Retained;
@@ -52,14 +56,17 @@ mod mac {
     use objc2::sel;
     use std::ffi::CStr;
     use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU8, Ordering};
 
     type Entered = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize;
+    type Exited = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
     type Perform = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> Bool;
 
     /// gpui's own methods, per class, called for drags of paths.
     struct Original {
         entered: Option<Entered>,
         updated: Option<Entered>,
+        exited: Option<Exited>,
         perform: Option<Perform>,
     }
 
@@ -83,10 +90,12 @@ mod mac {
             unsafe {
                 let entered = swap(cls, sel!(draggingEntered:), std::mem::transmute::<Entered, Imp>(entered as Entered));
                 let updated = swap(cls, sel!(draggingUpdated:), std::mem::transmute::<Entered, Imp>(updated as Entered));
+                let exited = swap(cls, sel!(draggingExited:), std::mem::transmute::<Exited, Imp>(exited as Exited));
                 let perform = swap(cls, sel!(performDragOperation:), std::mem::transmute::<Perform, Imp>(perform as Perform));
                 let _ = slot.set(Original {
                     entered: entered.map(|i| std::mem::transmute::<Imp, Entered>(i)),
                     updated: updated.map(|i| std::mem::transmute::<Imp, Entered>(i)),
+                    exited: exited.map(|i| std::mem::transmute::<Imp, Exited>(i)),
                     perform: perform.map(|i| std::mem::transmute::<Imp, Perform>(i)),
                 });
             }
@@ -137,17 +146,39 @@ mod mac {
     }
 
     /// what a drag carries, by the kinds on its pasteboard.
-    #[derive(PartialEq)]
-    enum Carries {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    #[repr(u8)]
+    pub(super) enum Carries {
+        Nothing,
         Paths,
         Promise,
         Picture,
-        Nothing,
     }
 
-    unsafe fn carries(info: *mut AnyObject) -> Carries {
+    static CARRIED: AtomicU8 = AtomicU8::new(Carries::Nothing as u8);
+
+    fn carried() -> Carries {
+        [Carries::Nothing, Carries::Paths, Carries::Promise, Carries::Picture][CARRIED.load(Ordering::Relaxed) as usize]
+    }
+
+    unsafe fn there(pb: *mut AnyObject) -> bool {
         unsafe {
-            let pb: *mut AnyObject = msg_send![info, draggingPasteboard];
+            let list: *mut AnyObject = msg_send![pb, propertyListForType: nsstring(c"NSFilenamesPboardType")];
+            if list.is_null() {
+                return false;
+            }
+            let n: usize = msg_send![list, count];
+            n > 0
+                && (0..n).all(|i| {
+                    let path: *mut AnyObject = msg_send![list, objectAtIndex: i];
+                    let c: *const std::ffi::c_char = msg_send![path, UTF8String];
+                    !c.is_null() && std::fs::File::open(CStr::from_ptr(c).to_string_lossy().as_ref()).is_ok()
+                })
+        }
+    }
+
+    pub(super) unsafe fn carries(pb: *mut AnyObject) -> Carries {
+        unsafe {
             if pb.is_null() {
                 return Carries::Nothing;
             }
@@ -159,7 +190,8 @@ mod mac {
                 let b: Bool = msg_send![types, containsObject: nsstring(t)];
                 b.as_bool()
             };
-            if has(c"NSFilenamesPboardType") {
+            let paths = has(c"NSFilenamesPboardType");
+            if paths && there(pb) {
                 return Carries::Paths;
             }
             if has(c"com.apple.NSFilePromiseItemMetaData") || has(c"com.apple.pasteboard.promised-file-url") || has(c"NSPromiseContentsPboardType") {
@@ -168,43 +200,63 @@ mod mac {
             if has(c"public.png") || has(c"public.tiff") || has(c"public.jpeg") {
                 return Carries::Picture;
             }
-            Carries::Nothing
+            if paths { Carries::Paths } else { Carries::Nothing }
         }
     }
 
     unsafe extern "C-unwind" fn entered(this: &AnyObject, sel: Sel, info: *mut AnyObject) -> usize {
         unsafe {
-            match carries(info) {
+            let what = carries(msg_send![info, draggingPasteboard]);
+            CARRIED.store(what as u8, Ordering::Relaxed);
+            let takes = match what {
                 Carries::Promise | Carries::Picture => COPY,
                 _ => original(this).and_then(|o| o.entered).map_or(0, |f| f(this, sel, info)),
-            }
+            };
+            hand(Dropped::Over(takes != 0));
+            takes
         }
     }
 
     unsafe extern "C-unwind" fn updated(this: &AnyObject, sel: Sel, info: *mut AnyObject) -> usize {
         unsafe {
-            match carries(info) {
+            match carried() {
                 Carries::Promise | Carries::Picture => COPY,
                 _ => original(this).and_then(|o| o.updated).map_or(0, |f| f(this, sel, info)),
             }
         }
     }
 
+    unsafe extern "C-unwind" fn exited(this: &AnyObject, sel: Sel, info: *mut AnyObject) {
+        hand(Dropped::Over(false));
+        if let Some(f) = original(this).and_then(|o| o.exited) {
+            unsafe { f(this, sel, info) }
+        }
+    }
+
     unsafe extern "C-unwind" fn perform(this: &AnyObject, sel: Sel, info: *mut AnyObject) -> Bool {
+        hand(Dropped::Over(false));
         unsafe {
-            match carries(info) {
-                Carries::Promise => Bool::new(take_promises(info)),
-                Carries::Picture => Bool::new(take_picture(info)),
+            let took = |took: bool| {
+                if !took {
+                    hand(Dropped::Failed);
+                }
+                Bool::new(took)
+            };
+            match carried() {
+                Carries::Promise => {
+                    let pb: *mut AnyObject = msg_send![info, draggingPasteboard];
+                    took(take_promises(pb) || take_picture(pb))
+                }
+                Carries::Picture => took(take_picture(msg_send![info, draggingPasteboard])),
                 _ => original(this).and_then(|o| o.perform).map_or(Bool::NO, |f| f(this, sel, info)),
             }
         }
     }
 
     /// promised files: written into a folder of their own, each handed over as it lands.
-    unsafe fn take_promises(info: *mut AnyObject) -> bool {
+    unsafe fn take_promises(pb: *mut AnyObject) -> bool {
         unsafe {
             let Some(receiver) = AnyClass::get(c"NSFilePromiseReceiver") else { return false };
-            let pb: *mut AnyObject = msg_send![info, draggingPasteboard];
             let classes: *mut AnyObject = msg_send![AnyClass::get(c"NSArray").expect("Foundation"), arrayWithObject: receiver as *const AnyClass as *mut AnyObject];
             let options: *mut AnyObject = msg_send![AnyClass::get(c"NSDictionary").expect("Foundation"), dictionary];
             let promises: *mut AnyObject = msg_send![pb, readObjectsForClasses: classes, options: options];
@@ -220,15 +272,15 @@ mod mac {
                 let promise: *mut AnyObject = msg_send![promises, objectAtIndex: i];
                 let reader = block2::RcBlock::new(|file: *mut AnyObject, error: *mut AnyObject| {
                     if !error.is_null() || file.is_null() {
-                        return;
+                        return hand(Dropped::Failed);
                     }
                     let path: *mut AnyObject = msg_send![file, path];
                     if path.is_null() {
-                        return;
+                        return hand(Dropped::Failed);
                     }
                     let c: *const std::ffi::c_char = msg_send![path, UTF8String];
                     if !c.is_null() {
-                        hand(vec![std::path::PathBuf::from(CStr::from_ptr(c).to_string_lossy().into_owned())]);
+                        hand(Dropped::Files(vec![std::path::PathBuf::from(CStr::from_ptr(c).to_string_lossy().into_owned())]));
                     }
                 });
                 let _: () = msg_send![promise, receivePromisedFilesAtDestination: url, options: options, operationQueue: &*queue, reader: &*reader];
@@ -238,9 +290,8 @@ mod mac {
     }
 
     /// a picture's bytes: kept as a png.
-    unsafe fn take_picture(info: *mut AnyObject) -> bool {
+    unsafe fn take_picture(pb: *mut AnyObject) -> bool {
         unsafe {
-            let pb: *mut AnyObject = msg_send![info, draggingPasteboard];
             let png: *mut AnyObject = msg_send![pb, dataForType: nsstring(c"public.png")];
             let data = if !png.is_null() {
                 png
@@ -275,7 +326,7 @@ mod mac {
             if std::fs::write(&path, std::slice::from_raw_parts(bytes, len)).is_err() {
                 return false;
             }
-            hand(vec![path]);
+            hand(Dropped::Files(vec![path]));
             true
         }
     }
@@ -564,7 +615,7 @@ mod clip {
 #[cfg(all(test, target_os = "macos"))]
 mod clip_tests {
     use objc2::msg_send;
-    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
     use std::ffi::CStr;
 
     fn ns(s: &CStr) -> *mut AnyObject {
@@ -593,6 +644,74 @@ mod clip_tests {
         let mut out = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    type Id = *mut AnyObject;
+
+    unsafe extern "C-unwind" fn types(this: &AnyObject, _: Sel, pb: Id) -> Id {
+        unsafe {
+            let base: Id = msg_send![super(this, AnyClass::get(c"NSFilePromiseProvider").unwrap()), writableTypesForPasteboard: pb];
+            msg_send![base, arrayByAddingObject: ns(c"public.file-url")]
+        }
+    }
+
+    unsafe extern "C-unwind" fn value(this: &AnyObject, _: Sel, t: Id) -> Id {
+        unsafe {
+            let url: Bool = msg_send![t, isEqual: ns(c"public.file-url")];
+            if url.as_bool() {
+                return std::ptr::null_mut();
+            }
+            msg_send![super(this, AnyClass::get(c"NSFilePromiseProvider").unwrap()), pasteboardPropertyListForType: t]
+        }
+    }
+
+    unsafe extern "C-unwind" fn name(_: &AnyObject, _: Sel, _: Id, _: Id) -> Id {
+        ns(c"Screenshot.png")
+    }
+
+    unsafe extern "C-unwind" fn write(_: &AnyObject, _: Sel, _: Id, _: Id, _: Id) {}
+
+    fn thumbnail() -> Id {
+        use objc2::sel;
+        unsafe {
+            let mut keeper = ClassBuilder::new(c"TesselTestKeeper", AnyClass::get(c"NSObject").unwrap()).unwrap();
+            keeper.add_method(sel!(filePromiseProvider:fileNameForType:), name as unsafe extern "C-unwind" fn(_, _, _, _) -> _);
+            keeper.add_method(sel!(filePromiseProvider:writePromiseToURL:completionHandler:), write as unsafe extern "C-unwind" fn(_, _, _, _, _));
+            let keeper: Id = msg_send![keeper.register(), new];
+            let mut provider = ClassBuilder::new(c"TesselTestThumbnail", AnyClass::get(c"NSFilePromiseProvider").unwrap()).unwrap();
+            provider.add_method(sel!(writableTypesForPasteboard:), types as unsafe extern "C-unwind" fn(_, _, _) -> _);
+            provider.add_method(sel!(pasteboardPropertyListForType:), value as unsafe extern "C-unwind" fn(_, _, _) -> _);
+            let provider: Id = msg_send![provider.register(), alloc];
+            let provider: Id = msg_send![provider, initWithFileType: ns(c"public.png"), delegate: keeper];
+            let pb: Id = msg_send![AnyClass::get(c"NSPasteboard").unwrap(), pasteboardWithUniqueName];
+            let _: isize = msg_send![pb, clearContents];
+            let all: Id = msg_send![AnyClass::get(c"NSArray").unwrap(), arrayWithObject: provider];
+            let ok: Bool = msg_send![pb, writeObjects: all];
+            assert!(ok.as_bool());
+            pb
+        }
+    }
+
+    #[test]
+    fn a_screenshot_dragged_from_its_thumbnail_is_taken_as_the_file_it_promises() {
+        use super::mac::{Carries, carries};
+        let pb = thumbnail();
+        let has: Bool = unsafe {
+            let types: Id = msg_send![pb, types];
+            msg_send![types, containsObject: ns(c"NSFilenamesPboardType")]
+        };
+        assert!(has.as_bool(), "it names a path as well, one that isn't written yet");
+        assert_eq!(unsafe { carries(pb) }, Carries::Promise);
+        let list: Id = unsafe { msg_send![pb, propertyListForType: ns(c"NSFilenamesPboardType")] };
+        assert!(list.is_null(), "asking for that path gets nothing, so going by it refuses the drop");
+
+        let real = std::env::temp_dir().join(format!("tessel-drop-{}.png", std::process::id()));
+        std::fs::write(&real, png()).unwrap();
+        let url = format!("file://{}", real.display());
+        assert_eq!(unsafe { carries(board(&[(c"public.file-url", url.as_bytes())])) }, Carries::Paths, "a file from the finder goes by its path, as before");
+        std::fs::remove_file(real).unwrap();
+        assert_eq!(unsafe { carries(board(&[(c"public.png", &png())])) }, Carries::Picture);
+        assert_eq!(unsafe { carries(board(&[(c"public.utf8-plain-text", b"hi")])) }, Carries::Nothing);
     }
 
     #[test]

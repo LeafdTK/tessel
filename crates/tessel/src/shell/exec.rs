@@ -161,7 +161,11 @@ impl Shell {
                 Ok(json!({"session": id.to_string()}))
             }
             "composer.attach" => {
-                self.choose_attachments(window, cx);
+                if self.with_escher() {
+                    self.pick_files(window, cx);
+                } else {
+                    self.choose_attachments(window, cx);
+                }
                 done
             }
             "session.stop" => {

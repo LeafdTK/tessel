@@ -6383,3 +6383,53 @@ fn a_nearly_full_disk_is_told_by_its_size() {
     assert!(m(2_900_000_000, 494_000_000_000).tight() && !m(20_000_000_000, 494_000_000_000).tight(), "a big disk isn't full at a twentieth");
     assert!(!m(0, 0).tight(), "a machine that can't say has space");
 }
+
+fn drop_files(rig: &mut Rig, cx: &mut TestAppContext, on: &'static str, paths: Vec<std::path::PathBuf>) {
+    use gpui_kit::{ExternalPaths, FileDropEvent, InputEvent as _};
+    let position = cx.update_window(rig.window, |_, window, _| window.find(on).bounds().center()).unwrap();
+    for event in [FileDropEvent::Entered { position, paths: ExternalPaths(paths.into()) }, FileDropEvent::Pending { position }, FileDropEvent::Submit { position }, FileDropEvent::Exited] {
+        cx.update_window(rig.window, |_, window, cx| window.dispatch_event(event.to_platform_input(), cx)).unwrap();
+        rig.settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_dropped_screenshot_goes_in_the_box_on_screen(cx: &mut TestAppContext) {
+    use crate::drops::Dropped;
+    let shot = std::env::temp_dir().join(format!("tessel-ui-drop-{}.png", std::process::id()));
+    std::fs::write(&shot, [1u8, 2, 3]).unwrap();
+    let mut rig = watching(cx, "busy");
+    let names = |rig: &Rig, cx: &mut TestAppContext| rig.shell.read_with(cx, |s, _| (s.board_attachments.len(), s.attachments.len()));
+    let from_macos = |rig: &mut Rig, cx: &mut TestAppContext, what: Dropped| {
+        cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.dropped(what, window, cx))).unwrap();
+        rig.settle(cx);
+    };
+
+    from_macos(&mut rig, cx, Dropped::Files(vec![shot.clone()]));
+    assert_eq!(names(&rig, cx), (1, 0), "on Home it's for Escher");
+    assert!(rig.exists(cx, "board-att-0"));
+
+    rig.click(cx, "stage-escher");
+    drop_files(&mut rig, cx, "talk-input", vec![shot.clone()]);
+    assert_eq!(names(&rig, cx), (2, 0), "a file by its path, on the box");
+    drop_files(&mut rig, cx, "stage", vec![shot.clone()]);
+    assert_eq!(names(&rig, cx), (3, 0), "or anywhere on the page");
+
+    rig.shell.update(cx, |s, cx| {
+        s.stage_pick_now(Some("all".into()));
+        cx.notify();
+    });
+    rig.settle(cx);
+    from_macos(&mut rig, cx, Dropped::Files(vec![shot.clone()]));
+    assert!(rig.exists(cx, "talk-input"), "a page with no box opens Escher's");
+    assert_eq!(names(&rig, cx), (4, 0));
+
+    from_macos(&mut rig, cx, Dropped::Failed);
+    assert!(rig.exists(cx, "notice"), "a file that never comes is said");
+
+    cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.exec("app.view", &serde_json::json!({"view": "chats"}), window, cx))).unwrap().unwrap();
+    rig.settle(cx);
+    from_macos(&mut rig, cx, Dropped::Files(vec![shot.clone()]));
+    assert_eq!(names(&rig, cx), (4, 1), "in a chat it's for that chat");
+    std::fs::remove_file(shot).unwrap();
+}

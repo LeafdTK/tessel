@@ -684,10 +684,10 @@ impl Shell {
             .gap(theme::z(8.))
             .rounded(theme::z(theme::R_PANEL))
             .border_1()
-            .border_color(p.separator)
+            .border_color(if self.drop_over { p.accent } else { p.separator })
             .bg(p.raised)
             .shadow_sm()
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.board_attach_paths(paths.paths().to_vec(), cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.take_files(paths.paths().to_vec(), window, cx)))
             .child(
                 div().id("talk-input").test_support().w_full().min_h(theme::z(24.)).text_size(theme::z(15.)).line_height(theme::z(22.)).child(
                     gpui_kit::component::input::Textarea::new(&self.talk_input)
