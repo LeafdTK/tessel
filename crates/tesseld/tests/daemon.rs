@@ -8346,8 +8346,13 @@ async fn an_app_nobody_looks_at_stops_and_a_visit_starts_it_again() {
         }
     };
     up(false).await;
-    page_says(gate, &key, serde_json::json!({"do": "wake"})).await;
-    up(true).await;
+    let woken = async {
+        loop {
+            page_says(gate, &key, serde_json::json!({"do": "wake"})).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    };
+    tokio::select! { () = up(true) => {}, () = woken => {} }
 
     let no = loop {
         match c.request(opens(s, &copy, "echo no such module; exit 3")).await {
