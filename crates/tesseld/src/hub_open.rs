@@ -57,7 +57,7 @@ pub(super) fn how(task: Option<&Task>, ws: &Path, root: &Path) -> Option<Start> 
         .or_else(|| guess(ws).filter(|_| !held))
 }
 
-fn named(scripts: &tessel_proto::WorkspaceScripts, see: &str) -> Option<Start> {
+pub(super) fn named(scripts: &tessel_proto::WorkspaceScripts, see: &str) -> Option<Start> {
     let plain = |w: &str| w.to_lowercase().trim_end_matches('s').to_owned();
     let words: Vec<String> = see.split(|c: char| !c.is_alphanumeric() && c != '-').filter(|w| !w.is_empty()).map(plain).collect();
     let mut said: Vec<&tessel_proto::ScriptAction> = scripts.actions.iter().filter(|a| an_app(&a.id) && words.contains(&plain(&a.id))).collect();
@@ -146,10 +146,8 @@ impl Hub {
     }
 
     pub(super) fn apps_beside(&self, session: SessionId, shown: Option<&Start>) -> Vec<String> {
-        let Some(live) = self.sessions.get(&session) else { return Vec::new() };
-        let cwd = Path::new(&live.state.meta.cwd);
-        let root = live.state.meta.worktree.as_ref().map_or(cwd, |w| Path::new(&w.repo));
-        crate::setup::load(cwd, root).actions.iter().filter(|a| an_app(&a.id) && shown.is_none_or(|s| s.run != a.command)).map(|a| a.id.clone()).collect()
+        let Some((cwd, root)) = self.app_folder(session) else { return Vec::new() };
+        crate::setup::load(Path::new(&cwd), Path::new(&root)).actions.iter().filter(|a| an_app(&a.id) && shown.is_none_or(|s| s.run != a.command)).map(|a| a.id.clone()).collect()
     }
 
     pub(super) fn other_app(&mut self, client: ClientId, page: Option<&str>, see: &str) -> Option<Response> {

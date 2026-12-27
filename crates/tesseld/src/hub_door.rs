@@ -43,11 +43,18 @@ pub async fn own_routes(home: &std::path::Path) -> Result<std::collections::BTre
     Ok(routes)
 }
 
-pub(super) async fn listening(block: u16, known: crate::procs::Known, session: SessionId) -> Option<u16> {
+async fn in_block(block: u16) -> Option<u16> {
     for port in block..block.saturating_add(BLOCK) {
         if crate::door::answers(port).await {
             return Some(port);
         }
+    }
+    None
+}
+
+pub(super) async fn listening(block: u16, known: crate::procs::Known, session: SessionId) -> Option<u16> {
+    if let Some(port) = in_block(block).await {
+        return Some(port);
     }
     let theirs = move || crate::procs::list(&known).0.into_iter().filter(|p| p.session == Some(session)).flat_map(|p| p.ports).collect::<Vec<u16>>();
     for port in tokio::task::spawn_blocking(theirs).await.unwrap_or_default() {
@@ -58,18 +65,21 @@ pub(super) async fn listening(block: u16, known: crate::procs::Known, session: S
     None
 }
 
-async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, known: crate::procs::Known, session: SessionId) -> Result<Found, String> {
+async fn found(home: std::path::PathBuf, block: u16, asked: Option<u16>, known: Option<crate::procs::Known>, session: SessionId) -> Result<Found, String> {
     let routes = own_routes(&home).await?;
     if let Some(port) = asked {
         return Ok(Found { port: Some(port), running: crate::door::answers(port).await, routes });
     }
-    let port = listening(block, known, session).await;
+    let port = match known {
+        Some(known) => listening(block, known, session).await,
+        None => in_block(block).await,
+    };
     Ok(Found { port, running: port.is_some(), routes })
 }
 
 impl Hub {
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn app_link(&mut self, client: ClientId, id: u64, task: Option<String>, session: Option<SessionId>, port: Option<u16>, close: bool, edits: bool, routes: Vec<(u16, String)>, see: &str) -> Option<Result<Response, RpcError>> {
+    pub(super) fn app_link(&mut self, client: ClientId, id: u64, task: Option<String>, session: Option<SessionId>, port: Option<u16>, close: bool, edits: bool, routes: Vec<(u16, String)>, see: &str, place: Option<tessel_proto::AppPlace>) -> Option<Result<Response, RpcError>> {
         let refuse = |why: String| Some(Err(RpcError::new(ErrorCode::Conflict, why)));
         let edits = edits && self.asking_agent(client).is_none_or(|me| self.is_foreman(me));
         let mut task = task;
@@ -121,6 +131,13 @@ impl Hub {
         if close {
             return Some(self.doors.close(port).map(|_| Response::AppLink { url: None, task: None, port: port.unwrap_or(0), running: false, apps: Vec::new() }).map_err(|e| RpcError::new(ErrorCode::Internal, e)));
         }
+        if let Some(place) = &place {
+            match self.place_taken(client, session, place, see) {
+                Ok(true) => {}
+                Ok(false) => return Some(Ok(Response::AppLink { url: None, task: None, port: 0, running: false, apps: Vec::new() })),
+                Err(e) => return refuse(e),
+            }
+        }
         let home = self.cfg.paths.home.clone();
         if !routes.is_empty()
             && let Err(e) = crate::door::save_routes(&home, &routes.into_iter().collect())
@@ -134,9 +151,9 @@ impl Hub {
 
     pub(super) fn find_app(&mut self, asked: Asked, port: Option<u16>) {
         let session = asked.session;
-        let Some(cwd) = self.sessions.get(&session).map(|l| l.state.meta.cwd.clone()) else { return };
+        let Some((cwd, _)) = self.app_folder(session) else { return };
         let home = self.cfg.paths.home.clone();
-        let (block, known, tx) = (self.ports.of(&cwd), self.known_procs(), self.tx.clone());
+        let (block, known, tx) = (self.ports.of(&cwd), (!self.has_place(session)).then(|| self.known_procs()), self.tx.clone());
         tokio::spawn(async move {
             let found = found(home, block, port, known, session).await;
             let _ = tx.send(HubMsg::AppFound { asked, found });
@@ -187,7 +204,7 @@ impl Hub {
     }
 
     fn start_app(&mut self, asked: &Asked) -> Result<u16, String> {
-        let cwd = self.sessions.get(&asked.session).map(|l| l.state.meta.cwd.clone()).ok_or("its workspace is gone")?;
+        let (cwd, _) = self.app_folder(asked.session).ok_or("its workspace is gone")?;
         if !asked.may_start && !self.start_running(asked.session) {
             return Err("no dev server is running there: start it on $TESSEL_PORT first, then ask again".into());
         }
@@ -204,6 +221,9 @@ impl Hub {
     }
 
     pub(super) fn start_of(&self, session: SessionId) -> Result<(String, tessel_proto::task::Start), String> {
+        if let Some(own) = self.place_starts_with(session) {
+            return own;
+        }
         let live = self.sessions.get(&session).ok_or("its workspace is gone")?;
         let cwd = live.state.meta.cwd.clone();
         let root = live.state.meta.worktree.as_ref().map_or_else(|| cwd.clone(), |w| w.repo.clone());
@@ -216,6 +236,9 @@ impl Hub {
     pub(super) fn app_started(&mut self, session: SessionId) -> Result<(TermId, tessel_proto::task::Start), String> {
         if self.being_set_up(session) {
             return Err("its setup script is still running: ask again when it's done".into());
+        }
+        if self.has_place(session) {
+            return self.place_started(session);
         }
         let (cwd, start) = self.start_of(session)?;
         if let Some(term) = self.running_it(session, &start.run) {

@@ -592,6 +592,14 @@ impl Start {
 
 pub const BUILDS: &str = "The person wants to download what this repository makes and open it on their own computer. Build it for release and put what they open in the folder $TESSEL_FILES (make it first): one file for each thing, a folder as a .zip or .tar.gz, each named after the app with its version and the system it's for. Nothing else goes in there, and never a file with secrets in it.\nThey use a Mac with Apple silicon unless this says otherwise, and you're on Linux: Go, Zig, plain Rust and Electron build for a Mac from here, and what runs there needs at least an ad hoc signature (rcodesign can add one). A website is its built files in a .zip. What needs Xcode or Apple's own frameworks (AppKit, SwiftUI) can't be built here: then build for Linux if that runs, or nothing. Never use GitHub Actions for it.\nStart what you built once when this computer can run it. Change nothing in the repository and commit nothing. End with two or three plain lines: what each file is, how to open it, and what you couldn't build and why.";
 
+pub fn versions_told(knobs: &str) -> String {
+    format!(
+        "When they want versions to compare, or sliders and dropdowns to try values with, build all of it into the page at once and describe it in {knobs}, as JSON:\n\
+{{\"versions\": [{{\"id\": \"a\", \"name\": \"Compact\"}}], \"controls\": [{{\"id\": \"gap\", \"name\": \"Row gap\", \"kind\": \"slider\", \"min\": 0, \"max\": 40, \"step\": 1, \"unit\": \"px\", \"value\": 12, \"in\": [\"a\"]}}, {{\"id\": \"tone\", \"name\": \"Tone\", \"kind\": \"select\", \"options\": [\"calm\", \"loud\"], \"value\": \"calm\"}}, {{\"id\": \"accent\", \"name\": \"Accent\", \"kind\": \"color\", \"value\": \"#3b6fd8\"}}, {{\"id\": \"dense\", \"name\": \"Dense\", \"kind\": \"toggle\", \"value\": false}}]}}\n\
+\"in\" keeps a control to those versions. Their page has a bar that shows these and puts what's chosen on <html>: data-tessel-version=\"a\", data-tessel-tone=\"calm\", and CSS variables like --tessel-gap: 12px. It also sends `tessel:change` on window with detail {{version, values}}, and window.tessel holds the same. Read them with a fallback, like var(--tessel-gap, 12px), so the page is right without the bar. They tell you which to keep."
+    )
+}
+
 pub fn builds(spec: &str) -> bool {
     spec.starts_with(BUILDS)
 }

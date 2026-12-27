@@ -53,7 +53,7 @@ impl Hub {
 
     fn runs_commands(&self, req: &Request) -> bool {
         match req {
-            Request::TermOpen { .. } | Request::ScriptsSave { .. } | Request::DaemonRestart { bin: Some(_), .. } => true,
+            Request::TermOpen { .. } | Request::AppLink { place: Some(_), .. } | Request::ScriptsSave { .. } | Request::DaemonRestart { bin: Some(_), .. } => true,
             Request::TermInput { term, .. } => !self.is_mirror(term),
             Request::WorkflowRun { workflow, cwd, .. } | Request::TriggerFire { workflow, cwd, .. } => self.has_shell(workflow, cwd.as_deref()),
             Request::TeamCall { workflow, .. } => self.has_shell(workflow, None),

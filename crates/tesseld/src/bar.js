@@ -64,6 +64,7 @@ textarea::placeholder{color:var(--soft)}
 .now{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .answer{white-space:pre-wrap;overflow-wrap:anywhere}
+.answer a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .answer.cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .time{flex:none;color:var(--soft);font-variant-numeric:tabular-nums;padding-right:6px}
 .foot{display:flex;gap:10px;margin-top:2px;color:var(--soft)}
@@ -446,6 +447,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
   };
   const long = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
   const plain = (t) => String(t).replace(/```[\s\S]*?```/g, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/^#+\s*/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  const linked = (t) => t.split(/(https:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?])/).map((part, i) => (i % 2 ? el("a", { href: part, target: "_blank", rel: "noopener noreferrer" }, part.replace(/^https:\/\/(www\.)?/, "")) : part));
   let clock = null;
   let whole = null;
   const working = (a, line, sub) => {
@@ -460,7 +462,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     const open = whole === a.id;
     const cut = answer.length > 210 || answer.split("\n").length > 3;
     return el("div", { class: "row tall" }, el("span", { class: `dot${a.failed ? " bad" : same ? " none" : ""}` }, icon(a.failed ? "x" : same ? "same" : "check")),
-      el("div", { class: "body" }, el("div", { class: `answer${cut && !open ? " cut" : ""}` }, cut && !open ? answer.replace(/\s*\n+\s*/g, " ") : answer),
+      el("div", { class: "body" }, el("div", { class: `answer${cut && !open ? " cut" : ""}` }, ...linked(cut && !open ? answer.replace(/\s*\n+\s*/g, " ") : answer)),
         el("div", { class: "foot" }, el("span", {}, `${did} · ${long(a.ms)}`), cut ? el("button", { onclick: () => { whole = open ? null : a.id; draw(true); } }, open ? "Less" : "More") : null)),
       el("button", { class: "icon", "aria-label": "Hide", title: "Hide", onclick: () => { kept.hid = [...(kept.hid || []), a.id].slice(-30); save(); draw(true); } }, icon("x")));
   };

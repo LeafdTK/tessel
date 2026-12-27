@@ -130,7 +130,10 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "land": {"type": "string"},
                 "share": {"type": "boolean"},
                 "download": {"type": "boolean"},
-                "fresh": {"type": "boolean"}
+                "fresh": {"type": "boolean"},
+                "path": {"type": "string"},
+                "run": {"type": "string"},
+                "page": {"type": "string"}
             }, "required": ["op"]}
         },
         {
@@ -276,6 +279,39 @@ impl Server {
             Response::UiResult { value } => Ok(value),
             other => anyhow::bail!("unexpected reply: {other:?}"),
         }
+    }
+
+    async fn own_app(&mut self, place: tessel_proto::AppPlace, see: String, edits: bool) -> anyhow::Result<String> {
+        let session = self.session.ok_or_else(|| anyhow::anyhow!("a link belongs to a chat, and this agent wasn't started by tessel"))?;
+        let by = std::time::Instant::now() + OWN_APP_COMES_UP;
+        let mut last = None;
+        loop {
+            let ask = Request::AppLink { task: None, session: Some(session), port: None, close: false, edits, routes: Vec::new(), see: see.clone(), place: Some(place.clone()) };
+            match self.ask(ask).await {
+                Ok(Response::AppLink { url: Some(url), port, running: true, .. }) => return Ok(own_linked(&url, port, edits, &tessel_proto::task::versions_told(&tessel_proto::local::home().join("knobs").join(format!("{session}.json")).to_string_lossy()))),
+                Ok(Response::AppLink { url, port, .. }) => last = url.map(|u| (u, port)).or(last),
+                Ok(other) => anyhow::bail!("unexpected reply: {other:?}"),
+                Err(e) => {
+                    let said = self.last_ran(session).await.unwrap_or_default();
+                    anyhow::bail!("{e:#}{said}");
+                }
+            }
+            if std::time::Instant::now() >= by {
+                let Some((url, port)) = last else { anyhow::bail!("it still hasn't started: ask again in a minute") };
+                let said = self.last_ran(session).await.unwrap_or_default();
+                return Ok(format!("{url}\nNothing answers on port {port} yet. If it's still installing, ask again; if it listens somewhere else, make the command listen on $TESSEL_PORT.{said}"));
+            }
+            tokio::time::sleep(OWN_APP_ASKS).await;
+        }
+    }
+
+    async fn last_ran(&mut self, session: tessel_proto::SessionId) -> Option<String> {
+        let Ok(Response::Terms { terms }) = self.ask(Request::TermList).await else { return None };
+        let term = terms.iter().filter(|t| t.session == Some(session) && t.agent && !t.command.is_empty()).map(|t| t.id).max()?;
+        let Ok(Response::TermText { text }) = self.ask(Request::TermCapture { term, history: true, format: None }).await else { return None };
+        let lines: Vec<&str> = text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect();
+        let from = lines.len().saturating_sub(30);
+        (!lines.is_empty()).then(|| format!("\n\nWhat it printed last:\n{}", lines[from..].join("\n")))
     }
 
     async fn terminal(&mut self, args: &Value) -> anyhow::Result<String> {
@@ -587,9 +623,16 @@ impl Server {
                                 other => anyhow::bail!("unexpected reply: {other:?}"),
                             });
                         }
+                        if !s("path").trim().is_empty() {
+                            if task.is_some() {
+                                anyhow::bail!("path opens a copy of your own, id opens a task's: give one of them");
+                            }
+                            let place = tessel_proto::AppPlace { dir: s("path"), run: s("run"), page: s("page") };
+                            return self.own_app(place, s("text"), !args.get("share").and_then(Value::as_bool).unwrap_or(false)).await;
+                        }
                         let session = self.session.filter(|_| task.is_none());
                         let port = args.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
-                        match self.ask(Request::AppLink { task, session, port, close: false, edits: !args.get("share").and_then(Value::as_bool).unwrap_or(false), routes: Vec::new(), see: s("text") }).await? {
+                        match self.ask(Request::AppLink { task, session, port, close: false, edits: !args.get("share").and_then(Value::as_bool).unwrap_or(false), routes: Vec::new(), see: s("text"), place: None }).await? {
                             Response::AppLink { url: Some(url), port, running, apps, .. } => crate::linked(&url, port, running) + &tessel_proto::task::other_apps(&apps),
                             Response::AppLink { task: Some(t), .. } => format!("It's coming up in its own sandbox as task {t}. The link reaches you here by itself as soon as the app answers: say so in a line and stop."),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
@@ -1008,6 +1051,18 @@ fn own_task(want: &str, tasks: &[tessel_proto::task::Task], own: Option<String>)
 
 fn waits_for_a_start(t: &tessel_proto::task::Task) -> &'static str {
     if t.state == tessel_proto::task::TaskState::Draft { DRAFTED } else { "" }
+}
+
+const OWN_APP_COMES_UP: Duration = Duration::from_secs(150);
+const OWN_APP_ASKS: Duration = Duration::from_millis(1500);
+
+fn own_linked(url: &str, port: u16, edits: bool, versions: &str) -> String {
+    if !edits {
+        return format!("{url}\nIt's up. This link is only to look at.");
+    }
+    format!(
+        "{url}\nIt's up, on http://localhost:{port} for you. Give them the link exactly as it is, on a line of its own. What they say on the page or here is yours to change, in that copy: each file you save shows there at once, so save a first version early and change exactly what they said. Don't run test suites or builds while they look, and don't take more than one look yourself. Commit it, then say in one to three plain sentences what looks different: the page shows them your answer. Done on the page tells you to finish it. The link speaks to you as them, so for anyone else ask for one with share: true. It stops by itself when nobody looks and starts again when they come back.\n\n{versions}"
+    )
 }
 
 const DRAFTED: &str = "\nIt's a draft: nobody works on it until it's started, and nobody is reminded of it. Unless they asked to look at it first, start it now with start (id) instead of asking them to.";

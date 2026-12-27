@@ -509,6 +509,8 @@ pub enum Request {
         routes: Vec<(u16, String)>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         see: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<AppPlace>,
     },
     Lessons {
         task: String,
@@ -1198,6 +1200,15 @@ fn default_wait_ms() -> u64 {
 
 fn default_tail() -> u32 {
     200
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppPlace {
+    pub dir: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub run: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub page: String,
 }
 
 /// a button that runs something in a workspace: a dev server, the tests.

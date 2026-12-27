@@ -282,10 +282,11 @@ pub async fn archive(command: &str, workspace: &Path, env: &[(String, String)]) 
 pub struct Ports {
     path: PathBuf,
     taken: BTreeMap<String, u16>,
+    from: u16,
 }
 
 /// where the blocks start, and how many ports each has.
-const FIRST: u16 = 41000;
+pub const FIRST: u16 = 41000;
 const BLOCK: u16 = 10;
 const LAST: u16 = 49000;
 
@@ -295,9 +296,9 @@ fn nothing_on(block: u16) -> bool {
 }
 
 impl Ports {
-    pub fn load(path: PathBuf) -> Self {
+    pub fn load(path: PathBuf, from: u16) -> Self {
         let taken = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Self { path, taken }
+        Self { path, taken, from }
     }
 
     /// the first of a workspace's ports, given one the first time it's asked about.
@@ -313,7 +314,7 @@ impl Ports {
 
     fn next(&self, free: impl Fn(u16) -> bool) -> u16 {
         let used: std::collections::BTreeSet<u16> = self.taken.values().copied().collect();
-        (FIRST..LAST).step_by(BLOCK as usize).find(|p| !used.contains(p) && free(*p)).unwrap_or(FIRST)
+        (self.from..LAST).chain(FIRST..self.from).step_by(BLOCK as usize).find(|p| !used.contains(p) && free(*p)).unwrap_or(FIRST)
     }
 
     /// a workspace removed gives its ports back.
@@ -404,10 +405,10 @@ mod tests {
     #[test]
     fn each_workspace_gets_ports_of_its_own_and_keeps_them() {
         let path = std::env::temp_dir().join(format!("tessel-ports-{}.json", uuid::Uuid::new_v4()));
-        let mut ports = Ports::load(path.clone());
+        let mut ports = Ports::load(path.clone(), FIRST);
         let (a, b) = (ports.of("/w/a"), ports.of("/w/b"));
         assert!(a >= FIRST && b >= a + BLOCK, "{a} {b}");
-        assert_eq!(Ports::load(path.clone()).of("/w/a"), a, "across restarts");
+        assert_eq!(Ports::load(path.clone(), FIRST).of("/w/a"), a, "across restarts");
         ports.release("/w/a");
         let taken = ports.taken.values().copied().collect::<Vec<_>>();
         let first = (FIRST..LAST).step_by(BLOCK as usize).find(|p| !taken.contains(p)).unwrap();

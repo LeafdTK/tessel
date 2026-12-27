@@ -2,6 +2,7 @@
 //!
 //! everything the app can do goes through the same socket, so everything the
 //! app can do can be done (and tested) from here.
+#![recursion_limit = "256"]
 
 mod calendar;
 mod connection;
@@ -1004,7 +1005,7 @@ async fn run() -> anyhow::Result<()> {
                     let task = Some(one_task(&tasks, &id)?.id.clone());
                     let mut waits = 0;
                     loop {
-                        match client.request(Request::AppLink { task: task.clone(), session: None, port, close, edits: !share, routes: Vec::new(), see: see.clone() }).await? {
+                        match client.request(Request::AppLink { task: task.clone(), session: None, port, close, edits: !share, routes: Vec::new(), see: see.clone(), place: None }).await? {
                             Response::AppLink { url: Some(url), port, running, apps, .. } => {
                                 println!("{}", linked(&url, port, running));
                                 if !apps.is_empty() {

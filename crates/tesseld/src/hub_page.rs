@@ -40,6 +40,7 @@ struct Said {
 }
 
 const ANSWER: usize = 1600;
+const FINISHED: &str = "Done";
 
 fn head(at: &Path) -> Option<String> {
     crate::board::git(at, &["rev-parse", "HEAD"]).map(|h| h.trim().to_owned())
@@ -147,11 +148,8 @@ pub(super) fn told(v: &Value) -> Option<(String, String)> {
 
 fn how(knobs: &Path) -> String {
     format!(
-        "\n\nThey're looking at the page while you work, and every file you save shows there at once. So save a first version early and look at it after, with one or two looks at the page in the browser. Change exactly what they said. When they point at something they gave you or liked before, open it first. Don't run test suites or builds and don't script screenshots: all of that runs by itself once they're done. Then commit it and stop with one to three plain sentences: what looks different now, and what you left alone that they may have meant. No steps to try it: they're looking at it.\n\n\
-When they want versions to compare, or sliders and dropdowns to try values with, build all of it into the page at once and describe it in {}, as JSON:\n\
-{{\"versions\": [{{\"id\": \"a\", \"name\": \"Compact\"}}], \"controls\": [{{\"id\": \"gap\", \"name\": \"Row gap\", \"kind\": \"slider\", \"min\": 0, \"max\": 40, \"step\": 1, \"unit\": \"px\", \"value\": 12, \"in\": [\"a\"]}}, {{\"id\": \"tone\", \"name\": \"Tone\", \"kind\": \"select\", \"options\": [\"calm\", \"loud\"], \"value\": \"calm\"}}, {{\"id\": \"accent\", \"name\": \"Accent\", \"kind\": \"color\", \"value\": \"#3b6fd8\"}}, {{\"id\": \"dense\", \"name\": \"Dense\", \"kind\": \"toggle\", \"value\": false}}]}}\n\
-\"in\" keeps a control to those versions. Their page has a bar that shows these and puts what's chosen on <html>: data-tessel-version=\"a\", data-tessel-tone=\"calm\", and CSS variables like --tessel-gap: 12px. It also sends `tessel:change` on window with detail {{version, values}}, and window.tessel holds the same. Read them with a fallback, like var(--tessel-gap, 12px), so the page is right without the bar. They tell you which to keep.",
-        knobs.display()
+        "\n\nThey're looking at the page while you work, and every file you save shows there at once. So save a first version early and look at it after, with one or two looks at the page in the browser. Change exactly what they said. When they point at something they gave you or liked before, open it first. Don't run test suites or builds and don't script screenshots: all of that runs by itself once they're done. Then commit it and stop with one to three plain sentences: what looks different now, and what you left alone that they may have meant. No steps to try it: they're looking at it.\n\n{}",
+        tessel_proto::task::versions_told(&knobs.to_string_lossy())
     )
 }
 
@@ -199,14 +197,20 @@ impl Hub {
         if !self.sessions.contains_key(&session) {
             return json!({"gone": true});
         }
+        if v["do"] == "wake" && !self.has_place(session) {
+            return json!({});
+        }
         let now = now_ms();
         let p = self.pages.entry(session).or_default();
         (p.seen, p.opened) = (now, true);
+        self.place_wakes(session);
+        let p = self.pages.entry(session).or_default();
         if v["pick"].is_object() {
             p.pick = v["pick"].clone();
         }
         let error = match v["do"].as_str() {
             Some("say") => self.page_said(session, &v).err(),
+            Some("done") if self.has_place(session) => self.place_over(session).err(),
             Some("done") => {
                 self.page_over(session);
                 None
@@ -218,6 +222,10 @@ impl Hub {
             state["error"] = e.into();
         }
         state
+    }
+
+    pub(super) fn page_seen(&self, session: SessionId) -> Millis {
+        self.pages.get(&session).map_or(0, |p| p.seen)
     }
 
     fn page_state(&self, session: SessionId) -> Value {
@@ -250,7 +258,7 @@ impl Hub {
     fn page_said(&mut self, session: SessionId, v: &Value) -> Result<(), String> {
         let (said, mut full) = told(v).ok_or("say what to change")?;
         let first = self.pages.get(&session).is_none_or(|p| p.asks.is_empty());
-        if first {
+        if first && !self.has_place(session) {
             let at = self.knobs(session);
             if let Some(dir) = at.parent() {
                 let _ = std::fs::create_dir_all(dir);
@@ -263,26 +271,44 @@ impl Hub {
                 self.send_user(session, Uuid::new_v4(), full, Vec::new()).map_err(|e| e.message)?;
             }
         }
-        let from = self.sessions.get(&session).and_then(|l| head(Path::new(&l.state.meta.cwd)));
-        let p = self.pages.entry(session).or_default();
-        (p.done, p.settled) = (false, false);
-        let id = p.asks.last().map_or(1, |a| a.id + 1);
-        p.asks.push(Said { id, text: shortened(&said, 160), done: false, at: now_ms(), took: 0, from, files: None, answer: None, failed: false });
-        let over = p.asks.len().saturating_sub(KEPT_ASKS);
-        p.asks.drain(..over);
+        self.page_asks(session, &said);
         Ok(())
     }
 
+    fn page_asks(&mut self, session: SessionId, said: &str) {
+        let from = self.app_folder(session).and_then(|(dir, _)| head(Path::new(&dir)));
+        let p = self.pages.entry(session).or_default();
+        (p.done, p.settled) = (false, false);
+        let id = p.asks.last().map_or(1, |a| a.id + 1);
+        p.asks.push(Said { id, text: shortened(said, 160), done: false, at: now_ms(), took: 0, from, files: None, answer: None, failed: false });
+        let over = p.asks.len().saturating_sub(KEPT_ASKS);
+        p.asks.drain(..over);
+    }
+
     pub(super) fn page_turned(&mut self, session: SessionId) {
+        let Some((dir, _)) = self.app_folder(session) else { return };
         let Some(live) = self.sessions.get(&session) else { return };
         let Some(p) = self.pages.get_mut(&session) else { return };
         let now = now_ms();
         let answer = last_words(live.state.items()).map(|t| shortened(&t, ANSWER));
         let failed = matches!(live.state.run_state(now), tessel_proto::RunState::Errored | tessel_proto::RunState::Limited { .. });
         for a in p.asks.iter_mut().filter(|a| !a.done) {
-            a.files = a.from.as_deref().and_then(|from| files_since(Path::new(&live.state.meta.cwd), from));
+            a.files = a.from.as_deref().and_then(|from| files_since(Path::new(&dir), from));
             (a.done, a.took, a.answer, a.failed) = (true, now.saturating_sub(a.at), answer.clone(), failed);
         }
+    }
+
+    fn place_over(&mut self, session: SessionId) -> Result<(), String> {
+        let Some(p) = self.pages.get(&session).filter(|p| p.asks.last().is_some_and(|a| a.text != FINISHED || a.done)) else { return Ok(()) };
+        let mut ask = "They're done on the page. Finish it: commit what isn't, run the light checks that cover the change, then push it and open its pull request, or do what they said should happen with it. Answer in a line or two with the link.".to_owned();
+        if let Some(knobs) = Some(self.knobs(session)).filter(|k| k.exists()) {
+            let pick = chosen(&p.pick);
+            let keep = if pick.is_empty() { "They never said which version or values to keep: keep the first of each".to_owned() } else { format!("They left it on {pick}: write that in for good") };
+            ask.push_str(&format!(" Before that: {keep}, and take out the other versions, everything that reads tessel's values, and {}.", knobs.display()));
+        }
+        self.send_user(session, Uuid::new_v4(), ask, Vec::new()).map_err(|e| e.message)?;
+        self.page_asks(session, FINISHED);
+        Ok(())
     }
 
     fn page_over(&mut self, session: SessionId) {
@@ -385,6 +411,7 @@ impl Hub {
         self.openings_tick();
         self.tweaks_tick();
         self.pages_shut_tick();
+        self.places_tick();
         let now = now_ms();
         let due: Vec<SessionId> = self
             .tasks

@@ -435,7 +435,11 @@ async fn answer(door: &Door, ask: &Ask, mut req: Request<Incoming>) -> Response<
         }
     }
     let reads = matches!(*req.method(), Method::GET | Method::HEAD);
+    let visit = wants_page(&req);
     let Some(tcp) = reach(door.port).await else {
+        if visit && let Some(session) = door.session {
+            drop(ask(session, serde_json::json!({"do": "wake"})));
+        }
         return page(502, &format!("Waiting for the app on port {}. This page opens it as soon as it answers.", door.port), reads);
     };
     as_local(req.headers_mut(), door.port);

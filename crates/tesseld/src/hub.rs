@@ -40,6 +40,8 @@ pub struct Config {
     /// session stays; its next message starts a new process that resumes it.
     pub idle_reap: Duration,
     pub page_linger: Duration,
+    pub page_away: Duration,
+    pub ports_from: u16,
     pub room: fn(usize) -> bool,
     pub disk: fn(&Path) -> (u64, u64),
     /// how long an interrupt gets before we stop the process outright.
@@ -79,6 +81,8 @@ impl Config {
             build: env!("CARGO_PKG_VERSION").to_owned(),
             idle_reap: Duration::from_secs(15 * 60),
             page_linger: Duration::from_secs(2 * 60),
+            page_away: Duration::from_secs(10 * 60),
+            ports_from: crate::setup::FIRST,
             room: crate::guard::room,
             disk: crate::views::disk,
             interrupt_grace: Duration::from_secs(8),
@@ -431,6 +435,7 @@ pub struct Hub {
     ports: crate::setup::Ports,
     doors: crate::door::Doors,
     pages: HashMap<SessionId, page_state::Page>,
+    places: HashMap<SessionId, place_state::Place>,
     tweaks_up: HashMap<String, page_state::Up>,
     openings: HashMap<SessionId, open_state::Opening>,
     bringing: bring_state::Waiting,
@@ -517,6 +522,8 @@ impl Hub {
         tx: mpsc::UnboundedSender<HubMsg>,
     ) -> anyhow::Result<Self> {
         let ports_path = cfg.paths.home.join("ports.json");
+        let ports_from = cfg.ports_from;
+        let places = place_state::load(&cfg.paths.home);
         let doors = {
             let tx = tx.clone();
             crate::door::Doors::resume(
@@ -639,9 +646,10 @@ impl Hub {
             restart: None,
             git_undo: Default::default(),
             pr_read: Default::default(),
-            ports: crate::setup::Ports::load(ports_path),
+            ports: crate::setup::Ports::load(ports_path, ports_from),
             doors,
             pages: HashMap::new(),
+            places,
             tweaks_up: HashMap::new(),
             openings: HashMap::new(),
             bringing: HashMap::new(),
@@ -2189,7 +2197,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             }
             Request::TaskLook { id: task, frame } => return self.task_look(client, id, task, frame),
             Request::SlackSend { text, files, task } => return self.slack_send(client, id, text, files, task),
-            Request::AppLink { task, session, port, close, edits, routes, see } => return self.app_link(client, id, task, session, port, close, edits, routes, &see),
+            Request::AppLink { task, session, port, close, edits, routes, see, place } => return self.app_link(client, id, task, session, port, close, edits, routes, &see, place),
             Request::Learned { repo } => Ok(Response::Learned {
                 learned: match repo {
                     Some(repo) => crate::learned::told(&self.cfg.paths.home, &repo),
@@ -2752,8 +2760,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let Some(live) = self.sessions.get(&session) else { return Vec::new() };
         let cwd = live.state.meta.cwd.clone();
         let root = live.state.meta.worktree.as_ref().map_or_else(|| cwd.clone(), |w| w.repo.clone());
-        let port = self.ports.of(&cwd);
-        let mut env = crate::setup::env(&cwd, &root, port);
+        self.env_in(session, &cwd, &root)
+    }
+
+    fn env_in(&mut self, session: SessionId, cwd: &str, root: &str) -> Vec<(String, String)> {
+        let port = self.ports.of(cwd);
+        let mut env = crate::setup::env(cwd, root, port);
         env.push(("TESSEL_SHOTS".into(), self.agent_shots(session).to_string_lossy().into_owned()));
         env.push(("TESSEL_FILES".into(), self.agent_files(session).to_string_lossy().into_owned()));
         env.extend(self.sign_in_env());
@@ -2876,7 +2888,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
     /// what finding agents' processes needs: each chat's folder, and the pids of the agents running now.
     fn known_procs(&self) -> crate::procs::Known {
         crate::procs::Known {
-            folders: self.sessions.iter().map(|(id, l)| (l.state.meta.cwd.clone(), *id)).collect(),
+            folders: self.sessions.iter().map(|(id, l)| (l.state.meta.cwd.clone(), *id)).chain(self.places_known()).collect(),
             live: self.sessions.iter().filter_map(|(id, l)| l.agent.as_ref().and_then(|a| a.pid()).map(|p| (*id, p as i32))).collect(),
             seen: self.procs_seen.lock().unwrap().clone(),
             terms: self.terms.values().filter(|t| t.info.exited.is_none()).map(|t| t.info.id).collect(),
@@ -2890,12 +2902,16 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         let id = self.next_term;
         self.next_term += 1;
+        let place = session.and_then(|s| self.app_folder(s)).filter(|(dir, _)| *dir == cwd && session.is_some_and(|s| self.has_place(s)));
         let info = tessel_proto::term::TermInfo { id, title: String::new(), cwd, cols: cols.max(2), rows: rows.max(1), session, command, exited: None, keep_open: true, agent };
         let mut env = vec![("TESSEL_HOME".to_owned(), self.cfg.paths.home.to_string_lossy().into_owned())];
         match session {
             Some(s) => {
                 env.push(("TESSEL_SESSION".into(), s.to_string()));
-                env.extend(self.workspace_env(s));
+                env.extend(match place {
+                    Some((dir, root)) => self.env_in(s, &dir, &root),
+                    None => self.workspace_env(s),
+                });
             }
             None => env.extend(self.sign_in_env()),
         }
@@ -4397,6 +4413,8 @@ mod door_state;
 pub mod files_state;
 #[path = "hub_page.rs"]
 mod page_state;
+#[path = "hub_place.rs"]
+mod place_state;
 #[path = "hub_bring.rs"]
 mod bring_state;
 #[path = "hub_open.rs"]
