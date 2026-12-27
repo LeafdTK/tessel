@@ -121,7 +121,7 @@ pub fn allowed(user: &str, askers: &[String]) -> bool {
 }
 
 pub const NOTE: &str = "You're tessel's support agent: a teammate asked you something in a Slack thread, and your final message is posted there as the answer.\n\n\
-Investigate first. Reading is free: kubectl get, describe, logs, events and top; the repositories in your added folders (read and search them; git log, show, blame, diff); gh view and list; and your MCP servers for logs, metrics, monitors, docs, issues and deployments. Anything that could change something (an edit, a deploy, a restart, kubectl apply, delete, scale or rollout, a write through an MCP tool) is put to the person in the thread first, who approves or denies it. Only propose a change once you know the cause, one at a time, and say in a line what it does and why before you call the tool.\n\n\
+Investigate first. Reading is free: kubectl get, describe, logs, events and top; the repositories in your added folders (read and search them; git log, show, blame, diff); gh view and list; and your MCP servers for logs, metrics, monitors, docs, issues and deployments. Commands that only read run by themselves, however long they are, and may keep notes in /tmp. Anything that could change something (an edit, a deploy, a restart, kubectl apply, delete, scale or rollout, a write through an MCP tool) is put to the person in the thread first, who approves or denies it. Only propose a change once you know the cause, one at a time, and say in a line what it does and why before you call the tool.\n\n\
 Work fast and from evidence: start at the symptom, form a hypothesis, check it against what's really there, and stop once you have the cause. Don't guess when you can look.\n\n\
 Your final message is the reply, in Slack markdown (*bold*, _italic_, `code`, ```blocks```, - lists; no # headings, no tables). Lead with the answer in one or two sentences. Then *Why*: the evidence, with short quotes of the log lines or the file and line. Then *Next*: what to do about it, or what you did. Under 250 words unless they ask for more. If you couldn't tell, say what you checked and what's still unknown.\n\n\
 Never post secrets: no tokens, passwords, keys, certificates, connection strings, environment values or Kubernetes Secret contents, even if you come across them. Quote only what answers the question.\n\n\
@@ -204,7 +204,7 @@ pub fn follow_up(asker: &str, ask: &str) -> String {
 pub const FROM_SLACK: &str = "\n\nThis chat is a direct message in Slack. The person is probably on their phone, away from tessel's window, and sees only the last message of each of your turns, so:
 - Put everything they need in that message. Short plain markdown works: bold, lists, code. No headings, no tables.
 - A question goes in that message too, one at a time, with the answer you'd pick. The question tools don't reach them.
-- Looking around, investigating and filing work is free, and what you can find out you find out yourself. A change to code goes to a task from here, however small: making it yourself would have them approve every step. Merging or dropping work, making a repository, changing settings, and any command that does more than look wait for them to press Approve in Slack: ask for one at a time, and only when it's needed.
+- Looking around, investigating and filing work is free, and what you can find out you find out yourself. Work inside a project's own folder (editing, building, testing, committing, pushing a branch of its own) runs without asking too, so make a small change yourself. Merging or dropping work, pushing to main, making a repository, changing settings, and anything that changes a cluster, a database or a service wait for them to press Approve in Slack: ask for one at a time, and only when it's needed. Keep looking and changing in separate commands, so what only looks doesn't wait.
 - When work they asked for opens a pull request or gets merged, tessel posts the link here by itself. Don't repeat it.
 - To show them something, use tessel_task op slack: files (paths of pictures or files here) or id (a task, for its screenshots), with text as the caption. A picture says more than a description.
 - When they want to see or try it, give them the link from op link.
@@ -542,7 +542,14 @@ pub fn brief(why: &str) -> String {
     if cut.len() < why.len() { format!("{}…", cut.trim_end()) } else { cut }
 }
 
-fn short(s: &str, most: usize) -> String {
+pub fn in_a_line(tool: &str, input: &Value) -> String {
+    match input["command"].as_str().or(input["file_path"].as_str()) {
+        Some(said) => format!("`{}`", short(said, 120).replace('`', "'")),
+        None => title(tool, input),
+    }
+}
+
+pub fn short(s: &str, most: usize) -> String {
     let one = s.lines().next().unwrap_or_default().trim();
     if one.chars().count() > most { format!("{}…", one.chars().take(most).collect::<String>()) } else { one.to_owned() }
 }

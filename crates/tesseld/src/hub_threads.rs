@@ -110,7 +110,11 @@ impl Hub {
     }
 
     pub(super) fn answered_in_tessel(&mut self, session: SessionId, request: &str, allow: bool) {
-        let said = if allow { "Approved in tessel." } else { "Denied in tessel." };
+        let said = match allow {
+            true if self.in_a_dm(session) => "",
+            true => "Approved in tessel.",
+            false => "Denied in tessel.",
+        };
         let Some(put) = self.asked_by.get(&session).and_then(|k| self.asked.get_mut(k)).and_then(|a| a.put.get_mut(request)) else { return };
         match put.at.clone() {
             Some((channel, ts)) => self.approval_reads(channel, ts, said.into()),
@@ -122,6 +126,10 @@ impl Hub {
         let api = self.slack_api();
         tokio::spawn(async move {
             let Some(api) = api.await else { return };
+            if said.is_empty() && api.call("chat.delete", &[("channel", channel.clone()), ("ts", ts.clone())]).await.is_ok() {
+                return;
+            }
+            let said = if said.is_empty() { "Approved.".to_owned() } else { said };
             let _ = api.call("chat.update", &[("channel", channel), ("ts", ts), ("text", said.clone()), ("blocks", serde_json::json!([{"type": "section", "text": {"type": "mrkdwn", "text": said}}]).to_string())]).await;
         });
     }

@@ -323,8 +323,46 @@ impl Hub {
         match self.dm_judge(req) {
             support::Judged::Allow => Some(tessel_proto::PermissionDecision::Allow { updated_input: None }),
             support::Judged::Deny(message) if a.out.is_some() => Some(tessel_proto::PermissionDecision::Deny { message }),
+            support::Judged::Ask(_) if matches!(req.tool.as_str(), "Edit" | "MultiEdit" | "Write" | "NotebookEdit") => {
+                let path = req.input["file_path"].as_str().or(req.input["notebook_path"].as_str()).unwrap_or_default();
+                crate::glance::in_a_checkout(path, &self.own_places(session)).then_some(tessel_proto::PermissionDecision::Allow { updated_input: None })
+            }
             _ => None,
         }
+    }
+
+    fn own_places(&self, session: SessionId) -> Vec<std::path::PathBuf> {
+        let cwd = self.sessions.get(&session).map(|l| std::path::PathBuf::from(&l.state.meta.cwd));
+        cwd.into_iter().chain([self.cfg.paths.workspaces.clone(), self.cfg.apps.clone(), self.cfg.projects.clone(), "/tmp".into()]).collect()
+    }
+
+    pub(super) fn glances(&mut self, session: SessionId, generation: u64, req: &tessel_proto::PermissionRequest) -> bool {
+        if req.tool != "Bash" || !self.asked_by.contains_key(&session) {
+            return false;
+        }
+        let judged = if self.in_a_dm(session) { self.dm_judge(req) } else { support::judge(&req.tool, &req.input) };
+        let Some(ask) = matches!(judged, support::Judged::Ask(_)).then(|| crate::glance::ask(req.input["command"].as_str().unwrap_or_default())).flatten() else { return false };
+        self.glancing.insert((session, req.request_id.clone()), (generation, req.clone()));
+        let (backend, tx, request) = (self.backend.clone(), self.tx.clone(), req.request_id.clone());
+        tokio::spawn(async move {
+            let kind = crate::glance::at(backend, ask).await;
+            let _ = tx.send(HubMsg::Glanced { session, generation, request, kind });
+        });
+        true
+    }
+
+    pub(super) fn glanced(&mut self, session: SessionId, generation: u64, request: tessel_proto::RequestId, kind: crate::glance::Kind) {
+        use crate::glance::Kind;
+        let Some((was, req)) = self.glancing.remove(&(session, request)) else { return };
+        let Some(live) = self.sessions.get(&session).filter(|l| was == generation && l.generation == generation) else { return };
+        if kind == Kind::Looks || kind == Kind::Works && self.in_a_dm(session) {
+            if let Some(agent) = &live.agent {
+                eprintln!("tesseld: slack: {session} ran without asking ({kind:?}): {}", support::short(req.input["command"].as_str().unwrap_or_default(), 200));
+                agent.answer(&req, &tessel_proto::PermissionDecision::Allow { updated_input: None });
+            }
+            return;
+        }
+        let _ = self.apply(session, Input::Agent(tessel_proto::AgentEvent::PermissionRequested { request: req }));
     }
 
     fn support_says(&mut self, session: SessionId, text: String) {
@@ -407,8 +445,8 @@ impl Hub {
         }
         let req = self.sessions.get(&session).and_then(|l| l.state.pending().iter().find(|p| p.request_id.0 == request).cloned());
         let said = match &req {
-            Some(_) if allow => format!("<@{user}> approved it."),
-            Some(_) => format!("<@{user}> denied it."),
+            Some(_) if allow && main => String::new(),
+            Some(r) => format!("<@{user}> {}: {}", if allow { "approved" } else { "denied" }, support::in_a_line(&r.tool, &r.input)),
             None => "This was already answered.".to_owned(),
         };
         if let Some(req) = req {

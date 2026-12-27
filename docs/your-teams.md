@@ -164,7 +164,12 @@ tessel's app in Slack. Each message you send starts a chat with your main agent,
 and its thread is that chat: replies carry it on, and it shows up in the app too.
 Links to pull requests and merges are posted in the thread they came from.
 
-Anything that needs your yes asks in the thread, with Approve and Deny. Only the
+Commands that only read run without asking. In your own DMs so does work inside a
+project's folder: edits, tests, commits and pushing its own branch. A quick look
+by a small model decides, and when it isn't sure, or takes too long, you're asked.
+Changing a cluster, a database or a service, deleting, pushing to main and
+merging always ask in the thread, with Approve and Deny, whatever the model
+thinks. In your DMs the question goes away once you approve it. Only the
 account you picked gets your main agent. Everyone else you let ask, and every
 channel, keeps the support agent. Whoever gets into that Slack account can give
 your main agent orders, so keep it signed in only where you trust.

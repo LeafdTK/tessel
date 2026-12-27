@@ -22,6 +22,7 @@ pub mod door;
 pub mod egress;
 pub mod held;
 pub mod evidence;
+pub mod glance;
 pub mod grades;
 pub mod guard;
 pub mod keys;

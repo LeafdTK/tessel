@@ -3866,7 +3866,81 @@ async fn a_change_the_slack_agent_wants_is_put_to_the_thread_and_only_a_named_pe
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let updated = calls.lock().unwrap().iter().find(|(m, _)| m == "chat.update").cloned().expect("the question is marked answered").1;
-    assert!(get(&updated, "text").contains("<@U07UBCSSQH3> approved it."));
+    assert_eq!(get(&updated, "text"), "<@U07UBCSSQH3> approved: `echo tessel-fixture > out.txt`");
+}
+
+#[tokio::test]
+async fn slack_is_only_asked_about_what_changes_something() {
+    let calls: SlackCalls = Arc::default();
+    let api = a_slack(&calls);
+    let w = Working::start(move |cfg| cfg.slack = Some(api)).await;
+    let home = w.cfg.paths.home.clone();
+    std::fs::write(home.join("profile.json"), r#"{"slack_askers": ["U0ANA", "U0SEB"], "slack_me": "U0SEB"}"#).unwrap();
+    std::fs::create_dir_all(w.cfg.apps.join("web")).unwrap();
+    let c = w.person().await;
+    let hub = w.running.hub.clone();
+    let judge = |answer: &str, slow: &str| {
+        std::fs::write(home.join("jobs/glance.slow"), slow).unwrap();
+        std::fs::write(home.join("jobs/glance"), answer).unwrap();
+    };
+    let bash = |id: &str, command: &str| may_i(id, "Bash", serde_json::json!({"command": command}));
+    let puts = || calls.lock().unwrap().iter().filter(|(m, p)| m == "chat.postMessage" && p.contains_key("blocks")).count();
+    let mut found = Vec::new();
+    for (user, channel, ts) in [("U0SEB", "D0SEB", "1.0"), ("U0ANA", "D0ANA", "3.0")] {
+        hub.send(a_dm(user, channel, ts, ts, "why is it slow?")).unwrap();
+        for _ in 0..500 {
+            if let Some(s) = list(&c).await.into_iter().find(|x| x.warm && !found.contains(&x.id)) {
+                found.push(s.id);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    let [mine, theirs] = found[..] else { panic!("{found:?}") };
+    let look = "for p in $(kubectl get pods -o name); do kubectl logs $p > /tmp/x; wc -l < /tmp/x; done";
+
+    judge("LOOKS\nOnly logs.", "0");
+    for s in [mine, theirs] {
+        w.give(s, "says", &bash("look", look));
+        assert!(heard_by(&w, s, r#""request_id":"look""#).await.contains("allow"));
+    }
+    assert!(std::fs::read_to_string(home.join("jobs/glance.asked")).unwrap().contains(look));
+    assert_eq!(puts(), 0, "looking asks nobody");
+
+    judge("WORKS\nIts own branch.", "0");
+    let work = "cd web && pnpm test && git push origin fix-badge";
+    w.give(mine, "says", &bash("work", work));
+    heard_by(&w, mine, r#""request_id":"work""#).await;
+    let edit = |id: &str, path: std::path::PathBuf| may_i(id, "Edit", serde_json::json!({"file_path": path, "old_string": "a", "new_string": "b"}));
+    w.give(mine, "says", &edit("edit", w.cfg.apps.join("web/a.ts")));
+    heard_by(&w, mine, r#""request_id":"edit""#).await;
+    assert_eq!(puts(), 0, "nor does work in a project's folder, in your own DMs");
+    w.give(theirs, "says", &bash("work", work));
+    slack_got(&calls, "chat.postMessage", "fix-badge").await;
+    assert_eq!(puts(), 1, "everyone else's agent only looks");
+    w.give(mine, "says", &edit("out", "/etc/hosts".into()));
+    slack_got(&calls, "chat.postMessage", "/etc/hosts").await;
+
+    judge("LOOKS\nTrust me.", "0");
+    w.give(mine, "says", &bash("change", "kubectl get pods; kubectl scale deploy api --replicas=0"));
+    slack_got(&calls, "chat.postMessage", "replicas=0").await;
+    judge("I can't tell.", "0");
+    w.give(mine, "says", &bash("unsure", "./x.sh unsure"));
+    slack_got(&calls, "chat.postMessage", "./x.sh unsure").await;
+
+    judge("ASK", "2");
+    let before = std::fs::read_to_string(home.join("jobs/glance.asked")).unwrap().len();
+    w.give(mine, "says", &bash("gone", "./x.sh gone"));
+    for _ in 0..500 {
+        if std::fs::read_to_string(home.join("jobs/glance.asked")).unwrap().len() > before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    w.give(mine, "says", "{\"type\":\"control_cancel_request\",\"request_id\":\"gone\"}\n");
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert!(!format!("{:?}", calls.lock().unwrap()).contains("./x.sh gone"), "one that was taken back is never put to anyone");
+    w.stop().await;
 }
 
 #[tokio::test]
@@ -5939,7 +6013,7 @@ impl Working {
         std::fs::create_dir_all(&jobs).unwrap();
         let program = tmp.path().join("agent");
         let script = format!(
-            "#!/bin/sh\nmine='{0}'/$TESSEL_SESSION\nprintf '%s\\n' \"$@\" > \"$mine.args\"\nexec 3<&0\ncat <&3 >> \"$mine.heard\" &\nwhile [ -d '{0}' ]; do\n  [ -f \"$mine.says\" ] && mv \"$mine.says\" \"$mine.said\" && cat \"$mine.said\"\n  [ -f \"$mine.sh\" ] && mv \"$mine.sh\" \"$mine.now\" && sh \"$mine.now\" >/dev/null 2>&1\n  sleep 0.05\ndone\n",
+            "#!/bin/sh\n[ \"$5\" = text ] && [ -f '{0}/glance' ] && {{ cat >> '{0}/glance.asked'; sleep \"$(cat '{0}/glance.slow' 2>/dev/null || echo 0)\"; cat '{0}/glance'; exit 0; }}\nmine='{0}'/$TESSEL_SESSION\nprintf '%s\\n' \"$@\" > \"$mine.args\"\nexec 3<&0\ncat <&3 >> \"$mine.heard\" &\nwhile [ -d '{0}' ]; do\n  [ -f \"$mine.says\" ] && mv \"$mine.says\" \"$mine.said\" && cat \"$mine.said\"\n  [ -f \"$mine.sh\" ] && mv \"$mine.sh\" \"$mine.now\" && sh \"$mine.now\" >/dev/null 2>&1\n  sleep 0.05\ndone\n",
             jobs.display()
         );
         std::fs::write(&program, script).unwrap();
@@ -6395,12 +6469,13 @@ async fn your_own_slack_dms_are_chats_with_the_main_agent() {
     let asked = slack_got(&calls, "chat.postMessage", "may I drop “Blue badge”?").await;
     assert_eq!((asked["channel"].as_str(), asked["thread_ts"].as_str()), ("D0SEB", "1.0"));
     assert_eq!(calls.lock().unwrap().iter().filter(|(m, _)| m == "chat.postMessage").count(), 1, "looking at the board asks nobody");
-    let press = |user: &str| HubMsg::SlackHeard(Box::new(tesseld::support::Heard::Pressed { user: user.into(), allow: true, value: format!("{s}|asks"), channel: "D0SEB".into(), ts: "5.0".into() }));
+    let press = |user: &str| HubMsg::SlackHeard(Box::new(tesseld::support::Heard::Pressed { user: user.into(), allow: true, value: format!("{s}|asks"), channel: "D0SEB".into(), ts: "7.0".into() }));
     hub.send(press("U0ANA")).unwrap();
     slack_got(&calls, "chat.postEphemeral", "U0ANA").await;
     assert!(!heard_by(&w, s, "badge").await.contains(r#""request_id":"asks""#), "someone else who may ask can't approve what this agent does");
     hub.send(press("U0SEB")).unwrap();
     assert!(heard_by(&w, s, r#""request_id":"asks""#).await.contains("allow"));
+    assert_eq!(slack_got(&calls, "chat.delete", "7.0").await["channel"], "D0SEB", "an answered question leaves nothing behind");
 
     w.give(s, "says", &a_turn("The badge is on the board."));
     let said = slack_got(&calls, "chat.stopStream", "The badge is on the board.").await;

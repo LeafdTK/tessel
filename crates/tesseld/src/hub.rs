@@ -164,6 +164,7 @@ pub enum HubMsg {
     Happened(Box<events::Happened>),
     ConnectionSigned { client: ClientId, req: u64, id: String, link: Arc<crate::link::Link>, result: Result<(), String> },
     Overheard { key: String, heard: Box<crate::support::Overheard> },
+    Glanced { session: SessionId, generation: u64, request: tessel_proto::RequestId, kind: crate::glance::Kind },
     ApprovalPut { session: SessionId, request: String, channel: String, ts: String },
     SupportRead { ask: Box<crate::support::Ask>, asker: String, thread: String, brought: Box<crate::slack_files::Brought>, api: Arc<dyn crate::slack::Api> },
     SlackSent { client: ClientId, id: u64, session: SessionId, ask: Option<Box<crate::support::Ask>>, api: Option<Arc<dyn crate::slack::Api>>, result: Result<String, String> },
@@ -417,6 +418,7 @@ pub struct Hub {
     landings: support_state::Landings,
     refused: HashMap<SessionId, (u32, Millis)>,
     heard_ts: VecDeque<String>,
+    glancing: HashMap<(SessionId, tessel_proto::RequestId), (u64, tessel_proto::PermissionRequest)>,
     egress: Option<crate::egress::Egress>,
     seal_down: Option<String>,
     seal_unread: Option<String>,
@@ -633,6 +635,7 @@ impl Hub {
             landings: HashMap::new(),
             refused: HashMap::new(),
             heard_ts: VecDeque::new(),
+            glancing: HashMap::new(),
             egress: None,
             seal_down: None,
             seal_unread: None,
@@ -1157,6 +1160,7 @@ impl Hub {
             HubMsg::ConnectionUsed(used) => self.connection_used(*used),
             HubMsg::Happened(happened) => self.event_happened(*happened),
             HubMsg::Overheard { key, heard } => self.overheard(key, *heard),
+            HubMsg::Glanced { session, generation, request, kind } => self.glanced(session, generation, request, kind),
             HubMsg::ApprovalPut { session, request, channel, ts } => self.approval_put(session, request, channel, ts),
             HubMsg::SupportRead { ask, asker, thread, brought, api } => self.support_read(*ask, asker, thread, *brought, api),
             HubMsg::SlackSent { client, id, session, ask, api, result } => self.slack_sent(client, id, session, ask.map(|a| *a), api, result),
@@ -3349,6 +3353,12 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                         }
                         continue;
                     }
+                    match &ev {
+                        AgentEvent::PermissionRequested { request } if self.glances(session, generation, request) => continue,
+                        AgentEvent::PermissionCancelled { request_id } if self.glancing.remove(&(session, request_id.clone())).is_some() => continue,
+                        AgentEvent::TurnFinished { .. } => self.glancing.retain(|(s, _), _| *s != session),
+                        _ => {}
+                    }
                     let _ = self.apply(session, Input::Agent(ev));
                 }
                 for u in turns {
@@ -3358,6 +3368,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             AgentOutput::Exited { code } => {
                 live.agent = None;
                 live.interrupt_deadline = None;
+                self.glancing.retain(|(s, _), _| *s != session);
                 crate::orphans::clear(&self.cfg.paths.session_dir(&session));
                 let _ = self.apply(session, Input::Agent(AgentEvent::Exited { code }));
                 self.drop_tmp(session);
