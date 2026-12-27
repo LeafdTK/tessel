@@ -3150,6 +3150,10 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         if self.support_guard(session).is_some() && let Some(k) = self.support_kubeconfig() {
             workspace_env.push(("KUBECONFIG".into(), k));
         }
+        let looks = self.cluster_login(session);
+        if let Some(k) = &looks {
+            workspace_env.push(("KUBECONFIG".into(), k.clone()));
+        }
         if guard.is_some() && (self.cfg.tools_bin.is_none() || !self.settings.agent_tools) {
             return Err(RpcError::new(ErrorCode::Conflict, "this agent has limits, and tessel keeps them with its agent tools: turn those on in settings"));
         }
@@ -3189,7 +3193,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let tasked = self.tasks.values().any(|t| t.session == Some(session));
         let brief = self.foreman_note(session) + &self.team_note(session, team.as_ref()) + tmp.map_or("", |_| rest::TMP_NOTE) + if tasked || guard.is_some() { "" } else { crate::design::line(Path::new(&cwd0)) };
         let joined = self.connections_give(session);
-        let ask: Vec<String> = joined.iter().map(|id| connected::all_of(id)).chain(self.dm_asks(session)).collect();
+        let ask: Vec<String> = joined.iter().map(|id| connected::all_of(id)).chain(self.dm_asks(session)).chain(looks.iter().flat_map(|_| foreman::support_asks(&self.cfg.paths.home))).collect();
         let foreman = self.is_foreman(session).then(|| if self.is_everywhere(session) { "everywhere" } else { "here" });
         let live = self.sessions.get_mut(&session).ok_or_else(|| not_found(session))?;
         let cwd = live.state.meta.cwd.clone();

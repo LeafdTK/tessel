@@ -6914,6 +6914,29 @@ async fn the_main_agent_is_told_which_teams_there_are_and_again_when_they_change
 }
 
 #[tokio::test]
+async fn escher_looks_at_the_cluster_with_a_login_of_its_own() {
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
+    let home = d.cfg.paths.home.clone();
+    for at in ["cluster/config", "support/.kube/config"] {
+        std::fs::create_dir_all(home.join(at).parent().unwrap()).unwrap();
+        std::fs::write(home.join(at), "{}").unwrap();
+    }
+    std::fs::create_dir_all(&d.cfg.apps).unwrap();
+    let (c, _) = d.client().await;
+    let Response::Foreman { session: Some(s), .. } = c.request(Request::Foreman { repo: String::new(), text: "hi".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
+    until(&c, s, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    let other = create(&c, &d.cwd(), Some("hello")).await;
+    until(&c, other.id, "an answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    let spawned = d.backend.spawned.lock().unwrap();
+    let logins = |i: usize| spawned[i].env.iter().filter(|(k, _)| k == "KUBECONFIG").map(|(_, v)| v.clone()).collect::<Vec<_>>();
+    assert_eq!(logins(0), [home.join("cluster/config").to_string_lossy()], "never the one that can change things");
+    let tools = spawned[0].tools.clone().unwrap();
+    assert!(tools.note.contains("a login of your own that only reads"));
+    assert!(tools.ask.contains(&format!("Read(/{}/support/**)", home.display())) && tools.ask.contains(&"Bash(*.tessel/support*)".to_owned()), "{:?}", tools.ask);
+    assert!(logins(1).is_empty(), "other chats don't get it");
+}
+
+#[tokio::test]
 async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     let d = Daemon::start_with(&["plain+"], |cfg| cfg.tools_bin = Some(PathBuf::from("/bin/echo"))).await;
     let (shop, blog, other) = (d.cfg.apps.join("shop"), d.cfg.apps.join("blog"), d.cfg.paths.home.join("else/blog"));
@@ -6933,6 +6956,7 @@ async fn escher_works_for_every_repository_and_work_names_the_one_its_for() {
     assert!(tools.note.contains(&format!("- shop ({})", shop.display())) && !tools.note.contains("just-a-folder"), "{}", tools.note);
     assert!(tools.env.iter().any(|(k, v)| k == "TESSEL_FOREMAN" && v == "everywhere"));
     assert!(!d.backend.spawned.lock().unwrap()[0].env.iter().any(|(k, _)| k == "TESSEL_PORT"), "it has no app of its own to serve");
+    assert!(!d.backend.spawned.lock().unwrap()[0].env.iter().any(|(k, _)| k == "KUBECONFIG") && !tools.note.contains("Kubernetes cluster"), "no login, no promise");
 
     let add = |repo: &str| Request::TaskCreate { about: String::new(), repo: repo.into(), title: "Fix it".into(), spec: "It broke".into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(s), attachments: vec![], land: None, accept: Vec::new(), walk: false };
     for nowhere in ["", &d.cfg.apps.to_string_lossy(), &d.cfg.apps.canonicalize().unwrap().to_string_lossy()] {

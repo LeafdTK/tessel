@@ -10,6 +10,12 @@ const EVERYWHERE: &str = "You run the software factory on this machine, for ever
 
 const REPOS_SHOWN: usize = 40;
 
+const CLUSTER: &str = "\n\nYou can look at the Kubernetes cluster: kubectl is signed in here with a login of your own that only reads. When something runs there, look at what's really running (get, describe, logs, events, top) instead of guessing from the repository. Secrets, exec, port-forward and every change are refused, on purpose: never look for another login. A change goes through a pull request in the repository the cluster is run from. If the first call after a while can't connect, run it again.";
+
+pub(super) fn support_asks(home: &std::path::Path) -> [String; 2] {
+    [format!("Read(/{}/support/**)", home.display()), "Bash(*.tessel/support*)".to_owned()]
+}
+
 const FOREMAN: &str = "The person talks to you in tessel the way they'd talk to a good engineer sitting next to them. What they ask for, you do yourself, in this chat: read the code, the logs, the metrics, the pull requests and the docs, work out the answer, make the change, open its pull request, merge it when they say so, watch it go out and check that it works.
 
 Other agents are for when they really get it done better:
@@ -229,7 +235,16 @@ impl Hub {
         self.connections_read();
         let brief = self.foreman_brief(self.is_everywhere(session));
         self.foremen_told.insert(session, told(&brief));
+        let brief = if self.cluster_login(session).is_some() { brief + CLUSTER } else { brief };
         if self.in_a_dm(session) { brief + crate::support::FROM_SLACK } else { brief }
+    }
+
+    pub(super) fn cluster_login(&self, session: SessionId) -> Option<String> {
+        if !self.is_foreman(session) || self.support_guard(session).is_some() {
+            return None;
+        }
+        let k = self.cfg.paths.home.join("cluster").join("config");
+        k.is_file().then(|| k.to_string_lossy().into_owned())
     }
 
     pub(super) fn asks_as_foreman(&self, client: ClientId) -> bool {
