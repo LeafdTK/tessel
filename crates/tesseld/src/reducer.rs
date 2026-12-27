@@ -873,10 +873,18 @@ impl SessionState {
                 fx.summary_changed = true;
             }
             AgentEvent::CommandRan => {
-                let ours = self.unechoed.front().and_then(|id| self.index.get(id)).is_some_and(|&i| matches!(&self.items[i].body, ItemBody::User { text, .. } if text.trim_start().starts_with('/')));
-                if ours {
+                if self.unechoed.front().is_some_and(|id| self.is_command(id)) {
                     self.unechoed.pop_front();
                     self.taking_next = None;
+                }
+            }
+            AgentEvent::NothingQueued => {
+                if self.taking_next.is_some() && self.unechoed.iter().all(|id| self.is_command(id)) {
+                    self.unechoed.clear();
+                    self.taking_next = None;
+                    self.end_turn(Some(TurnOutcome::Interrupted), now, fx);
+                    self.idle_owed = true;
+                    fx.summary_changed = true;
                 }
             }
             AgentEvent::RequestFailed { message } => self.notice(NoticeLevel::Warn, message, now, fx),
@@ -1045,6 +1053,10 @@ impl SessionState {
             AgentEvent::Exited { .. } => self.process_gone(now, fx),
             AgentEvent::Unknown => {}
         }
+    }
+
+    fn is_command(&self, id: &ItemId) -> bool {
+        self.index.get(id).is_some_and(|&i| matches!(&self.items[i].body, ItemBody::User { text, .. } if text.trim_start().starts_with('/')))
     }
 
     fn begin_turn(&mut self, now: Millis) {

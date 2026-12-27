@@ -106,6 +106,7 @@ pub enum AgentEvent {
     Summing { on: bool },
     Summed { tokens: Option<u64> },
     CommandRan,
+    NothingQueued,
     /// the agent process is gone. produced by whoever supervises the process,
     /// never by a parser.
     Exited { code: Option<i32> },

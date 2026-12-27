@@ -75,6 +75,9 @@ impl ClaudeNormalizer {
                 if let Some(r) = v.get("response").filter(|r| str_at(r, "subtype") == Some("error")) {
                     out.push(AgentEvent::RequestFailed { message: str_at(r, "error").unwrap_or("the agent refused a request").to_owned() });
                 }
+                if answer.and_then(|a| a.get("still_queued")).and_then(Value::as_array).is_some_and(Vec::is_empty) {
+                    out.push(AgentEvent::NothingQueued);
+                }
                 if let Some(model) = answer.and_then(|a| str_at(a, "model")) {
                     out.push(AgentEvent::ModelChanged { model: model.to_owned() });
                 }

@@ -1114,3 +1114,28 @@ fn a_note_from_claude_never_stands_in_for_what_you_said() {
     let said = s.items().iter().filter(|i| matches!(i.body, ItemBody::User { .. })).count();
     assert_eq!(said, 1, "shown once, not twice");
 }
+
+#[test]
+fn stop_ends_a_turn_that_only_waits_for_a_command_claude_no_longer_has() {
+    let answer = r#"{"type":"control_response","response":{"subtype":"success","request_id":"tessel-interrupt-1","response":{"still_queued":[]}}}"#;
+    let stop = |s: &mut SessionState, at: u64| {
+        for ev in ClaudeNormalizer::new().push_line(answer) {
+            s.apply(Input::Agent(ev), at);
+        }
+    };
+    let mut s = SessionState::new(meta());
+    s.apply(sent("/compact"), T0);
+    s.apply(turn_done(TurnOutcome::Completed), T0 + 1);
+    assert_eq!(s.run_state(T0 + 2), RunState::Working);
+    stop(&mut s, T0 + 3);
+    assert_eq!(s.run_state(T0 + 3), RunState::Idle);
+    assert!(s.settled());
+
+    let mut s = SessionState::new(meta());
+    s.apply(sent("one"), T0);
+    s.apply(echoed("one"), T0 + 1);
+    stop(&mut s, T0 + 2);
+    assert_eq!(s.run_state(T0 + 2), RunState::Working, "work under way ends with its own result");
+    s.apply(turn_done(TurnOutcome::Interrupted), T0 + 3);
+    assert_eq!(s.run_state(T0 + 3), RunState::Idle);
+}
