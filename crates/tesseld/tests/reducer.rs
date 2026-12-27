@@ -1067,3 +1067,50 @@ fn a_chat_says_when_it_sums_itself_up() {
     let notes = s.items().iter().filter(|i| matches!(&i.body, ItemBody::Notice { level: NoticeLevel::Info, .. })).count();
     assert_eq!(notes, 1);
 }
+
+fn ends_after(command: &str, lines: &[&str]) {
+    let mut s = SessionState::new(meta());
+    let mut n = ClaudeNormalizer::new();
+    s.apply(sent(command), T0);
+    for line in lines {
+        for ev in n.push_line(line) {
+            s.apply(Input::Agent(ev), T0 + 1);
+        }
+    }
+    assert_eq!(s.run_state(T0 + 2), RunState::Idle, "{command}");
+    assert!(s.settled(), "{command}");
+    s.apply(sent("and now?"), T0 + 3);
+    s.apply(echoed("and now?"), T0 + 4);
+    assert_eq!(s.run_state(T0 + 4), RunState::Working);
+    s.apply(turn_done(TurnOutcome::Completed), T0 + 5);
+    assert_eq!(s.run_state(T0 + 5), RunState::Idle, "the next message is a turn like any other");
+    let said = s.items().iter().filter(|i| matches!(i.body, ItemBody::User { .. })).count();
+    assert_eq!(said, 2);
+}
+
+#[test]
+fn a_command_claude_answers_itself_ends_its_turn() {
+    let over = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":0,"duration_ms":41121,"total_cost_usd":0.1,"session_id":"s"}"#;
+    ends_after("/compact", &[
+        r#"{"type":"system","subtype":"status","status":"compacting","session_id":"s"}"#,
+        r#"{"type":"system","subtype":"status","status":null,"compact_result":"success","session_id":"s"}"#,
+        r#"{"type":"system","subtype":"compact_boundary","session_id":"s","compact_metadata":{"trigger":"manual","pre_tokens":978418,"post_tokens":12318}}"#,
+        r#"{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context."},"session_id":"s","parent_tool_use_id":null,"uuid":"a","isReplay":false,"isSynthetic":true}"#,
+        r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"session_id":"s","parent_tool_use_id":null,"uuid":"b","isReplay":true,"local_command_run":{"command":"compact","args":""}}"#,
+        over,
+    ]);
+    ends_after("/context", &[
+        r###"{"type":"assistant","message":{"id":"m1","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"## Context Usage"}]},"session_id":"s","parent_tool_use_id":null,"uuid":"v","local_command_run":{"command":"context","args":""}}"###,
+        over,
+    ]);
+}
+
+#[test]
+fn a_note_from_claude_never_stands_in_for_what_you_said() {
+    let mut s = SessionState::new(meta());
+    s.apply(sent("one"), T0);
+    s.apply(Input::Agent(AgentEvent::CommandRan), T0 + 1);
+    s.apply(echoed("one"), T0 + 2);
+    let said = s.items().iter().filter(|i| matches!(i.body, ItemBody::User { .. })).count();
+    assert_eq!(said, 1, "shown once, not twice");
+}

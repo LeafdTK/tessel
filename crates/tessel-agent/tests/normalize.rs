@@ -425,7 +425,7 @@ fn the_clis_own_note_about_a_model_switch_is_not_something_the_user_said() {
     // exactly what claude 2.1.319 writes when the model is switched between turns.
     let mut n = ClaudeNormalizer::new();
     let note = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>"},"parent_tool_use_id":null,"timestamp":"2026-11-10T21:59:58.695Z","isReplay":true}"#;
-    assert!(n.push_line(note).is_empty(), "no message, and so no turn begun");
+    assert_eq!(n.push_line(note), [AgentEvent::CommandRan], "no message, and so no turn begun");
     let answer = r#"{"type":"control_response","response":{"subtype":"success","request_id":"m1","response":{"model":"claude-sonnet-5-5"}}}"#;
     assert_eq!(n.push_line(answer), vec![AgentEvent::ModelChanged { model: "claude-sonnet-5-5".into() }]);
 }
@@ -453,4 +453,15 @@ fn summing_up_is_followed_from_start_to_end() {
     assert_eq!(off, [AgentEvent::Summing { on: false }]);
     let done = n.push_line(r#"{"type":"system","subtype":"compact_boundary","session_id":"s","compact_metadata":{"trigger":"auto","pre_tokens":967783,"post_tokens":31975}}"#);
     assert_eq!(done, [AgentEvent::Summed { tokens: Some(31975) }]);
+}
+
+#[test]
+fn a_command_claude_ran_itself_is_told_apart_from_what_it_says() {
+    let mut n = ClaudeNormalizer::new();
+    let summed = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"session_id":"s","parent_tool_use_id":null,"uuid":"u","isReplay":true,"local_command_run":{"command":"compact","args":""}}"#;
+    assert_eq!(n.push_line(summed), [AgentEvent::CommandRan]);
+    let context = r###"{"type":"assistant","message":{"id":"m1","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"## Context Usage"}]},"session_id":"s","parent_tool_use_id":null,"uuid":"v","local_command_run":{"command":"context","args":""}}"###;
+    let heard = n.push_line(context);
+    assert_eq!(heard.first(), Some(&AgentEvent::CommandRan));
+    assert!(heard.iter().any(|e| matches!(e, AgentEvent::Text { text, .. } if text == "## Context Usage")));
 }

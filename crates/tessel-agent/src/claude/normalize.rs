@@ -211,6 +211,9 @@ impl ClaudeNormalizer {
         let message = str_at(msg, "id").unwrap_or_default().to_owned();
         let parent = parent_of(v);
         let mut out = Vec::new();
+        if v.get("local_command_run").is_some_and(|c| !c.is_null()) {
+            out.push(AgentEvent::CommandRan);
+        }
         // the size of the conversation is what the model was just sent: fresh
         // tokens plus everything served from or written to the cache. only the
         // main thread counts; a subagent has a context of its own.
@@ -283,7 +286,7 @@ impl ClaudeNormalizer {
             // the cli reporting on something it did itself (switching model,
             // say) in the shape of a message from the user. nobody typed it,
             // and treating it as one would start a turn that never ends.
-            Some(Value::String(text)) if text.trim_start().starts_with("<local-command-") => Vec::new(),
+            Some(Value::String(text)) if text.trim_start().starts_with("<local-command-") => vec![AgentEvent::CommandRan],
             // our own message, echoed back once the agent accepted it.
             Some(Value::String(text)) if replay => {
                 let id = str_at(v, "uuid").map(ItemId::from).unwrap_or_else(|| ItemId::from("user"));

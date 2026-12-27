@@ -105,6 +105,7 @@ pub enum AgentEvent {
     ContextWindow { tokens: u64 },
     Summing { on: bool },
     Summed { tokens: Option<u64> },
+    CommandRan,
     /// the agent process is gone. produced by whoever supervises the process,
     /// never by a parser.
     Exited { code: Option<i32> },

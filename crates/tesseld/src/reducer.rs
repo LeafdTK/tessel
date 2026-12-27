@@ -872,6 +872,13 @@ impl SessionState {
                 self.notice(NoticeLevel::Info, "summed up the chat so far to make room".into(), now, fx);
                 fx.summary_changed = true;
             }
+            AgentEvent::CommandRan => {
+                let ours = self.unechoed.front().and_then(|id| self.index.get(id)).is_some_and(|&i| matches!(&self.items[i].body, ItemBody::User { text, .. } if text.trim_start().starts_with('/')));
+                if ours {
+                    self.unechoed.pop_front();
+                    self.taking_next = None;
+                }
+            }
             AgentEvent::RequestFailed { message } => self.notice(NoticeLevel::Warn, message, now, fx),
             AgentEvent::Phase { phase } => match phase {
                 // a turn can start with nobody asking: a background task
