@@ -36,6 +36,12 @@ impl Shell {
         self.cmd(Cmd::Ask { tag, req: Request::SessionArchive { cmd_id: uuid::Uuid::new_v4(), session, on } });
     }
 
+    pub(crate) fn bring_back(&mut self, session: SessionId, open: bool) {
+        self.talk.returns = (open && self.model.summary(session).is_some_and(|s| self.in_talk(s))).then_some(session);
+        let tag = if open && self.talk.returns.is_none() { "archive.off" } else { "archive.back" };
+        self.cmd(Cmd::Ask { tag, req: Request::SessionArchive { cmd_id: uuid::Uuid::new_v4(), session, on: false } });
+    }
+
     pub(crate) fn archive_answer(&mut self, tag: &str, result: Result<tessel_proto::Response, String>, cx: &mut Context<Self>) {
         match result {
             Ok(tessel_proto::Response::Session { summary }) => {
@@ -44,6 +50,9 @@ impl Shell {
                 self.reflow_sidebar_as(false, true);
                 if tag == "archive.off" {
                     self.open(id, cx);
+                }
+                if tag == "archive.back" && self.talk.returns.take_if(|s| *s == id).is_some() {
+                    self.talk_open(Some(id), cx);
                 }
             }
             Ok(_) => {}

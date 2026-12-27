@@ -88,6 +88,8 @@ impl Shell {
 
     pub(crate) fn put_away(&mut self, gone: Vec<Gone>, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        let open = self.model.open.as_ref().map(|o| o.id).filter(|_| !self.show_new);
+        self.can_undo(gone.clone(), open);
         for x in gone {
             match x {
                 Gone::Task(id) => self.act_task(&id, TaskAct::Clear, cx),

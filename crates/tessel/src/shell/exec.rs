@@ -195,7 +195,11 @@ impl Shell {
                 if on && let Some(why) = self.model.summary(id).and_then(|s| self.why_not_archive(s)) {
                     return Err(format!("this chat can't be archived. {why}"));
                 }
-                self.archive(id, on);
+                if on {
+                    self.put_away(vec![super::project::Gone::Chat(id)], cx);
+                } else {
+                    self.archive(id, false);
+                }
                 done
             }
             "session.model" => {

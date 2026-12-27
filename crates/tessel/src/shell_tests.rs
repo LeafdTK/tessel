@@ -3686,6 +3686,52 @@ fn escher_has_as_many_chats_as_you_start(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_you_archive_can_be_taken_back(cx: &mut TestAppContext) {
+    use tessel_proto::task::{TaskAct, TaskState};
+    let mut rig = watching(cx, "busy");
+    let settings = tessel_proto::DaemonSettings { notify: Some(Default::default()), ..rig.shell.read_with(cx, |s, _| s.daemon_settings.clone()).unwrap_or_default() };
+    rig.feed(cx, vec![UiEvent::DaemonSettings(settings)]);
+    let (a, b) = (session(71, "Plan the week", RunState::Idle, None), session(72, "Notes on PR 80", RunState::Idle, None));
+    rig.feed(cx, vec![UiEvent::Session(a.clone()), UiEvent::Session(b.clone())]);
+    rig.shell.update(cx, |s, cx| {
+        s.talk.chats = vec![a.id, b.id];
+        s.talk_open(Some(a.id), cx);
+    });
+    rig.settle(cx);
+    rig.asked();
+    rig.click(cx, "talk-archive");
+    assert_eq!(archive_asks(&mut rig), [(a.id, true)]);
+    assert!(rig.exists(cx, "undo-bar"));
+    rig.feed(cx, vec![UiEvent::Session(SessionSummary { archived_ms: Some(5), ..a.clone() })]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.foreman), Some(b.id));
+    rig.asked();
+    rig.click(cx, "undo-archive");
+    assert_eq!(archive_asks(&mut rig), [(a.id, false)]);
+    assert!(!rig.exists(cx, "undo-bar"));
+    rig.feed(cx, vec![UiEvent::Answer { tag: "archive.back", result: Ok(tessel_proto::Response::Session { summary: a.clone() }) }]);
+    assert_eq!(rig.shell.read_with(cx, |s, _| s.foreman), Some(a.id), "you're back in it");
+
+    let done = rig.shell.read_with(cx, |s, _| s.tasks.iter().find(|t| t.id == "gb05").unwrap().clone());
+    let done = tessel_proto::task::Task { state: TaskState::Landed, landed: Some("abcdef1234".into()), pr: None, parent: None, cleared: false, ..done };
+    rig.feed(cx, vec![UiEvent::Task(done)]);
+    run_command(&mut rig, cx, "factory.show", serde_json::json!({"view": "gb05"})).unwrap();
+    let acts = |rig: &mut Rig| -> Vec<TaskAct> { rig.asked().into_iter().filter_map(|c| if let Cmd::Ask { tag: "task", req: tessel_proto::Request::TaskAct { act, .. } } = c { Some(act) } else { None }).collect() };
+    acts(&mut rig);
+    rig.click(cx, "task-clear-gb05");
+    assert!(matches!(acts(&mut rig).as_slice(), [TaskAct::Clear]));
+    rig.click(cx, "undo-archive");
+    assert!(matches!(acts(&mut rig).as_slice(), [TaskAct::Restore]));
+
+    rig.click(cx, "task-clear-gb05");
+    rig.shell.update(cx, |s, cx| {
+        s.window_active = true;
+        (0..8).for_each(|_| s.notice_tick());
+        cx.notify();
+    });
+    assert!(!rig.exists(cx, "undo-bar"), "it leaves by itself");
+}
+
+#[gpui_kit::test]
 fn slack_threads_are_chats_under_escher(cx: &mut TestAppContext) {
     use tessel_proto::Request;
     use tessel_proto::item::{Item, ItemBody};

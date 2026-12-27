@@ -504,9 +504,10 @@ pub struct Shell {
     ticker: Ticker,
     pub(crate) glides: glide::Glides,
     pub(crate) tails: RefCell<HashMap<String, feed::Tail>>,
-    window_active: bool,
+    pub(crate) window_active: bool,
     pub(crate) error: Option<String>,
     pub(crate) notice: notice::Notice,
+    pub(crate) undo: Option<notice::Undo>,
     notice_hovered: bool,
     /// the session whose delete button has been pressed once. deleting takes two presses.
     pub(crate) confirm_delete: Option<SessionId>,
@@ -1111,6 +1112,7 @@ impl Shell {
             window_active: true,
             error: None,
             notice: notice::Notice::default(),
+            undo: None,
             notice_hovered: false,
             confirm_delete: None,
             deleted: Vec::new(),
@@ -1489,7 +1491,7 @@ impl Shell {
             UiEvent::Answer { tag, result } if tag.starts_with("git.") => self.git_answer(tag, result, cx),
             UiEvent::Answer { tag, result } if tag.starts_with("procs.") => self.procs_answer(tag, result, cx),
             UiEvent::Answer { tag: "host.restart", result } => self.host_restart_answer(result, cx),
-            UiEvent::Answer { tag: tag @ ("archive.on" | "archive.off"), result } => self.archive_answer(tag, result, cx),
+            UiEvent::Answer { tag: tag @ ("archive.on" | "archive.off" | "archive.back"), result } => self.archive_answer(tag, result, cx),
             UiEvent::Answer { tag, result } if tag.starts_with("deleted.") => self.deleted_answer(tag, result, cx),
             UiEvent::Answer { tag: tag @ ("workflows" | "workflow.run"), result } => self.workflows_answer(tag, result, cx),
             UiEvent::Answer { tag: "earlier", result } => self.earlier_answer(result, cx),
@@ -3277,6 +3279,7 @@ impl Shell {
             .when(self.wf_form.is_some(), |d| d.child(self.workflow_layer(cx)))
             .when(self.teams_page.form.is_some(), |d| d.child(self.team_form_layer(cx)))
             .children(self.notice_over(cx))
+            .children(self.undo_bar(cx))
             .child(div().absolute().size_0().child(AnyView::from(self.tick.clone())))
             // painted last: the liquid glass under the surfaces painted this frame.
             .child(canvas(|_, _, _| {}, |_, _, window, _| crate::glass::sync(view_of(window).unwrap_or(0))).absolute().size_0())

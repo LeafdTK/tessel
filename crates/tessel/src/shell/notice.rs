@@ -25,6 +25,16 @@ pub(crate) struct Notice {
     pub(crate) layout_closed: bool,
 }
 
+const UNDO_FOR: Duration = Duration::from_secs(8);
+
+pub(crate) struct Undo {
+    said: String,
+    gone: Vec<super::project::Gone>,
+    open: Option<SessionId>,
+    left: Duration,
+    hovered: bool,
+}
+
 impl Notice {
     pub fn tick(&mut self, now_says: Option<&str>, looking: bool, passed: Duration) -> bool {
         if self.said.as_deref() != now_says {
@@ -42,11 +52,81 @@ impl Notice {
 
 impl Shell {
     pub(crate) fn notice_tick(&mut self) {
+        let active = self.window_active;
+        if let Some(u) = self.undo.as_mut().filter(|u| active && !u.hovered) {
+            u.left = u.left.saturating_sub(Duration::from_secs(1));
+        }
+        self.undo.take_if(|u| u.left.is_zero());
         let looking = self.window_active && !self.notice_hovered;
         if self.notice.tick(self.error.as_deref(), looking, Duration::from_secs(1)) {
             self.error = None;
             self.notice = Notice { layout_closed: self.notice.layout_closed, ..Default::default() };
         }
+    }
+
+    pub(crate) fn can_undo(&mut self, gone: Vec<super::project::Gone>, open: Option<SessionId>) {
+        use super::project::Gone;
+        let said = match gone.as_slice() {
+            [] => return,
+            [Gone::Task(id)] => self.tasks.iter().find(|t| &t.id == id).map(|t| t.title.clone()),
+            [Gone::Chat(id)] => self.model.summary(*id).map(|s| self.by_name(&tessel_proto::slack::title(&s.goal))),
+            many => Some(many.len().to_string()),
+        };
+        self.undo = Some(Undo { said: said.unwrap_or_default(), gone, open, left: UNDO_FOR, hovered: false });
+    }
+
+    fn undo_archive(&mut self, cx: &mut Context<Self>) {
+        use super::project::Gone;
+        let Some(u) = self.undo.take() else { return };
+        for x in u.gone {
+            match x {
+                Gone::Task(id) => self.act_task(&id, tessel_proto::task::TaskAct::Restore, cx),
+                Gone::Chat(id) => self.bring_back(id, u.open == Some(id)),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn undo_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let u = self.undo.as_ref()?;
+        let p = self.palette.get();
+        Some(
+            h_flex()
+                .absolute()
+                .top(theme::z(BELOW_BAR))
+                .right(theme::z(16.))
+                .child(
+                    h_flex()
+                        .id("undo-bar")
+                        .test_support()
+                        .aria_label(SharedString::from(format!("Archived {}", u.said)))
+                        .occlude()
+                        .relative()
+                        .h(theme::z(36.))
+                        .max_w(theme::z(360.))
+                        .pl(theme::z(12.))
+                        .pr(theme::z(4.))
+                        .gap(theme::z(8.))
+                        .items_center()
+                        .rounded(theme::z(theme::R_CARD))
+                        .border_1()
+                        .border_color(p.separator)
+                        .bg(theme::solid(p.raised))
+                        .shadow_md()
+                        .set(Type::Body)
+                        .child(Icon::empty().path("icons/archive.svg").size(theme::z(13.)).flex_shrink_0().text_color(p.secondary))
+                        .child(div().flex_shrink_0().text_color(p.secondary).child("Archived"))
+                        .child(div().flex_1().min_w_0().truncate().text_color(p.label).child(u.said.clone()))
+                        .child(theme::button(&p, "undo-archive", "Undo", None, theme::ButtonKind::Ghost).h(theme::z(26.)).px(theme::z(10.)).on_click(cx.listener(|this, _, _, cx| this.undo_archive(cx))).test_support())
+                        .child(canvas(|b, _, _| super::browser::floating_at(b), |_, _, _, _| {}).absolute().inset_0())
+                        .on_hover(cx.listener(|this, on: &bool, _, _| {
+                            if let Some(u) = this.undo.as_mut() {
+                                u.hovered = *on;
+                            }
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     pub(crate) fn say(&mut self, what: impl Into<String>) {

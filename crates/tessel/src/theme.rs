@@ -831,6 +831,16 @@ pub fn delete_button(p: &Palette, id: impl Into<SharedString>, label: &'static s
     button(p, id, if armed { "Click again to delete" } else { label }, None, if armed { ButtonKind::Danger } else { ButtonKind::Ghost }).text_color(p.failed)
 }
 
+pub fn icon_button(p: &Palette, id: impl Into<SharedString>, icon: &str, name: &'static str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    use gpui_kit::StatefulInteractiveElement as _;
+    button(p, id, "", Some(icon), ButtonKind::Ghost)
+        .w(z(CONTROL_H))
+        .px(z(0.))
+        .text_color(p.secondary)
+        .aria_label(name)
+        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name).build(w, cx))
+}
+
 pub fn button(p: &Palette, id: impl Into<SharedString>, label: impl Into<SharedString>, icon: Option<&str>, kind: ButtonKind) -> gpui_kit::Stateful<gpui_kit::Div> {
     use gpui_kit::component::{Icon, h_flex};
     use gpui_kit::prelude::FluentBuilder as _;

@@ -792,9 +792,11 @@ impl Shell {
         }
         match goal.state {
             _ if goal.cleared => out.push(act("restore", "Restore", theme::ButtonKind::Secondary, TaskAct::Restore, cx)),
-            TaskState::Landed => out.push(act("clear", "Archive", theme::ButtonKind::Secondary, TaskAct::Clear, cx)),
             TaskState::Dropped => out.push(act("revive", "Start again", theme::ButtonKind::Secondary, TaskAct::Ready, cx)),
             _ => {}
+        }
+        if goal.state.finished() && !goal.cleared {
+            out.insert(0, self.archive_task(&goal.id, cx));
         }
         out
     }

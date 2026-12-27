@@ -742,6 +742,7 @@ const SCREENS: &[Screen] = &[
     Screen { name: "board-team", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-talk", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-long", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
+    Screen { name: "board-put-away", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-long-open", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-long-live", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
     Screen { name: "board-question", launch: Launch::default, calls: &[("app.factory", r#"{"on": true}"#), ("app.view", r#"{"view": "factory"}"#)] },
@@ -1444,7 +1445,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         }
         settle(cx, &window);
     }
-    if ["board-talk", "board-asked", "board-question", "board-long", "board-long-open", "board-long-live"].contains(&screen.name) {
+    if ["board-talk", "board-asked", "board-question", "board-long", "board-put-away", "board-long-open", "board-long-live"].contains(&screen.name) {
         let question = screen.name == "board-question";
         let talk = screen.name != "board-asked";
         let _ = window.update(cx, |s, _, _| {
@@ -1457,7 +1458,7 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
         settle(cx, &window);
         let _ = events.send(match screen.name {
             _ if question => question_snapshot(),
-            "board-long" | "board-long-open" => long_talk(false),
+            "board-long" | "board-put-away" | "board-long-open" => long_talk(false),
             "board-long-live" => long_talk(true),
             _ => talk_snapshot(),
         });
@@ -1475,6 +1476,9 @@ fn open_scene(cx: &mut VisualTestAppContext, screen: &Screen, shot: Option<&Path
             settle(cx, &window);
         }
         let _ = window.update(cx, |s, _, cx| {
+            if screen.name == "board-put-away" {
+                s.can_undo(vec![crate::shell::project::Gone::Chat(sid(2))], None);
+            }
             if screen.name.starts_with("board-long") {
                 return;
             }

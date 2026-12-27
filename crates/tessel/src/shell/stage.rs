@@ -406,7 +406,9 @@ impl Shell {
                 if let Some(why) = draft_reason(t).filter(|_| pr_open(t)) {
                     row = row.child(act("continue", "Finish the pull request", theme::ButtonKind::Secondary, TaskAct::Change { text: format!("{}: {why}", tessel_proto::task::FINISH_PR) }, cx));
                 }
-                row = row.child(act("clear", "Archive", theme::ButtonKind::Ghost, TaskAct::Clear, cx));
+                if !pr_open(t) {
+                    return None;
+                }
             }
             _ => {
                 row = row.child(ask(id.clone(), "Ask for changes", theme::ButtonKind::Secondary, cx));
@@ -457,6 +459,11 @@ impl Shell {
         answer_button(&p, SharedString::from(format!("task-change-{id}")), label, theme::ButtonKind::Secondary, true, cx.listener(move |this, _, window, cx| this.answer_task(&id, false, window, cx)))
     }
 
+    pub(crate) fn archive_task(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let (key, id) = (format!("task-clear-{id}"), id.to_owned());
+        theme::icon_button(&self.palette.get(), key, "archive", "Archive").on_click(cx.listener(move |this, _, _, cx| this.put_away(vec![super::project::Gone::Task(id.clone())], cx))).test_support().into_any_element()
+    }
+
     pub(crate) fn task_acts(&self, t: &Task, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette.get();
         let id = t.id.clone();
@@ -475,8 +482,8 @@ impl Shell {
         }
         if t.cleared {
             out.push(small(format!("task-restore-{id}"), "Restore", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Restore, cx)))));
-        } else if t.state == TaskState::Landed && t.landed.is_some() && !pr_open(t) {
-            out.push(small(format!("task-clear-{id}"), "Archive", Box::new(cx.listener(move |this, _, _, cx| this.act_task(&id, TaskAct::Clear, cx)))));
+        } else if t.state.finished() {
+            out.insert(0, self.archive_task(&id, cx));
         }
         out
     }

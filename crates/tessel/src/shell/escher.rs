@@ -23,6 +23,7 @@ pub(crate) struct Talk {
     pub about: Option<String>,
     pub sent: Option<String>,
     pub back: Option<String>,
+    pub returns: Option<SessionId>,
     pub hint: String,
     pub all: bool,
     pub open: HashSet<String>,
@@ -165,6 +166,7 @@ impl Shell {
 
     fn talk_archive(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.archive(id, true);
+        self.can_undo(vec![super::project::Gone::Chat(id)], self.foreman.filter(|s| *s == id));
         if self.foreman == Some(id) {
             self.foreman = self.last_chat(Some(id));
             self.talk.fresh = self.foreman.is_none();
@@ -337,7 +339,7 @@ impl Shell {
             out.push(theme::button(&p, "talk-slack", "Open in Slack", None, theme::ButtonKind::Ghost).on_click(move |_, _, cx| super::open_url(cx, &url)).test_support().into_any_element());
         }
         if let Some(id) = self.escher().filter(|s| self.why_not_archive(s).is_none()).map(|s| s.id) {
-            out.push(theme::button(&p, "talk-archive", "Archive", None, theme::ButtonKind::Ghost).on_click(cx.listener(move |this, _, _, cx| this.talk_archive(id, cx))).test_support().into_any_element());
+            out.push(theme::icon_button(&p, "talk-archive", "archive", "Archive").on_click(cx.listener(move |this, _, _, cx| this.talk_archive(id, cx))).test_support().into_any_element());
         }
         if self.escher().is_some() {
             out.push(theme::button(&p, "talk-new", "New chat", Some("plus"), theme::ButtonKind::Secondary).on_click(cx.listener(|this, _, _, cx| this.talk_new(None, cx))).test_support().into_any_element());

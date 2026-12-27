@@ -281,7 +281,7 @@ impl Shell {
                         .child(
                             match why {
                                 Some(why) => theme::float_off(&p, SharedString::from(format!("session-{sid}-archive")), Some("archive"), "Archive chat", why),
-                                None => theme::float_item(&p, SharedString::from(format!("session-{sid}-archive")), Some("archive"), "Archive chat", None, false).on_click(act(Box::new(move |this, _, _| this.archive(sid, true)), true)),
+                                None => theme::float_item(&p, SharedString::from(format!("session-{sid}-archive")), Some("archive"), "Archive chat", None, false).on_click(act(Box::new(move |this, _, cx| this.put_away(vec![super::project::Gone::Chat(sid)], cx)), true)),
                             }
                             .test_support(),
                         )
