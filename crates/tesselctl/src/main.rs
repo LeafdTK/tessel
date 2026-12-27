@@ -80,7 +80,8 @@ const HELP: &str = "tesselctl: drive the tessel daemon
                                             last ended, and a message is never filed twice. the token is
                                             a key named slack (Settings, Keys)
   tesselctl slack channels                  the Slack channels the bot is in
-  tesselctl task ls|ready|draft|land|drop|decide ID | finish ID open|merge|main|keep|branch:NAME
+  tesselctl task ls [--all]                 the board; --all with what's archived
+  tesselctl task ready|draft|land|drop|decide ID | finish ID open|merge|main|keep|branch:NAME
   tesselctl task pr ID URL | change ID TEXT…
   tesselctl task choose ID N                answer a task's question with its option N (as task ls numbers them)
   tesselctl task link ID [PORT] [--app NAME] [--share] [--close]   a page of its app you can change things on; --app picks one of several, --share only shows it
@@ -801,10 +802,11 @@ async fn run() -> anyhow::Result<()> {
                 "ls" => {
                     let Response::Tasks { mut tasks } = client.request(Request::TaskList).await? else { bail!("unexpected reply") };
                     tasks.sort_by_key(|t| (t.state.finished(), t.created_ms));
+                    let all = args.flag("--all");
                     if json {
                         println!("{}", serde_json::to_string_pretty(&tasks)?);
                     } else {
-                        for t in &tasks {
+                        for t in tasks.iter().filter(|t| all || !t.cleared) {
                             println!("{}", line(t));
                             for o in option_lines(t) {
                                 println!("{o}");
