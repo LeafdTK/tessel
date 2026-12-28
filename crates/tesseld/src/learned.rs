@@ -39,7 +39,7 @@ fn short(s: &str, most: usize) -> String {
 pub fn gather<'a>(steps: impl Iterator<Item = &'a Task>) -> Vec<Back> {
     let mut out: Vec<Back> = Vec::new();
     for t in steps {
-        for n in t.notes.iter().filter(|n| n.by == "tessel" && (n.text.starts_with(crate::board::SENT_BACK) || n.text.starts_with(crate::board::ALSO) || n.text.contains(": sent back to fix") || n.text.starts_with("the walk found "))) {
+        for n in t.notes.iter().filter(|n| n.by == "tessel" && (n.text.starts_with(crate::board::SENT_BACK) || n.text.starts_with(crate::board::ALSO) || n.text.starts_with(crate::board::EARLY) || n.text.contains(": sent back to fix") || n.text.starts_with("the walk found "))) {
             let said = short(&n.text, 500);
             if !out.iter().any(|b| b.task == t.id && b.said == said) {
                 out.push(Back { task: t.id.clone(), title: t.title.clone(), said });
@@ -54,7 +54,7 @@ pub fn gather<'a>(steps: impl Iterator<Item = &'a Task>) -> Vec<Back> {
 pub fn siblings<'a>(steps: impl Iterator<Item = &'a Task>) -> String {
     let mut lines: Vec<String> = Vec::new();
     for b in gather(steps).into_iter().rev() {
-        let said = [crate::board::SENT_BACK, crate::board::ALSO].iter().find_map(|p| b.said.strip_prefix(p)).unwrap_or_else(|| b.said.split_once("): ").map_or(b.said.as_str(), |(_, what)| what));
+        let said = [crate::board::SENT_BACK, crate::board::ALSO, crate::board::EARLY].iter().find_map(|p| b.said.strip_prefix(p)).unwrap_or_else(|| b.said.split_once("): ").map_or(b.said.as_str(), |(_, what)| what));
         if !lines.iter().any(|l| l.ends_with(said)) && lines.len() < NEARBY {
             lines.push(format!("- “{}”: {said}", short(&b.title, 60)));
         }

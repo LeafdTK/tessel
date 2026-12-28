@@ -664,7 +664,7 @@ impl Hub {
         }
     }
 
-    fn mode(&self) -> &str {
+    pub(super) fn mode(&self) -> &str {
         board::mode(&self.settings.autonomy, &self.settings.bother)
     }
 
@@ -1188,7 +1188,8 @@ impl Hub {
     }
 
     fn send_to_fix(&mut self, id: &str, fix: Fix) {
-        let Fix { session, text, said } = fix;
+        let Fix { session, mut text, said } = fix;
+        text.push_str(&self.found_early(id));
         self.note(id, "tessel", said.clone());
         if self.tell_agent(session, text.clone()) {
             let _ = self.advance(id, TaskState::Running, Kind::SentBack, said);

@@ -267,6 +267,11 @@ pub const MOST_WHILE_SHRINKING: u32 = 5;
 
 pub const SENT_BACK: &str = "sent back by the reviewer: ";
 pub const ALSO: &str = "the reviewer read it along with the checks and wants more: ";
+pub const EARLY: &str = "read early by the reviewer: ";
+pub const EARLY_FINE: &str = "read early, and on the right path: ";
+pub const SO_FAR: &str = "Nothing yet: this is an early look, and nothing lands on your word. The agent is still building this. What's missing may simply be next, so never list unbuilt parts, or tests, screenshots and docs that are still to come. \
+Look for what gets expensive when it's found at the end: the task misread, an approach that can't get there, a part that's written and wrong, a case its design can't handle, something the project already has built again. \
+Answer \"change\" with those, numbered, worst first, each with the file and what to do instead. Answer \"land\" when what's there is on the right path.";
 pub const ALONG: &str = "The agent already gets everything below to fix, whatever you decide. Don't repeat any of it. Answer \"change\" only with what this list misses, and \"land\" when it misses nothing.\n\n";
 
 pub fn theirs_to_land(f: &Factory, risk: Option<Risk>) -> bool {
@@ -476,7 +481,7 @@ Set \"visual\" to true only when the choice is about how something looks or read
         p.push_str(&format!("\n## What the agent says it did\n{s}\n"));
     }
     p.push_str(&format!("\n## What the checks found\n{report}\n"));
-    let before: Vec<&str> = t.notes.iter().filter(|n| n.by == "tessel").filter_map(|n| n.text.strip_prefix(SENT_BACK).or_else(|| n.text.strip_prefix(ALSO))).collect();
+    let before: Vec<&str> = t.notes.iter().filter(|n| n.by == "tessel").filter_map(|n| [SENT_BACK, ALSO, EARLY].iter().find_map(|p| n.text.strip_prefix(p))).collect();
     if !before.is_empty() {
         p.push_str(&format!(
             "\n## What you already sent it back for\nCheck that these are fixed. Send it back again only for one that isn't, or for something new that breaks what the task asked for in normal use. A new edge case in a test script or a helper isn't worth another round: land it and name it in \"why\".\n{}\n",

@@ -4307,6 +4307,33 @@ async fn a_whole_browser_suite_runs_once_right_before_the_work_merges() {
 }
 
 #[tokio::test]
+async fn a_reviewer_reads_a_big_change_while_its_still_being_built_and_says_so_in_the_chat() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["interrupt"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\"]\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("this is an early look".to_owned(), "```json\n{\"decision\": \"change\", \"why\": \"It builds its own menu.\", \"change\": \"1. Use the menu in ui/menu.ts.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Add a menu", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    until(&c, s, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+    commit_in(&c, s, "b.txt").await;
+    let reads = || d.backend.asked.lock().unwrap().iter().filter(|(p, _)| p.contains("this is an early look")).count();
+    c.request(Request::TryOut { session: s }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(reads(), 0, "a small change waits for its one review");
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|x| x.id == s).unwrap().cwd);
+    std::fs::write(ws.join("menu.ts"), "line\n".repeat(200)).unwrap();
+    c.request(Request::TryOut { session: s }).await.unwrap();
+    let t = task_until(&c, &task.id, "read early", |t| t.notes.iter().any(|n| n.text == "read early by the reviewer: It builds its own menu.")).await;
+    assert_eq!((t.state, t.attempts), (TaskState::Running, 0), "it goes on where it was");
+    let heard = said(&snapshot(&c, s).await);
+    assert!(heard.last().unwrap().contains("Use the menu in ui/menu.ts") && heard.last().unwrap().contains("carry on"), "{heard:?}");
+    c.request(Request::TryOut { session: s }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(reads(), 1, "once is enough");
+}
+
+#[tokio::test]
 async fn a_look_at_a_task_shows_its_command_and_a_frame_only_when_asked() {
     use std::os::unix::fs::PermissionsExt;
     let mut d = Daemon::start(&["plain"]).await;

@@ -57,6 +57,7 @@ pub struct Config {
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
     pub tools_bin: Option<std::path::PathBuf>,
     pub slow_ms: u64,
+    pub early_ms: u64,
     pub titles: bool,
     /// sessions whose agents the previous daemon handed over: theirs aren't leftovers to stop.
     pub adopted: HashSet<SessionId>,
@@ -96,6 +97,7 @@ impl Config {
             events_every: None,
             tools_bin: None,
             slow_ms: crate::proof::SLOW_MS,
+            early_ms: 45 * 60 * 1000,
             titles: false,
             adopted: HashSet::new(),
             carried: HashSet::new(),
@@ -151,6 +153,7 @@ pub enum HubMsg {
     PageUp { session: SessionId },
     Brought { name: String, result: Result<String, String> },
     AppFound { asked: door_state::Asked, found: Result<door_state::Found, String> },
+    Early { task: String, result: early_state::Early },
     Reviewed { task: String, round: Uuid, result: Result<(crate::board::Decision, f64, tessel_proto::TurnUsage), String> },
     OutcomeChecked { task: String, result: Result<crate::board::Checked, String> },
     Swatch { task: String, index: usize, result: Result<Vec<String>, String> },
@@ -360,6 +363,7 @@ pub struct Hub {
     steps_started: Vec<Millis>,
     proving: HashSet<SessionId>,
     proof_jobs: HashMap<SessionId, Vec<tokio::task::AbortHandle>>,
+    reads: early_state::Reads,
     tasks: std::collections::BTreeMap<String, tessel_proto::task::Task>,
     land_queue: std::collections::VecDeque<String>,
     landing: Option<String>,
@@ -578,6 +582,7 @@ impl Hub {
             steps_started: Vec::new(),
             proving: HashSet::new(),
             proof_jobs: HashMap::new(),
+            reads: Default::default(),
             tasks: Default::default(),
             land_queue: Default::default(),
             landing: None,
@@ -1142,6 +1147,7 @@ impl Hub {
             }
             HubMsg::Brought { name, result } => self.brought(name, result),
             HubMsg::RepoMade { client, id, name, result } => self.repo_made(client, id, name, result),
+            HubMsg::Early { task, result } => self.early_read(task, result),
             HubMsg::Reviewed { task, round, result } => self.task_reviewed(task, round, result),
             HubMsg::OutcomeChecked { task, result } => self.outcome_checked(task, result),
             HubMsg::Swatch { task, index, result } => self.swatch_shot(task, index, result),
