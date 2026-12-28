@@ -4474,15 +4474,15 @@ async fn a_step_that_is_too_big_goes_back_to_be_split_and_what_the_planner_took_
     let planner = task_until(&c, &goal.id, "planning", |t| t.session.is_some()).await.session.unwrap();
     until(&c, planner, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
     let step = |title: &str, spec: &str| Request::TaskCreate { about: String::new(), repo: "/ignored".into(), title: title.into(), spec: spec.into(), deps: vec![], parent: None, ready: false, budget_usd: None, plan: false, from: Some(planner), attachments: vec![], land: None, accept: Vec::new(), walk: false };
-    let Response::Task { task: big } = c.request(step("Every overlay", "Parts: dialogs, menus, toasts, tooltips, the palette")).await.unwrap() else { panic!() };
+    let Response::Task { task: big } = c.request(step("Every overlay", "Parts: dialogs, sheets, menus, toasts, tooltips, popovers, the palette")).await.unwrap() else { panic!() };
     let Response::Task { task: small } = c.request(step("The cards", "Parts: cards")).await.unwrap() else { panic!() };
     let Response::Task { task: first } = c.request(step("A first try", "Parts: everything")).await.unwrap() else { panic!() };
     c.request(Request::TaskAct { id: first.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
     let request_id = snapshot(&c, planner).await.pending[0].request_id.clone();
     c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: planner, request_id, decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
-    let asked = "asked its planner to split what's too big: “Every overlay” has 5 parts";
+    let asked = "asked its planner to split what's too big: “Every overlay” has 7 parts";
     task_until(&c, &goal.id, "sent back", |t| t.notes.iter().any(|n| n.text == asked)).await;
-    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("“Every overlay”: 5 parts") && l.contains("op drop the big one")), "the planner is told which and how");
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("“Every overlay”: 7 parts") && l.contains("op drop the big one")), "the planner is told which and how");
     let planned = task_until(&c, &goal.id, "accepted", |t| t.state == TaskState::Planned).await;
     assert_eq!(planned.notes.iter().filter(|n| n.text.starts_with("asked its planner to split")).count(), 1, "it's asked once, not forever");
     for t in [&big, &small] {

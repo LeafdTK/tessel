@@ -120,7 +120,7 @@ pub struct Shape {
 
 pub const LONGEST_CHAIN: usize = 4;
 pub const PLAN_AT_ONCE: usize = 8;
-pub const MOST_PARTS: usize = 4;
+pub const MOST_PARTS: usize = 6;
 
 pub fn oversized<'a>(plan: &[&'a Task]) -> Vec<(&'a Task, usize)> {
     let mut out: Vec<(&Task, usize)> = plan.iter().filter(|t| t.state != TaskState::Dropped).map(|t| (*t, tessel_proto::task::parts(&t.spec).len())).filter(|(_, n)| *n > MOST_PARTS).collect();
@@ -1002,12 +1002,12 @@ mod tests {
     #[test]
     fn a_step_with_too_much_in_it_is_named_and_the_planner_hears_how_long_steps_really_take() {
         let mut big = task("t1", TaskState::Ready, &[], 1);
-        big.spec = "Parts: dialogs, menus, toasts, the palette, tooltips\nOwns: `src/`".into();
+        big.spec = "Parts: dialogs, sheets, menus, toasts, the palette, tooltips, popovers\nOwns: `src/`".into();
         let mut fine = task("t2", TaskState::Ready, &[], 2);
         fine.spec = "Parts: dialogs, menus, toasts, tooltips".into();
         let mut gone = big.clone();
         gone.state = TaskState::Dropped;
-        assert_eq!(oversized(&[&big, &fine, &gone]).iter().map(|(t, n)| (t.id.as_str(), *n)).collect::<Vec<_>>(), [("t1", 5)]);
+        assert_eq!(oversized(&[&big, &fine, &gone]).iter().map(|(t, n)| (t.id.as_str(), *n)).collect::<Vec<_>>(), [("t1", 7)]);
         assert!(split_prompt(&oversized(&[&big])).contains("- t1 “") && plan_prompt(&big).contains("`Parts:`"));
         assert!(took_brief(vec![118, 45, 162, 126, 136]).contains("last 5 steps in this project really took, from start to merged: 126 minutes in the middle, 162 at most"));
         assert_eq!((took_brief(vec![120, 90]), took_brief(vec![5, 12, 30])), (String::new(), String::new()), "too few to tell, or short enough");
