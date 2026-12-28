@@ -57,15 +57,18 @@ is about 5 hours whatever the work is.
   - features split as slices, each owning files named in its spec;
   - each task waiting only on what it truly needs;
   - a longest chain of 4 or fewer;
-  - no task under about an hour of work;
+  - about 40 minutes per task, with a `Parts:` line naming what it builds;
   - any change to a shared interface filed as a task of its own.
 - **Nothing starts until the plan is done.**
 - **A queue-shaped plan goes back once.** With 6 or more tasks and a chain
   longer than 4 (or a circle), the planner is told the numbers and rewires its
   tasks with `note` and `after`. After that round, the plan runs as it stands.
+- **A step that's too big goes back once.** More than 6 parts and the planner
+  splits it. Real steps took about 9 minutes per part. The planner also hears how
+  long the last steps in that project really took.
 - **The shape is on record:** "split into 12 tasks: up to 5 at once, longest
   chain 3".
-- **At most 5 of one plan's tasks run at once.** The hub's cap of 8 covers
+- **At most 8 of one plan's tasks run at once.** The hub's cap of 8 covers
   everything.
 - **A task waits for its dependency's real merge,** not just a ready PR.
 
@@ -73,6 +76,15 @@ is about 5 hours whatever the work is.
   never runs two tasks whose files overlap (a folder covers what's inside it).
   It checks a running task's changed files too, and a waiting task says which
   one it waits for.
+- **Agents test their change, tessel tests everything.** `tessel_prove` runs what
+  the change touches. Starting the whole suite is stopped with a pointer there.
+  The whole suite runs right before the merge.
+- **A big step is read twice.** A reviewer looks at the first working version
+  while the agent keeps building, and again at the end.
+- **A flaky test isn't the step's fault.** A failed test that isn't part of the
+  change runs twice more, then without the change. If it passes both times, or
+  fails the same way without the change, the step goes on and the test gets a fix
+  task of its own.
 - **Workers start warm.** A repo's first worker starts building a warm image:
   - fork the repo's image;
   - fetch main;
