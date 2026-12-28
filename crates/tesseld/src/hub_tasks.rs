@@ -7,6 +7,8 @@ pub(super) const NOBODY: ClientId = ClientId::MAX;
 
 pub const DEFAULT_PARALLEL: u32 = 3;
 const RESHAPE: &str = "asked its planner to run more at once: ";
+const SPLIT: &str = "asked its planner to split what's too big: ";
+const TIMED: usize = 12;
 const CONFLICTED: &str = "main moved on and its pull request conflicts with it: ";
 const REBASE: &str = "Main moved on while you worked, and your pull request now conflicts with it. That's normal when others work at the same time. Run `git fetch origin` and `git rebase origin/main` (or merge origin/main if the history makes rebasing painful), resolve each conflict keeping what both sides meant, and commit. Run only the tests for the files you resolved: the whole list runs when you stop. Don't push or open anything: when you stop, it's checked and pushed to the same pull request.";
 pub const WORKER_PARALLEL: u32 = 8;
@@ -818,12 +820,28 @@ impl Hub {
         (1..20).map(|n| if n == 1 { base.clone() } else { format!("{short}-{n}") }).find(|n| !taken(n)).unwrap_or_else(|| format!("{id}-{}", now_ms()))
     }
 
+    fn took_here(&self, repo: &str) -> String {
+        let mut took: Vec<(Millis, Millis)> = self
+            .tasks
+            .values()
+            .filter(|t| t.repo == repo && t.parent.is_some() && !t.walk && t.state == TaskState::Landed)
+            .filter_map(|t| {
+                let from = t.notes.iter().find(|n| n.by == "tessel" && n.text.starts_with("making a worker for it"))?.at_ms;
+                let to = *self.state_since.get(&t.id)?;
+                (to > from).then_some((to, (to - from) / 60_000))
+            })
+            .collect();
+        took.sort_unstable_by_key(|(at, _)| std::cmp::Reverse(*at));
+        took.truncate(TIMED);
+        board::took_brief(took.into_iter().map(|(_, m)| m).collect())
+    }
+
     fn start_planner(&mut self, id: &str) {
         if self.advance(id, TaskState::Running, Kind::Dispatched, "dispatched to its planner").is_err() {
             return;
         }
         let Some(t) = self.tasks.get(id) else { return };
-        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}\n\n{}{}{}", board::plan_prompt(t), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::machines(std::path::Path::new(&t.repo)), board::taste_brief(&self.cfg.paths.home) + &crate::design::brief(std::path::Path::new(&t.repo)), crate::lessons::brief(&self.cfg.paths.home, &t.repo) + &crate::learned::brief(&self.cfg.paths.home, &t.repo, &format!("{} {}", t.title, t.spec))));
+        let (repo, title, prompt) = (t.repo.clone(), t.title.clone(), format!("{}{}{}\n\n{}{}{}", board::plan_prompt(t), self.took_here(&t.repo), if self.walks(t) { crate::accept::list_brief() } else { String::new() }, board::machines(std::path::Path::new(&t.repo)), board::taste_brief(&self.cfg.paths.home) + &crate::design::brief(std::path::Path::new(&t.repo)), crate::lessons::brief(&self.cfg.paths.home, &t.repo) + &crate::learned::brief(&self.cfg.paths.home, &t.repo, &format!("{} {}", t.title, t.spec))));
         let f = board::factory(std::path::Path::new(&repo));
         let create = Create {
             cmd_id: Uuid::new_v4(),
@@ -850,7 +868,9 @@ impl Hub {
         if self.tasks.get(parent).is_none_or(|p| p.state != TaskState::Planned) {
             return;
         }
-        let kids: Vec<&Task> = self.tasks.values().filter(|t| t.parent.as_deref() == Some(parent)).collect();
+        let settled = self.state_since.get(parent).copied().unwrap_or(0);
+        let replanned = |t: &Task| t.state == TaskState::Dropped && self.state_since.get(&t.id).is_some_and(|at| *at <= settled);
+        let kids: Vec<&Task> = self.tasks.values().filter(|t| t.parent.as_deref() == Some(parent) && !replanned(t)).collect();
         if kids.is_empty() || !kids.iter().all(|t| t.state.finished()) {
             return;
         }
@@ -945,12 +965,24 @@ impl Hub {
             let filed = kids.len();
             let shape = board::shape(&kids);
             let deep = shape.is_none_or(|s| s.tasks >= 6 && s.chain > board::LONGEST_CHAIN);
-            let reshaped = self.tasks[&id].notes.iter().any(|n| n.by == "tessel" && n.text.starts_with(RESHAPE));
-            if filed > 0 && deep && !reshaped {
+            let asked = |what: &str| self.tasks[&id].notes.iter().any(|n| n.by == "tessel" && n.text.starts_with(what));
+            let mut redo: Vec<(String, String)> = Vec::new();
+            if filed > 0 && deep && !asked(RESHAPE) {
                 let said = shape.map_or("its tasks wait on each other in a circle".to_owned(), |s| format!("longest chain {} of {}, at most {} at once", s.chain, s.tasks, s.widest));
-                self.note(&id, "tessel", format!("{RESHAPE}{said}"));
+                redo.push((format!("{RESHAPE}{said}"), board::reshape_prompt(shape)));
+            }
+            let big = board::oversized(&kids);
+            if !big.is_empty() && !asked(SPLIT) {
+                let said = big.iter().map(|(t, n)| format!("“{}” has {n} parts", t.title)).collect::<Vec<_>>().join(", ");
+                redo.push((format!("{SPLIT}{said}"), board::split_prompt(&big)));
+            }
+            if !redo.is_empty() {
+                let (notes, asks): (Vec<String>, Vec<String>) = redo.into_iter().unzip();
+                for n in notes {
+                    self.note(&id, "tessel", n);
+                }
                 self.task_saved(&id);
-                if self.tell_agent(session, board::reshape_prompt(shape)) {
+                if self.tell_agent(session, asks.join("\n\n")) {
                     return true;
                 }
             }

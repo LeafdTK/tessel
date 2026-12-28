@@ -513,6 +513,36 @@ fn branch_name(b: &str) -> bool {
     !b.is_empty() && b.len() <= 200 && b.chars().all(plain) && !b.starts_with(['-', '/', '.']) && !b.ends_with(['/', '.']) && !b.contains("..") && !b.contains("//") && !b.contains("/.") && !b.ends_with(".lock")
 }
 
+pub fn parts(spec: &str) -> Vec<String> {
+    let mut lines = spec.lines().map(str::trim);
+    let Some(rest) = lines.by_ref().find_map(|l| {
+        let (head, rest) = l.trim_start_matches(['-', '*', '#', ' ']).split_once(':')?;
+        head.trim_matches(['*', ' ']).eq_ignore_ascii_case("parts").then(|| rest.trim_matches(['*', ' ']))
+    }) else {
+        return Vec::new();
+    };
+    if rest.is_empty() {
+        let item = |l: &str| l.strip_prefix(['-', '*', '•']).or_else(|| l.split_once(['.', ')']).filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).map(|(_, r)| r)).map(|r| r.trim().to_owned());
+        return lines.skip_while(|l| l.is_empty()).map_while(item).collect();
+    }
+    let (mut out, mut one, mut deep, mut quoted) = (Vec::new(), String::new(), 0usize, false);
+    for c in rest.chars() {
+        match c {
+            '`' => quoted = !quoted,
+            '(' if !quoted => deep += 1,
+            ')' if !quoted => deep = deep.saturating_sub(1),
+            ',' | ';' if !quoted && deep == 0 => {
+                out.push(std::mem::take(&mut one));
+                continue;
+            }
+            _ => {}
+        }
+        one.push(c);
+    }
+    out.push(one);
+    out.into_iter().map(|p| p.trim().trim_end_matches('.').trim_start_matches("and ").to_owned()).filter(|p| !p.is_empty()).collect()
+}
+
 pub fn owns(spec: &str) -> Vec<String> {
     spec.lines()
         .filter_map(|l| {
@@ -808,6 +838,14 @@ pub fn clash<'a>(mine: &[String], theirs: &'a [String]) -> Option<&'a str> {
 #[cfg(test)]
 mod owns_tests {
     use super::{HANDS_ON, Start, clash, hands_on, overlaps, owns};
+
+    #[test]
+    fn a_spec_says_which_parts_its_task_builds() {
+        assert_eq!(super::parts("Do it.\n\nOwns: `src/a/`\nParts: dialogs and sheets, menus (rows, labels), the `a,b` helper; and toasts."), ["dialogs and sheets", "menus (rows, labels)", "the `a,b` helper", "toasts"]);
+        assert_eq!(super::parts("**Parts:**\n- the dialog\n- the sheet\n\nOwns: `src/`"), ["the dialog", "the sheet"]);
+        assert_eq!(super::parts("Parts:\n1. one\n2) two\nDone."), ["one", "two"]);
+        assert!(super::parts("Build all parts of it.\nOwns: `src/`").is_empty());
+    }
 
     #[test]
     fn a_spec_says_which_files_its_task_changes() {

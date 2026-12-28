@@ -120,6 +120,33 @@ pub struct Shape {
 
 pub const LONGEST_CHAIN: usize = 4;
 pub const PLAN_AT_ONCE: usize = 8;
+pub const MOST_PARTS: usize = 4;
+
+pub fn oversized<'a>(plan: &[&'a Task]) -> Vec<(&'a Task, usize)> {
+    let mut out: Vec<(&Task, usize)> = plan.iter().filter(|t| t.state != TaskState::Dropped).map(|t| (*t, tessel_proto::task::parts(&t.spec).len())).filter(|(_, n)| *n > MOST_PARTS).collect();
+    out.sort_by_key(|(t, _)| t.created_ms);
+    out
+}
+
+pub fn took_brief(mut minutes: Vec<u64>) -> String {
+    if minutes.len() < 3 {
+        return String::new();
+    }
+    minutes.sort_unstable();
+    let middle = minutes[minutes.len() / 2];
+    if middle <= 40 {
+        return String::new();
+    }
+    format!("\n\nHow long the last {} steps in this project really took, from start to merged: {middle} minutes in the middle, {} at most. That's what a step costs here with its checks and review, however small it sounded in the plan, so make them smaller than feels natural and let more of them run side by side.", minutes.len(), minutes[minutes.len() - 1])
+}
+
+pub fn split_prompt(big: &[(&Task, usize)]) -> String {
+    let lines: Vec<String> = big.iter().map(|(t, n)| format!("- {} “{}”: {n} parts", t.id, t.title)).collect();
+    format!(
+        "Nothing has started yet. These tasks are too big for one builder; everything after them waits while one agent works through the list, and its review has to hold all of it at once:\n{}\n\nSplit each one so no task has more than {MOST_PARTS} parts and each owns files of its own: file the smaller tasks with tessel_task op add (same `after` as the one they replace, whole specs of their own, each with its Parts and Owns lines), then op drop the big one. Dropping it also takes it off every task that waited for it, so give those the new ids they need with op note (id, text: why, after: all the ids it waits for). Leave the rest of the plan as it is. When parts truly can't be built apart, keep them together and say so in that task with op note. Then stop.",
+        lines.join("\n")
+    )
+}
 
 pub fn shape(plan: &[&Task]) -> Option<Shape> {
     let ids: std::collections::HashSet<&str> = plan.iter().map(|t| t.id.as_str()).collect();
@@ -560,7 +587,7 @@ Commit it, then stop. Don't run the checks: it's screenshotted next."
 
 pub fn plan_prompt(t: &Task) -> String {
     let mut p = format!(
-        "Plan this task, don't do it: split it into as many small tasks as it takes (usually 2 to 8, at most 15), each making one change that can be checked on its own. If it's already a list of separate things, file one task per item. Read only what you need to plan well. \
+        "Plan this task, don't do it: split it into as many small tasks as it takes (usually 2 to 8, at most 20), each making one change that can be checked on its own. If it's already a list of separate things, file one task per item. Read only what you need to plan well. \
 The tasks run at the same time, each in its own copy of the repository, like a team. Shape the plan for that: \
 when several tasks share code, the first task lays down only what the others can't start without: the folders and empty files each will fill, the types and interfaces between the parts, and a stand-in the tests can use for what isn't built yet (never shown in the app itself). \
 Everyone waits for that first task, so keep it to what a builder finishes in about 15 minutes. Anything others can start without is a task of its own beside them, even when it sounds like groundwork: research, documentation, a docs or demo app, lint rules and scanners, extra test helpers, screenshots, filling in the shared parts. Say in each spec what its author may assume about the parts still being built. \
@@ -570,6 +597,7 @@ Split by feature, not by layer, and give each task files of its own so no two ta
 A task waits only on what it truly can't be built without; keep the longest chain to {LONGEST_CHAIN} or fewer (shared base, features, then whatever joins them up). \
 If the goal has a user interface, design comes before the screens: write the design brief into the specs yourself, as you plan (what each screen is for, what's on it and where, how it looks and feels, in the person's taste below when there is one). The tasks before the screens build the design system every screen uses (from the project's own design, when it has one below), and set up a way to take screenshots of the real app, as `look` under [proof] in .tessel/settings.toml: one command that saves pictures of every screen into $TESSEL_SHOTS at three sizes (the smallest the app allows, its usual size, and a wide 1440x900, where the content has to use the room), and which later tasks add their screens to; every task that changes the interface ends with screenshots of what it changed, which its review checks against the brief. \
 Every task costs about 10 minutes on top of its work (its sandbox, checks, review and merge), so fold tiny ones together, but split anything that would take a builder over 40 minutes. \
+Above its Owns line give each spec a line `Parts:` naming, with commas between, the separate things it builds or changes: each screen, each component with behaviour of its own, each behaviour, endpoint or script (small ones that are nearly the same count as one). Name them all, honestly: \"every component in this folder\" is as many parts as the folder has kinds of component. No task has more than {MOST_PARTS}; more is two tasks side by side. \
 When a task is truly hard to get right (a race, a live migration, security design, a tricky algorithm), add a line `Tough:` with the reason to its spec: a stronger, slower model builds it. Most tasks aren't. \
 The tasks can't talk to each other, only build on what's merged: if one needs the shared interfaces changed, that's a task of its own. \
 File them in order with tessel_task (op add, ready: true, and after: the ids of tasks each one needs done first), each with a title and a spec that says what done looks like and ends with its Owns line. \
@@ -969,6 +997,20 @@ mod tests {
         let own = own_part(&t);
         assert!(own.contains("Command palette") && own.contains("make it calmer") && !own.contains("Acceptance: it stops one."), "{own}");
         assert_eq!(as_a_step("Alone.", "", &[]), "Alone.");
+    }
+
+    #[test]
+    fn a_step_with_too_much_in_it_is_named_and_the_planner_hears_how_long_steps_really_take() {
+        let mut big = task("t1", TaskState::Ready, &[], 1);
+        big.spec = "Parts: dialogs, menus, toasts, the palette, tooltips\nOwns: `src/`".into();
+        let mut fine = task("t2", TaskState::Ready, &[], 2);
+        fine.spec = "Parts: dialogs, menus, toasts, tooltips".into();
+        let mut gone = big.clone();
+        gone.state = TaskState::Dropped;
+        assert_eq!(oversized(&[&big, &fine, &gone]).iter().map(|(t, n)| (t.id.as_str(), *n)).collect::<Vec<_>>(), [("t1", 5)]);
+        assert!(split_prompt(&oversized(&[&big])).contains("- t1 “") && plan_prompt(&big).contains("`Parts:`"));
+        assert!(took_brief(vec![118, 45, 162, 126, 136]).contains("last 5 steps in this project really took, from start to merged: 126 minutes in the middle, 162 at most"));
+        assert_eq!((took_brief(vec![120, 90]), took_brief(vec![5, 12, 30])), (String::new(), String::new()), "too few to tell, or short enough");
     }
 
     #[test]
