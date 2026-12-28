@@ -244,6 +244,16 @@ pub struct Proof {
 }
 
 impl Proof {
+    pub fn so_far(&self) -> String {
+        let said = self.report();
+        let rest = said.split_once('\n').map_or("", |(_, rest)| rest).trim_end();
+        match (self.files, self.blocking()) {
+            (0, _) => "Nothing has changed yet.".to_owned(),
+            (_, 0) => format!("Good so far.\n{rest}"),
+            (_, n) => format!("{n} to fix so far.\n{rest}"),
+        }
+    }
+
     pub fn blocking(&self) -> usize {
         self.findings.iter().filter(|f| f.severity == Severity::Block && f.confirmed != Some(false)).count() + self.verify.iter().filter(|v| !v.ok).count() + self.tried.iter().filter(|t| !t.ok && !t.broken).count()
     }
@@ -275,7 +285,8 @@ impl Proof {
             }
         }
         for v in &self.later {
-            out.push_str(&format!("· {} (slow and passed last time: it runs once more, right before this lands)\n", v.command));
+            let why = if v.ms == 0 { "all of it runs right before this lands" } else { "slow and passed last time: it runs once more, right before this lands" };
+            out.push_str(&format!("· {} ({why})\n", v.command));
         }
         for t in &self.tried {
             let mark = if t.ok { "✓" } else if t.broken { "?" } else { "✗" };

@@ -256,6 +256,11 @@ impl ClaudeBackend {
             all.extend(ask.iter().map(|a| serde_json::json!(a)));
             settings["permissions"]["ask"] = serde_json::json!(all);
         }
+        let on_a_task = opts.env.iter().any(|(k, _)| k == "TESSEL_TASK");
+        if let Some(t) = opts.tools.as_ref().filter(|_| on_a_task) {
+            let command = format!("'{}' too-much", t.command.to_string_lossy().replace('\'', "'\\''"));
+            settings["hooks"] = serde_json::json!({"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command, "timeout": 10}]}]});
+        }
         args.extend(["--settings".to_owned(), settings.to_string()]);
         if let Some(l) = lean {
             args.extend(
@@ -292,13 +297,13 @@ impl ClaudeBackend {
             if !foreman {
                 note.push_str(wire::SERVERS_NOTE);
             }
-            if opts.env.iter().any(|(k, _)| k == "TESSEL_TASK") {
+            if on_a_task {
                 note.push_str(wire::TASK_NOTE);
             }
             if opts.no_comments {
                 note.push_str(wire::NO_COMMENTS_NOTE);
             }
-            if tessel_proto::proof::has_house_rules(&opts.cwd) {
+            if !on_a_task && tessel_proto::proof::has_house_rules(&opts.cwd) {
                 note.push_str(wire::PROVE_NOTE);
             }
             // visual mode: the person watches, so the agent is told. nothing
@@ -1151,7 +1156,9 @@ mod tests {
         assert!(settings["env"].get("CLAUDE_CODE_PLUGIN_DIRS").is_none());
         assert_eq!(settings["env"]["BASH_MAX_OUTPUT_LENGTH"], "12000");
         assert_eq!(settings["env"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
-        assert!(settings.get("hooks").is_none() && settings.get("enabledPlugins").is_none() && settings.get("statusLine").is_none());
+        assert!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("' too-much") && settings["hooks"].as_object().unwrap().len() == 1, "only tessel's own: {}", settings["hooks"]);
+        assert!(settings_of(&ClaudeBackend::args_with(&SpawnOpts { env: vec![], ..chat_opts() }, &user)).get("hooks").is_none(), "a chat runs what it likes");
+        assert!(settings.get("enabledPlugins").is_none() && settings.get("statusLine").is_none());
         assert_eq!(settings["attribution"], serde_json::json!({"commit": "", "pr": ""}));
 
         let note = value_of(&args, "--append-system-prompt").unwrap();

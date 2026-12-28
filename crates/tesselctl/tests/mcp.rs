@@ -88,9 +88,31 @@ fn a_repository_with_house_rules_gets_the_proving_tool_and_every_listing_stays_l
     let out = talk_in(&dir.join("src/deep"), &[], &list);
     let tools = out[1]["result"]["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == "tessel_prove"), "found from a folder inside the repository");
+    let on_a_task = talk(&[("TESSEL_TASK", "t1")], &list);
+    let check = on_a_task[1]["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "tessel_prove").expect("a step always has it");
+    assert!(check["description"].as_str().unwrap().contains("quick checks"), "{check}");
     let chars: usize = tools.iter().map(|t| t.to_string().len()).sum();
     assert!(chars < 8000, "every turn of every chat carries these: {chars} chars");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_step_is_stopped_before_it_runs_a_whole_browser_suite_and_told_what_to_run() {
+    use std::io::Write as _;
+    let ask = |input: Value| {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_tesselctl")).arg("too-much").env("TESSEL_PICTURES", "node look.mjs").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(json!({"tool_name": "Bash", "tool_input": input}).to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let no: Value = serde_json::from_str(&ask(json!({"command": "npx playwright test"}))).unwrap();
+    assert_eq!(no["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(no["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("tessel_prove"));
+    assert!(ask(json!({"command": "node look.mjs", "run_in_background": true})).contains("deny"));
+    assert_eq!(ask(json!({"command": "npx playwright test a.spec.ts"})), "");
+    assert_eq!(ask(json!({"command": "sleep 90", "run_in_background": true})), "");
+    assert_eq!(ask(json!({})), "", "what it can't read, it lets through");
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use std::time::Duration;
+use tessel_proto::shell::read_shell;
 
 pub const WITHIN: Duration = Duration::from_secs(25);
 pub const MODEL: &str = "haiku";
@@ -28,102 +29,6 @@ const SQL: [&str; 24] = [
     "insert", "update", "delete", "drop", "alter", "truncate", "create", "grant", "revoke", "copy", "call", "vacuum", "reindex", "refresh", "merge", "pg_terminate_backend", "pg_cancel_backend", "setval", "nextval",
     "pg_read_file", "pg_reload_conf", "dblink", "lo_import", "lo_export",
 ];
-
-struct Read {
-    pieces: Vec<Vec<String>>,
-    whole: bool,
-}
-
-fn take(chars: &[char], from: usize, deep: bool) -> (String, usize) {
-    let (mut i, mut depth) = (from, 1);
-    while i < chars.len() {
-        match chars[i] {
-            '(' if deep => depth += 1,
-            ')' if deep => depth -= 1,
-            '`' if !deep => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            break;
-        }
-        i += 1;
-    }
-    (chars[from..i.min(chars.len())].iter().collect(), i)
-}
-
-fn read_shell(command: &str) -> Read {
-    let chars: Vec<char> = command.chars().collect();
-    let (mut pieces, mut words, mut word, mut open) = (Vec::new(), Vec::new(), String::new(), false);
-    let mut quote = None;
-    let mut inner: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        match (quote, c) {
-            (Some(q), _) if c == q => quote = None,
-            (Some('"'), '\\') => {
-                i += 1;
-                word.extend(chars.get(i));
-            }
-            (Some('"'), '$') if chars.get(i + 1) == Some(&'(') => {
-                let (said, end) = take(&chars, i + 2, true);
-                inner.push(said);
-                word.push('$');
-                i = end;
-            }
-            (Some('"'), '`') => {
-                let (said, end) = take(&chars, i + 1, false);
-                inner.push(said);
-                word.push('$');
-                i = end;
-            }
-            (Some(_), _) => word.push(c),
-            (None, '\'' | '"') => (quote, open) = (Some(c), true),
-            (None, '\\') => {
-                i += 1;
-                match chars.get(i) {
-                    Some('\n') | None => {}
-                    Some(c) => word.push(*c),
-                }
-            }
-            (None, '#') if word.is_empty() && !open => {
-                while chars.get(i + 1).is_some_and(|c| *c != '\n') {
-                    i += 1;
-                }
-            }
-            (None, _) if c.is_whitespace() && c != '\n' => {
-                if open || !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
-                }
-                open = false;
-            }
-            (None, ';' | '|' | '&' | '\n' | '(' | ')' | '{' | '}' | '`') => {
-                if open || !word.is_empty() {
-                    words.push(std::mem::take(&mut word));
-                }
-                open = false;
-                if !words.is_empty() {
-                    pieces.push(std::mem::take(&mut words));
-                }
-            }
-            (None, _) => word.push(c),
-        }
-        i += 1;
-    }
-    if open || !word.is_empty() {
-        words.push(word);
-    }
-    if !words.is_empty() {
-        pieces.push(words);
-    }
-    let mut whole = quote.is_none();
-    for said in inner {
-        let more = read_shell(&said);
-        whole &= more.whole;
-        pieces.extend(more.pieces);
-    }
-    Read { pieces, whole }
-}
 
 fn named(word: &str) -> String {
     word.rsplit('/').next().unwrap_or(word).to_ascii_lowercase()

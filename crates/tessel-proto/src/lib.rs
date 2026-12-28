@@ -27,6 +27,7 @@ pub mod rpc;
 pub mod slack;
 pub mod state;
 pub mod surface;
+pub mod shell;
 pub mod task;
 pub mod team;
 pub mod timing;
@@ -48,7 +49,7 @@ pub use workflow::{Choice, Input, InputKind, Options, Pick, Run, RunStep, Step, 
 
 /// bump major on a breaking wire change, minor on an additive one.
 pub const PROTO_MAJOR: u16 = 0;
-pub const PROTO_MINOR: u16 = 71;
+pub const PROTO_MINOR: u16 = 72;
 pub const MIN_CLIENT_MINOR: u16 = 0;
 
 pub const MAIN_AGENT: &str = "Escher";

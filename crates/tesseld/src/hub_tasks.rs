@@ -2466,6 +2466,7 @@ Then stop."
             screen: cfg!(target_os = "linux"),
             taste: board::taste(&self.cfg.paths.home),
             later: Vec::new(),
+            suites_last: false,
             settled: None,
             patience_ms: crate::proof::PATIENCE_MS,
         };

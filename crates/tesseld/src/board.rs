@@ -768,7 +768,7 @@ Hand wide reading or a part that stands on its own to a subagent when that saves
 A reviewer who hasn't seen any of this reads the whole change afterwards.\n\n\
 Your time goes on waiting for commands, so don't wait for nothing. Run anything that takes over a minute in the background and carry on with something else; you're told when it ends. Never sleep to wait for it: when there's nothing else left to do, wait on the thing itself. \
 Give each command a timeout close to what it should take, so one that hangs costs you a minute and not ten. Run checks that don't touch each other at the same time. \
-While you work, run only the checks for what you just changed; run every check your change can break once, at the end. After that tessel runs the whole set again itself, with the screenshots.\n\n\
+Run only the checks for what you just changed. Tessel runs the whole set itself, once you stop and again before your work merges.\n\n\
 The person can open the app from this task: when the repository has something to look at in a browser, [scripts.run.dev] in .tessel/settings.toml starts it on $TESSEL_PORT. Add it when it's missing, and keep it working.";
 
 const JUST_ACTS: [&str; 2] = ["land it", "take it as it is"];
@@ -784,7 +784,7 @@ pub fn asked_since(t: &Task) -> String {
 
 pub const LEAVE_START: &str = "\n\nWhen people open what you changed in a browser, also write $TESSEL_SHOTS/start, so they can open it later without you: on the first line the one command that starts it on $TESSEL_PORT from a fresh checkout (its install step included, only the app that shows this work, with made-up data if it needs a backend), on the second the path of the page to look at, like /settings.";
 
-pub const CHECKS: &str = "Tessel runs the project's whole list of checks itself the moment you stop, so don't run that list yourself. While you work, run only what covers what you changed: one test file, one package, a type check. Don't run a whole browser or end-to-end suite that takes minutes; run the one spec you touched, at one size. Start servers and long commands in the background and keep working on something else while they run: never sit in a sleep or a wait loop for minutes. Before you write a script of your own to take or compare pictures, look for the one the project has.\n\n\
+pub const CHECKS: &str = "Tessel runs the project's whole list of checks itself the moment you stop, so don't run that list yourself. While you work, run only what covers what you changed: one test file, one package, a type check. A whole browser suite is refused here: run the one spec you touched, at one size. Start servers and long commands in the background and keep working on something else while they run: never sit in a sleep or a wait loop for minutes. Before you write a script of your own to take or compare pictures, look for the one the project has.\n\n\
 Use the whole computer: `nproc` says how many cores there are. When a run takes over a minute while cores sit idle (Playwright with `workers: 1` or without `fullyParallel`, a script that visits pages one by one), give it more workers, or split it into shards on ports of their own. \
 A check you add to the project runs again on every later change, so it has to be quick: aim for under two minutes. Let its tests run side by side, each worker with its own server or session when they would share state, and build once. Never get there by dropping tests or making them less strict.";
 

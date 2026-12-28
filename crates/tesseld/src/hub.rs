@@ -2073,6 +2073,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     r.map(|said| Response::Shipped { said, url: None }).map_err(|e| RpcError::new(ErrorCode::Invalid, e))
                 });
             }
+            Request::TryOut { session } => return self.try_out(client, id, session),
             Request::ProofRun { session, anyway } => {
                 if !self.sessions.contains_key(&session) {
                     return Some(Err(not_found(session)));
@@ -3163,6 +3164,11 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         }
         if let Some(t) = self.tasks.values().find(|t| t.session == Some(session) && !t.plan) {
             workspace_env.push(("TESSEL_TASK".into(), t.id.clone()));
+            let look = self.sessions.get(&session).map(|l| crate::rules::config(Path::new(&l.state.meta.cwd)).look).unwrap_or_default();
+            workspace_env.push(("TESSEL_PICTURES".into(), look.join("\n")));
+            if tessel_proto::shell::suite_is_its_job(&t.spec) {
+                workspace_env.push(("TESSEL_SUITE_MINE".into(), "1".into()));
+            }
         }
         let team = self.team_of(session)?;
         let limits = team.as_ref().and_then(|(t, _)| t.access.clone());
@@ -3437,6 +3443,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             screen: cfg!(target_os = "linux"),
             taste: crate::board::taste(&self.cfg.paths.home),
             later,
+            suites_last: lands && !all && !anyway,
             settled: task_id.as_deref().map(|id| crate::proof::settled_at(&self.cfg.paths.home, id)),
             patience_ms: self.cfg.slow_ms.min(crate::proof::PATIENCE_MS),
         };
@@ -4409,6 +4416,8 @@ const SIGN_INS: [(&str, &str); 2] = [("CLAUDE_CODE_OAUTH_TOKEN", "claude-token")
 #[path = "hub_tasks.rs"]
 mod tasks;
 
+#[path = "hub_early.rs"]
+mod early_state;
 #[path = "hub_flow.rs"]
 mod flow;
 

@@ -4276,6 +4276,37 @@ async fn the_last_checks_run_even_when_only_the_goals_branch_says_which_they_are
 }
 
 #[tokio::test]
+async fn a_whole_browser_suite_runs_once_right_before_the_work_merges() {
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    std::fs::write(repo.join("playwright"), format!("#!/bin/sh\necho \"$@\" >> {}\n", ran.display())).unwrap();
+    std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"change\", \"why\": \"Say hello too.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    let Response::Said { text } = c.request(Request::TryOut { session: s }).await.unwrap() else { panic!() };
+    assert_eq!(text, "Nothing has changed yet.");
+    commit_in(&c, s, "menus.spec.ts").await;
+    let Response::Said { text } = c.request(Request::TryOut { session: s }).await.unwrap() else { panic!() };
+    assert!(text.starts_with("Good so far.") && text.contains("✓ ./playwright test 'menus.spec.ts'") && text.contains("./playwright test (all of it runs right before this lands)"), "{text}");
+    task_until(&c, &task.id, "sent back", |t| t.notes.iter().any(|n| n.text.starts_with("sent back by the reviewer"))).await;
+    let so_far = std::fs::read_to_string(&ran).unwrap();
+    assert!(so_far.lines().all(|l| l == "test menus.spec.ts"), "{so_far}");
+    *d.backend.reviews.lock().unwrap() = vec![("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned())];
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    let all = std::fs::read_to_string(&ran).unwrap();
+    assert_eq!(all.lines().filter(|l| *l == "test").count(), 1, "{all}");
+    assert_eq!(all.lines().last(), Some("test"));
+}
+
+#[tokio::test]
 async fn a_look_at_a_task_shows_its_command_and_a_frame_only_when_asked() {
     use std::os::unix::fs::PermissionsExt;
     let mut d = Daemon::start(&["plain"]).await;

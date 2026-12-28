@@ -153,6 +153,7 @@ impl Hub {
             | Request::MarkSeen { session, .. }
             | Request::Ship { session, .. }
             | Request::ProofRun { session, .. }
+            | Request::TryOut { session }
             | Request::Rewind { session, .. }
             | Request::Browser { session, .. }
             | Request::ScriptsSave { session, .. }

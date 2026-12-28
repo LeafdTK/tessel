@@ -430,6 +430,67 @@ pub async fn fail_before(ws: &Path, base: &str, tests: &[String], commands: &[St
     })
 }
 
+pub fn for_the_change(verify: &[String], paths: &[String]) -> (Vec<String>, Vec<String>) {
+    let (suites, mut now): (Vec<String>, Vec<String>) = verify.iter().cloned().partition(|c| tessel_proto::shell::browser_suite(c));
+    let specs: Vec<&String> = paths.iter().filter(|p| is_test(p) && [".ts", ".tsx", ".js", ".mjs", ".jsx"].iter().any(|e| p.ends_with(e)) && !p.ends_with(".test.ts") && !p.contains(".config.")).collect();
+    for suite in &suites {
+        let package = package_of(suite);
+        let theirs: Vec<String> = specs
+            .iter()
+            .filter(|p| match &package {
+                Some(name) => p.split('/').any(|f| f == name),
+                None => suites.len() == 1,
+            })
+            .filter_map(|p| p.rsplit('/').next())
+            .filter(|name| name.contains(".spec.") || name.contains(".e2e."))
+            .map(str::to_owned)
+            .collect();
+        now.extend(tessel_proto::shell::only(suite, &theirs));
+    }
+    (now, suites)
+}
+
+fn package_of(command: &str) -> Option<String> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let after = |flags: &[&str]| words.iter().position(|w| flags.contains(w)).and_then(|i| words.get(i + 1)).copied();
+    let named = after(&["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "-w", "cd"]).or_else(|| words.iter().find_map(|w| w.strip_prefix("--filter=")))?;
+    named.trim_matches(['"', '\'']).trim_end_matches(['/', ';', '.']).rsplit('/').next().filter(|n| !n.is_empty()).map(str::to_owned)
+}
+
+const NOT_THERE: &str = "No tests found";
+
+pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64) -> Proof {
+    let mut p = Proof { started_ms, ..Default::default() };
+    let change = match change(ws).await {
+        Ok(c) => c,
+        Err(e) => {
+            p.files = 1;
+            p.verify.push(Verified { command: "reading the change".into(), ok: false, output: e, ms: 0, rule: None });
+            return p;
+        }
+    };
+    p.files = if change.diff.trim().is_empty() { 0 } else { change.paths.len() as u32 };
+    if p.files == 0 {
+        return p;
+    }
+    let mut rules: Vec<Rule> = crate::rules::load_with(ws, root, None).rules;
+    if no_comments {
+        rules.extend(crate::rules::no_comments());
+    }
+    rules.retain(|r| crate::rules::applies(&r.paths, &change.paths));
+    p.findings = matched(&rules, &change);
+    p.findings.extend(removed_tests(&change));
+    let (now, suites) = for_the_change(&crate::rules::at_landing(root, ws).verify, &change.paths);
+    for command in now {
+        let v = run_check(ws, &command, None).await;
+        if v.ok || !v.output.contains(NOT_THERE) {
+            p.verify.push(v);
+        }
+    }
+    p.later = suites.into_iter().map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }).collect();
+    p
+}
+
 pub async fn run_check(ws: &Path, command: &str, rule: Option<String>) -> Verified {
     run_with(ws, command, rule, &[]).await
 }
@@ -729,6 +790,7 @@ pub struct Places {
     pub screen: bool,
     pub taste: Option<String>,
     pub later: Vec<Verified>,
+    pub suites_last: bool,
     pub settled: Option<PathBuf>,
     pub patience_ms: u64,
 }
@@ -1086,6 +1148,15 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     if lab.is_none() {
         p.later = places.later.iter().filter(|v| commands.iter().any(|(c, rule)| rule.is_none() && *c == v.command)).cloned().collect();
     }
+    if lab.is_none() && places.suites_last {
+        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+        let (now, suites) = for_the_change(&mine, &change.paths);
+        if suites.len() < mine.len() {
+            commands.extend(now.into_iter().filter(|c| !mine.contains(c)).map(|c| (c, None)));
+            let known: Vec<String> = p.later.iter().map(|v| v.command.clone()).collect();
+            p.later.extend(suites.into_iter().filter(|c| !known.contains(c)).map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }));
+        }
+    }
     let testing: Vec<Scenario> = picked.iter().filter(|s| s.run.is_none() && !resolved).take(cfg.testers).cloned().collect();
     let work = Work { backend: &backend, ws: &ws, root: &root, places: &places, ask: &ask, change: &change, cfg: &cfg, room };
     let enough = room.used < 0.95 || room.anyway;
@@ -1102,6 +1173,9 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
                 None => run_check(&ws, &command, None).await,
             };
             v.rule = rule;
+            if !v.ok && v.rule.is_none() && v.output.contains(NOT_THERE) && !verify.contains(&command) {
+                continue;
+            }
             fine.send_if_modified(|f| !v.ok && f.replace(false).is_none());
             p.verify.push(v);
             tell(&p);
@@ -1209,7 +1283,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     if resolved && p.shots.is_empty() {
         p.shots = places.shots.as_deref().map(collect_shots).unwrap_or_default().iter().map(|s| s.to_string_lossy().into_owned()).collect();
     }
-    if ok && p.shots.is_empty() && !resolved && crate::tryout::visible(&ws, &change.paths) {
+    if ok && p.shots.is_empty() && !resolved && !places.shots.as_deref().is_some_and(own_pictures) && crate::tryout::visible(&ws, &change.paths) {
         p.findings.push(unseen(places.strict, &p.tried));
     }
     p.findings.sort_by_key(|f| (f.confirmed == Some(false), f.severity != Severity::Block, f.severity != Severity::Warn));
@@ -1364,8 +1438,16 @@ async fn look_at(w: &Work<'_>, shots: &[PathBuf], rules: &[&Rule], out: &mut Par
     out.found.sort_by(|a, b| (a.lens != "look", &a.file, &a.title).cmp(&(b.lens != "look", &b.file, &b.title)));
 }
 
+fn beside(shots: &Path) -> Option<PathBuf> {
+    Some(shots.with_file_name(format!("{}-agent", shots.file_name()?.to_string_lossy())))
+}
+
+fn own_pictures(shots: &Path) -> bool {
+    beside(shots).is_some_and(|dir| !collect_shots(&dir).is_empty())
+}
+
 fn started(shots: &Path) -> Option<tessel_proto::task::Start> {
-    let own = shots.with_file_name(format!("{}-agent", shots.file_name()?.to_string_lossy())).join("start");
+    let own = beside(shots)?.join("start");
     tessel_proto::task::Start::read(&std::fs::read_to_string(own).ok()?)
 }
 
@@ -1520,6 +1602,29 @@ mod tests {
     use super::*;
 
     const DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,3 +10,4 @@ fn x()\n context\n-old\n+let key = \"AKIAABCDEFGHIJKLMNOP\";\n+    it.only(\"x\")\n context\n";
+
+    #[test]
+    fn a_step_is_checked_by_the_quick_checks_and_its_own_specs_and_the_suites_wait() {
+        let verify = ["pnpm lint", "pnpm --filter ui test", "PORT=${P:-1} pnpm --filter ui-docs test:e2e", "LOOK=off pnpm --filter frontend test:look"].map(str::to_owned);
+        let paths = |p: &[&str]| p.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+        let (now, later) = for_the_change(&verify, &paths(&["apps/ui-docs/tests/motion.spec.ts", "apps/ui-docs/src/a.svelte", "packages/ui/test/motion.test.ts"]));
+        assert_eq!(now, ["pnpm lint", "pnpm --filter ui test", "PORT=${P:-1} pnpm --filter ui-docs test:e2e 'motion.spec.ts'"]);
+        assert_eq!(later, verify[2..]);
+        assert_eq!(for_the_change(&verify, &paths(&["src/a.rs"])).0, verify[..2]);
+        assert_eq!(for_the_change(&verify[..2], &[]), (verify[..2].to_vec(), vec![]));
+        let one = ["cd web && npx playwright test".to_owned()];
+        assert_eq!(for_the_change(&one, &paths(&["web/tests/a.spec.ts", "other/b.spec.ts"])).0, ["cd web && npx playwright test 'a.spec.ts'"]);
+    }
+
+    #[test]
+    fn pictures_the_builder_took_mean_somebody_could_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let shots = dir.path().join("s1");
+        assert!(!own_pictures(&shots));
+        std::fs::create_dir_all(dir.path().join("s1-agent")).unwrap();
+        std::fs::write(dir.path().join("s1-agent/menu.png"), "x").unwrap();
+        assert!(own_pictures(&shots));
+    }
 
     #[test]
     fn the_eyes_are_told_the_task_and_each_pictures_real_size() {

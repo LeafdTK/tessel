@@ -345,6 +345,11 @@ async fn run() -> anyhow::Result<()> {
         };
     }
 
+    if cmd == "too-much" {
+        too_much();
+        return Ok(());
+    }
+
     if cmd == "shot" {
         let url = args.next("a URL")?;
         let out = std::path::PathBuf::from(args.next("where to save the PNG")?);
@@ -1752,6 +1757,19 @@ async fn run() -> anyhow::Result<()> {
 pub(crate) async fn proof_of(client: &Client, session: SessionId) -> anyhow::Result<Option<tessel_proto::proof::Proof>> {
     let Response::Sessions { sessions } = client.request(Request::SessionList).await? else { bail!("unexpected reply") };
     Ok(sessions.into_iter().find(|s| s.id == session).and_then(|s| s.proof))
+}
+
+fn too_much() {
+    let mut said = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut said);
+    let asked: serde_json::Value = serde_json::from_str(&said).unwrap_or_default();
+    let input = &asked["tool_input"];
+    let Some(command) = input["command"].as_str() else { return };
+    let pictures: Vec<String> = std::env::var("TESSEL_PICTURES").unwrap_or_default().lines().map(str::to_owned).collect();
+    let mine = std::env::var_os("TESSEL_SUITE_MINE").is_some();
+    if let Some(why) = tessel_proto::shell::too_much(command, input["run_in_background"].as_bool().unwrap_or(false), &pictures, mine) {
+        println!("{}", serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}));
+    }
 }
 
 async fn prove(client: &Client, session: SessionId) -> anyhow::Result<tessel_proto::proof::Proof> {

@@ -295,6 +295,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         anyway: bool,
     },
+    TryOut {
+        session: SessionId,
+    },
     Rules {
         session: SessionId,
     },
