@@ -250,6 +250,8 @@ impl Events {
     }
 }
 
+const LAST_WORDS: Duration = Duration::from_secs(2);
+
 type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>>;
 
 struct Running {
@@ -304,7 +306,7 @@ impl Running {
                     let _ = tx.send(result);
                 }
             }
-            let _ = tokio::time::timeout(Duration::from_millis(300), quiet).await;
+            let _ = tokio::time::timeout(LAST_WORDS, quiet).await;
             let why = said.lock().unwrap().clone();
             let why = if why.is_empty() { "the server stopped before answering".to_owned() } else { format!("the server stopped before answering: {why}") };
             for (_, tx) in heard.lock().unwrap().take().into_iter().flatten() {
@@ -323,17 +325,24 @@ impl Running {
     }
 
     async fn write(&self, msg: &Value) -> Result<(), String> {
-        self.stdin.lock().await.write_all(format!("{msg}\n").as_bytes()).await.map_err(|_| {
-            let why = self.last.lock().unwrap().clone();
-            if why.is_empty() { "the server stopped".to_owned() } else { format!("the server stopped: {why}") }
-        })
+        self.stdin.lock().await.write_all(format!("{msg}\n").as_bytes()).await.map_err(|_| self.gone())
+    }
+
+    fn gone(&self) -> String {
+        let why = self.last.lock().unwrap().clone();
+        if why.is_empty() { "the server stopped".to_owned() } else { format!("the server stopped: {why}") }
     }
 
     async fn ask(&self, id: u64, msg: Value, patience: Duration) -> Result<Value, String> {
         *self.used.lock().unwrap() = Instant::now();
         let (tx, rx) = oneshot::channel();
-        self.waiting.lock().unwrap().as_mut().ok_or("the server stopped")?.insert(id, tx);
-        self.write(&msg).await?;
+        self.waiting.lock().unwrap().as_mut().ok_or_else(|| self.gone())?.insert(id, tx);
+        if self.write(&msg).await.is_err() {
+            return match tokio::time::timeout(LAST_WORDS + Duration::from_millis(500), rx).await {
+                Ok(Ok(result)) => result,
+                _ => Err(self.gone()),
+            };
+        }
         let got = tokio::time::timeout(patience, rx).await;
         *self.used.lock().unwrap() = Instant::now();
         match got {
@@ -518,6 +527,15 @@ pub fn choices(result: &Value, label: Option<&str>, value: Option<&str>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_server_that_dies_at_once_still_gets_to_say_why() {
+        for _ in 0..3 {
+            let server = Server { command: "sh".into(), args: vec!["-c".into(), "exec <&- >&-; sleep 0.5; echo no licence >&2".into()], env: HashMap::new() };
+            let why = Arc::new(Local::default()).request(&server, "tools/list", &json!({}), Duration::from_secs(5)).await.unwrap_err();
+            assert!(why.contains("no licence"), "{why}");
+        }
+    }
 
     #[test]
     fn what_a_refusal_says_about_signing_in_is_read() {
