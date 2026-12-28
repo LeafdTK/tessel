@@ -208,9 +208,8 @@ impl Shell {
             return None;
         }
         self.tasks.iter().filter(|o| o.id != t.id && o.state.active()).find_map(|o| {
-            let mut theirs = tessel_proto::task::owns(&o.spec);
-            theirs.extend(o.changes.iter().map(|f| f.path.clone()));
-            tessel_proto::task::clash(&mine, &theirs).map(|p| (o.id.clone(), p.to_owned()))
+            let changed: Vec<String> = o.changes.iter().map(|f| f.path.clone()).collect();
+            [tessel_proto::task::owns(&o.spec), changed].iter().find_map(|theirs| tessel_proto::task::clash(&mine, theirs)).map(|p| (o.id.clone(), p.to_owned()))
         })
     }
 

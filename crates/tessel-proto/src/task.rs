@@ -520,11 +520,106 @@ pub fn owns(spec: &str) -> Vec<String> {
             let (head, rest) = l.split_once(':')?;
             head.trim().eq_ignore_ascii_case("owns").then_some(rest)
         })
-        .flat_map(listed)
+        .flat_map(|rest| {
+            let mut out: Vec<String> = Vec::new();
+            for (part, said) in parted(rest) {
+                let paths = named(&part);
+                if said == Said::Owned {
+                    out.extend(paths);
+                    continue;
+                }
+                let folder = out.iter().rfind(|p| !p.starts_with('!') && (p.ends_with('/') || p.contains('*'))).map(|p| reach(p).0.to_owned()).filter(|f| !f.is_empty());
+                for (i, p) in paths.into_iter().enumerate() {
+                    out.push(match &folder {
+                        Some(f) if overlaps(f, &p) => format!("!{p}"),
+                        Some(_) if said == Said::LeftOut && i > 0 && p.contains('/') => p,
+                        Some(f) => format!("!{f}/{}", p.trim_start_matches("./")),
+                        None => format!("!{p}"),
+                    });
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+fn named(part: &str) -> Vec<String> {
+    listed(part)
+        .into_iter()
         .map(|p| p.trim().trim_matches(['"', '\'', '.', ' ']).to_owned())
         .filter(|p| !p.is_empty() && !p.contains(' ') && (p.contains('/') || p.contains('.')))
         .flat_map(|p| each_of(&p))
         .collect()
+}
+
+const LEFT_OUT: [&str; 7] = ["except", "excluding", "but not", "without", "apart from", "other than", "not"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Said {
+    Owned,
+    Aside,
+    LeftOut,
+}
+
+fn parted(rest: &str) -> Vec<(String, Said)> {
+    let (mut out, mut one, mut aside, mut quoted) = (Vec::new(), String::new(), 0usize, false);
+    for c in rest.chars() {
+        match c {
+            '`' => quoted = !quoted,
+            '(' if !quoted => {
+                if aside == 0 {
+                    out.push((std::mem::take(&mut one), false));
+                }
+                aside += 1;
+                continue;
+            }
+            ')' if !quoted && aside > 0 => {
+                aside -= 1;
+                if aside == 0 {
+                    out.push((std::mem::take(&mut one), true));
+                }
+                continue;
+            }
+            _ => {}
+        }
+        one.push(c);
+    }
+    out.push((one, aside > 0));
+    out.into_iter().flat_map(|(part, aside)| if aside { said_aside(&part) } else { said_plainly(&part) }).collect()
+}
+
+fn starts_with_word(text: &str, word: &str) -> bool {
+    text.get(..word.len()).is_some_and(|s| s.eq_ignore_ascii_case(word)) && !text[word.len()..].starts_with(|c: char| c.is_alphanumeric())
+}
+
+fn said_aside(part: &str) -> Vec<(String, Said)> {
+    LEFT_OUT.iter().filter_map(|w| find_word(part, w)).min().map(|(_, after)| vec![(part[after..].to_owned(), Said::Aside)]).unwrap_or_default()
+}
+
+fn said_plainly(part: &str) -> Vec<(String, Said)> {
+    let mut out = Vec::new();
+    for (i, sentence) in part.split(';').enumerate() {
+        let sentence = if i > 0 { format!(";{sentence}") } else { sentence.to_owned() };
+        match LEFT_OUT.iter().filter(|w| **w != "not").filter_map(|w| find_word(&sentence, w)).min() {
+            Some((at, after)) => out.extend([(sentence[..at].to_owned(), Said::Owned), (sentence[after..].to_owned(), Said::LeftOut)]),
+            None => out.push((sentence, Said::Owned)),
+        }
+    }
+    out
+}
+
+fn find_word(text: &str, word: &str) -> Option<(usize, usize)> {
+    let mut quoted = false;
+    let mut before = ' ';
+    for (i, c) in text.char_indices() {
+        if c == '`' {
+            quoted = !quoted;
+        } else if !quoted && !before.is_alphanumeric() && !matches!(before, '/' | '.' | '-' | '_') && starts_with_word(&text[i..], word) && !text[i + word.len()..].starts_with(['/', '.', '-', '_']) {
+            return Some((i, i + word.len()));
+        }
+        before = c;
+    }
+    None
 }
 
 const FROM_ITS_PAGE: &str = "The person changes this app from its own page:";
@@ -695,8 +790,19 @@ pub fn overlaps(a: &str, b: &str) -> bool {
     }
 }
 
+fn within(path: &str, folder: &str) -> bool {
+    let ((dir, glob), (outer, all)) = (reach(path), reach(folder));
+    let under = outer.is_empty() || dir == outer || dir.strip_prefix(outer).is_some_and(|r| r.starts_with('/'));
+    match all {
+        None => under,
+        Some(g) => glob.is_none() && dir.rsplit_once('/').unwrap_or(("", dir)) == (outer, dir.rsplit('/').next().unwrap_or(dir)) && names(g, dir.rsplit('/').next().unwrap_or(dir)),
+    }
+}
+
 pub fn clash<'a>(mine: &[String], theirs: &'a [String]) -> Option<&'a str> {
-    theirs.iter().find(|t| mine.iter().any(|m| overlaps(m, t))).map(String::as_str)
+    let left_out = |list: &[String], path: &str| list.iter().filter_map(|p| p.strip_prefix('!')).any(|p| within(path, p));
+    let real = |p: &&String| !p.starts_with('!');
+    theirs.iter().filter(real).find(|t| mine.iter().filter(real).any(|m| overlaps(m, t) && !left_out(mine, t) && !left_out(theirs, m))).map(String::as_str)
 }
 
 #[cfg(test)]
@@ -727,6 +833,36 @@ mod owns_tests {
         assert!(overlaps("src/lib/components/*.svelte", "src/lib/"), "a folder holds what's in the folders under it");
         assert!(overlaps("src/*/a.ts", "src/x/a.ts") && overlaps("src/a*.ts", "src/*.ts"));
         assert!(overlaps("**", "src/a.ts") && overlaps("*.md", "README.md") && !overlaps("*.md", "docs/a.md"));
+    }
+
+    #[test]
+    fn what_a_step_leaves_out_belongs_to_whoever_names_it() {
+        let tokens = owns("Owns: `packages/ui/src/tokens/` (except `springs.ts`, `springs.css`, `materials.css`, `index.css`), `packages/ui/docs/tokens.md`");
+        assert_eq!(tokens, ["packages/ui/src/tokens/", "!packages/ui/src/tokens/springs.ts", "!packages/ui/src/tokens/springs.css", "!packages/ui/src/tokens/materials.css", "!packages/ui/src/tokens/index.css", "packages/ui/docs/tokens.md"]);
+        let springs = owns("Owns: `packages/ui/src/motion/`, `packages/ui/src/tokens/springs.ts`, `packages/ui/src/tokens/springs.css`");
+        let materials = owns("Owns: `packages/ui/src/tokens/materials.css`, `packages/ui/docs/materials.md`");
+        let colours = owns("Owns: `packages/ui/src/tokens/color.css`");
+        for (a, b) in [(&tokens, &springs), (&tokens, &materials), (&springs, &materials)] {
+            assert_eq!((clash(a, b), clash(b, a)), (None, None));
+        }
+        assert_eq!(clash(&tokens, &colours), Some("packages/ui/src/tokens/color.css"), "the rest of the folder is still theirs");
+        assert_eq!(clash(&colours, &tokens), Some("packages/ui/src/tokens/"));
+        let whole = owns("Owns: `packages/ui/src/tokens/`");
+        assert_eq!((clash(&tokens, &whole), clash(&whole, &tokens)), (Some("packages/ui/src/tokens/"), Some("packages/ui/src/tokens/")));
+    }
+
+    #[test]
+    fn leaving_out_is_said_in_many_ways_and_an_aside_owns_nothing() {
+        assert_eq!(owns("Owns: `apps/frontend/tests/look/` (the switch only, not `baseline/`), `scripts/look/`"), ["apps/frontend/tests/look/", "!apps/frontend/tests/look/baseline/", "scripts/look/"]);
+        assert_eq!(owns("Owns: `src/lib/` but not `src/lib/api/`; `docs/a.md`"), ["src/lib/", "!src/lib/api/", "docs/a.md"]);
+        assert_eq!(owns("Owns: src/ excluding src/gen/, src/x.ts"), ["src/", "!src/gen/", "!src/x.ts"]);
+        assert_eq!(owns("Owns: `src/` except `gen.ts`, `more.ts`, `docs/a.md`"), ["src/", "!src/gen.ts", "!src/more.ts", "docs/a.md"]);
+        assert_eq!(owns("Owns: `src/a.ts` (new, see `docs/plan.md`), `src/b.ts`"), ["src/a.ts", "src/b.ts"]);
+        assert_eq!(owns("Owns: `src/routes/(app)/jobs/`, `src/not/without.ts`, src/not/x.ts"), ["src/routes/(app)/jobs/", "src/not/without.ts", "src/not/x.ts"]);
+        assert_eq!(owns("Owns: `src/*.css` except `base.css`"), ["src/*.css", "!src/base.css"]);
+        let (a, b) = (owns("Owns: `src/lib/` (except `api/`)"), owns("Owns: `src/lib/api/`"));
+        assert_eq!((clash(&a, &b), clash(&b, &a)), (None, None));
+        assert_eq!(clash(&a, &owns("Owns: `src/lib/api/v1/x.ts`")), None);
     }
 
     #[test]
