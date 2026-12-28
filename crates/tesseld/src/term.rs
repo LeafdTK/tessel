@@ -262,7 +262,15 @@ fn run(mut info: TermInfo, master: OwnedFd, wake: OwnedFd, mut child: Option<Chi
             while unsafe { libc::read(wake.as_raw_fd(), sink.as_mut_ptr().cast(), sink.len()) } > 0 {}
         }
         let mut quit = false;
-        while let Ok(cmd) = cmds.try_recv() {
+        loop {
+            let cmd = match cmds.try_recv() {
+                Ok(cmd) => cmd,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    quit = true;
+                    break;
+                }
+            };
             match cmd {
                 Cmd::Input(bytes) if !program => {
                     let shown = crlf(&bytes, &mut after_cr);
@@ -471,6 +479,25 @@ fn cwd_of(pid: i32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_terminal_nobody_holds_any_more_ends_and_so_does_its_program() {
+        let info = |command: &str| super::TermInfo { id: 1, title: String::new(), cwd: "/tmp".into(), cols: 80, rows: 24, session: None, command: vec![command.into()], exited: None, keep_open: true, agent: false };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let held = super::spawn(info("sleep 60"), Vec::new(), tx.clone()).unwrap();
+        let pid = held.pid;
+        let shown = super::mirror(info(""), tx).unwrap();
+        drop((held, shown));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !matches!(rx.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)) {
+            assert!(std::time::Instant::now() < until, "its threads are still going");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(std::time::Instant::now() < until, "its program is still going");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn several_words_are_quoted_one_word_is_a_line() {
         assert_eq!(super::shell_line(&["npm run dev".into()]), "npm run dev");
