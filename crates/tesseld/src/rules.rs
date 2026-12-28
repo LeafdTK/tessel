@@ -85,6 +85,18 @@ pub fn config(root: &Path) -> Config {
     cfg
 }
 
+pub fn at_landing(root: &Path, ws: &Path) -> Config {
+    let mut cfg = config(root);
+    if cfg.verify.is_empty() {
+        let theirs = config(ws);
+        cfg.verify = theirs.verify;
+        if cfg.regenerate.is_empty() {
+            cfg.regenerate = theirs.regenerate;
+        }
+    }
+    cfg
+}
+
 fn quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -482,6 +494,21 @@ pub fn applies(paths: &[String], changed: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_cant_swap_the_checks_main_has_but_brings_them_when_main_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, theirs) = (dir.path().join("main"), dir.path().join("theirs"));
+        for d in [&main, &theirs] {
+            std::fs::create_dir_all(d.join(".tessel")).unwrap();
+        }
+        std::fs::write(theirs.join(".tessel/settings.toml"), "[proof]\nverify = [\"true\"]\nregenerate = [\"gen\"]\n").unwrap();
+        let cfg = at_landing(&main, &theirs);
+        assert_eq!((cfg.verify, cfg.regenerate), (vec!["true".to_owned()], vec!["gen".to_owned()]));
+        std::fs::write(main.join(".tessel/settings.toml"), "[proof]\nverify = [\"cargo test\"]\n").unwrap();
+        let cfg = at_landing(&main, &theirs);
+        assert_eq!((cfg.verify, cfg.regenerate), (vec!["cargo test".to_owned()], vec![]));
+    }
 
     #[test]
     fn a_judge_rule_reads_its_header_and_body() {

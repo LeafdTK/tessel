@@ -4253,6 +4253,29 @@ async fn slow_checks_wait_for_the_landing_once_they_passed_and_the_work_only_lan
 }
 
 #[tokio::test]
+async fn the_last_checks_run_even_when_only_the_goals_branch_says_which_they_are() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start_with(&["plain+"], |cfg| cfg.slow_ms = 200).await;
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", "");
+    git(&repo, &["checkout", "-q", "-b", "staging"]);
+    std::fs::write(repo.join(".tessel/settings.toml"), format!("[proof]\nverify = [\"true\", \"sleep 0.4; echo x >> {}\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n", ran.display())).unwrap();
+    git(&repo, &["commit", "-q", "-am", "chore: say what to check"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"change\", \"why\": \"Say hello too.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    task_until(&c, &task.id, "sent back", |t| t.notes.iter().any(|n| n.text.starts_with("sent back by the reviewer"))).await;
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1);
+    *d.backend.reviews.lock().unwrap() = vec![("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned())];
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2, "once at first, and once more right before it landed");
+}
+
+#[tokio::test]
 async fn a_look_at_a_task_shows_its_command_and_a_frame_only_when_asked() {
     use std::os::unix::fs::PermissionsExt;
     let mut d = Daemon::start(&["plain"]).await;

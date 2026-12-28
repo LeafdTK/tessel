@@ -19,11 +19,13 @@ pub enum Stuck {
     Checks(String),
     Nothing,
     Changed,
+    Moved(String),
     Blocked(String),
     Other(String),
 }
 
 const MOST_OWN: u64 = 100;
+const MOST_TRIES: usize = 5;
 
 const LITTER: [&str; 8] = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/node_modules/**", ":(exclude,glob)**/.DS_Store", ":(exclude,glob)**/.pytest_cache/**", ":(exclude,glob)**/.mypy_cache/**", ":(exclude,glob)**/.ruff_cache/**", ":(exclude,glob)**/.tessel/settings.local.toml"];
 
@@ -73,12 +75,21 @@ fn squashed_ref(branch: &str) -> String {
 }
 
 pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>) -> Result<Landed, Stuck> {
-    land_proven(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence, false).await
+    land_proven(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence, &[]).await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: bool) -> Result<Landed, Stuck> {
-    let result = land_once(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence, proven).await;
+pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String]) -> Result<Landed, Stuck> {
+    let mut slow: Vec<String> = Vec::new();
+    let mut tries = 0;
+    let result = loop {
+        tries += 1;
+        match land_once(backend.clone(), ws, root, title, verify, mode.clone(), pr, issue, concerns, evidence, proven, &mut slow).await {
+            Err(Stuck::Moved(_)) if tries < MOST_TRIES => {}
+            Err(Stuck::Moved(what)) => break Err(Stuck::Other(what)),
+            done => break done,
+        }
+    };
     if result.is_ok()
         && let Ok(branch) = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await
     {
@@ -90,7 +101,8 @@ pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, titl
     result
 }
 
-async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: bool) -> Result<Landed, Stuck> {
+#[allow(clippy::too_many_arguments)]
+async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], slow: &mut Vec<String>) -> Result<Landed, Stuck> {
     let into = match &mode {
         Land::Branch(b) if concerns.is_some() => Some(b.clone()),
         _ => None,
@@ -209,7 +221,7 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         }
     }
     let _ = git(ws, &["update-ref", &crate::worktree::base_ref(&branch), &pinned]).await;
-    let regenerate = crate::rules::config(root).regenerate;
+    let regenerate = crate::rules::at_landing(root, ws).regenerate;
     for command in &regenerate {
         let v = crate::proof::run_check(ws, command, None).await;
         if !v.ok {
@@ -222,11 +234,17 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
             git(ws, &["commit", "-q", "-m", "chore: regenerate"]).await.map_err(other)?;
         }
     }
-    let same = proven && regenerate.is_empty() && started.as_deref().map(str::trim) == Some(pinned.as_str());
-    for command in verify.iter().filter(|_| concerns.is_none() && !same) {
+    let same = regenerate.is_empty() && started.as_deref().map(str::trim) == Some(pinned.as_str());
+    for command in verify.iter().filter(|c| concerns.is_none() && !(same && proven.contains(c))) {
+        if slow.contains(command) {
+            continue;
+        }
         let v = crate::proof::run_check(ws, command, None).await;
         if !v.ok {
             return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
+        }
+        if v.ms >= crate::proof::SLOW_MS {
+            slow.push(command.clone());
         }
     }
     let message = subject(&backend, ws, &onto, title).await;
@@ -256,7 +274,13 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
             let new = git(ws, &["rev-parse", "HEAD"]).await.map_err(other)?;
             git(ws, &["update-ref", &squashed_ref(&branch), new.trim()]).await.map_err(other)?;
             if let Some((remote, _)) = &up {
-                git(ws, &["push", remote, &format!("HEAD:refs/heads/{target}")]).await.map_err(|e| Stuck::Blocked(format!("couldn't push to {remote}/{target}: {}", e.lines().last().unwrap_or(&e))))?;
+                git(ws, &["push", remote, &format!("HEAD:refs/heads/{target}")]).await.map_err(|e| {
+                    if e.contains("[rejected]") || e.contains("cannot lock ref") {
+                        Stuck::Moved(format!("{target} kept moving while this was checked: landing it again on top"))
+                    } else {
+                        Stuck::Blocked(format!("couldn't push to {remote}/{target}: {}", e.lines().last().unwrap_or(&e)))
+                    }
+                })?;
                 let _ = git(ws, &["update-ref", &format!("refs/remotes/{remote}/{target}"), &new]).await;
                 let local = format!("refs/heads/{target}");
                 match &there {
@@ -280,7 +304,7 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
                     git(dir, &["merge", "--ff-only", &branch]).await.map_err(other)?;
                 }
                 None => {
-                    git(ws, &["update-ref", &format!("refs/heads/{target}"), new.trim(), &pinned]).await.map_err(|_| Stuck::Other(format!("{target} moved while this was checked: landing it again on top")))?;
+                    git(ws, &["update-ref", &format!("refs/heads/{target}"), new.trim(), &pinned]).await.map_err(|_| Stuck::Moved(format!("{target} moved while this was checked: landing it again on top")))?;
                 }
             }
             let sha = git(ws, &["rev-parse", "--short", &format!("refs/heads/{target}")]).await.unwrap_or_default();
@@ -477,6 +501,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_branch_that_moves_while_the_last_checks_run_is_landed_on_again() {
+        let base = tempfile::tempdir().unwrap();
+        let (seed, bare, clone, ws) = (base.path().join("seed"), base.path().join("origin.git"), base.path().join("clone"), base.path().join("ws"));
+        std::fs::create_dir_all(&seed).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["commit", "-q", "--allow-empty", "-m", "feat: start"]] {
+            sh(&seed, args);
+        }
+        sh(base.path(), &["clone", "-q", "--bare", seed.to_str().unwrap(), bare.to_str().unwrap()]);
+        sh(base.path(), &["clone", "-q", bare.to_str().unwrap(), clone.to_str().unwrap()]);
+        for args in [&["config", "user.name", "t"][..], &["config", "user.email", "t@example.invalid"], &["worktree", "add", "-q", "-b", "tessel/t9", ws.to_str().unwrap(), "origin/main"]] {
+            sh(&clone, args);
+        }
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        sh(&ws, &["add", "-A"]);
+        sh(&ws, &["commit", "-q", "-m", "feat: a"]);
+        let (s, b, ran) = (seed.display(), bare.display(), base.path().join("ran"));
+        let other = format!("echo x >> {r}; [ $(wc -l < {r}) -gt 1 ] || (cd {s} && echo b > b.txt && git add -A && git commit -qm 'feat: b' && git push -q {b} main)", r = ran.display());
+        let landed = land(backend(), &ws, &clone, "Add a", &[other], Land::Main, None, None, None, None).await;
+        assert!(matches!(&landed, Ok(Landed::Merged { .. })), "{landed:?}");
+        assert_eq!(sh(&bare, &["log", "--format=%s", "main"]), "feat: a\nfeat: b\nfeat: start");
+        assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2, "and what's quick is checked again on top of it");
+    }
+
+    #[tokio::test]
     async fn landing_an_issue_s_task_closes_that_issue_when_it_reaches_github_and_no_other() {
         let (_base, root, ws) = repo();
         sh(&root, &["remote", "add", "origin", "https://github.com/o/r.git"]);
@@ -496,14 +544,14 @@ mod tests {
         let (_base, root, ws) = repo();
         std::fs::write(ws.join("c.txt"), "c\n").unwrap();
         let fails = ["false".to_owned()];
-        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, true).await;
+        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, &fails).await;
         assert!(landed.is_ok(), "{landed:?}");
 
         let (_base, root, ws) = repo();
         std::fs::write(ws.join("c.txt"), "c\n").unwrap();
         std::fs::write(root.join("b.txt"), "moved\n").unwrap();
         sh(&root, &["commit", "-q", "-am", "feat: main moves"]);
-        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, true).await;
+        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, &fails).await;
         assert!(matches!(landed, Err(Stuck::Checks(_))), "{landed:?}");
     }
 

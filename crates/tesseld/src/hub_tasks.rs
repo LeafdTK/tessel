@@ -1842,7 +1842,7 @@ Then stop."
             let web = crate::ship::web_url(&t.repo);
             let rounds = board::review_rounds(&t);
             let format = crate::evidence::format_for(&root, &self.settings.pr_format);
-            let verify = crate::rules::config(&root).verify;
+            let verify = crate::rules::at_landing(&root, std::path::Path::new(&ws)).verify;
             let mode = match board::parse_land(&self.lands(&t)) {
                 board::Land::PullRequest if board::git(&root, &["remote"]).is_some_and(|r| r.is_empty()) => {
                     if concerns.is_none() && self.finishes(&t) == "merge" { board::Land::Main } else { board::Land::Keep }
@@ -1854,7 +1854,7 @@ Then stop."
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
             let first = self.approved_now.remove(&id);
             let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| first && !f.is_empty());
-            let checked = proof.as_ref().filter(|p| p.later.is_empty() && p.lab.is_none() && !p.fingerprint.is_empty() && !p.verify.is_empty() && p.verify.iter().all(|v| v.ok)).map(|p| p.fingerprint.clone());
+            let checked = proof.as_ref().filter(|p| p.lab.is_none() && !p.fingerprint.is_empty() && p.verify.iter().all(|v| v.ok)).map(|p| (p.fingerprint.clone(), p.verify.iter().filter(|v| v.rule.is_none()).map(|v| v.command.clone()).collect::<Vec<String>>()));
             let (tx, backend) = (self.tx.clone(), self.backend.clone());
             let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
@@ -1883,7 +1883,7 @@ Then stop."
                 for a in t.also.iter() {
                     let Some(aws) = a.ws.as_deref().map(std::path::Path::new) else { continue };
                     let aroot = std::path::PathBuf::from(&a.repo);
-                    let averify = crate::rules::config(&aroot).verify;
+                    let averify = crate::rules::at_landing(&aroot, aws).verify;
                     let folder = aroot.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     match crate::land::land(backend.clone(), aws, &aroot, &t.title, &averify, mode.clone(), a.pr.as_deref(), None, concerns.as_deref(), evidence.as_deref()).await {
                         Ok(crate::land::Landed::Opened { url, .. }) => {
@@ -1903,16 +1903,17 @@ Then stop."
                             let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Blocked(format!("{folder}: {b}"))) });
                             return;
                         }
-                        Err(crate::land::Stuck::Other(o)) => {
+                        Err(crate::land::Stuck::Other(o) | crate::land::Stuck::Moved(o)) => {
                             let _ = tx.send(HubMsg::Landed { task: id, result: Err(crate::land::Stuck::Other(format!("{folder}: {o}"))) });
                             return;
                         }
                     }
                 }
+                let passed = checked.filter(|(at, _)| now.as_ref() == Some(at)).map(|(_, commands)| commands).unwrap_or_default();
                 let already = crate::land::already(ws, &root, &mode, since.unwrap_or(u64::MAX)).await;
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), checked.is_some() && checked == now).await,
+                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), &passed).await,
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());
@@ -2036,6 +2037,7 @@ Then stop."
                     }
                     Stuck::Nothing => (FailureClass::NoDiff, "there's nothing to merge".to_owned(), None),
                     Stuck::Changed => (FailureClass::Infra, "it changed after it was proved".to_owned(), None),
+                    Stuck::Moved(e) => (FailureClass::Infra, e, None),
                     Stuck::Blocked(e) => (FailureClass::EnvBlocked, e, None),
                     Stuck::Other(e) => (FailureClass::Infra, e, None),
                 };
