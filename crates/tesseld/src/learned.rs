@@ -143,9 +143,6 @@ fn same_word(a: &str, b: &str) -> bool {
 }
 
 pub fn told(home: &Path, repo: &str) -> Vec<Learned> {
-    if !crate::board::factory(Path::new(repo)).decides_itself {
-        return Vec::new();
-    }
     load(home).into_iter().filter(|l| !l.here || l.repo == repo).collect()
 }
 
@@ -219,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn later_work_hears_what_fits_it_and_only_in_projects_that_run_themselves() {
+    fn later_work_hears_what_fits_it_in_every_project() {
         let home = tempfile::tempdir().unwrap();
         let (own, other, yours) = (project(true), project(true), project(false));
         let (own, other, yours) = (own.path().to_string_lossy().into_owned(), other.path().to_string_lossy().into_owned(), yours.path().to_string_lossy().into_owned());
@@ -229,8 +226,8 @@ mod tests {
         assert!(here.contains("- When writing scripts: Run it with bash 3.2") && here.contains("8137") && !here.contains("720x480"), "{here}");
         let there = brief(home.path(), &other, "A shell script for release");
         assert!(there.contains("bash 3.2") && !there.contains("8137"), "a fact about one project stays there: {there}");
-        assert_eq!(brief(home.path(), &yours, "A shell script"), "", "a project you decide on hears only from you");
-        assert_eq!([&own, &other, &yours].map(|r| told(home.path(), r).len()), [3, 2, 0], "what the app lists is what the agents there can hear");
+        assert!(brief(home.path(), &yours, "A shell script").contains("bash 3.2"), "a mistake is a mistake in a project you decide on too");
+        assert_eq!([&own, &other, &yours].map(|r| told(home.path(), r).len()), [3, 2, 2], "what the app lists is what the agents there can hear");
         assert_eq!(brief(home.path(), &other, "Rename a label"), "");
 
         assert_eq!(keep(home.path(), vec![l("run it with BASH 3.2", &["script"], false)], &["l3".into()]).unwrap(), 0, "learned again, kept once");

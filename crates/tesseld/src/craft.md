@@ -1,0 +1,5 @@
+- Nothing pops. Whatever appears, leaves or changes size does it in a short movement, both ways, from where it came. With reduced motion asked for, it changes at once.
+- It survives change while it's open or in use: the data reloads, the item under it is deleted, a slow answer lands late, it's opened and closed fast. Nothing jumps, flickers, resets what the person typed or points at something gone.
+- The keyboard never gets lost. When what had focus is removed, closed or disabled, focus moves to its neighbour or back to what opened it. Escape closes only the top layer.
+- It works on a phone: at 360 px wide nothing scrolls sideways, overlaps or is cut off, touch targets are at least 44 px, and nothing needs a hover.
+- It holds real content: long names, nothing, a lot, loading and failed.

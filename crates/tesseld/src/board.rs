@@ -467,6 +467,9 @@ Set \"visual\" to true only when the choice is about how something looks or read
     p.push_str(&format!("\n## {}\n", steering.trim()));
     let rubric = if bar.rubric.trim().is_empty() { RUBRIC } else { bar.rubric.as_str() };
     p.push_str(&format!("\n## The bar\n{}\n", rubric.trim()));
+    if drawn(t) {
+        p.push_str(&format!("\nWhen the diff changes what a person sees or touches, it's also held to these. Go through all of them now and name every one that fails in this answer, so the agent hears it once; a missing test or picture is a reason by itself only when the code doesn't show that it holds:\n{}\n", CRAFT.trim()));
+    }
     if !bar.guidance.is_empty() {
         p.push_str(&format!("\nThe repository's own rules are in {}: read them before deciding, and hold the change to them.\n", bar.guidance.join(", ")));
     }
@@ -647,6 +650,27 @@ pub fn forget_swatch(home: &Path, id: &str) {
 pub const STEERING: &str = include_str!("steering.md");
 
 pub const RUBRIC: &str = include_str!("rubric.md");
+const CRAFT: &str = include_str!("craft.md");
+const DRAWN: &[&str] = &[".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html", ".erb", ".astro", ".qml", ".slint", ".storyboard"];
+const SEEN: &[&str] = &["ui", "ux", "interface", "screen", "page", "layout", "sidebar", "toolbar", "navbar", "menu", "dropdown", "popover", "tooltip", "dialog", "modal", "drawer", "sheet", "overlay", "toast", "button", "checkbox", "slider", "tab", "tabs", "card", "icon", "chart", "dashboard", "component", "animation", "animate", "motion", "css", "responsive", "mobile", "hover", "redesign"];
+
+pub fn drawn(t: &Task) -> bool {
+    let own = own_part(t);
+    let own = own.split(OTHERS).next().unwrap_or_default();
+    let owned = tessel_proto::task::owns(own);
+    let text = own.to_lowercase();
+    owned.iter().any(|p| DRAWN.iter().any(|e| p.ends_with(e))) || {
+        let said: std::collections::HashSet<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
+        SEEN.iter().filter(|w| said.contains(*w) || said.contains(format!("{w}s").as_str())).count() >= 2
+    }
+}
+
+pub fn craft_brief(t: &Task) -> String {
+    if !drawn(t) {
+        return String::new();
+    }
+    format!("\n\nWhat interface work gets sent back for most. Build it in from the start, and before you stop give each one that applies here a test that acts it out (change the data while it's open, remove the focused item, a 360 px window) or a picture. The project's own rules win where they differ:\n{}", CRAFT.trim())
+}
 
 pub const REVIEW: &str = ".tessel/review.md";
 
@@ -945,6 +969,19 @@ mod tests {
         let own = own_part(&t);
         assert!(own.contains("Command palette") && own.contains("make it calmer") && !own.contains("Acceptance: it stops one."), "{own}");
         assert_eq!(as_a_step("Alone.", "", &[]), "Alone.");
+    }
+
+    #[test]
+    fn interface_work_hears_what_it_gets_sent_back_for_and_its_reviewer_checks_the_same() {
+        let made = |title: &str, spec: &str| -> Task { serde_json::from_value(serde_json::json!({"id": "t1", "title": title, "repo": "/r", "spec": spec, "created_ms": 1, "updated_ms": 1})).unwrap() };
+        let menu = made("Build the menus", "Each opens from its button.");
+        assert!(craft_brief(&menu).contains("change the data while it's open") && craft_brief(&menu).contains("keyboard never gets lost"));
+        assert!(final_review_prompt(&menu, "", "+x", "full", "", &Bar::default()).contains("name every one that fails in this answer"));
+        assert!(drawn(&made("Finish the shell", "Do it.\n\nOwns: `src/shell/Nav.tsx`")));
+        for quiet in [made("Retry image pushes", "The push fails on a page boundary.\n\nOwns: `internal/push.go`"), made("Add the migration", &as_a_step("One table.", "A dashboard with charts and buttons.", &["Build the menu dialog".to_owned()]))] {
+            assert!(craft_brief(&quiet).is_empty(), "{}", quiet.title);
+            assert!(!final_review_prompt(&quiet, "", "+x", "full", "", &Bar::default()).contains("Nothing pops"));
+        }
     }
 
     #[test]

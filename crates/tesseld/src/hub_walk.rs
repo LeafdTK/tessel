@@ -101,9 +101,6 @@ impl Hub {
     }
 
     fn learn(&mut self, goal: &Task) {
-        if !crate::board::factory(std::path::Path::new(&goal.repo)).decides_itself {
-            return;
-        }
         let mut steps: Vec<&Task> = self.tasks.values().filter(|t| t.id == goal.id || t.parent.as_deref() == Some(goal.id.as_str())).collect();
         steps.sort_by_key(|t| t.created_ms);
         let backs = crate::learned::gather(steps.into_iter());
