@@ -132,6 +132,7 @@ impl Daemon {
         cfg.ports_from = ports_of_its_own();
         cfg.apps = tmp.path().join("apps");
         cfg.projects = tmp.path().join("projects");
+        cfg.disk = |_| (200_000_000_000, 500_000_000_000);
         cfg.github = format!("file://{}/github", tmp.path().display());
         std::fs::write(cfg.paths.settings(), r#"{"land": "main"}"#).unwrap();
         static STARTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -8538,7 +8539,7 @@ async fn escher_opens_a_copy_of_its_own_and_changes_the_page_itself() {
 
 #[tokio::test]
 async fn an_app_nobody_looks_at_stops_and_a_visit_starts_it_again() {
-    let d = Daemon::start_with(&["plain+"; 2], |cfg| cfg.page_away = Duration::from_secs(2)).await;
+    let d = Daemon::start_with(&["plain+"; 2], |cfg| cfg.page_away = Duration::from_secs(5)).await;
     let repo = site_repo(&d);
     let (c, _) = d.client().await;
     let Response::Foreman { session: Some(s), .. } = c.request(Request::Foreman { repo: String::new(), text: "open the shop".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
