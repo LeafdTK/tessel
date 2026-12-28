@@ -9,6 +9,8 @@ pub const DEFAULT_PARALLEL: u32 = 3;
 const RESHAPE: &str = "asked its planner to run more at once: ";
 const SPLIT: &str = "asked its planner to split what's too big: ";
 const TIMED: usize = 12;
+const UNFLAKE: &str = "Fix a flaky test: ";
+const MOST_FLAKY: usize = 3;
 const CONFLICTED: &str = "main moved on and its pull request conflicts with it: ";
 const REBASE: &str = "Main moved on while you worked, and your pull request now conflicts with it. That's normal when others work at the same time. Run `git fetch origin` and `git rebase origin/main` (or merge origin/main if the history makes rebasing painful), resolve each conflict keeping what both sides meant, and commit. Run only the tests for the files you resolved: the whole list runs when you stop. Don't push or open anything: when you stop, it's checked and pushed to the same pull request.";
 pub const WORKER_PARALLEL: u32 = 8;
@@ -1182,6 +1184,9 @@ impl Hub {
             t.shots = proof.shots.clone();
             t.tried = proof.tried.iter().filter(|x| t.accept.iter().any(|a| a.id == x.id)).cloned().collect();
         }
+        for v in proof.verify.iter().filter(|v| v.ok && v.output.starts_with(tessel_proto::proof::FLAKY)) {
+            self.saw_flaky(&id, v.output.clone());
+        }
         let word = crate::proof::verdict_word(proof);
         let problem = first_problem(proof).map(|p| format!(": {p}")).unwrap_or_default();
         self.record_fact(&id, Fact::new(Kind::Proof, format!("proved: {word}{problem}")).cost(proof.cost_usd).extra(serde_json::json!({"verdict": proof.verdict})));
@@ -1685,6 +1690,33 @@ Then stop."
         self.pump_land();
     }
 
+    pub(super) fn saw_flaky(&mut self, id: &str, text: String) {
+        if self.tasks.get(id).is_none_or(|t| t.notes.iter().any(|n| n.by == "tessel" && n.text == text)) {
+            return;
+        }
+        self.note(id, "tessel", text.clone());
+        self.file_flaky(id, &text);
+    }
+
+    pub(super) fn file_flaky(&mut self, id: &str, text: &str) {
+        let Some(t) = self.tasks.get(id).filter(|_| !crate::workers::is_worker(&self.cfg.paths.home)).cloned() else { return };
+        let how = text.rsplit(": ").next().unwrap_or_default();
+        for (at, tests) in crate::surely::named(text).into_iter().take(MOST_FLAKY) {
+            let title = format!("{UNFLAKE}{}", crate::surely::short(&at));
+            if t.title.starts_with(UNFLAKE) || self.tasks.values().any(|x| x.repo == t.repo && x.title == title && x.state != TaskState::Landed) {
+                continue;
+            }
+            let ready = t.parent.is_some() || board::factory(std::path::Path::new(&t.repo)).decides_itself;
+            let spec = format!("While “{}” was checked, this {how}, so it wasn't held against that work:\n\n{}\n\nFind out why. Run it many times, alone and with the tests around it, on a busy machine too, until you've seen it fail. Then fix the cause: when the product is what's unreliable, fix the product; when the test is, make it wait for what it really needs. Never skip it, add retries, or only raise a timeout. Done when it passes 20 times in a row, and you've said what the cause was.\n\nParts: this test", t.title, tests.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n"));
+            if let Ok(Response::Task { task: made }) = self.task_create(t.repo.clone(), title, spec, Vec::new(), t.parent.clone(), ready, None, false, Vec::new()) {
+                if let Some(m) = self.tasks.get_mut(&made.id) {
+                    m.land = t.land.clone().filter(|l| l.starts_with("branch:"));
+                }
+                self.task_saved(&made.id);
+            }
+        }
+    }
+
     fn approve_with_rest(&mut self, id: &str, why: &str, change: &str) {
         let Some(t) = self.tasks.get(id).cloned() else { return };
         let left = lower_first(why.trim().trim_end_matches('.'));
@@ -1947,7 +1979,7 @@ Then stop."
                 let already = crate::land::already(ws, &root, &mode, since.unwrap_or(u64::MAX)).await;
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), &passed).await,
+                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), &passed, &|text| drop(tx.send(HubMsg::TaskNote { task: id.clone(), text }))).await,
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());

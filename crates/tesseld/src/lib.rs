@@ -55,6 +55,7 @@ pub mod slack;
 pub mod slack_files;
 pub mod start;
 pub mod store;
+pub mod surely;
 pub mod team;
 pub mod term;
 pub mod triggers;

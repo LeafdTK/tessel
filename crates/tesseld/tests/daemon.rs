@@ -4276,6 +4276,29 @@ async fn the_last_checks_run_even_when_only_the_goals_branch_says_which_they_are
 }
 
 #[tokio::test]
+async fn a_flaky_test_doesnt_send_the_work_back_and_gets_a_fix_of_its_own() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    let seen = d.cfg.paths.home.join("seen");
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"sh check.sh\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    std::fs::write(repo.join("check.sh"), format!("echo 'test nav ... ok'\n[ -f b.txt ] || exit 0\nif [ ! -f {0} ]; then touch {0}; echo 'test menu_closes ... FAILED'; exit 1; fi\n", seen.display())).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: a check"]);
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!((done.state, done.attempts), (TaskState::Landed, 0), "{:?}", done.notes);
+    assert!(done.notes.iter().any(|n| n.text == "flaky, not this change: menu_closes: failed once, then passed twice with nothing changed"), "{:?}", done.notes);
+    let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+    let fix: Vec<_> = tasks.iter().filter(|t| t.title == "Fix a flaky test: menu_closes").collect();
+    assert_eq!(fix.len(), 1);
+    assert_eq!((fix[0].state, fix[0].land.as_deref()), (TaskState::Draft, Some("branch:staging")), "it waits for you, and goes where the test is");
+}
+
+#[tokio::test]
 async fn a_whole_browser_suite_runs_once_right_before_the_work_merges() {
     use std::os::unix::fs::PermissionsExt;
     use tessel_proto::task::TaskState;

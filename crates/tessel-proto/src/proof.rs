@@ -135,6 +135,8 @@ pub struct Rulebook {
     pub problems: Vec<String>,
 }
 
+pub const FLAKY: &str = "flaky, not this change: ";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Verified {
     pub command: String,
@@ -278,7 +280,7 @@ impl Proof {
         }
         for v in &self.verify {
             out.push_str(&format!("{} {}\n", if v.ok { "✓" } else { "✗" }, v.command));
-            if !v.ok && !v.output.is_empty() {
+            if (!v.ok || v.output.starts_with(FLAKY)) && !v.output.is_empty() {
                 for l in v.output.lines() {
                     out.push_str(&format!("    {l}\n"));
                 }

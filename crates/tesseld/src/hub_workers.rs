@@ -232,6 +232,10 @@ impl Hub {
         let (to, tokens, moved) = (t.state, t.tokens, *t != was);
         let (pr, landed, parent) = (t.pr.clone(), t.landed.clone(), t.parent.clone());
         let (walk, merges) = (t.walk, t.merges());
+        let flaky: Vec<String> = t.notes.iter().filter(|n| n.by == "tessel" && n.text.starts_with(tessel_proto::proof::FLAKY) && !was.notes.iter().any(|w| w.text == n.text)).map(|n| n.text.clone()).collect();
+        for text in flaky {
+            self.file_flaky(id, &text);
+        }
         self.meter_away(&repo, before, tokens);
         if to != from {
             self.state_since.insert(id.to_owned(), now_ms());

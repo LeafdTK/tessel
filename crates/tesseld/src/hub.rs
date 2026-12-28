@@ -1134,7 +1134,11 @@ impl Hub {
             }
             HubMsg::Learned { goal, result } => self.learned(&goal, result),
             HubMsg::TaskNote { task, text } => {
-                self.note(&task, "tessel", text);
+                if text.starts_with(tessel_proto::proof::FLAKY) {
+                    self.saw_flaky(&task, text);
+                } else {
+                    self.note(&task, "tessel", text);
+                }
                 self.task_saved(&task);
             }
             HubMsg::DesignAdded { client, id, result } => {

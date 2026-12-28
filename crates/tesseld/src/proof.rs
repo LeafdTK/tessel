@@ -482,7 +482,7 @@ pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64) 
     p.findings.extend(removed_tests(&change));
     let (now, suites) = for_the_change(&crate::rules::at_landing(root, ws).verify, &change.paths);
     for command in now {
-        let v = run_check(ws, &command, None).await;
+        let v = crate::surely::run(ws, &command, None, &change.paths).await;
         if v.ok || !v.output.contains(NOT_THERE) {
             p.verify.push(v);
         }
@@ -496,20 +496,24 @@ pub async fn run_check(ws: &Path, command: &str, rule: Option<String>) -> Verifi
 }
 
 pub async fn run_with(ws: &Path, command: &str, rule: Option<String>, env: &[(&str, &str)]) -> Verified {
+    Verified { rule, ..run_whole(ws, command, env).await.0 }
+}
+
+pub async fn run_whole(ws: &Path, command: &str, env: &[(&str, &str)]) -> (Verified, String) {
     let start = Instant::now();
     let shared = crate::worktree::shared_build(ws, &crate::board::repo_root(ws));
     let mut cmd = tokio::process::Command::new("sh");
     cmd.args(["-c", command]).current_dir(ws).env("PYTHONDONTWRITEBYTECODE", "1").envs(shared).envs(env.iter().copied()).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let (ok, output) = match tokio::time::timeout(std::time::Duration::from_secs(20 * 60), cmd.output()).await {
+    let (ok, all) = match tokio::time::timeout(std::time::Duration::from_secs(20 * 60), cmd.output()).await {
         Ok(Ok(o)) => {
             let mut all = String::from_utf8_lossy(&o.stdout).into_owned();
             all.push_str(&String::from_utf8_lossy(&o.stderr));
-            (o.status.success(), trimmed(&all))
+            (o.status.success(), all)
         }
         Ok(Err(e)) => (false, format!("couldn't run it: {e}")),
         Err(_) => (false, "it ran for 20 minutes and was stopped".into()),
     };
-    Verified { command: command.to_owned(), ok, output, ms: start.elapsed().as_millis() as u64, rule }
+    (Verified { command: command.to_owned(), ok, output: trimmed(&all), ms: start.elapsed().as_millis() as u64, rule: None }, all)
 }
 
 fn lens_brief(lens: &str) -> &'static str {
@@ -1170,6 +1174,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             tell(&p);
             let mut v = match &lab {
                 Some(l) => l.run(&command, &[]).await,
+                None if rule.is_none() => crate::surely::run(&ws, &command, Some(&crate::surely::Against { root: &root, base: &change.base, verify: &cfg.verify }), &change.paths).await,
                 None => run_check(&ws, &command, None).await,
             };
             v.rule = rule;
