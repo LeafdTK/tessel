@@ -536,8 +536,15 @@ impl Server {
                                 _ => anyhow::bail!("{goal} matches {} goals: give more of its id", hits.len()),
                             }
                         };
+                        let open = match self.ask(Request::TaskList).await? {
+                            Response::Tasks { tasks } => tasks,
+                            other => anyhow::bail!("unexpected reply: {other:?}"),
+                        };
+                        if !plan && !on_a_task() {
+                            fits(&s("spec"), open.iter().any(|t| t.repo == repo && !t.plan && !t.state.finished()))?;
+                        }
                         match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: land_asked(&s("land"))?, accept: accept_ids(args), walk: false, about: s("about") }).await? {
-                            Response::Task { task } => format!("added {}{}", line(&task), waits_for_a_start(&task)),
+                            Response::Task { task } => format!("added {}{}{}", line(&task), waits_for_a_start(&task), waits_for_files(&task, &open)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
@@ -1062,6 +1069,25 @@ fn own_task(want: &str, tasks: &[tessel_proto::task::Task], own: Option<String>)
     tasks.iter().find(|t| !want.is_empty() && t.id.to_lowercase().starts_with(want)).map(|t| t.id.clone()).or(own.filter(|o| !o.is_empty()))
 }
 
+const LONG_SPEC: usize = 1500;
+
+fn fits(spec: &str, others: bool) -> anyhow::Result<()> {
+    let parts = tessel_proto::task::parts(spec).len();
+    let most = tessel_proto::task::MOST_PARTS;
+    anyhow::ensure!(parts <= most, "not filed: it has {parts} parts, and one agent does them one after another. File it as tasks of at most {most} parts that own different files, so they run side by side, or as one task with plan: true, which a planner splits. What they all need first (tokens, shared types) is a small task of its own that the others wait for with after.");
+    anyhow::ensure!(parts > 0 || spec.chars().count() <= LONG_SPEC, "not filed: a spec this long needs a line `Parts:` naming, with commas between, each separate thing it builds or changes. More than {most} is more than one task.");
+    anyhow::ensure!(!others || !tessel_proto::task::owns(spec).is_empty(), "not filed: other work is open in this repository, so end the spec with a line `Owns:` and the files or folders it changes, in backticks. Name the narrowest folders that are true: a task waits while another one is changing the same files.");
+    Ok(())
+}
+
+fn waits_for_files(task: &tessel_proto::task::Task, open: &[tessel_proto::task::Task]) -> String {
+    let mine = tessel_proto::task::owns(&task.spec);
+    open.iter()
+        .filter(|o| o.repo == task.repo && o.id != task.id && o.state.active())
+        .find_map(|o| tessel_proto::task::in_the_way(&mine, o).map(|p| format!("\nIt waits for @{} (“{}”), which is changing {p} too. If they can really work side by side, drop this one and file it with a narrower Owns line.", o.id, o.title)))
+        .unwrap_or_default()
+}
+
 fn waits_for_a_start(t: &tessel_proto::task::Task) -> &'static str {
     if t.state == tessel_proto::task::TaskState::Draft { DRAFTED } else { "" }
 }
@@ -1108,6 +1134,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn work_that_is_too_big_or_claims_no_files_isnt_filed() {
+        assert!(super::fits("Fix the typo.", false).is_ok());
+        assert!(super::fits("Fix the typo.", true).unwrap_err().to_string().contains("`Owns:`"));
+        assert!(super::fits("Fix it.\nOwns: `src/a.rs`", true).is_ok());
+        assert!(super::fits("Parts: a, b, c, d, e, f, g\nOwns: `src/`", true).unwrap_err().to_string().contains("7 parts"));
+        assert!(super::fits(&"long ".repeat(400), false).unwrap_err().to_string().contains("`Parts:`"));
+        assert!(super::fits(&format!("{}\nParts: a, b\nOwns: `src/`", "long ".repeat(400)), true).is_ok());
+    }
 
     #[test]
     fn a_settings_patch_reaches_the_factory_or_the_person_and_a_slack_id_is_one() {

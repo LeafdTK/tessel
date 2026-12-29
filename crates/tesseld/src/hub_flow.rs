@@ -470,6 +470,9 @@ impl Hub {
     }
 
     pub(super) fn recover_tasks(&mut self) {
+        for goal in self.tasks.values().filter(|t| t.plan && t.state == TaskState::Review).map(|t| t.id.clone()).collect::<Vec<_>>() {
+            self.goal_again(&goal);
+        }
         let building: Vec<String> = self.tasks.values().filter(|t| t.building.is_some()).map(|t| t.id.clone()).collect();
         for id in building {
             self.note(&id, "tessel", "tessel restarted while it tried the options");

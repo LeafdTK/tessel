@@ -207,10 +207,7 @@ impl Shell {
         if mine.is_empty() {
             return None;
         }
-        self.tasks.iter().filter(|o| o.id != t.id && o.state.active()).find_map(|o| {
-            let changed: Vec<String> = o.changes.iter().map(|f| f.path.clone()).collect();
-            [tessel_proto::task::owns(&o.spec), changed].iter().find_map(|theirs| tessel_proto::task::clash(&mine, theirs)).map(|p| (o.id.clone(), p.to_owned()))
-        })
+        self.tasks.iter().filter(|o| o.id != t.id && o.state.active()).find_map(|o| tessel_proto::task::in_the_way(&mine, o).map(|p| (o.id.clone(), p)))
     }
 
     pub(crate) fn task_live(&self, t: &Task) -> bool {

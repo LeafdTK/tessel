@@ -120,7 +120,7 @@ pub struct Shape {
 
 pub const LONGEST_CHAIN: usize = 4;
 pub const PLAN_AT_ONCE: usize = 8;
-pub const MOST_PARTS: usize = 6;
+pub const MOST_PARTS: usize = tessel_proto::task::MOST_PARTS;
 
 pub fn oversized<'a>(plan: &[&'a Task]) -> Vec<(&'a Task, usize)> {
     let mut out: Vec<(&Task, usize)> = plan.iter().filter(|t| t.state != TaskState::Dropped).map(|t| (*t, tessel_proto::task::parts(&t.spec).len())).filter(|(_, n)| *n > MOST_PARTS).collect();
@@ -204,13 +204,12 @@ pub fn pick(tasks: &BTreeMap<String, Task>, parallel: usize) -> Vec<String> {
 pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::collections::HashSet<String>) -> Vec<String> {
     let mut active = tasks.values().filter(|t| t.state.active() && !hands_on(&t.spec)).count();
     let mut per_plan: HashMap<&str, usize> = HashMap::new();
-    let mut writing: Vec<Vec<String>> = Vec::new();
+    let mut writing: Vec<&Task> = Vec::new();
     for t in tasks.values().filter(|t| t.state.active()) {
         if let Some(p) = &t.parent {
             *per_plan.entry(p.as_str()).or_default() += 1;
         }
-        writing.push(tessel_proto::task::owns(&t.spec));
-        writing.push(t.changes.iter().map(|f| f.path.clone()).collect());
+        writing.push(t);
     }
     let mut out = Vec::new();
     let (pages, work): (Vec<String>, Vec<String>) = ready(tasks).into_iter().partition(|id| hands_on(&tasks[id].spec));
@@ -228,10 +227,10 @@ pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::
             continue;
         }
         let mine = tessel_proto::task::owns(&t.spec);
-        if writing.iter().any(|w| tessel_proto::task::clash(&mine, w).is_some()) {
+        if writing.iter().any(|w| tessel_proto::task::in_the_way(&mine, w).is_some()) {
             continue;
         }
-        writing.push(mine);
+        writing.push(t);
         if let Some(p) = plan {
             *per_plan.entry(p).or_default() += 1;
         }
@@ -994,7 +993,7 @@ mod tests {
         }
         assert_eq!(pick(&all, 8), ["springs", "materials"], "only the one that writes in the same place waits");
         all.get_mut("tokens").unwrap().changes = vec![tessel_proto::task::FileStat { path: "ui/src/tokens/materials.css".into(), added: 1, removed: 0 }];
-        assert_eq!(pick(&all, 8), ["springs"], "a file it did change is taken, whatever it said");
+        assert_eq!(pick(&all, 8), ["springs", "colours"], "once it is known what it changes, only that is taken, whatever it said");
     }
 
     #[test]

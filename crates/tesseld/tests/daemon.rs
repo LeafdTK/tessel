@@ -4676,7 +4676,7 @@ async fn a_step_that_is_too_big_goes_back_to_be_split_and_what_the_planner_took_
         c.request(Request::TaskAct { id: t.id.clone(), act: TaskAct::Drop { why: String::new() } }).await.unwrap();
     }
     let ended = task_until(&c, &goal.id, "held", |t| t.state == TaskState::Review).await;
-    assert!(ended.ask.as_deref().unwrap_or_default().contains("0 of its 2 tasks landed"), "what the planner took back isn't counted, what you dropped later is: {:?}", ended.ask);
+    assert!(ended.ask.as_deref().unwrap_or_default().contains("none of its 2 tasks landed; the rest were dropped"), "what the planner took back isn't counted, what you dropped later is: {:?}", ended.ask);
 }
 
 #[tokio::test]

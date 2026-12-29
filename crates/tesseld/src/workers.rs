@@ -318,7 +318,7 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
     let Some((image, vcpus)) = ready.filter(|_| said) else { return };
     let short: String = ask.id.chars().take(8).collect();
     let boxes: Vec<Lent> = (0..plan.len()).map(|n| Lent::new(&home, format!("h-{}-{short}-{n}", worker.trim_start_matches("w-")))).collect();
-    eprintln!("tesseld: {worker}: {} checks on {} boxes", ask.heavy.len(), plan.len());
+    eprintln!("tesseld: {} {worker}: {} checks on {} boxes at {}", clock(), ask.heavy.len(), plan.len(), ask.sha.chars().take(9).collect::<String>());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut going = tokio::task::JoinSet::new();
     for (lent, pieces) in boxes.into_iter().zip(plan.clone()) {
@@ -346,9 +346,20 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
                 crate::split::keep_times(&home, &repo, learned.clone());
             }
         }
-        eprintln!("tesseld: {worker}: {} in {} s", if whole.ok { "passed" } else if whole.ran { "failed" } else { "couldn't run" }, whole.ms / 1000);
+        eprintln!("tesseld: {} {worker}: {} {} in {} s", clock(), short_name(&whole.command), if whole.ok { "passed" } else if whole.ran { "failed" } else { "couldn't run" }, whole.ms / 1000);
         tell(&links, &worker, Request::ChecksDone { id: ask.id.clone(), ran: whole }).await;
     }
+}
+
+fn clock() -> String {
+    let day = crate::hub::now_ms() / 1000 % 86_400;
+    format!("{:02}:{:02} UTC", day / 3600, day / 60 % 60)
+}
+
+fn short_name(command: &str) -> String {
+    let at = ["pnpm", "npm", "yarn", "bun", "npx", "cargo", "go "].iter().filter_map(|w| command.rfind(w)).max().unwrap_or(0);
+    let said: String = command[at..].chars().take(90).collect();
+    if said.len() < command.len() - at { format!("{said}…") } else { said }
 }
 
 async fn tell(links: &Links, worker: &str, said: Request) -> bool {

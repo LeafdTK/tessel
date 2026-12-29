@@ -9,6 +9,7 @@ pub const DEFAULT_PARALLEL: u32 = 3;
 const RESHAPE: &str = "asked its planner to run more at once: ";
 const SPLIT: &str = "asked its planner to split what's too big: ";
 const TIMED: usize = 12;
+const DROPPED_REST: &str = "the rest were dropped";
 const UNFLAKE: &str = "Fix a flaky test: ";
 const MOST_FLAKY: usize = 3;
 const CONFLICTED: &str = "main moved on and its pull request conflicts with it: ";
@@ -257,6 +258,9 @@ impl Hub {
         self.tasks.insert(id.clone(), task);
         self.state_since.insert(id.clone(), now);
         self.created(&id, said);
+        if let Some(p) = self.tasks[&id].parent.clone() {
+            self.goal_again(&p);
+        }
         if naming {
             self.name_task(&id);
         }
@@ -886,8 +890,19 @@ impl Hub {
         }
         if landed == kids.len() {
             self.goal_done(parent, format!("all {landed} of its tasks landed"), landed);
+        } else if landed > 0 {
+            let dropped: Vec<String> = kids.iter().filter(|t| t.state == TaskState::Dropped).map(|t| format!("“{}”", t.title)).collect();
+            self.goal_done(parent, format!("{landed} of its {} tasks landed; dropped: {}", kids.len(), dropped.join(", ")), landed);
         } else {
-            self.hold(parent, FailureClass::Cancelled, format!("{landed} of its {} tasks landed; the rest were dropped", kids.len()));
+            self.hold(parent, FailureClass::Cancelled, format!("none of its {} tasks landed; {}", kids.len(), DROPPED_REST));
+        }
+    }
+
+    pub(super) fn goal_again(&mut self, id: &str) {
+        let held = |g: &Task| g.plan && g.state == TaskState::Review && g.ask.as_deref().is_some_and(|a| a.contains(DROPPED_REST));
+        if self.tasks.get(id).is_some_and(held) {
+            self.plan_settled(id, "going on with its steps".into());
+            self.parent_progress(id);
         }
     }
 
