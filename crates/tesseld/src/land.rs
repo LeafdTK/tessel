@@ -218,15 +218,10 @@ pub fn with_installs(verify: &[String], due: &[String]) -> Vec<String> {
 
 pub type Tell<'a> = &'a (dyn Fn(Step) + Send + Sync);
 
-async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto: &str, away: Option<&mut crate::split::Away>, tell: Tell<'_>) -> Result<tessel_proto::proof::Verified, Stuck> {
+async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto: &str, first: Option<(tessel_proto::proof::Verified, String)>, tell: Tell<'_>) -> Result<tessel_proto::proof::Verified, Stuck> {
     let changed: Vec<String> = git(ws, &["diff", "--name-only", onto, "HEAD"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
     tell(Step::Checking);
     let against = crate::surely::Against { root, base: onto, verify };
-    let first = match away {
-        Some(a) if a.has(command) => a.wait(command).await,
-        _ => None,
-    };
-    tell(Step::Checking);
     let v = match first {
         Some(first) => crate::surely::after(ws, command, first, Some(&against), &changed).await,
         None => crate::surely::run(ws, command, Some(&against), &changed).await,
@@ -377,11 +372,18 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         Some(h) if !due.is_empty() => h.start(ws, root, &with_installs(verify, &due)).await,
         _ => None,
     };
-    if let Some(a) = &away {
-        due.sort_by_key(|c| a.has(c));
-    }
-    for command in &due {
-        let v = checked(ws, root, command, verify, &pinned, away.as_mut(), tell).await?;
+    while !due.is_empty() {
+        let here = due.iter().position(|c| away.as_ref().is_none_or(|a| !a.has(c)));
+        let (command, first) = match (here, away.as_mut()) {
+            (None, Some(a)) => {
+                tell(Step::Checking);
+                a.next(&due).await.unwrap_or_else(|| (due[0].clone(), None))
+            }
+            (at, _) => (due[at.unwrap_or(0)].clone(), None),
+        };
+        due.retain(|c| *c != command);
+        let command = &command;
+        let v = checked(ws, root, command, verify, &pinned, first, tell).await?;
         if v.ms >= crate::proof::SLOW_MS {
             slow.push(command.clone());
         }

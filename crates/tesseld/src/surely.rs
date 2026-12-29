@@ -6,6 +6,7 @@ const RERUN_MS: u64 = 5 * 60_000;
 const COMPARE_MS: u64 = 2 * 60_000;
 const SETUP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 const NAMED: usize = 8;
+const SPOTS: usize = 20;
 const SHORT: usize = 40;
 const INSTALLS: [&str; 9] = ["pnpm install", "pnpm i ", "npm ci", "npm install", "yarn install", "bun install", "bundle install", "pip install", "uv sync"];
 
@@ -100,6 +101,20 @@ pub fn tells(output: &str) -> bool {
     !failing(output).is_empty() && some_passed(output)
 }
 
+fn spots(output: &str, failed: &BTreeSet<String>) -> Option<Vec<String>> {
+    let mut at: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
+    for l in output.lines().map(bare) {
+        let Some(test) = in_a_browser(&l).filter(|t| failed.contains(t)) else { continue };
+        let Some(spot) = l.split(" › ").map(|s| s.split_whitespace().last().unwrap_or(s)).find(|s| s.contains('.') && s.split(':').count() == 3) else { continue };
+        let mut parts = spot.split(':');
+        if let (Some(file), Some(line)) = (parts.next(), parts.next()) {
+            at.entry(test).or_default().insert(format!("{}:{line}", file.rsplit('/').next().unwrap_or(file)));
+        }
+    }
+    let all: BTreeSet<String> = at.values().flatten().cloned().collect();
+    (at.len() == failed.len() && all.len() <= SPOTS).then(|| all.into_iter().collect())
+}
+
 fn some_passed(output: &str) -> bool {
     output.lines().map(bare).any(|l| {
         l.ends_with(" ... ok")
@@ -157,7 +172,7 @@ pub async fn after(ws: &Path, command: &str, first: (Verified, String), against:
         return v;
     }
     let named = failed.iter().all(|t| file_of(t).is_some());
-    let narrow = named.then(|| tessel_proto::shell::only_here(command, ws, &files(&failed))).flatten();
+    let narrow = named.then(|| tessel_proto::shell::only_here(command, ws, &spots(&all, &failed).unwrap_or_else(|| files(&failed)))).flatten();
     if narrow.is_none() && v.ms > RERUN_MS {
         return v;
     }
@@ -241,6 +256,8 @@ mod tests {
     fn it_knows_which_tests_failed_in_what_each_runner_prints() {
         let browser = "  ✓  1 [chromium] › tests/nav.spec.ts:3:1 › opens (1.2s)\n  1) [chromium] › tests/menu.spec.ts:12:3 › Menu › closes ─────\n\n    Error: expected 2\n\n  1 failed\n    [chromium] › tests/menu.spec.ts:12:3 › Menu › closes ─────\n  1 flaky\n    [chromium] › tests/tabs.spec.ts:4:1 › slides ────\n  40 passed (2.1m)\n";
         assert_eq!(failing(browser), set(&["tests/menu.spec.ts › Menu › closes"]), "what passed on its own retry isn't a failure");
+        assert_eq!(spots(browser, &failing(browser)), Some(vec!["menu.spec.ts:12".to_owned()]), "only that test runs again, not its whole file");
+        assert_eq!(spots("nothing here", &failing(browser)), None);
         assert_eq!(failing("\u{1b}[31m FAIL \u{1b}[39m src/a.test.ts > menu > closes\n Tests  1 failed | 3 passed (4)"), set(&["src/a.test.ts › menu › closes"]));
         assert_eq!(failing("test board::tests::it_works ... FAILED\ntest other ... ok"), set(&["board::tests::it_works"]));
         assert_eq!(failing("--- FAIL: TestPush/slow (0.02s)\nFAIL\nFAIL\tgithub.com/a/b\t0.1s"), set(&["TestPush/slow"]));

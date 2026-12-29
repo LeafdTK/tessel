@@ -1234,16 +1234,21 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             Some(h) if lab.is_none() && !mine.is_empty() => h.start(&ws, &root, &mine).await,
             _ => None,
         };
-        if let Some(a) = &away {
-            commands.sort_by_key(|(c, rule)| rule.is_none() && a.has(c));
-        }
-        for (command, rule) in commands {
+        while !commands.is_empty() {
+            let here = commands.iter().position(|(c, rule)| rule.is_some() || away.as_ref().is_none_or(|a| !a.has(c)));
+            let (at, first) = match (here, away.as_mut()) {
+                (None, Some(a)) => {
+                    p.stage = "Waiting for the browser tests".into();
+                    tell(&p);
+                    let left: Vec<String> = commands.iter().map(|(c, _)| c.clone()).collect();
+                    let (c, first) = a.next(&left).await.unwrap_or_else(|| (left[0].clone(), None));
+                    (left.iter().position(|x| *x == c).unwrap_or(0), first)
+                }
+                (at, _) => (at.unwrap_or(0), None),
+            };
+            let (command, rule) = commands.remove(at);
             p.stage = format!("Running {command}");
             tell(&p);
-            let first = match away.as_mut() {
-                Some(a) if rule.is_none() && a.has(&command) => a.wait(&command).await,
-                _ => None,
-            };
             let against = crate::surely::Against { root: &root, base: &change.base, verify: &cfg.verify };
             let mut v = match &lab {
                 Some(l) => l.run(&command, &[]).await,

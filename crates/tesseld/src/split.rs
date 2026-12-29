@@ -92,11 +92,18 @@ impl Away {
         self.heavy.iter().any(|c| c == command)
     }
 
-    pub async fn wait(&mut self, command: &str) -> Option<(Verified, String)> {
+    pub async fn next(&mut self, left: &[String]) -> Option<(String, Option<(Verified, String)>)> {
+        let mine: Vec<&String> = left.iter().filter(|c| self.has(c)).collect();
+        let first = (*mine.first()?).clone();
         loop {
-            if let Some(r) = self.ran.remove(command) {
-                let v = Verified { command: r.command, ok: r.ok, output: crate::proof::trimmed(&r.output), ms: r.ms, rule: None };
-                return (r.ran && (r.ok || crate::surely::tells(&r.output))).then_some((v, r.output));
+            let good = |r: &CheckRan| r.ran && (r.ok || crate::surely::tells(&r.output));
+            let there = mine.iter().filter(|c| self.ran.get(**c).is_some_and(good)).min_by_key(|c| self.ran[**c].ok).map(|c| (*c).clone());
+            if let Some(r) = there.and_then(|c| self.ran.remove(&c)) {
+                let v = Verified { command: r.command.clone(), ok: r.ok, output: crate::proof::trimmed(&r.output), ms: r.ms, rule: None };
+                return Some((r.command, Some((v, r.output))));
+            }
+            if mine.iter().all(|c| self.ran.contains_key(*c)) {
+                return Some((first, None));
             }
             let until = self.began + if self.taken { DONE_IN } else { TAKEN_IN };
             match tokio::time::timeout_at(until, self.answers.recv()).await {
@@ -104,7 +111,7 @@ impl Away {
                 Ok(Some(Answer::Ran(r))) => {
                     self.ran.insert(r.command.clone(), r);
                 }
-                Ok(None) | Err(_) => return None,
+                Ok(None) | Err(_) => return Some((first, None)),
             }
         }
     }
@@ -279,6 +286,30 @@ mod tests {
 
     fn h(command: &str, splits: bool) -> Heavy {
         Heavy { command: command.into(), splits, specs: 0 }
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_heard_first_and_what_no_helper_ran_comes_last() {
+        let (hub, _kept) = mpsc::unbounded_channel();
+        let (tx, answers) = mpsc::unbounded_channel();
+        let all: Vec<String> = ["a", "b", "c", "light"].map(str::to_owned).to_vec();
+        let mut away = Away { id: "x".into(), ws: "/nowhere".into(), at: "refs/x".into(), hub, answers, taken: false, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: all[..3].to_vec() };
+        let ran = |command: &str, ran: bool, ok: bool, output: &str| Answer::Ran(CheckRan { command: command.into(), ran, ok, ms: 1, output: output.into() });
+        for a in [Answer::Taken, ran("a", false, false, ""), ran("c", true, false, "test one ... ok\ntest two ... FAILED")] {
+            tx.send(a).ok().unwrap();
+        }
+        let (command, first) = away.next(&all).await.unwrap();
+        assert!(command == "c" && !first.unwrap().0.ok);
+        tx.send(ran("b", true, true, "")).ok().unwrap();
+        let left = ["a", "b", "light"].map(str::to_owned);
+        assert!(matches!(away.next(&left).await, Some((c, Some((v, _)))) if c == "b" && v.ok));
+        assert!(matches!(away.next(&left[..1]).await, Some((c, None)) if c == "a"), "it runs here");
+        assert!(away.next(&left[2..]).await.is_none(), "nothing left was sent away");
+        let (hub, _kept) = mpsc::unbounded_channel();
+        let (tx, answers) = mpsc::unbounded_channel();
+        let mut broken = Away { id: "y".into(), ws: "/nowhere".into(), at: "refs/y".into(), hub, answers, taken: true, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: vec!["a".into()] };
+        tx.send(ran("a", true, false, "chromium: not found")).ok().unwrap();
+        assert!(matches!(broken.next(&all).await, Some((_, None))), "a helper that can't run tests at all blames nobody");
     }
 
     #[test]
