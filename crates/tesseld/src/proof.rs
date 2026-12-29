@@ -1252,7 +1252,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             let against = crate::surely::Against { root: &root, base: &change.base, verify: &cfg.verify };
             let mut v = match &lab {
                 Some(l) => l.run(&command, &[]).await,
-                None if first.is_some() => crate::surely::after(&ws, &command, first.expect("it ran"), Some(&against), &change.paths).await,
+                None if first.is_some() => crate::surely::after(&ws, &command, first.expect("it ran"), true, Some(&against), &change.paths).await,
                 None if rule.is_none() => crate::surely::run(&ws, &command, Some(&against), &change.paths).await,
                 None => run_check(&ws, &command, None).await,
             };

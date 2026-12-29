@@ -159,21 +159,22 @@ fn listed(tests: &BTreeSet<String>) -> String {
 
 pub async fn run(ws: &Path, command: &str, against: Option<&Against<'_>>, changed: &[String]) -> Verified {
     let first = crate::proof::run_whole(ws, command, &[]).await;
-    after(ws, command, first, against, changed).await
+    after(ws, command, first, false, against, changed).await
 }
 
-pub async fn after(ws: &Path, command: &str, first: (Verified, String), against: Option<&Against<'_>>, changed: &[String]) -> Verified {
+pub async fn after(ws: &Path, command: &str, first: (Verified, String), elsewhere: bool, against: Option<&Against<'_>>, changed: &[String]) -> Verified {
     let (v, all) = first;
     if v.ok {
         return v;
     }
     let failed = failing(&all);
-    if failed.is_empty() || failed.iter().any(|t| mine(ws, changed, t)) {
+    let own = failed.iter().any(|t| mine(ws, changed, t));
+    if failed.is_empty() || (own && !elsewhere) {
         return v;
     }
     let named = failed.iter().all(|t| file_of(t).is_some());
     let narrow = named.then(|| tessel_proto::shell::only_here(command, ws, &spots(&all, &failed).unwrap_or_else(|| files(&failed)))).flatten();
-    if narrow.is_none() && v.ms > RERUN_MS {
+    if narrow.is_none() && v.ms > RERUN_MS && !elsewhere {
         return v;
     }
     let again = narrow.clone().unwrap_or_else(|| command.to_owned());
@@ -184,7 +185,11 @@ pub async fn after(ws: &Path, command: &str, first: (Verified, String), against:
             return v;
         }
         let (third, _) = crate::proof::run_whole(ws, &again, &[]).await;
-        return if third.ok { fine("failed once, then passed twice with nothing changed".into(), second.ms + third.ms) } else { v };
+        let how = if elsewhere { "failed on another computer, then passed twice here" } else { "failed once, then passed twice with nothing changed" };
+        return if third.ok { fine(how.into(), second.ms + third.ms) } else { v };
+    }
+    if own {
+        return Verified { command: v.command, ..second };
     }
     let still = failing(&said);
     let Some(a) = against.filter(|_| !still.is_empty() && still.is_subset(&failed) && second.ms <= COMPARE_MS) else { return v };
@@ -297,6 +302,20 @@ mod tests {
         assert!(!v.ok, "a test the change brings has to hold every time");
         let (v, _) = checked("n=$(cat .n 2>/dev/null || echo 0); echo $((n+1)) > .n\necho 'test nav ... ok'\n[ $((n % 2)) = 1 ] || { echo 'test menu_closes ... FAILED'; exit 1; }\n", &["app"]).await;
         assert!(!v.ok, "twice out of three is too often to wave through");
+    }
+
+    #[tokio::test]
+    async fn what_failed_on_a_helper_is_only_believed_once_it_fails_here() {
+        let there = |text: &str| (Verified { command: "sh check.sh".into(), ok: false, output: text.into(), ms: 900_000, rule: None }, text.to_owned());
+        let changed = vec!["check.sh".to_owned()];
+        let (d, base) = repo("echo 'test nav ... ok'\n");
+        let against = Against { root: d.path(), base: &base, verify: &[] };
+        let v = after(d.path(), "sh check.sh", there("test nav ... ok\ntest menu_closes ... FAILED"), true, Some(&against), &changed).await;
+        assert!(v.ok && v.output.ends_with("menu_closes: failed on another computer, then passed twice here"), "even a test the change brings: {v:?}");
+        let (d, base) = repo("echo 'test nav ... ok'; echo 'test menu_closes ... FAILED here'; echo 'test menu_closes ... FAILED'; exit 1\n");
+        let against = Against { root: d.path(), base: &base, verify: &[] };
+        let v = after(d.path(), "sh check.sh", there("test nav ... ok\ntest menu_closes ... FAILED"), true, Some(&against), &changed).await;
+        assert!(!v.ok && v.output.contains("FAILED here"), "and what it says is what happened here: {v:?}");
     }
 
     #[tokio::test]

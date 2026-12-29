@@ -63,7 +63,7 @@ fn made_whole(commands: &[String]) -> HashMap<String, Vec<String>> {
 
 async fn git(ws: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(ws).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").arg("-C").arg(ws).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(90), cmd.output()).await.ok()?.ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }

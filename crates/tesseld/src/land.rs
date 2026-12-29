@@ -223,7 +223,7 @@ async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto:
     tell(Step::Checking);
     let against = crate::surely::Against { root, base: onto, verify };
     let v = match first {
-        Some(first) => crate::surely::after(ws, command, first, Some(&against), &changed).await,
+        Some(first) => crate::surely::after(ws, command, first, true, Some(&against), &changed).await,
         None => crate::surely::run(ws, command, Some(&against), &changed).await,
     };
     tell(Step::Checked);
