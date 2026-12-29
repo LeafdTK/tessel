@@ -3393,11 +3393,11 @@ async fn work_on_a_worker_is_left_to_that_worker_s_own_watchdog_and_outlives_a_r
 }
 
 #[tokio::test]
-async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one() {
-    use tessel_proto::task::{FailureClass, TaskAct, TaskState};
+async fn a_land_takes_as_long_as_its_checks_need() {
+    use tessel_proto::task::{TaskAct, TaskState};
     let d = Daemon::start(&["plain+"]).await;
     d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
-    let repo = task_repo(&d, "repo", "[proof]\nverify = \"test ! -f moved.txt || sleep 8\"\nlenses = [\"correctness\"]\n");
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"test ! -f moved.txt || sleep 4\"\nlenses = [\"correctness\"]\n");
     let (c, _) = d.client().await;
     let Response::Task { task } = c.request(new_task(&repo, "Add one", vec![], None)).await.unwrap() else { panic!() };
     let t = task_until(&c, &task.id, "nothing to land yet", |t| t.state == TaskState::Review && t.session.is_some()).await;
@@ -3411,8 +3411,35 @@ async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one()
     c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
     task_until(&c, &task.id, "landing", |t| t.state == TaskState::Landing).await;
     c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"landing_secs": 1}}) }).await.unwrap();
+    let done = task_until(&c, &task.id, "landed", |t| t.state != TaskState::Landing).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+}
+
+#[tokio::test]
+async fn a_land_that_runs_over_is_stopped_not_left_running_beside_the_next_one() {
+    use tessel_proto::task::{FailureClass, TaskAct, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let repo = task_repo(&d, "repo", "[proof]\nverify = \"true\"\nlenses = [\"correctness\"]\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Add one", vec![], None)).await.unwrap() else { panic!() };
+    let t = task_until(&c, &task.id, "nothing to land yet", |t| t.state == TaskState::Review && t.session.is_some()).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
+    std::fs::write(ws.join("one.txt"), "x\n").unwrap();
+    git(&ws, &["add", "-A"]);
+    git(&ws, &["commit", "-q", "-m", "feat: add one"]);
+    std::fs::write(repo.join("moved.txt"), "x\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "feat: main moves"]);
+    let hook = repo.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nsleep 8\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
+    task_until(&c, &task.id, "landing", |t| t.state == TaskState::Landing).await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"landing_secs": 1}}) }).await.unwrap();
     let held = task_until(&c, &task.id, "held by the watchdog", |t| t.state == TaskState::Review).await;
-    assert_eq!(held.failure, Some(FailureClass::Infra), "{:?}", held.notes);
+    assert_eq!(held.failure, Some(FailureClass::Timeout), "its workspace is fine, so it isn't thrown away: {:?}", held.notes);
     tokio::time::sleep(Duration::from_secs(8)).await;
     assert_eq!(git(&repo, &["rev-list", "--count", "main"]).trim(), "2", "the stopped land never finished behind the watchdog's back");
 }

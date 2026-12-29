@@ -505,7 +505,8 @@ impl Hub {
                 if open_pr && live.is_none() {
                     return refuse("its workspace is gone: file a new task for more");
                 }
-                let to = if live.is_some() { TaskState::Running } else { TaskState::Ready };
+                let starting = live.is_none() && t.state == TaskState::Running && t.session.is_none() && !self.placed.contains_key(id) && self.worker_for(&t).is_some();
+                let to = if live.is_some() || starting { TaskState::Running } else { TaskState::Ready };
                 if !crate::machine::legal(t.state, to) {
                     return refuse("it can't be changed now");
                 }
@@ -525,6 +526,7 @@ impl Hub {
                     Some(s) => {
                         self.tell_agent(s, text);
                     }
+                    None if starting => self.told_late.entry(id.to_owned()).or_default().push(text),
                     None => {
                         if let Some(task) = self.tasks.get_mut(id) {
                             task.resume = task.branch.clone();
@@ -1690,6 +1692,18 @@ Then stop."
         self.pump_land();
     }
 
+    pub(super) fn land_step(&mut self, id: String, step: crate::land::Step) {
+        use crate::land::Step;
+        if self.landing.as_deref() == Some(id.as_str()) {
+            self.landing_at = now_ms();
+            self.landing_checks = matches!(step, Step::Checking);
+        }
+        if let Step::Flaky(text) = step {
+            self.saw_flaky(&id, text);
+            self.task_saved(&id);
+        }
+    }
+
     pub(super) fn saw_flaky(&mut self, id: &str, text: String) {
         if self.tasks.get(id).is_none_or(|t| t.notes.iter().any(|n| n.by == "tessel" && n.text == text)) {
             return;
@@ -1917,6 +1931,7 @@ Then stop."
             };
             self.landing = Some(id.clone());
             self.landing_at = now_ms();
+            self.landing_checks = false;
             let since = self.relanding.remove(&id).then(|| self.state_since.get(&id).copied().unwrap_or(t.updated_ms));
             let first = self.approved_now.remove(&id);
             let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| first && !f.is_empty());
@@ -1979,7 +1994,7 @@ Then stop."
                 let already = crate::land::already(ws, &root, &mode, since.unwrap_or(u64::MAX)).await;
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), &passed, &|text| drop(tx.send(HubMsg::TaskNote { task: id.clone(), text }))).await,
+                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), &passed, &|step| drop(tx.send(HubMsg::LandStep { task: id.clone(), step }))).await,
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());

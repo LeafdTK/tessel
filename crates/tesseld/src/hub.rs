@@ -131,6 +131,7 @@ pub enum HubMsg {
     Walked { task: String, walked: Box<walk::Walked> },
     Seen { key: String, workflow: String, cwd: Option<String>, files: std::collections::BTreeMap<String, u128> },
     Labeled { workflow: String, cwd: Option<String>, trigger: String, issues: Vec<serde_json::Value> },
+    LandStep { task: String, step: crate::land::Step },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     AlsoLanded { task: String, repo: String, pr: String },
     Followed { session: SessionId, url: String, result: Result<crate::ci::Ci, String> },
@@ -371,6 +372,8 @@ pub struct Hub {
     approved_now: HashSet<String>,
     check_all: HashSet<String>,
     landing_at: Millis,
+    landing_checks: bool,
+    told_late: HashMap<String, Vec<String>>,
     seen_heads: HashMap<String, String>,
     ci_polled: HashMap<String, std::time::Instant>,
     placed: HashMap<String, crate::workers::Placement>,
@@ -590,6 +593,8 @@ impl Hub {
             approved_now: HashSet::new(),
             check_all: HashSet::new(),
             landing_at: 0,
+            landing_checks: false,
+            told_late: HashMap::new(),
             seen_heads: HashMap::new(),
             ci_polled: Default::default(),
             placed: Default::default(),
@@ -1108,6 +1113,7 @@ impl Hub {
             HubMsg::Reply { client, id, result } => self.respond(client, id, result),
             HubMsg::Recover => self.recover_tasks(),
             HubMsg::RunAdvance { run } => self.advance_run(run),
+            HubMsg::LandStep { task, step } => self.land_step(task, step),
             HubMsg::Landed { task, result } => self.task_landed(task, result),
             HubMsg::AlsoLanded { task, repo, pr } => {
                 if let Some(a) = self.tasks.get_mut(&task).and_then(|t| t.also.iter_mut().find(|a| a.repo == repo)) {
@@ -1134,11 +1140,7 @@ impl Hub {
             }
             HubMsg::Learned { goal, result } => self.learned(&goal, result),
             HubMsg::TaskNote { task, text } => {
-                if text.starts_with(tessel_proto::proof::FLAKY) {
-                    self.saw_flaky(&task, text);
-                } else {
-                    self.note(&task, "tessel", text);
-                }
+                self.note(&task, "tessel", text);
                 self.task_saved(&task);
             }
             HubMsg::DesignAdded { client, id, result } => {

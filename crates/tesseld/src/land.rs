@@ -79,12 +79,12 @@ pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], flaky: Flaky<'_>) -> Result<Landed, Stuck> {
+pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], tell: Tell<'_>) -> Result<Landed, Stuck> {
     let mut slow: Vec<String> = Vec::new();
     let mut tries = 0;
     let result = loop {
         tries += 1;
-        match land_once(backend.clone(), ws, root, title, verify, mode.clone(), pr, issue, concerns, evidence, proven, &mut slow, flaky).await {
+        match land_once(backend.clone(), ws, root, title, verify, mode.clone(), pr, issue, concerns, evidence, proven, &mut slow, tell).await {
             Err(Stuck::Moved(_)) if tries < MOST_TRIES => {}
             Err(Stuck::Moved(what)) => break Err(Stuck::Other(what)),
             done => break done,
@@ -101,22 +101,30 @@ pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, titl
     result
 }
 
-pub type Flaky<'a> = &'a (dyn Fn(String) + Send + Sync);
+pub enum Step {
+    Checking,
+    Checked,
+    Flaky(String),
+}
 
-async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto: &str, flaky: Flaky<'_>) -> Result<tessel_proto::proof::Verified, Stuck> {
+pub type Tell<'a> = &'a (dyn Fn(Step) + Send + Sync);
+
+async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto: &str, tell: Tell<'_>) -> Result<tessel_proto::proof::Verified, Stuck> {
     let changed: Vec<String> = git(ws, &["diff", "--name-only", onto, "HEAD"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
+    tell(Step::Checking);
     let v = crate::surely::run(ws, command, Some(&crate::surely::Against { root, base: onto, verify }), &changed).await;
+    tell(Step::Checked);
     if !v.ok {
         return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
     }
     if v.output.starts_with(tessel_proto::proof::FLAKY) {
-        flaky(v.output.clone());
+        tell(Step::Flaky(v.output.clone()));
     }
     Ok(v)
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], slow: &mut Vec<String>, flaky: Flaky<'_>) -> Result<Landed, Stuck> {
+async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], slow: &mut Vec<String>, tell: Tell<'_>) -> Result<Landed, Stuck> {
     let into = match &mode {
         Land::Branch(b) if concerns.is_some() => Some(b.clone()),
         _ => None,
@@ -214,7 +222,7 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         }
         if b.starts_with("tessel/") && from == Some(pinned.as_str()) && !inside(pinned.clone(), head.to_owned()).await && inside(format!("{remote}/{main}"), head.to_owned()).await {
             for command in verify {
-                checked(ws, root, command, verify, &pinned, flaky).await?;
+                checked(ws, root, command, verify, &pinned, tell).await?;
             }
             git(ws, &["push", &format!("--force-with-lease=refs/heads/{b}:{pinned}"), remote, &format!("HEAD:refs/heads/{b}")]).await.map_err(|e| Stuck::Blocked(format!("couldn't push to {remote}/{b}: {}", e.lines().last().unwrap_or(&e))))?;
             return Ok(Landed::Merged { sha, said: format!("Rebased onto {main} and pushed to {remote}/{b}.") });
@@ -250,7 +258,7 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         if slow.contains(command) {
             continue;
         }
-        let v = checked(ws, root, command, verify, &pinned, flaky).await?;
+        let v = checked(ws, root, command, verify, &pinned, tell).await?;
         if v.ms >= crate::proof::SLOW_MS {
             slow.push(command.clone());
         }

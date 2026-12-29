@@ -164,6 +164,11 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                     let (home, hub, links) = (home.clone(), hub.clone(), links.clone());
                     let id = task.id.clone();
                     let worker = worker_name(&id);
+                    if let Some(before) = watching.remove(&worker) {
+                        before.abort();
+                        before_ends(&before).await;
+                    }
+                    links.lock().unwrap().remove(&worker);
                     let watch = tokio::spawn(async move {
                         match place(&home, &task, &image, vcpus).await {
                             Ok(remote) => {
@@ -259,6 +264,16 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
     tx
 }
 
+async fn before_ends(task: &tokio::task::AbortHandle) -> bool {
+    for _ in 0..50 {
+        if task.is_finished() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
 async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSender<HubMsg>, links: &Links) {
     let mut misses = 0;
     loop {
@@ -347,7 +362,7 @@ async fn alive(client: &Client) -> bool {
 }
 
 pub fn adopt(tasks: &[Task], placed: &str, adopted: &mut std::collections::HashSet<String>) -> Vec<Task> {
-    tasks.iter().filter(|t| t.id != placed && !t.state.finished() && !t.plan && adopted.insert(t.id.clone())).cloned().collect()
+    tasks.iter().filter(|t| t.id != placed && !t.state.finished() && !t.plan && (t.filed_by.is_some() || t.source.is_some() || !t.deps.is_empty()) && adopted.insert(t.id.clone())).cloned().collect()
 }
 
 pub fn push_work(ws: PathBuf) {

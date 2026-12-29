@@ -297,6 +297,7 @@ impl Hub {
     }
 
     fn watchdog_tick(&mut self) {
+        const ONE_CHECK_SECS: u64 = 75 * 60;
         let now = now_ms();
         let w = self.settings.watchdog.clone();
         let watched: Vec<(String, TaskState, Option<SessionId>, Millis)> = self
@@ -320,8 +321,7 @@ impl Hub {
             self.watch.insert(id.clone(), mark);
             let mut w = w.clone();
             if state == TaskState::Landing && w.landing_secs > 0 {
-                let checks: u64 = session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map_or(0, |p| p.verify.iter().chain(&p.later).map(|v| v.ms).sum());
-                w.landing_secs += checks / 1000 * 2;
+                w.landing_secs += if self.landing_checks { ONE_CHECK_SECS } else { 0 };
             }
             let Some(bark) = machine::watchdog(state, now, since, active, mark, &w) else { continue };
             match (bark, session) {
@@ -387,13 +387,12 @@ impl Hub {
                     };
                     let why = format!("{what} ({})", machine::minutes(secs));
                     self.record(&id, Kind::Watchdog, format!("{why}: held it"));
-                    let mut failure = FailureClass::Timeout;
+                    let failure = FailureClass::Timeout;
                     if state == TaskState::Landing && self.landing.as_deref() == Some(id.as_str()) {
                         if let Some(job) = self.land_job.take() {
                             job.abort();
                         }
                         self.landing = None;
-                        failure = FailureClass::Infra;
                         if let Some(ws) = session.and_then(|s| self.sessions.get(&s)).map(|l| std::path::PathBuf::from(&l.state.meta.cwd)) {
                             tokio::spawn(async move {
                                 for op in ["cherry-pick", "rebase", "merge"] {

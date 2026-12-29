@@ -92,6 +92,7 @@ impl Hub {
         if self.advance(id, TaskState::Running, Kind::Dispatched, format!("dispatched: making a {vcpus}-CPU worker from {image}")).is_err() {
             return;
         }
+        self.told_late.remove(id);
         self.note(id, "tessel", format!("making a worker for it from {image}"));
         self.gather(id);
         let Some(t) = self.tasks.get(id).cloned() else { return };
@@ -133,6 +134,11 @@ impl Hub {
         match heard {
             Heard::Placed { task, at } => {
                 self.note(&task, "tessel", format!("running in its own sandbox, {}", at.worker));
+                for text in self.told_late.remove(&task).unwrap_or_default() {
+                    if let Some(fleet) = &self.fleet {
+                        let _ = fleet.send(Cmd::Act { worker: at.worker.clone(), remote: at.remote.clone(), act: TaskAct::Change { text } });
+                    }
+                }
                 self.placed.insert(task.clone(), at);
                 crate::workers::save_placed(&self.cfg.paths.home, &self.placed);
                 self.record(&task, Kind::Started, "running in its own sandbox");
@@ -470,10 +476,14 @@ mod tests {
             t.state = state;
             t
         };
-        let listed = [mk("placed", TaskState::Running), mk("rerun", TaskState::Ready), mk("old", TaskState::Landed)];
+        let mut rerun = mk("rerun", TaskState::Ready);
+        rerun.deps = vec!["placed".into()];
+        let mut asked = mk("asked", TaskState::Ready);
+        asked.filed_by = Some(tessel_proto::SessionId(uuid::Uuid::new_v4()));
+        let listed = [mk("placed", TaskState::Running), rerun, asked, mk("old", TaskState::Landed), mk("placed-before", TaskState::Running)];
         let mut seen = std::collections::HashSet::new();
         let got: Vec<String> = crate::workers::adopt(&listed, "placed", &mut seen).into_iter().map(|t| t.id).collect();
-        assert_eq!(got, ["rerun"], "the task it runs and finished ones stay where they are");
+        assert_eq!(got, ["rerun", "asked"], "the task it runs, one the hub sent before, and finished ones stay where they are");
         assert!(crate::workers::adopt(&listed, "placed", &mut seen).is_empty(), "and nothing is brought twice");
     }
 
