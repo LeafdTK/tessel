@@ -388,7 +388,7 @@ fn clock() -> String {
 }
 
 fn short_name(command: &str) -> String {
-    let at = ["pnpm", "npm", "yarn", "bun", "npx", "cargo", "go "].iter().filter_map(|w| command.rfind(w)).max().unwrap_or(0);
+    let at = ["pnpm ", "npm ", "yarn ", "bun ", "npx ", "cargo ", "go "].iter().filter_map(|w| command.rfind(&format!(" {w}")).map(|i| i + 1)).max().unwrap_or(0);
     let said: String = command[at..].chars().take(90).collect();
     if said.len() < command.len() - at { format!("{said}…") } else { said }
 }
@@ -1197,6 +1197,12 @@ TESSEL_HOME="$t" PATH="$t/bin:$HOME/.local/bin:$PATH" "$t/bin/tesselctl" daemon 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_names_a_check_without_what_comes_before_it() {
+        assert_eq!(short_name("PORT=${P:-1} C=$(command -v chromium || true) pnpm --filter docs test:e2e"), "pnpm --filter docs test:e2e");
+        assert_eq!(short_name("npx playwright test"), "npx playwright test");
+    }
 
     #[test]
     fn only_helpers_nobody_uses_are_swept_away() {
