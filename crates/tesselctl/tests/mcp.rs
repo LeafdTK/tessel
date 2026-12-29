@@ -120,7 +120,7 @@ fn a_step_is_stopped_before_it_runs_a_whole_browser_suite_and_told_what_to_run()
         child.stdin.take().unwrap().write_all(json!({"cwd": dir, "tool_input": {"command": command}}).to_string().as_bytes()).unwrap();
         String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
     };
-    assert!(there("pnpm sweeps > /tmp/out 2>&1").contains("deny") && there("pnpm test").is_empty(), "a script is known by what it runs");
+    assert!(there("pnpm sweeps > /tmp/out 2>&1").contains("deny") && there("pnpm test").is_empty() && there("pnpm sweeps c.spec.ts --repeat-each=20").is_empty(), "a script is known by what it runs");
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(ask(json!({})), "", "what it can't read, it lets through");
 }

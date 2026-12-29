@@ -247,6 +247,7 @@ struct Script {
     name: String,
     package: Option<String>,
     folder: Option<String>,
+    asked: Vec<String>,
 }
 
 fn scripts_in(command: &str) -> Vec<Script> {
@@ -274,7 +275,8 @@ fn script_in(piece: &[String], folder: Option<String>) -> Option<Script> {
         name = said.next()?;
     }
     let package = after(&["--filter", "-F", "--workspace", "-w"]).or_else(|| words.iter().find_map(|w| w.strip_prefix("--filter=")).map(str::to_owned));
-    Some(Script { name: name.clone(), package, folder: after(&["-C", "--dir", "--prefix", "--cwd"]).or(folder) })
+    let asked = words.iter().position(|w| w == name).map(|i| words[i + 1..].to_vec()).unwrap_or_default();
+    Some(Script { name: name.clone(), asked, package, folder: after(&["-C", "--dir", "--prefix", "--cwd"]).or(folder) })
 }
 
 fn packages(dir: &Path, deep: usize, out: &mut Vec<PathBuf>) {
@@ -317,7 +319,7 @@ fn browser_body(script: Script, dir: &Path) -> Option<(Script, String)> {
 }
 
 pub fn browser_script_here(command: &str, dir: &Path) -> bool {
-    browser_command(command, dir).is_some()
+    browser_command(command, dir).is_some_and(|(s, _)| !narrowed(&s.asked))
 }
 
 pub fn only_here(command: &str, dir: &Path, specs: &[String]) -> Option<String> {
@@ -409,7 +411,7 @@ mod tests {
         for yes in [sweeps, "pnpm --filter @x/docs run test:contrast --shard=1/2", "cd apps/ui-docs && pnpm test:sweeps", "pnpm check", "pnpm -C apps/ui-docs test:contrast 2>&1 | tail"] {
             assert!(browser_script_here(yes, &dir), "{yes}");
         }
-        for no in ["pnpm lint", "pnpm --filter ui-docs test", "pnpm --filter gone test:sweeps", "cargo test", "pnpm install --frozen-lockfile"] {
+        for no in ["pnpm lint", "pnpm --filter ui-docs test", "pnpm --filter gone test:sweeps", "cargo test", "pnpm install --frozen-lockfile", "LOOK=off pnpm --filter ui-docs test:contrast motion.spec.ts --repeat-each=20 2>&1 | tail -5", "pnpm --filter @x/docs run test:sweeps -g 'one card'"] {
             assert!(!browser_script_here(no, &dir), "{no}");
         }
         assert!(browser_script_here(sweeps, &docs), "from inside a package too");
