@@ -92,6 +92,14 @@ pub fn failing(output: &str) -> BTreeSet<String> {
     out
 }
 
+pub fn installs(command: &str) -> bool {
+    INSTALLS.iter().any(|i| format!("{command} ").contains(i))
+}
+
+pub fn tells(output: &str) -> bool {
+    !failing(output).is_empty() && some_passed(output)
+}
+
 fn some_passed(output: &str) -> bool {
     output.lines().map(bare).any(|l| {
         l.ends_with(" ... ok")
@@ -135,7 +143,12 @@ fn listed(tests: &BTreeSet<String>) -> String {
 }
 
 pub async fn run(ws: &Path, command: &str, against: Option<&Against<'_>>, changed: &[String]) -> Verified {
-    let (v, all) = crate::proof::run_whole(ws, command, &[]).await;
+    let first = crate::proof::run_whole(ws, command, &[]).await;
+    after(ws, command, first, against, changed).await
+}
+
+pub async fn after(ws: &Path, command: &str, first: (Verified, String), against: Option<&Against<'_>>, changed: &[String]) -> Verified {
+    let (v, all) = first;
     if v.ok {
         return v;
     }
@@ -178,7 +191,7 @@ async fn without(ws: &Path, a: &Against<'_>, command: &str) -> Option<String> {
         cmd.args(["-c", setup]).current_dir(&dir).envs(env).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
         tokio::time::timeout(SETUP, cmd.status()).await.ok()?.ok()?;
     }
-    for c in a.verify.iter().filter(|c| INSTALLS.iter().any(|i| format!("{c} ").contains(i))) {
+    for c in a.verify.iter().filter(|c| installs(c)) {
         crate::proof::run_whole(&dir, c, &[]).await;
     }
     let (_, said) = crate::proof::run_whole(&dir, command, &[]).await;

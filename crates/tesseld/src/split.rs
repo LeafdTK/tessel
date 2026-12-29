@@ -1,0 +1,374 @@
+use crate::hub::HubMsg;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tessel_proto::checks::{CheckRan, ChecksAsk, Heavy};
+use tessel_proto::proof::Verified;
+use tokio::sync::mpsc;
+
+const TAKEN_IN: Duration = Duration::from_secs(60);
+const DONE_IN: Duration = Duration::from_secs(45 * 60);
+const FEW_SPECS: usize = 3;
+pub const MOST_BOXES: usize = 5;
+const MOST_PIECES: usize = 4;
+const PIECE_MS: u64 = 5 * 60_000;
+const UNKNOWN_MS: u64 = 6 * 60_000;
+const SPEC_MS: u64 = 75_000;
+const START_MS: u64 = 60_000;
+const NO_FASTER: f64 = 1.7;
+
+pub enum Answer {
+    Taken,
+    Ran(CheckRan),
+}
+
+#[derive(Clone)]
+pub struct Helpers {
+    hub: mpsc::UnboundedSender<HubMsg>,
+}
+
+pub struct Away {
+    id: String,
+    ws: PathBuf,
+    at: String,
+    hub: mpsc::UnboundedSender<HubMsg>,
+    answers: mpsc::UnboundedReceiver<Answer>,
+    taken: bool,
+    began: tokio::time::Instant,
+    ran: HashMap<String, CheckRan>,
+    heavy: Vec<String>,
+}
+
+async fn git(ws: &Path, args: &[&str]) -> Option<String> {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C").arg(ws).args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(90), cmd.output()).await.ok()?.ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+pub fn heavy(ws: &Path, commands: &[String]) -> Vec<Heavy> {
+    commands
+        .iter()
+        .filter_map(|c| {
+            let whole = tessel_proto::shell::browser_suite(c) || tessel_proto::shell::browser_script_here(c, ws);
+            let specs = if whole { 0 } else { tessel_proto::shell::specs_named(c, ws) };
+            (whole || specs > FEW_SPECS).then(|| Heavy { command: c.clone(), splits: tessel_proto::shell::splits(c, ws), specs })
+        })
+        .collect()
+}
+
+impl Helpers {
+    pub fn new(hub: mpsc::UnboundedSender<HubMsg>) -> Self {
+        Self { hub }
+    }
+
+    pub async fn start(&self, ws: &Path, root: &Path, commands: &[String]) -> Option<Away> {
+        let heavy = heavy(ws, commands);
+        if heavy.is_empty() || !git(ws, &["status", "--porcelain"]).await?.is_empty() {
+            return None;
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let at = format!("refs/tessel/check/{id}");
+        let sha = git(ws, &["rev-parse", "HEAD"]).await?;
+        git(ws, &["push", "-q", "origin", &format!("HEAD:{at}")]).await?;
+        let (tx, answers) = mpsc::unbounded_channel();
+        let ask = ChecksAsk {
+            id: id.clone(),
+            repo: root.to_string_lossy().into_owned(),
+            at: at.clone(),
+            sha,
+            setup: crate::setup::load(ws, root).setup.unwrap_or_default(),
+            first: commands.iter().filter(|c| crate::surely::installs(c)).cloned().collect(),
+            heavy: heavy.clone(),
+        };
+        let away = Away { id, ws: ws.to_owned(), at, hub: self.hub.clone(), answers, taken: false, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: heavy.into_iter().map(|h| h.command).collect() };
+        self.hub.send(HubMsg::ChecksAsk { ask, answers: tx }).ok()?;
+        Some(away)
+    }
+}
+
+impl Away {
+    pub fn has(&self, command: &str) -> bool {
+        self.heavy.iter().any(|c| c == command)
+    }
+
+    pub async fn wait(&mut self, command: &str) -> Option<(Verified, String)> {
+        loop {
+            if let Some(r) = self.ran.remove(command) {
+                let v = Verified { command: r.command, ok: r.ok, output: crate::proof::trimmed(&r.output), ms: r.ms, rule: None };
+                return (r.ran && (r.ok || crate::surely::tells(&r.output))).then_some((v, r.output));
+            }
+            let until = self.began + if self.taken { DONE_IN } else { TAKEN_IN };
+            match tokio::time::timeout_at(until, self.answers.recv()).await {
+                Ok(Some(Answer::Taken)) => self.taken = true,
+                Ok(Some(Answer::Ran(r))) => {
+                    self.ran.insert(r.command.clone(), r);
+                }
+                Ok(None) | Err(_) => return None,
+            }
+        }
+    }
+}
+
+impl Drop for Away {
+    fn drop(&mut self) {
+        let _ = self.hub.send(HubMsg::ChecksOver { id: self.id.clone() });
+        let (ws, at) = (self.ws.clone(), self.at.clone());
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move { git(&ws, &["push", "-q", "origin", &format!(":{at}")]).await });
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Took {
+    pub ms: u64,
+    #[serde(default)]
+    pub whole: bool,
+}
+
+type Times = BTreeMap<String, BTreeMap<String, Took>>;
+
+pub fn times(home: &Path) -> Times {
+    std::fs::read(home.join("check-times.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn keep_times(home: &Path, repo: &str, learned: BTreeMap<String, Took>) {
+    let mut all = times(home);
+    all.entry(repo.to_owned()).or_default().extend(learned);
+    if let Ok(b) = serde_json::to_vec_pretty(&all) {
+        let _ = std::fs::write(home.join("check-times.json"), b);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub command: String,
+    pub run: String,
+    pub ms: u64,
+}
+
+pub fn plan(heavy: &[Heavy], took: &BTreeMap<String, Took>, most: usize) -> Vec<Vec<Piece>> {
+    let mut pieces: Vec<Piece> = Vec::new();
+    for h in heavy {
+        let known = took.get(&h.command);
+        let ms = known.map_or(if h.specs > 0 { START_MS + SPEC_MS * h.specs as u64 } else { UNKNOWN_MS }, |t| t.ms);
+        let may = h.splits && (known.is_some_and(|t| !t.whole) || (known.is_none() && h.specs > 0));
+        let n = if may { (ms.div_ceil(PIECE_MS) as usize).clamp(1, MOST_PIECES) } else { 1 };
+        for i in 1..=n {
+            let run = if n == 1 { h.command.clone() } else { format!("{} --shard={i}/{n}", h.command.trim_end()) };
+            pieces.push(Piece { command: h.command.clone(), run, ms: if n == 1 { ms } else { START_MS + ms.saturating_sub(START_MS) / n as u64 } });
+        }
+    }
+    let total: u64 = pieces.iter().map(|p| p.ms).sum();
+    let longest = pieces.iter().map(|p| p.ms).max().unwrap_or(0).max(PIECE_MS);
+    let boxes = (total.div_ceil(longest) as usize).clamp(1, most.max(1)).min(pieces.len().max(1));
+    pieces.sort_by_key(|p| std::cmp::Reverse(p.ms));
+    let mut out: Vec<Vec<Piece>> = vec![Vec::new(); boxes];
+    for p in pieces {
+        let least = out.iter_mut().min_by_key(|b| b.iter().map(|p| p.ms).sum::<u64>()).expect("at least one box");
+        least.push(p);
+    }
+    out.retain(|b| !b.is_empty());
+    out
+}
+
+#[derive(Default)]
+pub struct Gathered {
+    due: HashMap<String, usize>,
+    parts: HashMap<String, Vec<CheckRan>>,
+}
+
+impl Gathered {
+    pub fn new(plan: &[Vec<Piece>]) -> Self {
+        let mut due: HashMap<String, usize> = HashMap::new();
+        for p in plan.iter().flatten() {
+            *due.entry(p.command.clone()).or_default() += 1;
+        }
+        Self { due, parts: HashMap::new() }
+    }
+
+    pub fn add(&mut self, part: CheckRan) -> Option<(CheckRan, u64)> {
+        let command = part.command.clone();
+        let due = *self.due.get(&command)?;
+        let parts = self.parts.entry(command.clone()).or_default();
+        parts.push(part);
+        let failed = parts.iter().any(|p| p.ran && !p.ok);
+        if parts.len() < due && !failed {
+            return None;
+        }
+        self.due.remove(&command);
+        let parts = self.parts.remove(&command)?;
+        let whole = CheckRan {
+            command,
+            ran: failed || parts.iter().all(|p| p.ran),
+            ok: parts.iter().all(|p| p.ran && p.ok),
+            ms: parts.iter().map(|p| p.ms).max().unwrap_or(0),
+            output: parts.iter().filter(|p| !failed || !p.ok).map(|p| p.output.as_str()).collect::<Vec<_>>().join("\n"),
+        };
+        Some((whole, parts.iter().map(|p| p.ms).sum()))
+    }
+}
+
+pub fn learn(took: &mut BTreeMap<String, Took>, command: &str, pieces: usize, sum_ms: u64) {
+    let work = sum_ms.saturating_sub(START_MS * pieces.saturating_sub(1) as u64);
+    let was = took.get(command).copied();
+    let no_faster = pieces > 1 && was.is_some_and(|w| work as f64 > w.ms as f64 * NO_FASTER);
+    let next = match was {
+        Some(w) if no_faster => Took { ms: w.ms, whole: true },
+        Some(w) => Took { ms: work, whole: w.whole },
+        None => Took { ms: work, whole: false },
+    };
+    took.insert(command.to_owned(), next);
+}
+
+pub const RUN: &str = r#"umask 077
+d="$HOME/.cache/tessel-checks"
+rm -rf "$d"
+mkdir -p "$d"
+gone() { echo "$1" > "$d/failed"; exit 1; }
+(
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+cd "$REPO" || gone "the image has no copy of the project"
+git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token; echo password=$GHT; }; f" fetch -q origin "$AT" || gone "couldn't fetch the work"
+unset GHT GH_TOKEN GITHUB_TOKEN
+git checkout -q --detach --force "$SHA" || gone "couldn't check out the work"
+if [ -n "$SETUP" ]; then printf %s "$SETUP" | base64 -d > "$d/setup"; TESSEL_ROOT_PATH="$REPO" TESSEL_WORKSPACE_PATH="$REPO" sh "$d/setup" < /dev/null || gone "its setup failed"; fi
+for c in $FIRST; do printf %s "$c" | base64 -d > "$d/first"; sh "$d/first" < /dev/null || gone "an install failed"; done
+n=0
+for c in $ITEMS; do
+  printf %s "$c" | base64 -d > "$d/$n.sh"
+  s=$(date +%s)
+  timeout 1500 sh "$d/$n.sh" > "$d/$n.out" 2>&1 < /dev/null
+  r=$?
+  echo "$r $(( $(date +%s) - s ))" > "$d/$n.tmp" && mv "$d/$n.tmp" "$d/$n.rc"
+  n=$((n + 1))
+done
+) > "$d/log" 2>&1
+"#;
+
+pub const LOOK: &str = r#"d="$HOME/.cache/tessel-checks"
+[ -f "$d/failed" ] && { echo "failed $(head -c 200 "$d/failed") $(tail -n 2 "$d/log" | head -c 400 | tr '\n' ' ')"; exit 0; }
+[ -f "$d/$N.rc" ] || { echo waiting; exit 0; }
+echo "done $(cat "$d/$N.rc")"
+tail -c 120000 "$d/$N.out"
+"#;
+
+#[derive(Debug, PartialEq)]
+pub enum Seen {
+    Waiting,
+    Failed(String),
+    Done { ok: bool, ms: u64, output: String },
+}
+
+pub fn seen(text: &str) -> Seen {
+    let (head, rest) = text.split_once('\n').unwrap_or((text, ""));
+    if let Some(why) = head.strip_prefix("failed ") {
+        return Seen::Failed(why.trim().to_owned());
+    }
+    let mut said = head.strip_prefix("done ").unwrap_or_default().split_whitespace();
+    match (said.next().and_then(|r| r.parse::<i64>().ok()), said.next().and_then(|s| s.parse::<u64>().ok())) {
+        (Some(rc), Some(secs)) => Seen::Done { ok: rc == 0, ms: secs * 1000, output: rest.to_owned() },
+        _ => Seen::Waiting,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(command: &str, splits: bool) -> Heavy {
+        Heavy { command: command.into(), splits, specs: 0 }
+    }
+
+    #[test]
+    fn heavy_checks_are_spread_so_the_boxes_finish_together() {
+        let min = |m: u64| m * 60_000;
+        let took = BTreeMap::from([("sweeps".to_owned(), Took { ms: min(14), whole: false }), ("look".to_owned(), Took { ms: min(9), whole: false }), ("e2e".to_owned(), Took { ms: min(9), whole: true }), ("motion".to_owned(), Took { ms: min(3), whole: false })]);
+        let boxes = plan(&[h("sweeps", true), h("look", true), h("e2e", true), h("motion", true)], &took, MOST_BOXES);
+        let runs: Vec<&str> = boxes.iter().flatten().map(|p| p.run.as_str()).collect();
+        assert!(["sweeps --shard=1/3", "sweeps --shard=2/3", "sweeps --shard=3/3", "look --shard=1/2", "look --shard=2/2", "e2e", "motion"].iter().all(|r| runs.contains(r)) && runs.len() == 7, "what was no faster in pieces stays whole: {runs:?}");
+        let longest = boxes.iter().map(|b| b.iter().map(|p| p.ms).sum::<u64>()).max().unwrap();
+        assert!(longest <= min(11), "35 minutes of checks in {} min on {} boxes", longest / 60_000, boxes.len());
+        let first = plan(&[h("a", true), h("b", true)], &BTreeMap::new(), MOST_BOXES);
+        assert_eq!((first.len(), first.iter().flatten().filter(|p| p.run.contains("--shard")).count()), (2, 0), "how long it takes whole is learned first");
+        assert_eq!(plan(&[h("a", true), h("b", true), h("c", true)], &BTreeMap::new(), 2).len(), 2);
+        assert_eq!(plan(&[Heavy { command: "x a b c d e f g h".into(), splits: true, specs: 8 }], &BTreeMap::new(), 5).iter().flatten().count(), 3, "named specs are guessed from how many there are");
+    }
+
+    #[test]
+    fn a_check_in_pieces_passes_only_when_every_piece_did() {
+        let took = BTreeMap::from([("s".to_owned(), Took { ms: 10 * 60_000, whole: false })]);
+        let boxes = plan(&[h("s", true), h("t", false)], &took, 5);
+        let ran = |command: &str, ran: bool, ok: bool| CheckRan { command: command.into(), ran, ok, ms: 5, output: format!("{command} {ok}") };
+        let mut g = Gathered::new(&boxes);
+        assert_eq!(g.add(ran("s", true, true)), None);
+        let (whole, sum) = g.add(ran("s", true, true)).unwrap();
+        assert!(whole.ran && whole.ok && whole.ms == 5 && sum == 10);
+        let mut g = Gathered::new(&boxes);
+        assert_eq!(g.add(ran("s", true, true)), None);
+        let (whole, _) = g.add(ran("s", false, false)).unwrap();
+        assert!(!whole.ran && !whole.ok, "a box that broke says nothing about the work");
+        let mut g = Gathered::new(&boxes);
+        let (whole, _) = g.add(ran("s", true, false)).unwrap();
+        assert!(whole.ran && !whole.ok && whole.output == "s false", "one failure is enough to say so at once");
+        assert_eq!(g.add(ran("s", true, true)), None, "and it's said once");
+        assert_eq!(g.add(ran("never asked", true, true)), None);
+    }
+
+    #[test]
+    fn it_learns_how_long_each_takes_and_when_pieces_dont_help() {
+        let mut t = BTreeMap::new();
+        learn(&mut t, "s", 1, 600_000);
+        assert_eq!(t["s"], Took { ms: 600_000, whole: false });
+        learn(&mut t, "s", 2, 660_000);
+        assert_eq!(t["s"], Took { ms: 600_000, whole: false }, "starting twice isn't the check's own time");
+        learn(&mut t, "s", 2, 1_200_000);
+        assert_eq!(t["s"], Took { ms: 600_000, whole: true }, "each piece ran nearly all of it");
+        learn(&mut t, "s", 1, 500_000);
+        assert_eq!(t["s"], Took { ms: 500_000, whole: true });
+    }
+
+    #[test]
+    fn a_helper_runs_each_check_on_the_exact_work_and_keeps_no_key() {
+        let d = tempfile::tempdir().unwrap();
+        let (home, repo, bare) = (d.path().join("home"), d.path().join("repo"), d.path().join("origin.git"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |dir: &Path, args: &[&str]| crate::board::git(dir, args).unwrap_or_else(|| panic!("{args:?}"));
+        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["config", "commit.gpgsign", "false"]] {
+            git(&repo, a);
+        }
+        std::fs::write(repo.join("a.txt"), "old\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "feat: start"]);
+        git(d.path(), &["clone", "-q", "--bare", repo.to_str().unwrap(), bare.to_str().unwrap()]);
+        git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        std::fs::write(repo.join("a.txt"), "new\n").unwrap();
+        git(&repo, &["commit", "-qam", "feat: new"]);
+        let sha = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["push", "-q", "origin", "HEAD:refs/tessel/check/x"]);
+        git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+        let bin = d.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("timeout"), "#!/bin/sh\nshift\nexec \"$@\"\n").unwrap();
+        std::fs::set_permissions(bin.join("timeout"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let b64 = |s: &str| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(s)
+        };
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let sh = |script: &str, env: &[(&str, String)]| {
+            let out = std::process::Command::new("sh").arg("-c").arg(script).env("HOME", &home).env("PATH", &path).env("REPO", &repo).envs(env.iter().cloned()).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let items = [b64("cat a.txt; cat made; echo \"key:$GHT:\""), b64("echo 'test x ... FAILED'; exit 3")].join(" ");
+        sh(RUN, &[("GHT", "secret".into()), ("AT", "refs/tessel/check/x".into()), ("SHA", sha.clone()), ("SETUP", b64("echo setup > made")), ("FIRST", b64("echo first >> made")), ("ITEMS", items.clone())]);
+        let look = |n: &str| seen(&sh(LOOK, &[("N", n.into())]));
+        assert!(matches!(look("0"), Seen::Done { ok: true, output, .. } if output == "new\nsetup\nfirst\nkey::\n"));
+        assert!(matches!(look("1"), Seen::Done { ok: false, output, .. } if output.contains("x ... FAILED")));
+        assert_eq!(look("2"), Seen::Waiting);
+        sh(RUN, &[("GHT", String::new()), ("AT", "refs/tessel/check/gone".into()), ("SHA", sha), ("SETUP", String::new()), ("FIRST", String::new()), ("ITEMS", items)]);
+        assert!(matches!(look("0"), Seen::Failed(why) if why.starts_with("couldn't fetch the work")));
+    }
+}

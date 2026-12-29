@@ -466,6 +466,7 @@ impl Hub {
         self.retry_tick();
         self.watchdog_tick();
         self.reads_tick();
+        self.checks_tick();
     }
 
     pub(super) fn recover_tasks(&mut self) {

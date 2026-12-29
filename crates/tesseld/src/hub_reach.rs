@@ -263,6 +263,8 @@ impl Hub {
             | Request::TermDetach { .. }
             | Request::Settings
             | Request::SetSettings { .. }
+            | Request::ChecksTaken { .. }
+            | Request::ChecksDone { .. }
             | Request::Shutdown
             | Request::Unknown => Vec::new(),
         }

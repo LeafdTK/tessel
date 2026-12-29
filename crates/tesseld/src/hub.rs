@@ -132,6 +132,8 @@ pub enum HubMsg {
     Seen { key: String, workflow: String, cwd: Option<String>, files: std::collections::BTreeMap<String, u128> },
     Labeled { workflow: String, cwd: Option<String>, trigger: String, issues: Vec<serde_json::Value> },
     LandStep { task: String, step: crate::land::Step },
+    ChecksAsk { ask: tessel_proto::checks::ChecksAsk, answers: mpsc::UnboundedSender<crate::split::Answer> },
+    ChecksOver { id: String },
     Freshened { task: String, session: SessionId, fresh: crate::land::Fresh },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     AlsoLanded { task: String, repo: String, pr: String },
@@ -374,6 +376,7 @@ pub struct Hub {
     check_all: HashSet<String>,
     landing_at: Millis,
     landing_checks: bool,
+    checks: HashMap<String, checks_state::Asked>,
     told_late: HashMap<String, Vec<String>>,
     seen_heads: HashMap<String, String>,
     ci_polled: HashMap<String, std::time::Instant>,
@@ -595,6 +598,7 @@ impl Hub {
             check_all: HashSet::new(),
             landing_at: 0,
             landing_checks: false,
+            checks: HashMap::new(),
             told_late: HashMap::new(),
             seen_heads: HashMap::new(),
             ci_polled: Default::default(),
@@ -1115,6 +1119,8 @@ impl Hub {
             HubMsg::Recover => self.recover_tasks(),
             HubMsg::RunAdvance { run } => self.advance_run(run),
             HubMsg::Freshened { task, session, fresh } => self.freshened(task, session, fresh),
+            HubMsg::ChecksAsk { ask, answers } => self.checks_ask(ask, answers),
+            HubMsg::ChecksOver { id } => self.checks_over(&id),
             HubMsg::LandStep { task, step } => self.land_step(task, step),
             HubMsg::Landed { task, result } => self.task_landed(task, result),
             HubMsg::AlsoLanded { task, repo, pr } => {
@@ -2087,6 +2093,8 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
                     r.map(|said| Response::Shipped { said, url: None }).map_err(|e| RpcError::new(ErrorCode::Invalid, e))
                 });
             }
+            Request::ChecksTaken { id, yes } => self.checks_taken(client, &id, yes),
+            Request::ChecksDone { id, ran } => self.checks_done(client, &id, ran),
             Request::TryOut { session } => return self.try_out(client, id, session),
             Request::ProofRun { session, anyway } => {
                 if !self.sessions.contains_key(&session) {
@@ -3460,6 +3468,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             suites_last: lands && !all && !anyway,
             settled: task_id.as_deref().map(|id| crate::proof::settled_at(&self.cfg.paths.home, id)),
             patience_ms: self.cfg.slow_ms.min(crate::proof::PATIENCE_MS),
+            helpers: self.helpers(),
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         let job = tokio::spawn(async move {
@@ -4432,6 +4441,8 @@ mod tasks;
 
 #[path = "hub_early.rs"]
 mod early_state;
+#[path = "hub_checks.rs"]
+mod checks_state;
 #[path = "hub_flow.rs"]
 mod flow;
 

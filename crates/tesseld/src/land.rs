@@ -75,16 +75,16 @@ fn squashed_ref(branch: &str) -> String {
 }
 
 pub async fn land(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>) -> Result<Landed, Stuck> {
-    land_proven(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence, &[], &|_| {}).await
+    land_proven(backend, ws, root, title, verify, mode, pr, issue, concerns, evidence, &[], None, &|_| {}).await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], tell: Tell<'_>) -> Result<Landed, Stuck> {
+pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], helpers: Option<&crate::split::Helpers>, tell: Tell<'_>) -> Result<Landed, Stuck> {
     let mut slow: Vec<String> = Vec::new();
     let mut tries = 0;
     let result = loop {
         tries += 1;
-        match land_once(backend.clone(), ws, root, title, verify, mode.clone(), pr, issue, concerns, evidence, proven, &mut slow, tell).await {
+        match land_once(backend.clone(), ws, root, title, verify, mode.clone(), pr, issue, concerns, evidence, proven, &mut slow, helpers, tell).await {
             Err(Stuck::Moved(_)) if tries < MOST_TRIES => {}
             Err(Stuck::Moved(what)) => break Err(Stuck::Other(what)),
             done => break done,
@@ -186,12 +186,25 @@ pub enum Step {
     Flaky(String),
 }
 
+pub fn with_installs(verify: &[String], due: &[String]) -> Vec<String> {
+    verify.iter().filter(|c| crate::surely::installs(c) && !due.contains(c)).chain(due).cloned().collect()
+}
+
 pub type Tell<'a> = &'a (dyn Fn(Step) + Send + Sync);
 
-async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto: &str, tell: Tell<'_>) -> Result<tessel_proto::proof::Verified, Stuck> {
+async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto: &str, away: Option<&mut crate::split::Away>, tell: Tell<'_>) -> Result<tessel_proto::proof::Verified, Stuck> {
     let changed: Vec<String> = git(ws, &["diff", "--name-only", onto, "HEAD"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
     tell(Step::Checking);
-    let v = crate::surely::run(ws, command, Some(&crate::surely::Against { root, base: onto, verify }), &changed).await;
+    let against = crate::surely::Against { root, base: onto, verify };
+    let first = match away {
+        Some(a) if a.has(command) => a.wait(command).await,
+        _ => None,
+    };
+    tell(Step::Checking);
+    let v = match first {
+        Some(first) => crate::surely::after(ws, command, first, Some(&against), &changed).await,
+        None => crate::surely::run(ws, command, Some(&against), &changed).await,
+    };
     tell(Step::Checked);
     if !v.ok {
         return Err(Stuck::Checks(format!("{command}\n{}", v.output)));
@@ -203,7 +216,7 @@ async fn checked(ws: &Path, root: &Path, command: &str, verify: &[String], onto:
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], slow: &mut Vec<String>, tell: Tell<'_>) -> Result<Landed, Stuck> {
+async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &str, verify: &[String], mode: Land, pr: Option<&str>, issue: Option<&str>, concerns: Option<&str>, evidence: Option<&str>, proven: &[String], slow: &mut Vec<String>, helpers: Option<&crate::split::Helpers>, tell: Tell<'_>) -> Result<Landed, Stuck> {
     let into = match &mode {
         Land::Branch(b) if concerns.is_some() => Some(b.clone()),
         _ => None,
@@ -301,7 +314,7 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         }
         if b.starts_with("tessel/") && from == Some(pinned.as_str()) && !inside(pinned.clone(), head.to_owned()).await && inside(format!("{remote}/{main}"), head.to_owned()).await {
             for command in verify {
-                checked(ws, root, command, verify, &pinned, tell).await?;
+                checked(ws, root, command, verify, &pinned, None, tell).await?;
             }
             git(ws, &["push", &format!("--force-with-lease=refs/heads/{b}:{pinned}"), remote, &format!("HEAD:refs/heads/{b}")]).await.map_err(|e| Stuck::Blocked(format!("couldn't push to {remote}/{b}: {}", e.lines().last().unwrap_or(&e))))?;
             return Ok(Landed::Merged { sha, said: format!("Rebased onto {main} and pushed to {remote}/{b}.") });
@@ -333,11 +346,16 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         }
     }
     let same = regenerate.is_empty() && started.as_deref().map(str::trim) == Some(pinned.as_str());
-    for command in verify.iter().filter(|c| concerns.is_none() && !(same && proven.contains(c))) {
-        if slow.contains(command) {
-            continue;
-        }
-        let v = checked(ws, root, command, verify, &pinned, tell).await?;
+    let mut due: Vec<String> = verify.iter().filter(|c| concerns.is_none() && !(same && proven.contains(c)) && !slow.contains(c)).cloned().collect();
+    let mut away = match helpers {
+        Some(h) if !due.is_empty() => h.start(ws, root, &with_installs(verify, &due)).await,
+        _ => None,
+    };
+    if let Some(a) = &away {
+        due.sort_by_key(|c| a.has(c));
+    }
+    for command in &due {
+        let v = checked(ws, root, command, verify, &pinned, away.as_mut(), tell).await?;
         if v.ms >= crate::proof::SLOW_MS {
             slow.push(command.clone());
         }
@@ -660,14 +678,14 @@ mod tests {
         let (_base, root, ws) = repo();
         std::fs::write(ws.join("c.txt"), "c\n").unwrap();
         let fails = ["false".to_owned()];
-        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, &fails, &|_| {}).await;
+        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, &fails, None, &|_| {}).await;
         assert!(landed.is_ok(), "{landed:?}");
 
         let (_base, root, ws) = repo();
         std::fs::write(ws.join("c.txt"), "c\n").unwrap();
         std::fs::write(root.join("b.txt"), "moved\n").unwrap();
         sh(&root, &["commit", "-q", "-am", "feat: main moves"]);
-        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, &fails, &|_| {}).await;
+        let landed = land_proven(backend(), &ws, &root, "Add c", &fails, Land::Main, None, None, None, None, &fails, None, &|_| {}).await;
         assert!(matches!(landed, Err(Stuck::Checks(_))), "{landed:?}");
     }
 

@@ -53,6 +53,7 @@ pub mod setup;
 pub mod ship;
 pub mod slack;
 pub mod slack_files;
+pub mod split;
 pub mod start;
 pub mod store;
 pub mod surely;

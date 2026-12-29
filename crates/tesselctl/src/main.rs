@@ -1978,7 +1978,7 @@ async fn follow_events(events: &mut Events, json: bool) {
             }
             Event::Calendar { calendar } => println!("calendar: {}", calendar.error.unwrap_or_else(|| format!("{} events", calendar.events.len()))),
             Event::BrowserState { .. } | Event::BrowserFrame { .. } | Event::BrowserEngine { .. } => {}
-            Event::UiCall { .. } | Event::BrowserCall { .. } | Event::UiWatched { .. } | Event::Unknown => {}
+            Event::UiCall { .. } | Event::BrowserCall { .. } | Event::UiWatched { .. } | Event::ChecksWanted { .. } | Event::ChecksOver { .. } | Event::Unknown => {}
         }
     }
     println!("connection closed");

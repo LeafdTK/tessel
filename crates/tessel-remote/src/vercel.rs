@@ -428,6 +428,10 @@ impl Account {
         self.fork(name, vcpus, snapshot, false, LEASE).await
     }
 
+    pub async fn lend(&self, name: &str, vcpus: u32, snapshot: &str, most: Duration) -> anyhow::Result<Session> {
+        self.fork(name, vcpus, snapshot, false, most).await
+    }
+
     pub async fn image_from(&self, name: &str, vcpus: u32, snapshot: &str, timeout: Duration) -> anyhow::Result<Session> {
         self.fork(name, vcpus, snapshot, true, timeout).await
     }

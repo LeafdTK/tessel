@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tessel_client::Client;
 use tessel_proto::task::{Task, TaskAct, TaskLook};
+use tessel_proto::checks::{CheckRan, ChecksAsk};
 use tessel_proto::{Event, Request, Response};
 use tessel_remote::hosts::{Host, Hosts};
 use tessel_remote::setup::{Options, Said};
@@ -272,6 +273,147 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
     tx
 }
 
+struct Boxes {
+    home: PathBuf,
+    names: Vec<String>,
+}
+
+impl Drop for Boxes {
+    fn drop(&mut self) {
+        BUSY.fetch_sub(self.names.len(), std::sync::atomic::Ordering::Relaxed);
+        for name in std::mem::take(&mut self.names) {
+            let home = self.home.clone();
+            tokio::spawn(async move {
+                if let Err(e) = write_off(&home, &named(&name)).await {
+                    eprintln!("tesseld: removing {name}: {e:#}");
+                }
+            });
+        }
+    }
+}
+
+static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MOST_BUSY: usize = 15;
+const HELP_FOR: Duration = Duration::from_secs(50 * 60);
+const GLANCE: Duration = Duration::from_secs(6);
+const BLIND: u32 = 10;
+
+fn named(name: &str) -> Sandbox {
+    Sandbox { name: name.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false, image: None }
+}
+
+async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
+    let repo = ask.repo.clone();
+    let image = config(&home).and_then(|c| Some((c.image_for(&repo)?, c.vcpus)));
+    let took = crate::split::times(&home).remove(&repo).unwrap_or_default();
+    let free = MOST_BUSY.saturating_sub(BUSY.load(std::sync::atomic::Ordering::Relaxed));
+    let plan = crate::split::plan(&ask.heavy, &took, crate::split::MOST_BOXES.min(free));
+    let ready = image.filter(|_| free > 0 && !plan.is_empty() && !ask.sha.is_empty());
+    let said = tell(&links, &worker, Request::ChecksTaken { id: ask.id.clone(), yes: ready.is_some() }).await;
+    let Some((image, vcpus)) = ready.filter(|_| said) else { return };
+    let short: String = ask.id.chars().take(8).collect();
+    let boxes = Boxes { home: home.clone(), names: (0..plan.len()).map(|n| format!("h-{}-{short}-{n}", worker.trim_start_matches("w-"))).collect() };
+    BUSY.fetch_add(boxes.names.len(), std::sync::atomic::Ordering::Relaxed);
+    eprintln!("tesseld: {worker}: {} checks on {} boxes", ask.heavy.len(), plan.len());
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut going = tokio::task::JoinSet::new();
+    for (name, pieces) in boxes.names.iter().cloned().zip(plan.clone()) {
+        let (home, ask, image, tx) = (home.clone(), ask.clone(), image.clone(), tx.clone());
+        going.spawn(async move {
+            let mut left: std::collections::VecDeque<crate::split::Piece> = pieces.into();
+            if let Err(e) = on_a_box(&home, &name, &image, vcpus, &ask, &mut left, &tx).await {
+                eprintln!("tesseld: {name}: {e:#}");
+            }
+            for p in left {
+                let _ = tx.send(CheckRan { command: p.command, ..Default::default() });
+            }
+        });
+    }
+    drop(tx);
+    let mut gathered = crate::split::Gathered::new(&plan);
+    let mut learned = took;
+    while let Some(part) = rx.recv().await {
+        let Some((whole, sum)) = gathered.add(part) else { continue };
+        if whole.ran && whole.ok {
+            let pieces = plan.iter().flatten().filter(|p| p.command == whole.command).count();
+            if ask.heavy.iter().any(|h| h.command == whole.command && h.specs == 0) {
+                crate::split::learn(&mut learned, &whole.command, pieces, sum);
+            }
+        }
+        eprintln!("tesseld: {worker}: {} in {} s", if whole.ok { "passed" } else if whole.ran { "failed" } else { "couldn't run" }, whole.ms / 1000);
+        tell(&links, &worker, Request::ChecksDone { id: ask.id.clone(), ran: whole }).await;
+    }
+    crate::split::keep_times(&home, &repo, learned);
+}
+
+async fn tell(links: &Links, worker: &str, said: Request) -> bool {
+    for _ in 0..12 {
+        let link = links.lock().unwrap().get(worker).cloned();
+        if let Some(c) = link {
+            match tokio::time::timeout(ANSWER, c.request(said.clone())).await {
+                Ok(Ok(_)) => return true,
+                Ok(Err(tessel_client::ClientError::Rpc(_))) => return false,
+                _ => {}
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    false
+}
+
+async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &ChecksAsk, left: &mut std::collections::VecDeque<crate::split::Piece>, tx: &mpsc::UnboundedSender<CheckRan>) -> anyhow::Result<()> {
+    use base64::Engine as _;
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true, image: None })?;
+    let snapshot = snapshot_for(home, &acct, image).await?;
+    let made = acct.lend(name, vcpus, &snapshot, HELP_FOR).await?;
+    let _ = acct.run(&made.id, "sh", &["-c", SWAP], &[]).await;
+    let gh = std::fs::read_to_string(home.join("remote").join("gh-token")).unwrap_or_default().trim().to_owned();
+    let items = left.iter().map(|p| b64(&p.run)).collect::<Vec<_>>().join(" ");
+    let first = ask.first.iter().map(|c| b64(c)).collect::<Vec<_>>().join(" ");
+    let setup = if ask.setup.trim().is_empty() { String::new() } else { b64(&ask.setup) };
+    let there = tessel_remote::vercel::service_env("/vercel", None);
+    let mut env = vec![("GHT", gh.as_str()), ("REPO", ask.repo.as_str()), ("AT", ask.at.as_str()), ("SHA", ask.sha.as_str()), ("SETUP", setup.as_str()), ("FIRST", first.as_str()), ("ITEMS", items.as_str()), ("PYTHONDONTWRITEBYTECODE", "1")];
+    env.extend(there.iter().filter(|(k, _)| k == "SHELL").map(|(k, v)| (k.as_str(), v.as_str())));
+    acct.start(&made.id, "sh", &["-c", crate::split::RUN], &env).await?;
+    let (mut n, mut blind) = (0, 0);
+    while !left.is_empty() {
+        tokio::time::sleep(GLANCE).await;
+        let at = n.to_string();
+        let text = match acct.run(&made.id, "sh", &["-c", crate::split::LOOK], &[("N", at.as_str())]).await {
+            Ok((_, text)) => text,
+            Err(e) => {
+                blind += 1;
+                anyhow::ensure!(blind < BLIND, "it stopped answering: {e:#}");
+                continue;
+            }
+        };
+        blind = 0;
+        match crate::split::seen(&text) {
+            crate::split::Seen::Waiting => {}
+            crate::split::Seen::Failed(why) => anyhow::bail!("{why}"),
+            crate::split::Seen::Done { ok, ms, output } => {
+                if let Some(p) = left.pop_front() {
+                    let _ = tx.send(CheckRan { command: p.command, ran: true, ok, ms, output });
+                }
+                n += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Helping(HashMap<String, tokio::task::JoinHandle<()>>);
+
+impl Drop for Helping {
+    fn drop(&mut self) {
+        for (_, h) in self.0.drain() {
+            h.abort();
+        }
+    }
+}
+
 async fn before_ends(task: &tokio::task::AbortHandle) -> bool {
     for _ in 0..50 {
         if task.is_finished() {
@@ -284,6 +426,7 @@ async fn before_ends(task: &tokio::task::AbortHandle) -> bool {
 
 async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSender<HubMsg>, links: &Links) {
     let mut misses = 0;
+    let mut helping = Helping::default();
     loop {
         let host = Hosts::load(home).get(&at.worker).cloned();
         let Some(host) = host else {
@@ -337,6 +480,17 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                     };
                     let mut t = match ev {
                         Event::TaskUpdated { task } => task,
+                        Event::ChecksWanted { ask } => {
+                            helping.0.retain(|_, h| !h.is_finished());
+                            helping.0.entry(ask.id.clone()).or_insert_with(|| tokio::spawn(help(home.to_owned(), at.worker.clone(), links.clone(), ask)));
+                            continue;
+                        }
+                        Event::ChecksOver { id } => {
+                            if let Some(h) = helping.0.remove(&id) {
+                                h.abort();
+                            }
+                            continue;
+                        }
                         Event::Usage { windows, .. } => {
                             let _ = hub.send(HubMsg::Fleet(Heard::Usage { windows }));
                             continue;
@@ -815,7 +969,11 @@ async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
     })?
     .unwrap_or(Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false, image: None });
     let _ = std::fs::remove_file(home.join("remote").join(format!("{worker}.token")));
-    let acct = Account::load(home, &sb)?;
+    write_off(home, &sb).await
+}
+
+async fn write_off(home: &Path, sb: &Sandbox) -> anyhow::Result<()> {
+    let acct = Account::load(home, sb)?;
     match acct.spent(&sb.name).await {
         Ok(s) if s.hours > 0.0 => {
             use std::io::Write as _;

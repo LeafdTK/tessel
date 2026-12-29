@@ -295,6 +295,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         anyway: bool,
     },
+    ChecksTaken {
+        id: String,
+        yes: bool,
+    },
+    ChecksDone {
+        id: String,
+        ran: crate::checks::CheckRan,
+    },
     TryOut {
         session: SessionId,
     },
@@ -1800,6 +1808,12 @@ pub enum Event {
     },
     TaskUpdated {
         task: crate::task::Task,
+    },
+    ChecksWanted {
+        ask: crate::checks::ChecksAsk,
+    },
+    ChecksOver {
+        id: String,
     },
     TaskEvent {
         entry: crate::task::TaskEvent,

@@ -833,7 +833,7 @@ pub fn model_for(cfg: &str, room: Room) -> &'static str {
 }
 
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Places {
     pub holdouts: Option<PathBuf>,
     pub shots: Option<PathBuf>,
@@ -858,6 +858,7 @@ pub struct Places {
     pub suites_last: bool,
     pub settled: Option<PathBuf>,
     pub patience_ms: u64,
+    pub helpers: Option<crate::split::Helpers>,
 }
 
 impl Places {
@@ -1227,15 +1228,27 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     let enough = room.used < 0.95 || room.anyway;
     let (fine, passed) = tokio::sync::watch::channel(None::<bool>);
     let checking = async {
+        commands.retain(|(command, rule)| rule.is_some() || !p.later.iter().any(|v| v.command == *command));
+        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+        let mut away = match &places.helpers {
+            Some(h) if lab.is_none() && !mine.is_empty() => h.start(&ws, &root, &mine).await,
+            _ => None,
+        };
+        if let Some(a) = &away {
+            commands.sort_by_key(|(c, rule)| rule.is_none() && a.has(c));
+        }
         for (command, rule) in commands {
-            if rule.is_none() && p.later.iter().any(|v| v.command == command) {
-                continue;
-            }
             p.stage = format!("Running {command}");
             tell(&p);
+            let first = match away.as_mut() {
+                Some(a) if rule.is_none() && a.has(&command) => a.wait(&command).await,
+                _ => None,
+            };
+            let against = crate::surely::Against { root: &root, base: &change.base, verify: &cfg.verify };
             let mut v = match &lab {
                 Some(l) => l.run(&command, &[]).await,
-                None if rule.is_none() => crate::surely::run(&ws, &command, Some(&crate::surely::Against { root: &root, base: &change.base, verify: &cfg.verify }), &change.paths).await,
+                None if first.is_some() => crate::surely::after(&ws, &command, first.expect("it ran"), Some(&against), &change.paths).await,
+                None if rule.is_none() => crate::surely::run(&ws, &command, Some(&against), &change.paths).await,
                 None => run_check(&ws, &command, None).await,
             };
             v.rule = rule;

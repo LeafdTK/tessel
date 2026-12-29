@@ -4342,6 +4342,54 @@ async fn a_flaky_test_doesnt_send_the_work_back_and_gets_a_fix_of_its_own() {
 }
 
 #[tokio::test]
+async fn heavy_checks_run_on_helpers_the_hub_lends_and_here_when_it_cant() {
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::checks::{CheckRan, ChecksAsk};
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    std::fs::write(d.cfg.paths.home.join("worker"), "").unwrap();
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\", \"./more/playwright test\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    for (at, name) in [(repo.join("playwright"), "one"), (repo.join("more/playwright"), "two")] {
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, format!("#!/bin/sh\necho {name} >> {}\n", ran.display())).unwrap();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let bare = d.cfg.paths.home.join("origin.git");
+    git(&repo, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    let (c, _) = d.client().await;
+    let (hub, mut events) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    let ask: ChecksAsk = tokio::time::timeout(Duration::from_secs(40), async {
+        loop {
+            if let Some(Event::ChecksWanted { ask }) = events.recv().await {
+                break ask;
+            }
+        }
+    })
+    .await
+    .expect("it asks for helpers");
+    assert_eq!(ask.heavy.iter().map(|h| h.command.as_str()).collect::<Vec<_>>(), ["./playwright test", "./more/playwright test"]);
+    assert!(ask.setup == "sleep 1" && git(&bare, &["rev-parse", &ask.at]).trim() == ask.sha, "the exact work is where a helper can fetch it");
+    hub.request(Request::ChecksTaken { id: ask.id.clone(), yes: true }).await.unwrap();
+    hub.request(Request::ChecksDone { id: ask.id.clone(), ran: CheckRan { command: "./playwright test".into(), ran: true, ok: true, ms: 5, output: String::new() } }).await.unwrap();
+    hub.request(Request::ChecksDone { id: ask.id.clone(), ran: CheckRan { command: "./more/playwright test".into(), ..Default::default() } }).await.unwrap();
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "two\n", "what a helper couldn't run runs here, and only that");
+    assert!(hub.request(Request::ChecksDone { id: ask.id, ran: CheckRan::default() }).await.is_err(), "it's over");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!git(&bare, &["for-each-ref"]).contains("refs/tessel/check/"), "and leaves nothing on the remote");
+}
+
+#[tokio::test]
 async fn a_whole_browser_suite_runs_once_right_before_the_work_merges() {
     use std::os::unix::fs::PermissionsExt;
     use tessel_proto::task::TaskState;

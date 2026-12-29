@@ -606,7 +606,7 @@ async fn session(
                     Event::UiWatched { watched } => UiEvent::Watched(watched),
                     Event::Settings { settings } => UiEvent::DaemonSettings(settings),
                     Event::Calendar { calendar } => UiEvent::Calendar(calendar),
-                    Event::Ui { .. } | Event::Unknown => continue,
+                    Event::Ui { .. } | Event::ChecksWanted { .. } | Event::ChecksOver { .. } | Event::Unknown => continue,
                 };
                 if ui.send(out).is_err() {
                     return Ended::UiGone;

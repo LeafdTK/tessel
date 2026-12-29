@@ -1990,7 +1990,7 @@ Then stop."
             let first = self.approved_now.remove(&id);
             let proved = t.session.and_then(|s| self.sessions.get(&s)).and_then(|l| l.state.proof.as_ref()).map(|p| p.fingerprint.clone()).filter(|f| first && !f.is_empty());
             let checked = proof.as_ref().filter(|p| p.lab.is_none() && !p.fingerprint.is_empty() && p.verify.iter().all(|v| v.ok)).map(|p| (p.fingerprint.clone(), p.verify.iter().filter(|v| v.rule.is_none()).map(|v| v.command.clone()).collect::<Vec<String>>()));
-            let (tx, backend) = (self.tx.clone(), self.backend.clone());
+            let (tx, backend, helpers) = (self.tx.clone(), self.backend.clone(), self.helpers());
             let job = tokio::spawn(async move {
                 let ws = std::path::Path::new(&ws);
                 let change = crate::proof::change(ws).await.ok();
@@ -2048,7 +2048,7 @@ Then stop."
                 let already = crate::land::already(ws, &root, &mode, since.unwrap_or(u64::MAX)).await;
                 let result = match already {
                     Some(done) => Ok(done),
-                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), &passed, &|step| drop(tx.send(HubMsg::LandStep { task: id.clone(), step }))).await,
+                    None => crate::land::land_proven(backend, ws, &root, &t.title, &verify, mode, pr.as_deref(), issue.as_deref(), concerns.as_deref(), evidence.as_deref(), &passed, helpers.as_ref(), &|step| drop(tx.send(HubMsg::LandStep { task: id.clone(), step }))).await,
                 };
                 if let Ok(crate::land::Landed::Opened { url, .. }) = &result {
                     prs.push(url.clone());
@@ -2602,6 +2602,7 @@ Then stop."
             suites_last: false,
             settled: None,
             patience_ms: crate::proof::PATIENCE_MS,
+            helpers: None,
         };
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, false);
         let (tx, backend) = (self.tx.clone(), self.backend.clone());

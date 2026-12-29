@@ -322,6 +322,29 @@ pub fn browser_script_here(command: &str, dir: &Path) -> bool {
     browser_command(command, dir).is_some_and(|(s, _)| !narrowed(&s.asked))
 }
 
+fn runs_playwright(command: &str, dir: &Path) -> Option<Vec<String>> {
+    let last = read_shell(command).pieces.pop()?;
+    if let Some(args) = suite_args(&last) {
+        let first = plain(bare(&last).first()?);
+        let cypress = last.iter().any(|w| plain(w).starts_with("cypress"));
+        return (!cypress && !matches!(first.as_str(), "make" | "npm" | "just" | "task")).then(|| args.to_vec());
+    }
+    let (script, body) = browser_command(command, dir)?;
+    let whole = read_shell(&body).pieces;
+    let same = plain(bare(&last).first()?);
+    (whole.len() == 1 && plain(bare(&whole[0]).first()?) == "playwright" && matches!(same.as_str(), "pnpm" | "yarn" | "bun")).then(|| suite_args(&whole[0]).unwrap_or_default().iter().chain(&script.asked).cloned().collect())
+}
+
+pub fn splits(command: &str, dir: &Path) -> bool {
+    let last = read_shell(command).pieces.pop().unwrap_or_default();
+    let ends = last.last().is_some_and(|w| command.trim_end().trim_end_matches(['\'', '"']).ends_with(w.as_str())) && unsent(&last).len() == last.len();
+    ends && !command.contains("--shard") && runs_playwright(command, dir).is_some_and(|args| !args.iter().any(|a| a.starts_with("--shard")))
+}
+
+pub fn specs_named(command: &str, dir: &Path) -> usize {
+    runs_playwright(command, dir).map_or(0, |args| positionals(&args).iter().filter(|a| a.contains(".spec.") || a.contains(".e2e.") || a.contains(".test.")).count())
+}
+
 pub fn only_here(command: &str, dir: &Path, specs: &[String]) -> Option<String> {
     if specs.is_empty() {
         return None;
@@ -417,6 +440,11 @@ mod tests {
         assert!(browser_script_here(sweeps, &docs), "from inside a package too");
         assert_eq!(only_here(sweeps, &dir, &["layout.spec.ts".into()]).unwrap(), "PORT=${P:-1} C=$(command -v chromium || true) pnpm --filter ui-docs exec playwright test '--no-deps' 'layout.spec.ts'");
         assert_eq!(only_here("pnpm --filter @x/docs run test:contrast --shard=1/2", &dir, &["contrast.spec.ts".into()]).unwrap(), "pnpm --filter @x/docs exec playwright test 'contrast.spec.ts'");
+        assert!(splits(sweeps, &dir) && splits("pnpm --filter ui-docs exec playwright test 'a.spec.ts'", &dir));
+        for not in ["pnpm --filter @x/docs run test:contrast --shard=1/2", "npm run e2e", "npx cypress run", "pnpm lint", "npx playwright test | tail", "npx playwright test > out.log", "npx playwright test &"] {
+            assert!(!splits(not, &dir), "{not}");
+        }
+        assert_eq!((specs_named("P=1 pnpm --filter ui-docs exec playwright test 'a.spec.ts' 'b.spec.ts' -g x", &dir), specs_named("pnpm lint", &dir)), (2, 0));
         assert_eq!(only_here("pnpm lint", &dir, &["a.spec.ts".into()]), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
