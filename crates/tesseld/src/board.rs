@@ -301,7 +301,7 @@ Look for what gets expensive when it's found at the end: the task misread, an ap
 Answer \"change\" with those, numbered, worst first, each with the file and what to do instead. Answer \"land\" when what's there is on the right path.";
 pub fn only_merged(files: &[String]) -> String {
     format!(
-        "\n\nYou approved this work already. Since then others landed first, and its agent only merged these files: {}. Everything else is exactly what you approved, so the change below shows only them. Decide one thing: did the merge keep what both sides meant, with nothing lost, doubled or broken? \"land\" when it did. Anything you'd have liked different before the merge isn't a reason now: name it in \"why\".",
+        "\n\nYou approved this work already. It came back because others landed first or a check failed, and since then its agent changed only these files: {}. Everything else is exactly what you approved, so the change below shows only them. Decide one thing: is what changed since right, with nothing lost, doubled or broken? \"land\" when it is. Anything you'd have liked different in what you approved isn't a reason now: name it in \"why\".",
         files.join(", ")
     )
 }
@@ -1030,7 +1030,7 @@ mod tests {
         assert!(!final_review_prompt(&t, "", "+x", "full", "", &Bar::default()).contains("You approved it before"));
         t.notes.push(tessel_proto::task::TaskNote { at_ms: 1, by: "tessel".into(), text: format!("{APPROVED}The menu opens.") });
         assert!(final_review_prompt(&t, "", "+x", "full", "", &Bar::default()).contains("## You approved it before\nThe menu opens."));
-        assert!(only_merged(&["a.rs".into(), "b.rs".into()]).contains("only merged these files: a.rs, b.rs."));
+        assert!(only_merged(&["a.rs".into(), "b.rs".into()]).contains("changed only these files: a.rs, b.rs."));
     }
 
     #[test]

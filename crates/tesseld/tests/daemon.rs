@@ -4342,6 +4342,30 @@ async fn a_flaky_test_doesnt_send_the_work_back_and_gets_a_fix_of_its_own() {
 }
 
 #[tokio::test]
+async fn approved_work_that_comes_back_is_read_only_where_it_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    std::fs::write(repo.join("playwright"), "#!/bin/sh\n[ -f second.txt ]\n").unwrap();
+    std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "first.txt").await;
+    task_until(&c, &task.id, "sent back by its checks", |t| t.notes.iter().any(|n| n.text.starts_with("couldn't merge: checks failed"))).await;
+    let before = d.backend.asked.lock().unwrap().len();
+    commit_in(&c, s, "second.txt").await;
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    let asked: Vec<String> = d.backend.asked.lock().unwrap()[before..].iter().map(|(p, _)| p.clone()).filter(|p| p.contains("+++ b/second.txt")).collect();
+    assert!(!asked.is_empty() && asked.iter().all(|p| !p.contains("+++ b/first.txt")), "what was approved isn't read again");
+}
+
+#[tokio::test]
 async fn heavy_checks_run_on_helpers_the_hub_lends_and_here_when_it_cant() {
     use std::os::unix::fs::PermissionsExt;
     use tessel_proto::checks::{CheckRan, ChecksAsk};

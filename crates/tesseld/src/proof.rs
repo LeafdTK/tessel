@@ -199,9 +199,14 @@ impl Settled {
     }
 }
 
-pub fn merged_only(settled: &Path, diff: &str) -> Option<Vec<String>> {
+pub fn since_approved(settled: &Path, diff: &str) -> Option<Vec<String>> {
     let s: Settled = serde_json::from_slice(&std::fs::read(settled).ok()?).ok()?;
-    s.only_resolved(diff).then_some(s.files)
+    if s.own.is_empty() {
+        return None;
+    }
+    let now = own_lines(diff);
+    let files: std::collections::BTreeSet<&String> = s.own.keys().chain(now.keys()).filter(|f| s.own.get(*f) != now.get(*f)).collect();
+    (!files.is_empty()).then(|| files.into_iter().cloned().collect())
 }
 
 pub fn only_files(diff: &str, files: &[String]) -> String {
@@ -1154,6 +1159,11 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     if resolved {
         places.focus = Some(vec!["correctness".into()]);
     }
+    let unread: Option<Change> = places.settled.as_ref().and_then(|f| since_approved(f, &change.diff)).map(|files| Change {
+        diff: format!("(All of this work was read and approved before. Only the files that changed since then are below: judge what changed in them, not what was approved.)\n{}", only_files(&change.diff, &files)),
+        paths: change.paths.iter().filter(|p| files.contains(p)).cloned().collect(),
+        ..change.clone()
+    });
     let book: Rulebook = crate::rules::load_with(&ws, &root, places.holdouts.as_deref());
     let cfg = crate::rules::config(&root);
     p.risky = !cfg.risk.is_empty() && crate::rules::applies(&cfg.risk, &change.paths);
@@ -1338,7 +1348,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
         if known == Some(false) {
             return None;
         }
-        Some(read_it(&work, &applying, &knowledge, &book.guidance).await)
+        Some(read_it(&Work { change: unread.as_ref().unwrap_or(&change), ..work }, &applying, &knowledge, &book.guidance).await)
     };
     let ((ok, used), read) = tokio::join!(checking, reading);
     if !enough && ok {
@@ -1877,12 +1887,14 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let at = d.path().join("t/settled.json");
         let was = Change { diff: "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-x\n+y\n".into(), ..Default::default() };
-        assert_eq!(merged_only(&at, &was.diff), None, "it was never approved");
+        assert_eq!(since_approved(&at, &was.diff), None, "it was never approved");
         settle(&at, &was, &["b.rs".into()]);
         let merged = was.diff.replace("b.rs\n@@ -1 +1 @@\n-x\n+y", "b.rs\n@@ -1 +1 @@\n-z\n+yz");
-        assert_eq!(merged_only(&at, &merged), Some(vec!["b.rs".to_owned()]));
+        assert_eq!(since_approved(&at, &was.diff), None, "nothing changed since");
+        assert_eq!(since_approved(&at, &merged), Some(vec!["b.rs".to_owned()]));
         assert_eq!(only_files(&merged, &["b.rs".into()]), "diff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-z\n+yz\n");
-        assert_eq!(merged_only(&at, &merged.replace("a.rs\n@@ -1 +1 @@\n-x\n+y", "a.rs\n@@ -1 +1 @@\n-x\n+more")), None, "new work is read whole");
+        assert_eq!(since_approved(&at, &merged.replace("a.rs\n@@ -1 +1 @@\n-x\n+y", "a.rs\n@@ -1 +1 @@\n-x\n+more")), Some(vec!["a.rs".to_owned(), "b.rs".to_owned()]), "whatever changed since is read again");
+        assert_eq!(since_approved(&at, &format!("{}diff --git a/c.rs b/c.rs\n@@ -0,0 +1 @@\n+new\n", was.diff)), Some(vec!["c.rs".to_owned()]));
     }
 
     #[test]

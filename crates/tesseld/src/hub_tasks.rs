@@ -520,6 +520,7 @@ impl Hub {
                 if let Some(s) = live.filter(|_| t.state == TaskState::Proving) {
                     self.stop_checking(id, s);
                 }
+                let _ = std::fs::remove_file(crate::proof::settled_at(&self.cfg.paths.home, id));
                 self.note(id, "you", text.clone());
                 moved(self.advance(id, to, Kind::Changed, format!("you asked for a change: {}", text.trim())))?;
                 match live {
@@ -1625,7 +1626,7 @@ Then stop."
         tokio::spawn(async move {
             let mut diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
             let mut report = report;
-            if let Some(files) = crate::proof::merged_only(&settled, &diff) {
+            if let Some(files) = crate::proof::since_approved(&settled, &diff) {
                 report.push_str(&board::only_merged(&files));
                 diff = crate::proof::only_files(&diff, &files);
             }
@@ -2055,6 +2056,7 @@ Then stop."
                 }
                 match (&result, change) {
                     (Err(crate::land::Stuck::Conflict(files)), Some(c)) if concerns.is_none() => crate::proof::settle(&settled, &c, files),
+                    (Err(crate::land::Stuck::Checks(_)), Some(c)) if concerns.is_none() => crate::proof::settle(&settled, &c, &[]),
                     _ => drop(std::fs::remove_file(&settled)),
                 }
                 if prs.len() > 1 {
