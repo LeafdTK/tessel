@@ -144,7 +144,7 @@ pub async fn run(ws: &Path, command: &str, against: Option<&Against<'_>>, change
         return v;
     }
     let named = failed.iter().all(|t| file_of(t).is_some());
-    let narrow = named.then(|| tessel_proto::shell::only(command, &files(&failed))).flatten();
+    let narrow = named.then(|| tessel_proto::shell::only_here(command, ws, &files(&failed))).flatten();
     if narrow.is_none() && v.ms > RERUN_MS {
         return v;
     }

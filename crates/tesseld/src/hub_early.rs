@@ -25,7 +25,7 @@ impl Hub {
         let root = live.state.meta.worktree.as_ref().map_or_else(|| ws.clone(), |w| std::path::PathBuf::from(&w.repo));
         let (tx, no_comments) = (self.tx.clone(), self.settings.no_comments);
         let job = tokio::spawn(async move {
-            let text = crate::proof::so_far(&ws, &root, no_comments, now_ms()).await.so_far();
+            let text = crate::proof::so_far(&ws, &root, no_comments, now_ms(), crate::proof::QUICK).await.so_far();
             let _ = tx.send(HubMsg::Reply { client, id, result: Ok(Response::Said { text }) });
         });
         let jobs = self.proof_jobs.entry(session).or_default();

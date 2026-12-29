@@ -849,7 +849,7 @@ pub async fn serve() -> anyhow::Result<()> {
                 // a backstop: one call never holds up every call after it (they're answered in turn).
                 // waiting on a terminal may take as long as it was asked to.
                 let asked = args.get("timeout").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 3600.0);
-                let limit = if name == "tessel_prove" { Duration::from_secs(45 * 60) } else if name == "tessel_ask" { Duration::from_secs(24 * 3600) } else { Duration::from_secs_f64(150f64.max(asked + 30.0)) };
+                let limit = if name == "tessel_prove" { Duration::from_secs(if on_a_task() { 12 * 60 } else { 45 * 60 }) } else if name == "tessel_ask" { Duration::from_secs(24 * 3600) } else { Duration::from_secs_f64(150f64.max(asked + 30.0)) };
                 let token = params.get("_meta").and_then(|m| m.get("progressToken")).cloned();
                 let waited = {
                     let call = tokio::time::timeout(limit, server.call(&name, &args));

@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 pub struct Read {
     pub pieces: Vec<Vec<String>>,
     pub whole: bool,
@@ -241,6 +243,114 @@ pub fn only(command: &str, specs: &[String]) -> Option<String> {
     Some(format!("{} {}", command.trim_end(), quoted.join(" ")))
 }
 
+struct Script {
+    name: String,
+    package: Option<String>,
+    folder: Option<String>,
+}
+
+fn scripts_in(command: &str) -> Vec<Script> {
+    let mut folder = None;
+    let mut out = Vec::new();
+    for p in read_shell(&without_documents(command)).pieces {
+        if p[0] == "cd" {
+            folder = p.get(1).cloned();
+        } else {
+            out.extend(script_in(&p, folder.clone()));
+        }
+    }
+    out
+}
+
+fn script_in(piece: &[String], folder: Option<String>) -> Option<Script> {
+    let words = bare(piece).to_vec();
+    if !MANAGERS[..4].contains(&plain(words.first()?).as_str()) {
+        return None;
+    }
+    let after = |flags: &[&str]| words.iter().position(|w| flags.contains(&w.as_str())).and_then(|i| words.get(i + 1)).cloned();
+    let mut said = positionals(&words[1..]).into_iter();
+    let mut name = said.next()?;
+    if matches!(name.as_str(), "run" | "run-script" | "workspace") {
+        name = said.next()?;
+    }
+    let package = after(&["--filter", "-F", "--workspace", "-w"]).or_else(|| words.iter().find_map(|w| w.strip_prefix("--filter=")).map(str::to_owned));
+    Some(Script { name: name.clone(), package, folder: after(&["-C", "--dir", "--prefix", "--cwd"]).or(folder) })
+}
+
+fn packages(dir: &Path, deep: usize, out: &mut Vec<PathBuf>) {
+    if dir.join("package.json").is_file() {
+        out.push(dir.to_owned());
+    }
+    if deep == 0 {
+        return;
+    }
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') && name != "node_modules" && name != "target" && e.file_type().is_ok_and(|t| t.is_dir()) {
+            packages(&e.path(), deep - 1, out);
+        }
+    }
+}
+
+fn top(dir: &Path) -> PathBuf {
+    dir.ancestors().find(|d| d.join(".git").exists()).unwrap_or(dir).to_owned()
+}
+
+fn browser_command(command: &str, dir: &Path) -> Option<(Script, String)> {
+    scripts_in(command).into_iter().find_map(|s| browser_body(s, dir))
+}
+
+fn browser_body(script: Script, dir: &Path) -> Option<(Script, String)> {
+    let read = |at: &Path| std::fs::read(at.join("package.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let found = match (&script.package, &script.folder) {
+        (Some(p), _) => {
+            let mut all = Vec::new();
+            packages(&top(dir), 3, &mut all);
+            let p = p.trim_start_matches("./").trim_end_matches('/');
+            all.into_iter().find_map(|at| read(&at).filter(|v| v["name"] == *p || at.ends_with(p)))
+        }
+        (None, Some(f)) => read(&dir.join(f)),
+        (None, None) => read(dir),
+    }?;
+    let body = found["scripts"][&script.name].as_str()?.to_owned();
+    read_shell(&body).pieces.iter().any(|p| suite_args(p).is_some()).then_some((script, body))
+}
+
+pub fn browser_script_here(command: &str, dir: &Path) -> bool {
+    browser_command(command, dir).is_some()
+}
+
+pub fn only_here(command: &str, dir: &Path, specs: &[String]) -> Option<String> {
+    if specs.is_empty() {
+        return None;
+    }
+    if let Some(c) = only(command, specs) {
+        return Some(c);
+    }
+    let (script, body) = browser_command(command, dir)?;
+    let words = read_shell(&body).pieces.pop()?;
+    let args = suite_args(&words)?;
+    if plain(bare(&words).first()?) != "playwright" {
+        return None;
+    }
+    let files = positionals(args);
+    let flags: Vec<&String> = args.iter().filter(|a| !files.iter().any(|f| std::ptr::eq(*f, *a))).collect();
+    let (before, _) = command.rsplit_once(&format!(" {}", script.name))?;
+    let before = before.trim_end().strip_suffix(" run").unwrap_or(before.trim_end());
+    let quoted = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    if !plain(before.rsplit([' ', '\n']).find(|w| MANAGERS[..4].contains(&plain(w).as_str()))?).eq("pnpm") {
+        return None;
+    }
+    let mut out = format!("{before} exec playwright test");
+    for f in flags {
+        out.push_str(&format!(" {}", quoted(f)));
+    }
+    for s in specs {
+        out.push_str(&format!(" {}", quoted(s)));
+    }
+    Some(out)
+}
+
 fn seconds(words: &[String]) -> f64 {
     words
         .iter()
@@ -286,6 +396,28 @@ pub fn suite_is_its_job(spec: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_that_runs_a_browser_is_known_by_what_it_does_not_by_its_name() {
+        let dir = std::env::temp_dir().join(format!("tessel-scripts-{}", std::process::id()));
+        let docs = dir.join("apps/ui-docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"name": "all", "scripts": {"lint": "eslint .", "check": "playwright test"}}"#).unwrap();
+        std::fs::write(docs.join("package.json"), r#"{"name": "@x/docs", "scripts": {"test:sweeps": "playwright test --no-deps tests/cards.spec.ts tests/layout.spec.ts", "test": "vitest run", "test:contrast": "playwright test contrast.spec.ts"}}"#).unwrap();
+        let sweeps = "PORT=${P:-1} C=$(command -v chromium || true) pnpm --filter ui-docs test:sweeps";
+        for yes in [sweeps, "pnpm --filter @x/docs run test:contrast --shard=1/2", "cd apps/ui-docs && pnpm test:sweeps", "pnpm check", "pnpm -C apps/ui-docs test:contrast 2>&1 | tail"] {
+            assert!(browser_script_here(yes, &dir), "{yes}");
+        }
+        for no in ["pnpm lint", "pnpm --filter ui-docs test", "pnpm --filter gone test:sweeps", "cargo test", "pnpm install --frozen-lockfile"] {
+            assert!(!browser_script_here(no, &dir), "{no}");
+        }
+        assert!(browser_script_here(sweeps, &docs), "from inside a package too");
+        assert_eq!(only_here(sweeps, &dir, &["layout.spec.ts".into()]).unwrap(), "PORT=${P:-1} C=$(command -v chromium || true) pnpm --filter ui-docs exec playwright test '--no-deps' 'layout.spec.ts'");
+        assert_eq!(only_here("pnpm --filter @x/docs run test:contrast --shard=1/2", &dir, &["contrast.spec.ts".into()]).unwrap(), "pnpm --filter @x/docs exec playwright test 'contrast.spec.ts'");
+        assert_eq!(only_here("pnpm lint", &dir, &["a.spec.ts".into()]), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_whole_browser_suite_is_too_much_and_the_specs_of_a_change_are_not() {

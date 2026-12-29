@@ -430,8 +430,8 @@ pub async fn fail_before(ws: &Path, base: &str, tests: &[String], commands: &[St
     })
 }
 
-pub fn for_the_change(verify: &[String], paths: &[String]) -> (Vec<String>, Vec<String>) {
-    let (suites, mut now): (Vec<String>, Vec<String>) = verify.iter().cloned().partition(|c| tessel_proto::shell::browser_suite(c));
+pub fn for_the_change(ws: &Path, verify: &[String], paths: &[String]) -> (Vec<String>, Vec<String>) {
+    let (suites, mut now): (Vec<String>, Vec<String>) = verify.iter().cloned().partition(|c| tessel_proto::shell::browser_suite(c) || tessel_proto::shell::browser_script_here(c, ws));
     let specs: Vec<&String> = paths.iter().filter(|p| is_test(p) && [".ts", ".tsx", ".js", ".mjs", ".jsx"].iter().any(|e| p.ends_with(e)) && !p.ends_with(".test.ts") && !p.contains(".config.")).collect();
     for suite in &suites {
         let package = package_of(suite);
@@ -459,7 +459,10 @@ fn package_of(command: &str) -> Option<String> {
 
 const NOT_THERE: &str = "No tests found";
 
-pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64) -> Proof {
+pub const QUICK: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+pub const CUT: &str = "didn't fit in a quick check";
+
+pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64, within: std::time::Duration) -> Proof {
     let mut p = Proof { started_ms, ..Default::default() };
     let change = match change(ws).await {
         Ok(c) => c,
@@ -480,14 +483,20 @@ pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64) 
     rules.retain(|r| crate::rules::applies(&r.paths, &change.paths));
     p.findings = matched(&rules, &change);
     p.findings.extend(removed_tests(&change));
-    let (now, suites) = for_the_change(&crate::rules::at_landing(root, ws).verify, &change.paths);
+    let (now, suites) = for_the_change(ws, &crate::rules::at_landing(root, ws).verify, &change.paths);
+    let until = Instant::now() + within;
+    let mut cut = Vec::new();
     for command in now {
-        let v = crate::surely::run(ws, &command, None, &change.paths).await;
-        if v.ok || !v.output.contains(NOT_THERE) {
-            p.verify.push(v);
+        let left = until.saturating_duration_since(Instant::now());
+        let ran = if left.is_zero() { None } else { tokio::time::timeout(left, run_check(ws, &command, None)).await.ok() };
+        match ran {
+            Some(v) if v.ok || !v.output.contains(NOT_THERE) => p.verify.push(v),
+            Some(_) => {}
+            None => cut.push(Verified { command, ok: true, output: CUT.into(), ms: 0, rule: None }),
         }
     }
     p.later = suites.into_iter().map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }).collect();
+    p.later.extend(cut);
     p
 }
 
@@ -499,12 +508,29 @@ pub async fn run_with(ws: &Path, command: &str, rule: Option<String>, env: &[(&s
     Verified { rule, ..run_whole(ws, command, env).await.0 }
 }
 
+struct Group(Option<i32>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            unsafe { libc::killpg(pid, libc::SIGKILL) };
+        }
+    }
+}
+
 pub async fn run_whole(ws: &Path, command: &str, env: &[(&str, &str)]) -> (Verified, String) {
     let start = Instant::now();
     let shared = crate::worktree::shared_build(ws, &crate::board::repo_root(ws));
     let mut cmd = tokio::process::Command::new("sh");
-    cmd.args(["-c", command]).current_dir(ws).env("PYTHONDONTWRITEBYTECODE", "1").envs(shared).envs(env.iter().copied()).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let (ok, all) = match tokio::time::timeout(std::time::Duration::from_secs(20 * 60), cmd.output()).await {
+    cmd.args(["-c", command]).current_dir(ws).env("PYTHONDONTWRITEBYTECODE", "1").envs(shared).envs(env.iter().copied()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).process_group(0).kill_on_drop(true);
+    let ran = async {
+        let child = cmd.spawn()?;
+        let mut whole = Group(child.id().map(|p| p as i32));
+        let out = child.wait_with_output().await;
+        whole.0 = None;
+        out
+    };
+    let (ok, all) = match tokio::time::timeout(std::time::Duration::from_secs(20 * 60), ran).await {
         Ok(Ok(o)) => {
             let mut all = String::from_utf8_lossy(&o.stdout).into_owned();
             all.push_str(&String::from_utf8_lossy(&o.stderr));
@@ -1154,7 +1180,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     }
     if lab.is_none() && places.suites_last {
         let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
-        let (now, suites) = for_the_change(&mine, &change.paths);
+        let (now, suites) = for_the_change(&ws, &mine, &change.paths);
         if suites.len() < mine.len() {
             commands.extend(now.into_iter().filter(|c| !mine.contains(c)).map(|c| (c, None)));
             let known: Vec<String> = p.later.iter().map(|v| v.command.clone()).collect();
@@ -1610,15 +1636,37 @@ mod tests {
 
     #[test]
     fn a_step_is_checked_by_the_quick_checks_and_its_own_specs_and_the_suites_wait() {
+        let ws = Path::new("/nowhere");
         let verify = ["pnpm lint", "pnpm --filter ui test", "PORT=${P:-1} pnpm --filter ui-docs test:e2e", "LOOK=off pnpm --filter frontend test:look"].map(str::to_owned);
         let paths = |p: &[&str]| p.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
-        let (now, later) = for_the_change(&verify, &paths(&["apps/ui-docs/tests/motion.spec.ts", "apps/ui-docs/src/a.svelte", "packages/ui/test/motion.test.ts"]));
+        let (now, later) = for_the_change(ws, &verify, &paths(&["apps/ui-docs/tests/motion.spec.ts", "apps/ui-docs/src/a.svelte", "packages/ui/test/motion.test.ts"]));
         assert_eq!(now, ["pnpm lint", "pnpm --filter ui test", "PORT=${P:-1} pnpm --filter ui-docs test:e2e 'motion.spec.ts'"]);
         assert_eq!(later, verify[2..]);
-        assert_eq!(for_the_change(&verify, &paths(&["src/a.rs"])).0, verify[..2]);
-        assert_eq!(for_the_change(&verify[..2], &[]), (verify[..2].to_vec(), vec![]));
+        assert_eq!(for_the_change(ws, &verify, &paths(&["src/a.rs"])).0, verify[..2]);
+        assert_eq!(for_the_change(ws, &verify[..2], &[]), (verify[..2].to_vec(), vec![]));
         let one = ["cd web && npx playwright test".to_owned()];
-        assert_eq!(for_the_change(&one, &paths(&["web/tests/a.spec.ts", "other/b.spec.ts"])).0, ["cd web && npx playwright test 'a.spec.ts'"]);
+        assert_eq!(for_the_change(ws, &one, &paths(&["web/tests/a.spec.ts", "other/b.spec.ts"])).0, ["cd web && npx playwright test 'a.spec.ts'"]);
+    }
+
+    #[tokio::test]
+    async fn a_quick_check_stops_at_its_limit_with_everything_it_started_and_says_what_it_left_out() {
+        let d = tempfile::tempdir().unwrap();
+        let ws = d.path();
+        std::fs::create_dir_all(ws.join(".tessel")).unwrap();
+        std::fs::write(ws.join(".tessel/settings.toml"), "[proof]\nverify = [\"true\", \"sh slow.sh\", \"echo never\"]\n").unwrap();
+        std::fs::write(ws.join("slow.sh"), "(sleep 2; touch late) &\nsleep 30\n").unwrap();
+        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["config", "commit.gpgsign", "false"], &["add", "-A"], &["commit", "-qm", "feat: start"], &["checkout", "-qb", "work"]] {
+            crate::board::git(ws, a).unwrap();
+        }
+        std::fs::write(ws.join("a.rs"), "x\n").unwrap();
+        let began = Instant::now();
+        let p = so_far(ws, ws, false, 0, std::time::Duration::from_millis(700)).await;
+        assert!(began.elapsed().as_secs() < 5);
+        assert_eq!(p.verify.iter().map(|v| (v.command.as_str(), v.ok)).collect::<Vec<_>>(), [("true", true)]);
+        assert_eq!(p.later.iter().map(|v| v.command.as_str()).collect::<Vec<_>>(), ["sh slow.sh", "echo never"]);
+        assert!(p.so_far().contains("sh slow.sh (didn't fit in a quick check: tessel runs it after you stop)"), "{}", p.so_far());
+        tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+        assert!(!ws.join("late").exists(), "nothing it started goes on without it");
     }
 
     #[test]

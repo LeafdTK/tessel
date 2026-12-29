@@ -112,6 +112,16 @@ fn a_step_is_stopped_before_it_runs_a_whole_browser_suite_and_told_what_to_run()
     assert!(ask(json!({"command": "node look.mjs", "run_in_background": true})).contains("deny"));
     assert_eq!(ask(json!({"command": "npx playwright test a.spec.ts"})), "");
     assert_eq!(ask(json!({"command": "sleep 90", "run_in_background": true})), "");
+    let dir = std::env::temp_dir().join(format!("tessel-sweeps-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("package.json"), r#"{"scripts": {"sweeps": "playwright test a.spec.ts b.spec.ts", "test": "vitest run"}}"#).unwrap();
+    let there = |command: &str| {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_tesselctl")).arg("too-much").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(json!({"cwd": dir, "tool_input": {"command": command}}).to_string().as_bytes()).unwrap();
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    assert!(there("pnpm sweeps > /tmp/out 2>&1").contains("deny") && there("pnpm test").is_empty(), "a script is known by what it runs");
+    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(ask(json!({})), "", "what it can't read, it lets through");
 }
 

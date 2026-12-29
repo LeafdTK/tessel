@@ -287,7 +287,7 @@ impl Proof {
             }
         }
         for v in &self.later {
-            let why = if v.ms == 0 { "all of it runs right before this lands" } else { "slow and passed last time: it runs once more, right before this lands" };
+            let why = if !v.output.is_empty() { &*format!("{}: tessel runs it after you stop", v.output) } else if v.ms == 0 { "all of it runs right before this lands" } else { "slow and passed last time: it runs once more, right before this lands" };
             out.push_str(&format!("· {} ({why})\n", v.command));
         }
         for t in &self.tried {
