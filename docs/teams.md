@@ -89,6 +89,12 @@ is about 5 hours whatever the work is.
   is put on top of it first. A conflict goes to its agent before anyone reads or
   tests the change. If one comes up after approval, the reviewer reads only the
   merged files.
+- **Heavy checks run side by side on helper boxes.** Browser suites go to up to
+  8 boxes made from the project's warm image. Tessel learns how long each suite
+  takes and cuts the long ones into pieces. A failure on a helper is run again
+  in the task's own box, just the tests that failed, before anything is blamed.
+  When no helper can be had, everything runs in the task's own box. Only the hub
+  can report what a helper found, never an agent.
 - **Workers start warm.** A repo's first worker starts building a warm image:
   - fork the repo's image;
   - fetch main;
