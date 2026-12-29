@@ -157,6 +157,7 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
     let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
     let links: Links = Arc::default();
     let mut watching: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
+    let mut retiring: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
     tokio::spawn(async move {
         while let Some(cmd) = rx.recv().await {
             match cmd {
@@ -169,7 +170,11 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                         before_ends(&before).await;
                     }
                     links.lock().unwrap().remove(&worker);
+                    let leaving = retiring.remove(&worker);
                     let watch = tokio::spawn(async move {
+                        if let Some(l) = leaving {
+                            let _ = l.await;
+                        }
                         match place(&home, &task, &image, vcpus).await {
                             Ok(remote) => {
                                 let at = Placement { worker: worker_name(&task.id), remote, notes_before, repo: task.repo.clone() };
@@ -249,7 +254,9 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                     if let Some(k) = &keep {
                         KEEPING.lock().unwrap().insert(k.task.clone(), Kept::Copying);
                     }
-                    tokio::spawn(async move {
+                    retiring.retain(|_, r| !r.is_finished());
+                    let name = worker.clone();
+                    let leaves = tokio::spawn(async move {
                         if let Some(k) = keep {
                             keep_work(&home, &worker, &k, &hub).await;
                         }
@@ -257,6 +264,7 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
                             eprintln!("tesseld: retiring {worker}: {e:#}");
                         }
                     });
+                    retiring.insert(name, leaves);
                 }
             }
         }
@@ -807,7 +815,16 @@ async fn retire(home: &Path, worker: &str) -> anyhow::Result<()> {
     })?
     .unwrap_or(Sandbox { name: worker.to_owned(), team: None, project: None, vcpus: 1, path: None, persistent: false, image: None });
     let _ = std::fs::remove_file(home.join("remote").join(format!("{worker}.token")));
-    Account::load(home, &sb)?.remove(&sb.name).await
+    let acct = Account::load(home, &sb)?;
+    match acct.spent(&sb.name).await {
+        Ok(s) if s.hours > 0.0 => {
+            use std::io::Write as _;
+            let line = serde_json::json!({"worker": sb.name, "ended_ms": crate::hub::now_ms(), "hours": s.hours, "cpu_hours": s.cpu_hours, "vcpus": s.vcpus, "usd": s.usd()});
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(home.join("boxes.jsonl")).and_then(|mut f| writeln!(f, "{line}"));
+        }
+        _ => {}
+    }
+    acct.remove(&sb.name).await
 }
 
 const WARM_FOR: Duration = Duration::from_secs(60 * 60);

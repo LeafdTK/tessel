@@ -61,6 +61,43 @@ fn based(mut body: Value, image: Option<&str>) -> Value {
     body
 }
 
+pub const SNAPSHOTS_KEPT: usize = 2;
+
+fn thrifty(mut body: Value) -> Value {
+    if body["persistent"] == json!(true) {
+        body["keepLastSnapshots"] = json!({"count": SNAPSHOTS_KEPT});
+    }
+    body
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Snapshot {
+    pub id: String,
+    pub bytes: u64,
+    pub created_ms: u64,
+}
+
+pub fn older(mut all: Vec<Snapshot>, current: &str, keep: usize) -> Vec<Snapshot> {
+    all.sort_by_key(|s| std::cmp::Reverse(s.created_ms));
+    all.into_iter().skip(keep.max(1)).filter(|s| s.id != current).collect()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spent {
+    pub hours: f64,
+    pub cpu_hours: f64,
+    pub vcpus: u32,
+}
+
+impl Spent {
+    pub fn usd(&self) -> f64 {
+        self.hours * f64::from(self.vcpus) * 2.0 * MEMORY_GB_HOUR + self.cpu_hours * CPU_HOUR
+    }
+}
+
+const MEMORY_GB_HOUR: f64 = 0.0212;
+const CPU_HOUR: f64 = 0.128;
+
 fn two() -> u32 {
     2
 }
@@ -336,6 +373,52 @@ impl Account {
         }
     }
 
+    pub async fn snapshots(&self, name: &str) -> anyhow::Result<Vec<Snapshot>> {
+        let (mut out, mut cursor) = (Vec::new(), String::new());
+        for _ in 0..40 {
+            let v = self.api("GET", &format!("/v2/sandboxes/snapshots?project={}&name={name}&limit=50{cursor}", self.project), None).await?;
+            for s in v["snapshots"].as_array().into_iter().flatten().filter(|s| s["status"] == "created") {
+                out.push(Snapshot { id: s["id"].as_str().unwrap_or_default().to_owned(), bytes: s["sizeBytes"].as_u64().unwrap_or(0), created_ms: s["createdAt"].as_u64().unwrap_or(0) });
+            }
+            match v["pagination"]["next"].as_str().filter(|n| !n.is_empty()) {
+                Some(n) => cursor = format!("&cursor={n}"),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn keep_only(&self, name: &str, keep: usize) -> anyhow::Result<(usize, u64)> {
+        let current = self.snapshot_of(name).await?;
+        let old = older(self.snapshots(name).await?, &current, keep);
+        let mut gone = (0, 0);
+        for s in old {
+            self.api("DELETE", &format!("/v2/sandboxes/snapshots/{}", s.id), None).await?;
+            gone = (gone.0 + 1, gone.1 + s.bytes);
+        }
+        self.api("PATCH", &format!("/v2/sandboxes/{name}?projectId={}", self.project), Some(json!({"keepLastSnapshots": {"count": keep.clamp(1, 10)}}))).await?;
+        Ok(gone)
+    }
+
+    pub async fn spent(&self, name: &str) -> anyhow::Result<Spent> {
+        let at = format!("/v2/sandboxes/{name}?projectId={}", self.project);
+        let mut v = self.api("GET", &at, None).await?;
+        if v["sandbox"]["status"] == "running"
+            && let Some(id) = v["session"]["id"].as_str()
+        {
+            self.stop(id).await?;
+        }
+        for _ in 0..30 {
+            if v["sandbox"]["status"] == "stopped" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            v = self.api("GET", &at, None).await?;
+        }
+        let hours = |k: &str| v["sandbox"][k].as_f64().unwrap_or(0.0) / 3_600_000.0;
+        Ok(Spent { hours: hours("totalDurationMs"), cpu_hours: hours("totalActiveCpuDurationMs"), vcpus: v["sandbox"]["vcpus"].as_u64().unwrap_or(0) as u32 })
+    }
+
     pub async fn snapshot_of(&self, name: &str) -> anyhow::Result<String> {
         let v = self.api("GET", &format!("/v2/sandboxes/{name}?projectId={}", self.project), None).await?;
         v["sandbox"]["currentSnapshotId"].as_str().map(str::to_owned).with_context(|| format!("{name} has no snapshot yet (stop it once so vercel takes one)"))
@@ -354,7 +437,7 @@ impl Account {
             .api(
                 "POST",
                 "/v2/sandboxes",
-                Some(json!({
+                Some(thrifty(json!({
                     "name": name,
                     "projectId": self.project,
                     "ports": published(),
@@ -363,7 +446,7 @@ impl Account {
                     "resources": {"vcpus": vcpus, "memory": vcpus * 2048},
                     "persistent": persistent,
                     "source": {"type": "snapshot", "snapshotId": snapshot},
-                })),
+                }))),
             )
             .await?;
         session_of(&v)
@@ -404,7 +487,7 @@ impl Account {
                 sb.image.as_deref(),
             )
         };
-        let v = self.api("POST", "/v2/sandboxes", Some(body(LEASE.as_millis() as u64))).await?;
+        let v = self.api("POST", "/v2/sandboxes", Some(thrifty(body(LEASE.as_millis() as u64)))).await?;
         session_of(&v)
     }
 
@@ -932,6 +1015,19 @@ pub async fn tailnet(home: &Path, host: &Host, authkey: &str, kubeconfig: Option
     Ok(format!("{name} is on your tailnet as {ip}"))
 }
 
+pub async fn snapshots(home: &Path, host: &Host, keep: Option<usize>) -> anyhow::Result<String> {
+    let sb = host.vercel.clone().context("it isn't a vercel sandbox")?;
+    let acct = Account::load(home, &sb)?;
+    let gb = |bytes: u64| bytes as f64 / 1e9;
+    if let Some(keep) = keep {
+        let (n, bytes) = acct.keep_only(&sb.name, keep).await?;
+        return Ok(format!("{}: deleted {n} old snapshots ({:.0} GB, about ${:.0} a month), and it keeps the newest {} from now on", sb.name, gb(bytes), gb(bytes) * 0.08, keep.clamp(1, 10)));
+    }
+    let all = acct.snapshots(&sb.name).await?;
+    let bytes: u64 = all.iter().map(|s| s.bytes).sum();
+    Ok(format!("{}: {} snapshots, {:.0} GB, about ${:.0} a month", sb.name, all.len(), gb(bytes), gb(bytes) * 0.08))
+}
+
 /// stop the host's sandbox now (it would by itself, soon after nothing shows it).
 pub async fn stop(home: &Path, host: &Host) -> anyhow::Result<bool> {
     let sb = host.vercel.clone().context("it isn't a vercel sandbox")?;
@@ -1140,5 +1236,23 @@ mod headers_tests {
         let left = ["tessel-vercel-12", "tessel-vercel-notes", "other"].map(|d| tmp.join(d).exists());
         std::fs::remove_dir_all(&tmp).unwrap();
         assert_eq!(left, [false, true, true]);
+    }
+}
+
+#[cfg(test)]
+mod kept {
+    use super::*;
+
+    #[test]
+    fn a_box_keeps_its_newest_snapshots_and_never_loses_the_one_it_starts_from() {
+        let s = |id: &str, at: u64| Snapshot { id: id.into(), bytes: 1, created_ms: at };
+        let all = vec![s("a", 1), s("d", 4), s("b", 2), s("c", 3)];
+        let gone = |current: &str, keep: usize| older(all.clone(), current, keep).into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(gone("d", 2), ["b", "a"]);
+        assert_eq!(gone("a", 2), ["b"]);
+        assert_eq!(gone("d", 0), ["c", "b", "a"], "one always stays");
+        assert_eq!(thrifty(json!({"persistent": true}))["keepLastSnapshots"]["count"], 2);
+        assert!(thrifty(json!({"persistent": false}))["keepLastSnapshots"].is_null());
+        assert!((Spent { hours: 10.0, cpu_hours: 5.0, vcpus: 8 }.usd() - 4.032).abs() < 1e-9);
     }
 }

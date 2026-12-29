@@ -326,6 +326,16 @@ pub async fn host(home: &Path, args: &mut Args, json: bool) -> anyhow::Result<()
             }
             Ok(())
         }
+        "snapshots" => {
+            let which = args.next("which host")?;
+            let keep = match args.rest.iter().position(|a| a == "--keep") {
+                Some(i) => Some(args.rest.get(i + 1).and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=10).contains(n)).context("--keep takes a number from 1 to 10")?),
+                None => None,
+            };
+            let host = hosts.find(&which).with_context(|| format!("no host {which}"))?.clone();
+            println!("{}", tessel_remote::vercel::snapshots(home, &host, keep).await?);
+            Ok(())
+        }
         "stop" => {
             let which = args.next("which host")?;
             let host = hosts.find(&which).with_context(|| format!("no host {which}"))?.clone();
