@@ -37,6 +37,28 @@ pub struct Away {
     began: tokio::time::Instant,
     ran: HashMap<String, CheckRan>,
     heavy: Vec<String>,
+    halves: HashMap<String, Vec<String>>,
+}
+
+fn half(command: &str) -> Option<(String, usize, usize)> {
+    let (whole, shard) = command.trim_end().rsplit_once(" --shard=")?;
+    let (i, n) = shard.split_once('/')?;
+    Some((whole.to_owned(), i.parse().ok()?, n.parse().ok()?))
+}
+
+fn made_whole(commands: &[String]) -> HashMap<String, Vec<String>> {
+    let mut all: HashMap<String, Vec<(usize, usize, String)>> = HashMap::new();
+    for c in commands {
+        if let Some((whole, i, n)) = half(c) {
+            all.entry(whole).or_default().push((i, n, c.clone()));
+        }
+    }
+    all.retain(|whole, parts| {
+        parts.sort();
+        let n = parts.len();
+        !commands.contains(whole) && n > 1 && parts.iter().enumerate().all(|(at, (i, of, _))| *i == at + 1 && *of == n)
+    });
+    all.into_iter().map(|(whole, parts)| (whole, parts.into_iter().map(|(_, _, c)| c).collect())).collect()
 }
 
 async fn git(ws: &Path, args: &[&str]) -> Option<String> {
@@ -63,7 +85,11 @@ impl Helpers {
     }
 
     pub async fn start(&self, ws: &Path, root: &Path, commands: &[String]) -> Option<Away> {
-        let heavy = heavy(ws, commands);
+        let halves = made_whole(commands);
+        let mut asked: Vec<String> = commands.iter().filter(|c| !halves.values().flatten().any(|h| h == *c)).cloned().collect();
+        asked.extend(halves.keys().cloned());
+        let heavy = heavy(ws, &asked);
+        let halves: HashMap<String, Vec<String>> = halves.into_iter().filter(|(whole, _)| heavy.iter().any(|h| h.command == *whole)).collect();
         if heavy.is_empty() || !git(ws, &["status", "--porcelain"]).await?.is_empty() {
             return None;
         }
@@ -81,7 +107,7 @@ impl Helpers {
             first: commands.iter().filter(|c| crate::surely::installs(c)).cloned().collect(),
             heavy: heavy.clone(),
         };
-        let away = Away { id, ws: ws.to_owned(), at, hub: self.hub.clone(), answers, taken: false, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: heavy.into_iter().map(|h| h.command).collect() };
+        let away = Away { id, ws: ws.to_owned(), at, hub: self.hub.clone(), answers, taken: false, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: heavy.into_iter().flat_map(|h| halves.get(&h.command).cloned().unwrap_or_else(|| vec![h.command])).collect(), halves };
         self.hub.send(HubMsg::ChecksAsk { ask, answers: tx }).ok()?;
         Some(away)
     }
@@ -109,7 +135,9 @@ impl Away {
             match tokio::time::timeout_at(until, self.answers.recv()).await {
                 Ok(Some(Answer::Taken)) => self.taken = true,
                 Ok(Some(Answer::Ran(r))) => {
-                    self.ran.insert(r.command.clone(), r);
+                    for command in self.halves.get(&r.command).cloned().unwrap_or_else(|| vec![r.command.clone()]) {
+                        self.ran.insert(command.clone(), CheckRan { command, ..r.clone() });
+                    }
                 }
                 Ok(None) | Err(_) => return Some((first, None)),
             }
@@ -293,7 +321,7 @@ mod tests {
         let (hub, _kept) = mpsc::unbounded_channel();
         let (tx, answers) = mpsc::unbounded_channel();
         let all: Vec<String> = ["a", "b", "c", "light"].map(str::to_owned).to_vec();
-        let mut away = Away { id: "x".into(), ws: "/nowhere".into(), at: "refs/x".into(), hub, answers, taken: false, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: all[..3].to_vec() };
+        let mut away = Away { id: "x".into(), ws: "/nowhere".into(), at: "refs/x".into(), hub, answers, taken: false, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: all[..3].to_vec(), halves: HashMap::new() };
         let ran = |command: &str, ran: bool, ok: bool, output: &str| Answer::Ran(CheckRan { command: command.into(), ran, ok, ms: 1, output: output.into() });
         for a in [Answer::Taken, ran("a", false, false, ""), ran("c", true, false, "test one ... ok\ntest two ... FAILED")] {
             tx.send(a).ok().unwrap();
@@ -307,9 +335,24 @@ mod tests {
         assert!(away.next(&left[2..]).await.is_none(), "nothing left was sent away");
         let (hub, _kept) = mpsc::unbounded_channel();
         let (tx, answers) = mpsc::unbounded_channel();
-        let mut broken = Away { id: "y".into(), ws: "/nowhere".into(), at: "refs/y".into(), hub, answers, taken: true, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: vec!["a".into()] };
+        let mut broken = Away { id: "y".into(), ws: "/nowhere".into(), at: "refs/y".into(), hub, answers, taken: true, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: vec!["a".into()], halves: HashMap::new() };
         tx.send(ran("a", true, false, "chromium: not found")).ok().unwrap();
         assert!(matches!(broken.next(&all).await, Some((_, None))), "a helper that can't run tests at all blames nobody");
+    }
+
+    #[tokio::test]
+    async fn a_check_cut_by_hand_is_sent_as_one_and_answers_for_each_half() {
+        let c = |s: &[&str]| s.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let whole = made_whole(&c(&["pnpm lint", "x test --shard=2/2", "x test --shard=1/2", "y --shard=1/3", "y --shard=3/3", "z --shard=1/1"]));
+        assert_eq!(whole, HashMap::from([("x test".to_owned(), c(&["x test --shard=1/2", "x test --shard=2/2"]))]), "only when every part is there");
+        let (hub, _kept) = mpsc::unbounded_channel();
+        let (tx, answers) = mpsc::unbounded_channel();
+        let halves = c(&["x test --shard=1/2", "x test --shard=2/2"]);
+        let mut away = Away { id: "z".into(), ws: "/nowhere".into(), at: "refs/z".into(), hub, answers, taken: true, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: halves.clone(), halves: whole };
+        tx.send(Answer::Ran(CheckRan { command: "x test".into(), ran: true, ok: true, ms: 9, output: String::new() })).ok().unwrap();
+        for left in [&halves[..], &halves[1..]] {
+            assert!(matches!(away.next(left).await, Some((c, Some((v, _)))) if c == left[0] && v.ok && v.command == left[0]));
+        }
     }
 
     #[test]
