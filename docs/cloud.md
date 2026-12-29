@@ -121,6 +121,16 @@ Answered by seb on 2026-12-12:
 - `tesselctl host keep NAME on|off` makes any sandbox host run without
   the Mac; `tesselctl remote handoff` on a kept box rolls it over now.
 
+## What it costs
+
+- A running sandbox costs $0.0212 per GB of memory per hour (2 GB per vCPU),
+  busy or not, and $0.128 per hour of processor time really used.
+- A sandbox that stops saves its whole disk: $0.08 per GB a month, for 30 days.
+  New ones keep the newest 2. `tesselctl host snapshots HOST` says what one
+  takes up, and `--keep N` deletes the older ones.
+- What each worker cost is added to `~/.tessel/boxes.jsonl` on the hub before
+  it's deleted. Vercel forgets a sandbox once it's gone.
+
 ## What a worker can run (checked 2026-12-21)
 
 Tried on throwaway sandboxes, 4 vCPUs, kernel 6.18.67:

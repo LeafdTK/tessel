@@ -77,7 +77,7 @@ is about 5 hours whatever the work is.
   It checks a running task's changed files too, and a waiting task says which
   one it waits for.
 - **Agents test their change, tessel tests everything.** `tessel_prove` runs what
-  the change touches. Starting the whole suite is stopped with a pointer there.
+  the change touches, in five minutes at most. Starting the whole suite is stopped with a pointer there.
   The whole suite runs right before the merge.
 - **A big step is read twice.** A reviewer looks at the first working version
   while the agent keeps building, and again at the end.
@@ -85,6 +85,10 @@ is about 5 hours whatever the work is.
   change runs twice more, then without the change. If it passes both times, or
   fails the same way without the change, the step goes on and the test gets a fix
   task of its own.
+- **Work is merged before it's checked.** When others landed meanwhile, the work
+  is put on top of it first. A conflict goes to its agent before anyone reads or
+  tests the change. If one comes up after approval, the reviewer reads only the
+  merged files.
 - **Workers start warm.** A repo's first worker starts building a warm image:
   - fork the repo's image;
   - fetch main;
