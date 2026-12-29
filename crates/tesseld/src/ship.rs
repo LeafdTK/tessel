@@ -12,8 +12,8 @@ use std::time::Duration;
 use tessel_proto::ShipStep;
 
 async fn run(program: &str, dir: &Path, args: &[&str], secs: u64) -> Result<String, String> {
-    let mut cmd = tokio::process::Command::new(program).env("GIT_OPTIONAL_LOCKS", "0");
-    cmd.current_dir(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.current_dir(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").env("GH_PROMPT_DISABLED", "1").stdin(std::process::Stdio::null()).kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(secs), cmd.output())
         .await
         .map_err(|_| format!("{program} {} took too long", args.first().unwrap_or(&"")))?
