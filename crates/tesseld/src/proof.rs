@@ -451,6 +451,15 @@ pub async fn fail_before(ws: &Path, base: &str, tests: &[String], commands: &[St
     })
 }
 
+const MOST_SPECS: usize = 8;
+
+fn by_size(c: &Change) -> Vec<String> {
+    let lines = own_lines(&c.diff);
+    let mut paths = c.paths.clone();
+    paths.sort_by_key(|p| std::cmp::Reverse(lines.get(p).map_or(0, |l| l.lines().filter(|l| l.starts_with(['+', '-'])).count())));
+    paths
+}
+
 pub fn for_the_change(ws: &Path, verify: &[String], paths: &[String]) -> (Vec<String>, Vec<String>) {
     let (suites, mut now): (Vec<String>, Vec<String>) = verify.iter().cloned().partition(|c| tessel_proto::shell::browser_suite(c) || tessel_proto::shell::browser_script_here(c, ws));
     let specs: Vec<&String> = paths.iter().filter(|p| is_test(p) && [".ts", ".tsx", ".js", ".mjs", ".jsx"].iter().any(|e| p.ends_with(e)) && !p.ends_with(".test.ts") && !p.contains(".config.")).collect();
@@ -465,7 +474,12 @@ pub fn for_the_change(ws: &Path, verify: &[String], paths: &[String]) -> (Vec<St
             .filter_map(|p| p.rsplit('/').next())
             .filter(|name| name.contains(".spec.") || name.contains(".e2e."))
             .map(str::to_owned)
-            .collect();
+            .fold(Vec::new(), |mut all, name| {
+                if all.len() < MOST_SPECS && !all.contains(&name) {
+                    all.push(name);
+                }
+                all
+            });
         now.extend(tessel_proto::shell::only(suite, &theirs));
     }
     (now, suites)
@@ -504,7 +518,7 @@ pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64, 
     rules.retain(|r| crate::rules::applies(&r.paths, &change.paths));
     p.findings = matched(&rules, &change);
     p.findings.extend(removed_tests(&change));
-    let (now, suites) = for_the_change(ws, &crate::rules::at_landing(root, ws).verify, &change.paths);
+    let (now, suites) = for_the_change(ws, &crate::rules::at_landing(root, ws).verify, &by_size(&change));
     let until = Instant::now() + within;
     let mut cut = Vec::new();
     for command in now {
@@ -1201,7 +1215,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     }
     if lab.is_none() && places.suites_last {
         let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
-        let (now, suites) = for_the_change(&ws, &mine, &change.paths);
+        let (now, suites) = for_the_change(&ws, &mine, &by_size(&change));
         if suites.len() < mine.len() {
             commands.extend(now.into_iter().filter(|c| !mine.contains(c)).map(|c| (c, None)));
             let known: Vec<String> = p.later.iter().map(|v| v.command.clone()).collect();
@@ -1667,6 +1681,16 @@ mod tests {
         assert_eq!(for_the_change(ws, &verify[..2], &[]), (verify[..2].to_vec(), vec![]));
         let one = ["cd web && npx playwright test".to_owned()];
         assert_eq!(for_the_change(ws, &one, &paths(&["web/tests/a.spec.ts", "other/b.spec.ts"])).0, ["cd web && npx playwright test 'a.spec.ts'"]);
+    }
+
+    #[test]
+    fn a_change_that_touches_every_spec_doesnt_run_the_whole_suite_early() {
+        let file = |name: &str, lines: usize| format!("diff --git a/{name} b/{name}\n@@ -1 +1 @@\n{}", "+x\n".repeat(lines));
+        let names: Vec<String> = (0..12).map(|i| format!("web/tests/s{i}.spec.ts")).chain(["web/e2e/s11.spec.ts".to_owned()]).collect();
+        let c = Change { diff: names.iter().enumerate().map(|(i, n)| file(n, i + 1)).collect(), paths: names, ..Default::default() };
+        let (now, later) = for_the_change(Path::new("/nowhere"), &["cd web && npx playwright test".to_owned()], &by_size(&c));
+        assert_eq!(now, ["cd web && npx playwright test 's11.spec.ts' 's10.spec.ts' 's9.spec.ts' 's8.spec.ts' 's7.spec.ts' 's6.spec.ts' 's5.spec.ts' 's4.spec.ts'"], "what changed most, each once");
+        assert_eq!(later.len(), 1, "all of it still runs before it lands");
     }
 
     #[tokio::test]
