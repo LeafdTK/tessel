@@ -373,6 +373,19 @@ impl Account {
         }
     }
 
+    pub async fn named(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+        let (mut out, mut cursor) = (Vec::new(), String::new());
+        for _ in 0..10 {
+            let v = self.api("GET", &format!("/v2/sandboxes?project={}&namePrefix={prefix}&sortBy=name&limit=50{cursor}", self.project), None).await?;
+            out.extend(v["sandboxes"].as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(str::to_owned)));
+            match v["pagination"]["next"].as_str().filter(|n| !n.is_empty()) {
+                Some(n) => cursor = format!("&cursor={n}"),
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
     pub async fn snapshots(&self, name: &str) -> anyhow::Result<Vec<Snapshot>> {
         let (mut out, mut cursor) = (Vec::new(), String::new());
         for _ in 0..40 {

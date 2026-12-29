@@ -156,6 +156,9 @@ type Links = Arc<Mutex<HashMap<String, Arc<Client>>>>;
 
 pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::UnboundedSender<Cmd> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
+    if config(&home).is_some() && !is_worker(&home) {
+        tokio::spawn(sweep(home.clone()));
+    }
     let links: Links = Arc::default();
     let mut watching: HashMap<String, tokio::task::AbortHandle> = HashMap::new();
     let mut retiring: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
@@ -280,24 +283,52 @@ struct Lent {
 
 impl Lent {
     fn new(home: &Path, name: String) -> Self {
-        BUSY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        LENT.lock().unwrap().insert(name.clone());
         Self { home: home.to_owned(), name }
     }
 }
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        BUSY.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         let (home, name) = (self.home.clone(), self.name.clone());
         tokio::spawn(async move {
             if let Err(e) = write_off(&home, &named(&name)).await {
                 eprintln!("tesseld: removing {name}: {e:#}");
             }
+            LENT.lock().unwrap().remove(&name);
         });
     }
 }
 
-static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LENT: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+const SWEEPS: Duration = Duration::from_secs(20 * 60);
+const SAID_AGAIN: Duration = Duration::from_secs(45);
+
+async fn sweep(home: PathBuf) {
+    if tessel_remote::vercel::Saved::load(&home).me.is_none() {
+        return;
+    }
+    loop {
+        if let Ok(acct) = Account::load(&home, &named("h-"))
+            && let Ok(there) = acct.named(HELPER).await
+        {
+            let gone = strays(&there, &LENT.lock().unwrap());
+            for name in gone {
+                match write_off(&home, &named(&name)).await {
+                    Ok(()) => eprintln!("tesseld: {} removed {name}, which nobody was using", clock()),
+                    Err(e) => eprintln!("tesseld: removing {name}: {e:#}"),
+                }
+            }
+        }
+        tokio::time::sleep(SWEEPS).await;
+    }
+}
+
+const HELPER: &str = "h-";
+
+fn strays(there: &[String], lent: &std::collections::HashSet<String>) -> Vec<String> {
+    there.iter().filter(|n| n.starts_with(HELPER) && n.matches('-').count() == 3 && !lent.contains(*n)).cloned().collect()
+}
 const MOST_BUSY: usize = 24;
 const HELP_FOR: Duration = Duration::from_secs(50 * 60);
 const GLANCE: Duration = Duration::from_secs(6);
@@ -311,13 +342,13 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
     let repo = ask.repo.clone();
     let image = config(&home).and_then(|c| Some((c.image_for(&repo)?, c.vcpus)));
     let took = crate::split::times(&home).remove(&repo).unwrap_or_default();
-    let free = MOST_BUSY.saturating_sub(BUSY.load(std::sync::atomic::Ordering::Relaxed));
+    let free = MOST_BUSY.saturating_sub(LENT.lock().unwrap().len());
     let plan = crate::split::plan(&ask.heavy, &took, crate::split::MOST_BOXES.min(free));
     let ready = image.filter(|_| free > 0 && !plan.is_empty() && !ask.sha.is_empty());
     let said = tell(&links, &worker, Request::ChecksTaken { id: ask.id.clone(), yes: ready.is_some() }).await;
     let Some((image, vcpus)) = ready.filter(|_| said) else { return };
     let short: String = ask.id.chars().take(8).collect();
-    let boxes: Vec<Lent> = (0..plan.len()).map(|n| Lent::new(&home, format!("h-{}-{short}-{n}", worker.trim_start_matches("w-")))).collect();
+    let boxes: Vec<Lent> = (0..plan.len()).map(|n| Lent::new(&home, format!("{HELPER}{}-{short}-{n}", worker.trim_start_matches("w-")))).collect();
     eprintln!("tesseld: {} {worker}: {} checks on {} boxes at {}", clock(), ask.heavy.len(), plan.len(), ask.sha.chars().take(9).collect::<String>());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut going = tokio::task::JoinSet::new();
@@ -471,6 +502,8 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                 let kept = kept_dir(home, task);
                 let files = files_dir(home, task);
                 let mut adopted: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut unsaid: std::collections::HashSet<String> = helping.0.keys().cloned().collect();
+                let heard_by = std::time::Instant::now() + SAID_AGAIN;
                 if let Ok(Ok(Response::Usage { windows, .. })) = tokio::time::timeout(ANSWER, client.request(Request::Usage)).await {
                     let _ = hub.send(HubMsg::Fleet(Heard::Usage { windows }));
                 }
@@ -486,6 +519,14 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                     }
                 }
                 loop {
+                    if !unsaid.is_empty() && std::time::Instant::now() >= heard_by {
+                        for id in unsaid.drain() {
+                            if let Some(h) = helping.0.remove(&id) {
+                                eprintln!("tesseld: {} {}: nobody there waits for its checks any more", clock(), at.worker);
+                                h.abort();
+                            }
+                        }
+                    }
                     let ev = match tokio::time::timeout(HEARTBEAT, c.events.recv()).await {
                         Ok(Some(ev)) => ev,
                         Ok(None) => break,
@@ -498,6 +539,7 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                     let mut t = match ev {
                         Event::TaskUpdated { task } => task,
                         Event::ChecksWanted { ask } => {
+                            unsaid.remove(&ask.id);
                             helping.0.retain(|_, h| !h.is_finished());
                             if helping.0.contains_key(&ask.id) {
                                 let (links, worker) = (links.clone(), at.worker.clone());
@@ -1155,6 +1197,12 @@ TESSEL_HOME="$t" PATH="$t/bin:$HOME/.local/bin:$PATH" "$t/bin/tesselctl" daemon 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_helpers_nobody_uses_are_swept_away() {
+        let there = ["h-t1-aaaaaaaa-0", "h-t1-aaaaaaaa-1", "h-mine", "w-t1", "tessel-hub", "h-a-b"].map(str::to_owned);
+        assert_eq!(strays(&there, &std::collections::HashSet::from(["h-t1-aaaaaaaa-1".to_owned()])), ["h-t1-aaaaaaaa-0"]);
+    }
 
     #[test]
     fn a_worker_is_named_for_its_task_in_what_vercel_takes() {
