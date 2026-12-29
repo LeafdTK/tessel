@@ -366,6 +366,7 @@ async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &Checks
     let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
     let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true, image: None })?;
     let snapshot = snapshot_for(home, &acct, image).await?;
+    acct.remove(name).await?;
     let made = acct.lend(name, vcpus, &snapshot, HELP_FOR).await?;
     let _ = acct.run(&made.id, "sh", &["-c", SWAP], &[]).await;
     let gh = std::fs::read_to_string(home.join("remote").join("gh-token")).unwrap_or_default().trim().to_owned();
@@ -482,7 +483,12 @@ async fn watch(home: &Path, task: &str, at: &Placement, hub: &mpsc::UnboundedSen
                         Event::TaskUpdated { task } => task,
                         Event::ChecksWanted { ask } => {
                             helping.0.retain(|_, h| !h.is_finished());
-                            helping.0.entry(ask.id.clone()).or_insert_with(|| tokio::spawn(help(home.to_owned(), at.worker.clone(), links.clone(), ask)));
+                            if helping.0.contains_key(&ask.id) {
+                                let (links, worker) = (links.clone(), at.worker.clone());
+                                tokio::spawn(async move { tell(&links, &worker, Request::ChecksTaken { id: ask.id, yes: true }).await });
+                            } else {
+                                helping.0.insert(ask.id.clone(), tokio::spawn(help(home.to_owned(), at.worker.clone(), links.clone(), ask)));
+                            }
                             continue;
                         }
                         Event::ChecksOver { id } => {

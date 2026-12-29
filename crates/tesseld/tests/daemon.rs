@@ -4379,6 +4379,19 @@ async fn heavy_checks_run_on_helpers_the_hub_lends_and_here_when_it_cant() {
     assert_eq!(ask.heavy.iter().map(|h| h.command.as_str()).collect::<Vec<_>>(), ["./playwright test", "./more/playwright test"]);
     assert!(ask.setup == "sleep 1" && git(&bare, &["rev-parse", &ask.at]).trim() == ask.sha, "the exact work is where a helper can fetch it");
     hub.request(Request::ChecksTaken { id: ask.id.clone(), yes: true }).await.unwrap();
+    drop((hub, events));
+    let (hub, mut events) = d.client().await;
+    let same = tokio::time::timeout(Duration::from_secs(25), async {
+        loop {
+            if let Some(Event::ChecksWanted { ask }) = events.recv().await {
+                break ask;
+            }
+        }
+    })
+    .await
+    .expect("it asks again once who took it is gone");
+    assert_eq!(same, ask);
+    hub.request(Request::ChecksTaken { id: ask.id.clone(), yes: true }).await.unwrap();
     hub.request(Request::ChecksDone { id: ask.id.clone(), ran: CheckRan { command: "./playwright test".into(), ran: true, ok: true, ms: 5, output: String::new() } }).await.unwrap();
     hub.request(Request::ChecksDone { id: ask.id.clone(), ran: CheckRan { command: "./more/playwright test".into(), ..Default::default() } }).await.unwrap();
     let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
