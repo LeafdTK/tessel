@@ -137,11 +137,11 @@ async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String>
         }
     }
     let Some(onto) = onto else { return Ok(Fresh::Same) };
-    if git(ws, &["merge-base", "--is-ancestor", &onto, "HEAD"]).await.is_ok() {
-        return Ok(Fresh::Same);
-    }
     let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_owned();
     let base = crate::worktree::base_ref(&branch);
+    if git(ws, &["merge-base", "--is-ancestor", &onto, "HEAD"]).await.is_ok() {
+        return on_top(ws, &branch, &base, &onto).await;
+    }
     let started = match git(ws, &["rev-parse", "--verify", "--quiet", &base]).await {
         Ok(b) => b.trim().to_owned(),
         Err(_) => crate::proof::base_of(ws, &main).await.ok_or("it has no base")?.trim().to_owned(),
@@ -167,6 +167,32 @@ async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String>
         return Ok(if files.is_empty() { Fresh::Same } else { Fresh::Conflict(files) });
     }
     git(ws, &["update-ref", &base, &onto]).await?;
+    Ok(Fresh::Moved)
+}
+
+async fn on_top(ws: &Path, branch: &str, base: &str, onto: &str) -> Result<Fresh, String> {
+    let started = git(ws, &["rev-parse", "--verify", "--quiet", base]).await.unwrap_or_default().trim().to_owned();
+    if started.is_empty() && crate::proof::base_of(ws, &crate::ship::main_branch(ws).await).await.is_some_and(|b| b.trim() == onto) {
+        return Ok(Fresh::Same);
+    }
+    if started == onto || (!started.is_empty() && git(ws, &["merge-base", "--is-ancestor", &started, onto]).await.is_err()) {
+        return Ok(Fresh::Same);
+    }
+    let since = format!("{onto}..HEAD");
+    if git(ws, &["rev-list", "--count", "--merges", &since]).await?.trim() != "0" {
+        let own = git(ws, &["log", "--no-merges", "--reverse", "--format=%s", &since]).await?;
+        let subject = own.lines().next().unwrap_or("chore: merge").to_owned();
+        let before = git(ws, &["rev-parse", "HEAD"]).await?.trim().to_owned();
+        git(ws, &["update-ref", &saved_ref(branch), &before]).await?;
+        git(ws, &["reset", "-q", "--soft", onto]).await?;
+        if git(ws, &["diff", "--cached", "--quiet"]).await.is_err()
+            && let Err(e) = git(ws, &["commit", "-q", "-m", &subject]).await
+        {
+            git(ws, &["reset", "-q", "--soft", &before]).await?;
+            return Err(e);
+        }
+    }
+    git(ws, &["update-ref", base, onto]).await?;
     Ok(Fresh::Moved)
 }
 
@@ -632,6 +658,17 @@ mod tests {
         assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Conflict(vec!["a.txt".into()]));
         assert_eq!((sh(&ws, &["rev-parse", "HEAD"]), sh(&ws, &["status", "--porcelain"])), (before, String::new()));
         assert!(conflict_prompt(&root, "main", &["a.txt".into()], false).contains("Run `git rebase main`, resolve"));
+
+        let _ = git(&ws, &["merge", "-q", "main"]).await;
+        std::fs::write(ws.join("a.txt"), "two and three\n").unwrap();
+        sh(&ws, &["commit", "-q", "-am", "chore: merge main"]);
+        assert!(crate::proof::change(&ws).await.unwrap().diff.contains("two and three"));
+        assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Moved);
+        assert_eq!(sh(&ws, &["log", "--format=%s"]), "fix: count to two\nfeat: three\nfeat: b\nfeat: start", "how it was merged is kept, in one commit that can't conflict again");
+        assert_eq!((std::fs::read_to_string(ws.join("a.txt")).unwrap().as_str(), sh(&ws, &["status", "--porcelain"])), ("two and three\n", String::new()));
+        assert_eq!(crate::proof::change(&ws).await.unwrap().paths, ["a.txt"], "what others did isn't its change");
+        assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Same);
+        assert!(matches!(land(backend(), &ws, &root, "Count", &[], Land::Main, None, None, None, None).await, Ok(Landed::Merged { .. })));
     }
 
     #[tokio::test]
