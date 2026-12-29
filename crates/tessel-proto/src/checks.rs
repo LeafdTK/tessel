@@ -6,6 +6,8 @@ pub struct Heavy {
     #[serde(default)]
     pub splits: bool,
     #[serde(default)]
+    pub loose: bool,
+    #[serde(default)]
     pub specs: usize,
 }
 

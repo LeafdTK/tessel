@@ -480,7 +480,7 @@ pub fn for_the_change(ws: &Path, verify: &[String], paths: &[String]) -> (Vec<St
                 }
                 all
             });
-        now.extend(tessel_proto::shell::only(suite, &theirs));
+        now.extend(tessel_proto::shell::only_these(suite, ws, &theirs));
     }
     (now, suites)
 }

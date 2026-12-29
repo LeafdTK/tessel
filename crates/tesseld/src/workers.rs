@@ -273,27 +273,32 @@ pub fn start(home: PathBuf, hub: mpsc::UnboundedSender<HubMsg>) -> mpsc::Unbound
     tx
 }
 
-struct Boxes {
+struct Lent {
     home: PathBuf,
-    names: Vec<String>,
+    name: String,
 }
 
-impl Drop for Boxes {
+impl Lent {
+    fn new(home: &Path, name: String) -> Self {
+        BUSY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { home: home.to_owned(), name }
+    }
+}
+
+impl Drop for Lent {
     fn drop(&mut self) {
-        BUSY.fetch_sub(self.names.len(), std::sync::atomic::Ordering::Relaxed);
-        for name in std::mem::take(&mut self.names) {
-            let home = self.home.clone();
-            tokio::spawn(async move {
-                if let Err(e) = write_off(&home, &named(&name)).await {
-                    eprintln!("tesseld: removing {name}: {e:#}");
-                }
-            });
-        }
+        BUSY.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        let (home, name) = (self.home.clone(), self.name.clone());
+        tokio::spawn(async move {
+            if let Err(e) = write_off(&home, &named(&name)).await {
+                eprintln!("tesseld: removing {name}: {e:#}");
+            }
+        });
     }
 }
 
 static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-const MOST_BUSY: usize = 15;
+const MOST_BUSY: usize = 24;
 const HELP_FOR: Duration = Duration::from_secs(50 * 60);
 const GLANCE: Duration = Duration::from_secs(6);
 const BLIND: u32 = 10;
@@ -312,18 +317,18 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
     let said = tell(&links, &worker, Request::ChecksTaken { id: ask.id.clone(), yes: ready.is_some() }).await;
     let Some((image, vcpus)) = ready.filter(|_| said) else { return };
     let short: String = ask.id.chars().take(8).collect();
-    let boxes = Boxes { home: home.clone(), names: (0..plan.len()).map(|n| format!("h-{}-{short}-{n}", worker.trim_start_matches("w-"))).collect() };
-    BUSY.fetch_add(boxes.names.len(), std::sync::atomic::Ordering::Relaxed);
+    let boxes: Vec<Lent> = (0..plan.len()).map(|n| Lent::new(&home, format!("h-{}-{short}-{n}", worker.trim_start_matches("w-")))).collect();
     eprintln!("tesseld: {worker}: {} checks on {} boxes", ask.heavy.len(), plan.len());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut going = tokio::task::JoinSet::new();
-    for (name, pieces) in boxes.names.iter().cloned().zip(plan.clone()) {
+    for (lent, pieces) in boxes.into_iter().zip(plan.clone()) {
         let (home, ask, image, tx) = (home.clone(), ask.clone(), image.clone(), tx.clone());
         going.spawn(async move {
             let mut left: std::collections::VecDeque<crate::split::Piece> = pieces.into();
-            if let Err(e) = on_a_box(&home, &name, &image, vcpus, &ask, &mut left, &tx).await {
-                eprintln!("tesseld: {name}: {e:#}");
+            if let Err(e) = on_a_box(&home, &lent.name, &image, vcpus, &ask, &mut left, &tx).await {
+                eprintln!("tesseld: {}: {e:#}", lent.name);
             }
+            drop(lent);
             for p in left {
                 let _ = tx.send(CheckRan { command: p.command, ..Default::default() });
             }
@@ -338,12 +343,12 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
             let pieces = plan.iter().flatten().filter(|p| p.command == whole.command).count();
             if ask.heavy.iter().any(|h| h.command == whole.command && h.specs == 0) {
                 crate::split::learn(&mut learned, &whole.command, pieces, sum);
+                crate::split::keep_times(&home, &repo, learned.clone());
             }
         }
         eprintln!("tesseld: {worker}: {} in {} s", if whole.ok { "passed" } else if whole.ran { "failed" } else { "couldn't run" }, whole.ms / 1000);
         tell(&links, &worker, Request::ChecksDone { id: ask.id.clone(), ran: whole }).await;
     }
-    crate::split::keep_times(&home, &repo, learned);
 }
 
 async fn tell(links: &Links, worker: &str, said: Request) -> bool {

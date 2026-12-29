@@ -302,6 +302,38 @@ fn browser_command(command: &str, dir: &Path) -> Option<(Script, String)> {
     scripts_in(command).into_iter().find_map(|s| browser_body(s, dir))
 }
 
+fn package_at(script: &Script, dir: &Path) -> Option<PathBuf> {
+    match (&script.package, &script.folder) {
+        (Some(p), _) => {
+            let mut all = Vec::new();
+            packages(&top(dir), 3, &mut all);
+            let p = p.trim_start_matches("./").trim_end_matches('/');
+            let named = |at: &Path| std::fs::read(at.join("package.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_some_and(|v| v["name"] == *p);
+            all.into_iter().find(|at| named(at) || at.ends_with(p))
+        }
+        (None, Some(f)) => Some(dir.join(f)),
+        (None, None) => Some(dir.to_owned()),
+    }
+}
+
+pub fn deps_only_order(command: &str, dir: &Path) -> bool {
+    if command.contains("--no-deps") {
+        return false;
+    }
+    let Some(at) = scripts_in(command).last().and_then(|s| package_at(s, dir)).or_else(|| Some(dir.to_owned())) else { return false };
+    let text = ["ts", "js", "mjs", "cjs", "mts"].iter().find_map(|e| std::fs::read_to_string(at.join(format!("playwright.config.{e}"))).ok()).unwrap_or_default();
+    let lower = text.to_ascii_lowercase();
+    lower.contains("dependencies:") && !["setup", "teardown", "storagestate", "login", "auth"].iter().any(|w| lower.contains(w))
+}
+
+fn alone(command: String, dir: &Path) -> String {
+    if deps_only_order(&command, dir) { format!("{command} --no-deps") } else { command }
+}
+
+pub fn only_these(command: &str, dir: &Path, specs: &[String]) -> Option<String> {
+    only(command, specs).map(|c| alone(c, dir))
+}
+
 fn browser_body(script: Script, dir: &Path) -> Option<(Script, String)> {
     let read = |at: &Path| std::fs::read(at.join("package.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
     let found = match (&script.package, &script.folder) {
@@ -350,7 +382,7 @@ pub fn only_here(command: &str, dir: &Path, specs: &[String]) -> Option<String> 
         return None;
     }
     if let Some(c) = only(command, specs) {
-        return Some(c);
+        return Some(alone(c, dir));
     }
     let (script, body) = browser_command(command, dir)?;
     let words = read_shell(&body).pieces.pop()?;
@@ -373,7 +405,7 @@ pub fn only_here(command: &str, dir: &Path, specs: &[String]) -> Option<String> 
     for s in specs {
         out.push_str(&format!(" {}", quoted(s)));
     }
-    Some(out)
+    Some(alone(out, dir))
 }
 
 fn seconds(words: &[String]) -> f64 {
@@ -445,6 +477,14 @@ mod tests {
             assert!(!splits(not, &dir), "{not}");
         }
         assert_eq!((specs_named("P=1 pnpm --filter ui-docs exec playwright test 'a.spec.ts' 'b.spec.ts' -g x", &dir), specs_named("pnpm lint", &dir)), (2, 0));
+        let whole = "P=1 pnpm --filter ui-docs exec playwright test";
+        assert_eq!(only_these(whole, &dir, &["a.spec.ts".into()]).unwrap(), format!("{whole} 'a.spec.ts'"));
+        std::fs::write(docs.join("playwright.config.ts"), "projects: [{ name: 'a' }, { name: 'sweeps', dependencies: ['a'] }]").unwrap();
+        assert_eq!(only_these(whole, &dir, &["a.spec.ts".into()]).unwrap(), format!("{whole} 'a.spec.ts' --no-deps"), "one file doesn't bring the whole suite along");
+        assert!(deps_only_order(whole, &dir) && !deps_only_order("pnpm --filter ui-docs exec playwright test --no-deps", &dir));
+        std::fs::write(docs.join("playwright.config.ts"), "projects: [{ name: 'setup' }, { name: 'a', dependencies: ['setup'] }]").unwrap();
+        assert_eq!(only_these(whole, &dir, &["a.spec.ts".into()]).unwrap(), format!("{whole} 'a.spec.ts'"), "signing in first is a real need");
+        std::fs::remove_file(docs.join("playwright.config.ts")).unwrap();
         assert_eq!(only_here("pnpm lint", &dir, &["a.spec.ts".into()]), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

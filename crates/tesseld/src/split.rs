@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 const TAKEN_IN: Duration = Duration::from_secs(60);
 const DONE_IN: Duration = Duration::from_secs(45 * 60);
 const FEW_SPECS: usize = 3;
-pub const MOST_BOXES: usize = 5;
+pub const MOST_BOXES: usize = 8;
 const MOST_PIECES: usize = 4;
 const PIECE_MS: u64 = 5 * 60_000;
 const UNKNOWN_MS: u64 = 6 * 60_000;
@@ -52,7 +52,7 @@ pub fn heavy(ws: &Path, commands: &[String]) -> Vec<Heavy> {
         .filter_map(|c| {
             let whole = tessel_proto::shell::browser_suite(c) || tessel_proto::shell::browser_script_here(c, ws);
             let specs = if whole { 0 } else { tessel_proto::shell::specs_named(c, ws) };
-            (whole || specs > FEW_SPECS).then(|| Heavy { command: c.clone(), splits: tessel_proto::shell::splits(c, ws), specs })
+            (whole || specs > FEW_SPECS).then(|| Heavy { command: c.clone(), splits: tessel_proto::shell::splits(c, ws), loose: tessel_proto::shell::deps_only_order(c, ws), specs })
         })
         .collect()
 }
@@ -163,7 +163,7 @@ pub fn plan(heavy: &[Heavy], took: &BTreeMap<String, Took>, most: usize) -> Vec<
         let may = h.splits && (known.is_some_and(|t| !t.whole) || (known.is_none() && h.specs > 0));
         let n = if may { (ms.div_ceil(PIECE_MS) as usize).clamp(1, MOST_PIECES) } else { 1 };
         for i in 1..=n {
-            let run = if n == 1 { h.command.clone() } else { format!("{} --shard={i}/{n}", h.command.trim_end()) };
+            let run = if n == 1 { h.command.clone() } else { format!("{}{} --shard={i}/{n}", h.command.trim_end(), if h.loose { " --no-deps" } else { "" }) };
             pieces.push(Piece { command: h.command.clone(), run, ms: if n == 1 { ms } else { START_MS + ms.saturating_sub(START_MS) / n as u64 } });
         }
     }
@@ -285,7 +285,7 @@ mod tests {
     use super::*;
 
     fn h(command: &str, splits: bool) -> Heavy {
-        Heavy { command: command.into(), splits, specs: 0 }
+        Heavy { command: command.into(), splits, specs: 0, loose: false }
     }
 
     #[tokio::test]
@@ -316,7 +316,7 @@ mod tests {
     fn heavy_checks_are_spread_so_the_boxes_finish_together() {
         let min = |m: u64| m * 60_000;
         let took = BTreeMap::from([("sweeps".to_owned(), Took { ms: min(14), whole: false }), ("look".to_owned(), Took { ms: min(9), whole: false }), ("e2e".to_owned(), Took { ms: min(9), whole: true }), ("motion".to_owned(), Took { ms: min(3), whole: false })]);
-        let boxes = plan(&[h("sweeps", true), h("look", true), h("e2e", true), h("motion", true)], &took, MOST_BOXES);
+        let boxes = plan(&[h("sweeps", true), h("look", true), h("e2e", true), h("motion", true)], &took, 5);
         let runs: Vec<&str> = boxes.iter().flatten().map(|p| p.run.as_str()).collect();
         assert!(["sweeps --shard=1/3", "sweeps --shard=2/3", "sweeps --shard=3/3", "look --shard=1/2", "look --shard=2/2", "e2e", "motion"].iter().all(|r| runs.contains(r)) && runs.len() == 7, "what was no faster in pieces stays whole: {runs:?}");
         let longest = boxes.iter().map(|b| b.iter().map(|p| p.ms).sum::<u64>()).max().unwrap();
@@ -324,7 +324,7 @@ mod tests {
         let first = plan(&[h("a", true), h("b", true)], &BTreeMap::new(), MOST_BOXES);
         assert_eq!((first.len(), first.iter().flatten().filter(|p| p.run.contains("--shard")).count()), (2, 0), "how long it takes whole is learned first");
         assert_eq!(plan(&[h("a", true), h("b", true), h("c", true)], &BTreeMap::new(), 2).len(), 2);
-        assert_eq!(plan(&[Heavy { command: "x a b c d e f g h".into(), splits: true, specs: 8 }], &BTreeMap::new(), 5).iter().flatten().count(), 3, "named specs are guessed from how many there are");
+        assert_eq!(plan(&[Heavy { command: "x a b c d e f g h".into(), splits: true, specs: 8, loose: true }], &BTreeMap::new(), 5).iter().flatten().filter(|p| p.run.contains(" --no-deps --shard=")).count(), 3, "named specs are guessed from how many there are");
     }
 
     #[test]
