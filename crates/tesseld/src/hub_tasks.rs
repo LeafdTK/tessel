@@ -1076,9 +1076,57 @@ impl Hub {
             return true;
         }
         if self.advance_fact(&id, TaskState::Proving, Fact::new(Kind::TurnEnded, "its agent finished a turn: proving it").cost(cost)).is_ok() && !self.proving.contains(&session) {
-            self.start_proof(session, false, false);
+            self.bring_up_to_date(&id, session);
         }
         true
+    }
+
+    fn bring_up_to_date(&mut self, id: &str, session: SessionId) {
+        let place = self.task_place(id).filter(|_| self.tasks.get(id).is_some_and(|t| t.also.is_empty() && !t.walk));
+        let mode = self.lands_of(id).map(|l| board::parse_land(&l)).filter(|m| *m != board::Land::Keep);
+        let (Some((_, ws, root)), Some(mode)) = (place, mode) else {
+            self.start_proof(session, false, false);
+            return;
+        };
+        let (tx, task) = (self.tx.clone(), id.to_owned());
+        tokio::spawn(async move {
+            let fresh = tokio::time::timeout(std::time::Duration::from_secs(180), crate::land::freshen(&ws, &root, &mode)).await.unwrap_or(crate::land::Fresh::Same);
+            let _ = tx.send(HubMsg::Freshened { task, session, fresh });
+        });
+    }
+
+    pub(super) fn freshened(&mut self, id: String, session: SessionId, fresh: crate::land::Fresh) {
+        use crate::land::Fresh;
+        if self.tasks.get(&id).is_none_or(|t| t.state != TaskState::Proving || t.session != Some(session)) || self.proving.contains(&session) {
+            return;
+        }
+        let onto = match self.lands_of(&id).as_deref().map(board::parse_land) {
+            Some(board::Land::Branch(b)) => b,
+            _ => "main".to_owned(),
+        };
+        match fresh {
+            Fresh::Same => {}
+            Fresh::Moved => {
+                self.record(&id, Kind::Started, format!("brought up to date with {onto} before it's checked"));
+                if crate::workers::is_worker(&self.cfg.paths.home)
+                    && let Some((_, ws, _)) = self.task_place(&id)
+                {
+                    crate::workers::push_work(ws);
+                }
+            }
+            Fresh::Conflict(files) => {
+                let root = std::path::PathBuf::from(self.tasks.get(&id).map(|t| t.repo.clone()).unwrap_or_default());
+                if self.tell_agent(session, crate::land::conflict_prompt(&root, &onto, &files, false)) {
+                    let said = format!("others landed on {onto} while it worked: its agent merges {} before it's checked", files.join(", "));
+                    self.note(&id, "tessel", said.clone());
+                    let _ = self.advance(&id, TaskState::Running, Kind::Resumed, said);
+                    self.task_saved(&id);
+                    return;
+                }
+            }
+        }
+        self.start_proof(session, false, false);
+        self.task_saved(&id);
     }
 
     fn errored(&self, session: SessionId) -> bool {
@@ -1573,8 +1621,14 @@ Then stop."
         let dirs = self.shot_dirs(session, &shots);
         let lean = self.settings.lean_for("review");
         let round = self.review_begins(id);
+        let settled = crate::proof::settled_at(&self.cfg.paths.home, id);
         tokio::spawn(async move {
-            let diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
+            let mut diff = crate::proof::change(&ws).await.map(|c| c.diff).unwrap_or_default();
+            let mut report = report;
+            if let Some(files) = crate::proof::merged_only(&settled, &diff) {
+                report.push_str(&board::only_merged(&files));
+                diff = crate::proof::only_files(&diff, &files);
+            }
             let diff = if lean.is_some() { board::lean_diff(&diff) } else { diff };
             let mut job = tessel_agent::backend::Job::review(board::knowing(&board::machines(std::path::Path::new(&t.repo)), &board::final_review_prompt(&t, &report, &diff, &autonomy, &bother, &bar)), ws, &model);
             job.system = "You decide whether finished work lands, for a person who trusts you to hold it to their bar. Be skeptical, specific and brief.".into();
@@ -1746,8 +1800,8 @@ Then stop."
 
     fn approve(&mut self, id: &str, why: String) {
         self.tasks.get_mut(id).unwrap().review = Some(why.clone());
-        self.note(id, "tessel", format!("approved: {why}"));
-        if self.advance(id, TaskState::Landing, Kind::Approved, format!("approved: {why}")).is_ok() {
+        self.note(id, "tessel", format!("{}{why}", board::APPROVED));
+        if self.advance(id, TaskState::Landing, Kind::Approved, format!("{}{why}", board::APPROVED)).is_ok() {
             self.approved_now.insert(id.to_owned());
             self.land_queue.push_back(id.to_owned());
         }
@@ -2103,14 +2157,12 @@ Then stop."
                     Some(board::Land::Branch(b)) => b,
                     _ => "main".to_owned(),
                 };
+                let root = std::path::PathBuf::from(self.tasks.get(&id).map(|t| t.repo.clone()).unwrap_or_default());
                 let (class, said, ask) = match stuck {
                     Stuck::Conflict(files) => (
                         FailureClass::LandConflict,
                         format!("conflicts with {onto} in {}", files.join(", ")),
-                        Some(format!(
-                            "This was approved, but others landed on {onto} meanwhile and it conflicts in: {}. Run `git fetch origin` and `git rebase origin/{onto}`, resolve those files keeping what both sides meant, commit, then stop. Change nothing else: then only the conflict is looked at again. Run only the tests for the files you resolved; the whole list runs when you stop.",
-                            files.join(", ")
-                        )),
+                        Some(crate::land::conflict_prompt(&root, &onto, &files, true)),
                     ),
                     Stuck::Checks(out) => {
                         self.check_all.insert(id.clone());

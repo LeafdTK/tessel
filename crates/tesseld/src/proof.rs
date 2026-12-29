@@ -199,6 +199,27 @@ impl Settled {
     }
 }
 
+pub fn merged_only(settled: &Path, diff: &str) -> Option<Vec<String>> {
+    let s: Settled = serde_json::from_slice(&std::fs::read(settled).ok()?).ok()?;
+    s.only_resolved(diff).then_some(s.files)
+}
+
+pub fn only_files(diff: &str, files: &[String]) -> String {
+    let mut out = String::new();
+    let mut keep = false;
+    for l in diff.lines() {
+        if let Some(rest) = l.strip_prefix("diff --git ") {
+            let file = rest.rsplit_once(" b/").map_or(rest, |(_, b)| b);
+            keep = files.iter().any(|f| f == file);
+        }
+        if keep {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 pub fn changed_lines(diff: &str) -> usize {
     diff.lines().filter(|l| (l.starts_with('+') && !l.starts_with("+++")) || (l.starts_with('-') && !l.starts_with("---"))).count()
 }
@@ -1807,6 +1828,19 @@ mod tests {
         let second = Proof { verify: vec![ran("lint", true, 3_000)], later, ..Default::default() };
         assert_eq!(slow_ones(&second, SLOW_MS).len(), 1, "it still waits in the round after that");
         assert!(second.report().contains("e2e (slow"), "and the reviewer is told");
+    }
+
+    #[test]
+    fn a_reviewer_who_approved_it_reads_only_what_the_merge_touched() {
+        let d = tempfile::tempdir().unwrap();
+        let at = d.path().join("t/settled.json");
+        let was = Change { diff: "diff --git a/a.rs b/a.rs\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-x\n+y\n".into(), ..Default::default() };
+        assert_eq!(merged_only(&at, &was.diff), None, "it was never approved");
+        settle(&at, &was, &["b.rs".into()]);
+        let merged = was.diff.replace("b.rs\n@@ -1 +1 @@\n-x\n+y", "b.rs\n@@ -1 +1 @@\n-z\n+yz");
+        assert_eq!(merged_only(&at, &merged), Some(vec!["b.rs".to_owned()]));
+        assert_eq!(only_files(&merged, &["b.rs".into()]), "diff --git a/b.rs b/b.rs\n@@ -1 +1 @@\n-z\n+yz\n");
+        assert_eq!(merged_only(&at, &merged.replace("a.rs\n@@ -1 +1 @@\n-x\n+y", "a.rs\n@@ -1 +1 @@\n-x\n+more")), None, "new work is read whole");
     }
 
     #[test]

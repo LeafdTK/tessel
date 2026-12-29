@@ -3394,24 +3394,22 @@ async fn work_on_a_worker_is_left_to_that_worker_s_own_watchdog_and_outlives_a_r
 
 #[tokio::test]
 async fn a_land_takes_as_long_as_its_checks_need() {
-    use tessel_proto::task::{TaskAct, TaskState};
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::task::TaskState;
     let d = Daemon::start(&["plain+"]).await;
-    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
-    let repo = task_repo(&d, "repo", "[proof]\nverify = \"test ! -f moved.txt || sleep 4\"\nlenses = [\"correctness\"]\n");
-    let (c, _) = d.client().await;
-    let Response::Task { task } = c.request(new_task(&repo, "Add one", vec![], None)).await.unwrap() else { panic!() };
-    let t = task_until(&c, &task.id, "nothing to land yet", |t| t.state == TaskState::Review && t.session.is_some()).await;
-    let ws = PathBuf::from(list(&c).await.into_iter().find(|s| Some(s.id) == t.session).unwrap().cwd);
-    std::fs::write(ws.join("one.txt"), "x\n").unwrap();
-    git(&ws, &["add", "-A"]);
-    git(&ws, &["commit", "-q", "-m", "feat: add one"]);
-    std::fs::write(repo.join("moved.txt"), "x\n").unwrap();
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    std::fs::write(repo.join("playwright"), "#!/bin/sh\nsleep 7\n").unwrap();
+    std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
     git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "feat: main moves"]);
-    c.request(Request::TaskAct { id: task.id.clone(), act: TaskAct::Change { text: "the change is there now".into() } }).await.unwrap();
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let (c, _) = d.client().await;
+    c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"landing_secs": 4}}) }).await.unwrap();
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
     task_until(&c, &task.id, "landing", |t| t.state == TaskState::Landing).await;
-    c.request(Request::SetSettings { patch: serde_json::json!({"watchdog": {"landing_secs": 1}}) }).await.unwrap();
-    let done = task_until(&c, &task.id, "landed", |t| t.state != TaskState::Landing).await;
+    let done = task_until(&c, &task.id, "over", |t| t.state != TaskState::Landing).await;
     assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
 }
 
@@ -4301,6 +4299,23 @@ async fn the_last_checks_run_even_when_only_the_goals_branch_says_which_they_are
     let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
     assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
     assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2, "once at first, and once more right before it landed");
+}
+
+#[tokio::test]
+async fn work_that_conflicts_with_what_landed_is_merged_before_anyone_reads_it() {
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "a.txt").await;
+    std::fs::write(repo.join("a.txt"), "theirs\n").unwrap();
+    git(&repo, &["commit", "-q", "-am", "feat: theirs"]);
+    let t = task_until(&c, &task.id, "told", |t| t.notes.iter().any(|n| n.text == "others landed on main while it worked: its agent merges a.txt before it's checked")).await;
+    assert_eq!((t.attempts, t.landed.clone()), (0, None), "it's nobody's mistake");
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("Your work is about to be checked, but others landed on main") && l.contains("git rebase main")));
+    assert!(!d.backend.asked.lock().unwrap().iter().any(|(p, _)| p.contains("final reviewer")), "nobody read what was about to change");
 }
 
 #[tokio::test]

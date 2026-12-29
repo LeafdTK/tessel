@@ -132,6 +132,7 @@ pub enum HubMsg {
     Seen { key: String, workflow: String, cwd: Option<String>, files: std::collections::BTreeMap<String, u128> },
     Labeled { workflow: String, cwd: Option<String>, trigger: String, issues: Vec<serde_json::Value> },
     LandStep { task: String, step: crate::land::Step },
+    Freshened { task: String, session: SessionId, fresh: crate::land::Fresh },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     AlsoLanded { task: String, repo: String, pr: String },
     Followed { session: SessionId, url: String, result: Result<crate::ci::Ci, String> },
@@ -1113,6 +1114,7 @@ impl Hub {
             HubMsg::Reply { client, id, result } => self.respond(client, id, result),
             HubMsg::Recover => self.recover_tasks(),
             HubMsg::RunAdvance { run } => self.advance_run(run),
+            HubMsg::Freshened { task, session, fresh } => self.freshened(task, session, fresh),
             HubMsg::LandStep { task, step } => self.land_step(task, step),
             HubMsg::Landed { task, result } => self.task_landed(task, result),
             HubMsg::AlsoLanded { task, repo, pr } => {

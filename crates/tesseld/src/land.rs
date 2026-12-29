@@ -101,6 +101,85 @@ pub async fn land_proven(backend: Arc<dyn Backend>, ws: &Path, root: &Path, titl
     result
 }
 
+#[derive(Debug, PartialEq)]
+pub enum Fresh {
+    Same,
+    Moved,
+    Conflict(Vec<String>),
+}
+
+pub async fn freshen(ws: &Path, root: &Path, mode: &Land) -> Fresh {
+    freshened(ws, root, mode).await.unwrap_or(Fresh::Same)
+}
+
+async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String> {
+    if *mode == Land::Keep || !git(ws, &["status", "--porcelain", "--untracked-files=no"]).await?.trim().is_empty() {
+        return Ok(Fresh::Same);
+    }
+    let up = crate::ship::remote_main(root).await;
+    if let Some((remote, _)) = &up {
+        git(ws, &["fetch", "--quiet", remote]).await?;
+    }
+    let main = crate::ship::main_branch(ws).await;
+    let wanted = match mode {
+        Land::Branch(b) => b.clone(),
+        _ => main.clone(),
+    };
+    let candidates = match &up {
+        Some((r, m)) => vec![format!("refs/remotes/{r}/{wanted}"), format!("refs/remotes/{r}/{m}")],
+        None => vec![format!("refs/heads/{wanted}")],
+    };
+    let mut onto = None;
+    for c in candidates {
+        if let Ok(sha) = git(ws, &["rev-parse", "--verify", "--quiet", &c]).await {
+            onto = Some(sha.trim().to_owned());
+            break;
+        }
+    }
+    let Some(onto) = onto else { return Ok(Fresh::Same) };
+    if git(ws, &["merge-base", "--is-ancestor", &onto, "HEAD"]).await.is_ok() {
+        return Ok(Fresh::Same);
+    }
+    let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_owned();
+    let base = crate::worktree::base_ref(&branch);
+    let started = match git(ws, &["rev-parse", "--verify", "--quiet", &base]).await {
+        Ok(b) => b.trim().to_owned(),
+        Err(_) => crate::proof::base_of(ws, &main).await.ok_or("it has no base")?.trim().to_owned(),
+    };
+    let mut list = vec!["rev-list", "--reverse", "--no-merges", "HEAD", "--not", &onto, &started];
+    let local = format!("refs/heads/{main}");
+    if up.is_some() && git(ws, &["rev-parse", "--verify", "--quiet", &local]).await.is_ok() {
+        list.push(&local);
+    }
+    let own: Vec<String> = git(ws, &list).await?.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect();
+    if own.is_empty() || own.len() as u64 > MOST_OWN {
+        return Ok(Fresh::Same);
+    }
+    let before = git(ws, &["rev-parse", "HEAD"]).await?.trim().to_owned();
+    git(ws, &["update-ref", &saved_ref(&branch), &before]).await?;
+    git(ws, &["reset", "-q", "--hard", &onto]).await?;
+    let mut pick = vec!["cherry-pick", "--allow-empty", "--keep-redundant-commits"];
+    pick.extend(own.iter().map(String::as_str));
+    if git(ws, &pick).await.is_err() {
+        let files: Vec<String> = git(ws, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
+        let _ = git(ws, &["cherry-pick", "--abort"]).await;
+        git(ws, &["reset", "-q", "--hard", &before]).await?;
+        return Ok(if files.is_empty() { Fresh::Same } else { Fresh::Conflict(files) });
+    }
+    git(ws, &["update-ref", &base, &onto]).await?;
+    Ok(Fresh::Moved)
+}
+
+pub fn conflict_prompt(root: &Path, onto: &str, files: &[String], approved: bool) -> String {
+    let how = if crate::board::git(root, &["remote"]).is_some_and(|r| r.is_empty()) { format!("`git rebase {onto}`") } else { format!("`git fetch origin` and `git rebase origin/{onto}`") };
+    format!(
+        "{}, but others landed on {onto} meanwhile and it conflicts in: {}. Run {how}, resolve those files keeping what both sides meant, commit, then stop. Change nothing else{} Run only the tests for the files you resolved; the whole list runs when you stop.",
+        if approved { "This was approved" } else { "Your work is about to be checked" },
+        files.join(", "),
+        if approved { ": then only the conflict is looked at again." } else { "." }
+    )
+}
+
 pub enum Step {
     Checking,
     Checked,
@@ -514,6 +593,27 @@ mod tests {
         assert_eq!(sh(&bare, &["log", "--format=%s", "main"]), "fix: count to two\nfeat: upstream moved\nfeat: start", "one commit on top of the remote's main");
         assert!(sh(&bare, &["ls-tree", "-r", "--name-only", "main"]).lines().all(|f| f != "stale.txt"), "nothing from the stale local main");
         assert_eq!(sh(&clone, &["log", "-1", "--format=%s", "main"]), "chore: local only", "a diverged local main is left alone");
+    }
+
+    #[tokio::test]
+    async fn work_is_put_on_top_of_what_landed_meanwhile_and_a_conflict_leaves_it_as_it_was() {
+        let (_base, root, ws) = repo();
+        std::fs::write(ws.join("a.txt"), "two\n").unwrap();
+        assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Same, "what isn't committed yet is left alone");
+        sh(&ws, &["commit", "-q", "-am", "fix: count to two"]);
+        assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Same, "nothing landed");
+        std::fs::write(root.join("b.txt"), "bb\n").unwrap();
+        sh(&root, &["commit", "-q", "-am", "feat: b"]);
+        assert_eq!(freshen(&ws, &root, &Land::Keep).await, Fresh::Same, "work that stays on its branch stays");
+        assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Moved);
+        assert_eq!(sh(&ws, &["log", "--format=%s"]), "fix: count to two\nfeat: b\nfeat: start");
+        assert_eq!(crate::proof::change(&ws).await.unwrap().paths, ["a.txt"], "only its own work is its change");
+        std::fs::write(root.join("a.txt"), "three\n").unwrap();
+        sh(&root, &["commit", "-q", "-am", "feat: three"]);
+        let before = sh(&ws, &["rev-parse", "HEAD"]);
+        assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Conflict(vec!["a.txt".into()]));
+        assert_eq!((sh(&ws, &["rev-parse", "HEAD"]), sh(&ws, &["status", "--porcelain"])), (before, String::new()));
+        assert!(conflict_prompt(&root, "main", &["a.txt".into()], false).contains("Run `git rebase main`, resolve"));
     }
 
     #[tokio::test]

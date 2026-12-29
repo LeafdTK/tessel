@@ -299,6 +299,14 @@ pub const EARLY_FINE: &str = "read early, and on the right path: ";
 pub const SO_FAR: &str = "Nothing yet: this is an early look, and nothing lands on your word. The agent is still building this. What's missing may simply be next, so never list unbuilt parts, or tests, screenshots and docs that are still to come. \
 Look for what gets expensive when it's found at the end: the task misread, an approach that can't get there, a part that's written and wrong, a case its design can't handle, something the project already has built again. \
 Answer \"change\" with those, numbered, worst first, each with the file and what to do instead. Answer \"land\" when what's there is on the right path.";
+pub fn only_merged(files: &[String]) -> String {
+    format!(
+        "\n\nYou approved this work already. Since then others landed first, and its agent only merged these files: {}. Everything else is exactly what you approved, so the change below shows only them. Decide one thing: did the merge keep what both sides meant, with nothing lost, doubled or broken? \"land\" when it did. Anything you'd have liked different before the merge isn't a reason now: name it in \"why\".",
+        files.join(", ")
+    )
+}
+
+pub const APPROVED: &str = "approved: ";
 pub const ALONG: &str = "The agent already gets everything below to fix, whatever you decide. Don't repeat any of it. Answer \"change\" only with what this list misses, and \"land\" when it misses nothing.\n\n";
 
 pub fn theirs_to_land(f: &Factory, risk: Option<Risk>) -> bool {
@@ -517,6 +525,9 @@ Set \"visual\" to true only when the choice is about how something looks or read
             "\n## What you already sent it back for\nCheck that these are fixed. Send it back again only for one that isn't, or for something new that breaks what the task asked for in normal use. A new edge case in a test script or a helper isn't worth another round: land it and name it in \"why\".\n{}\n",
             before.iter().map(|w| format!("- {w}")).collect::<Vec<_>>().join("\n")
         ));
+    }
+    if let Some(why) = t.notes.iter().rev().filter(|n| n.by == "tessel").find_map(|n| n.text.strip_prefix(APPROVED)) {
+        p.push_str(&format!("\n## You approved it before\n{why}\nIt came back only because of what others landed meanwhile. Send it back for what that broke, or for something that breaks what the task asked for in normal use; name anything else in \"why\" and land it.\n"));
     }
     if !bar.trail.is_empty() {
         p.push_str(&format!("\n## What the agent did, in order (its last {} steps)\nWork here that doesn't serve the task, or a long detour, is a finding: ask what it was for.\n{}\n", bar.trail.len(), bar.trail.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n")));
@@ -1011,6 +1022,15 @@ mod tests {
         assert!(split_prompt(&oversized(&[&big])).contains("- t1 “") && plan_prompt(&big).contains("`Parts:`"));
         assert!(took_brief(vec![118, 45, 162, 126, 136]).contains("last 5 steps in this project really took, from start to merged: 126 minutes in the middle, 162 at most"));
         assert_eq!((took_brief(vec![120, 90]), took_brief(vec![5, 12, 30])), (String::new(), String::new()), "too few to tell, or short enough");
+    }
+
+    #[test]
+    fn work_that_was_approved_once_comes_back_only_for_what_broke_since() {
+        let mut t = task("t1", TaskState::Proving, &[], 1);
+        assert!(!final_review_prompt(&t, "", "+x", "full", "", &Bar::default()).contains("You approved it before"));
+        t.notes.push(tessel_proto::task::TaskNote { at_ms: 1, by: "tessel".into(), text: format!("{APPROVED}The menu opens.") });
+        assert!(final_review_prompt(&t, "", "+x", "full", "", &Bar::default()).contains("## You approved it before\nThe menu opens."));
+        assert!(only_merged(&["a.rs".into(), "b.rs".into()]).contains("only merged these files: a.rs, b.rs."));
     }
 
     #[test]
