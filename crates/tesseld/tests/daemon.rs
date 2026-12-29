@@ -4275,7 +4275,7 @@ async fn slow_checks_wait_for_the_landing_once_they_passed_and_the_work_only_lan
     *d.backend.reviews.lock().unwrap() = vec![("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned())];
     let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
     assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
-    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2, "once at first, and once more right before it landed");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1, "it passed on this exact code already");
 }
 
 #[tokio::test]
@@ -4298,7 +4298,7 @@ async fn the_last_checks_run_even_when_only_the_goals_branch_says_which_they_are
     *d.backend.reviews.lock().unwrap() = vec![("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned())];
     let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
     assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
-    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2, "once at first, and once more right before it landed");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1, "it passed on this exact code already");
 }
 
 #[tokio::test]
@@ -4363,6 +4363,66 @@ async fn approved_work_that_comes_back_is_read_only_where_it_changed() {
     assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
     let asked: Vec<String> = d.backend.asked.lock().unwrap()[before..].iter().map(|(p, _)| p.clone()).filter(|p| p.contains("+++ b/second.txt")).collect();
     assert!(!asked.is_empty() && asked.iter().all(|p| !p.contains("+++ b/first.txt")), "what was approved isn't read again");
+}
+
+#[tokio::test]
+async fn the_whole_suites_run_once_for_an_agent_at_work_and_not_again_for_the_same_code() {
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::checks::{CheckRan, ChecksAsk};
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start_with(&["perm_allow+"], |cfg| cfg.helped = true).await;
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", &format!("[proof]\nverify = [\"echo quick >> {0}\", \"./playwright test\"]\nlenses = [\"correctness\"]\n", ran.display()));
+    std::fs::write(repo.join("playwright"), format!("#!/bin/sh\necho suite >> {}\n", ran.display())).unwrap();
+    std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let bare = d.cfg.paths.home.join("origin.git");
+    git(&repo, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    let (c, _) = d.client().await;
+    let (hub, mut events) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    until(&c, s, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+    let ws = PathBuf::from(list(&c).await.into_iter().find(|x| x.id == s).unwrap().cwd);
+    std::fs::write(ws.join("b.txt"), "x\n").unwrap();
+    let Response::Said { text } = c.request(Request::TryOut { session: s }).await.unwrap() else { panic!() };
+    assert!(text.contains("✓ echo quick") && text.contains("Commit your work and call this again"), "{text}");
+    commit_in(&c, s, "b.txt").await;
+    let answering = async {
+        let mut asked: Vec<ChecksAsk> = Vec::new();
+        while let Some(ev) = events.recv().await {
+            if let Event::ChecksWanted { ask } = ev {
+                hub.request(Request::ChecksTaken { id: ask.id.clone(), yes: true }).await.unwrap();
+                asked.push(ask);
+                break;
+            }
+        }
+        asked
+    };
+    let (heard, asked) = tokio::join!(c.request(Request::TryOut { session: s }), answering);
+    let Response::Said { text } = heard.unwrap() else { panic!() };
+    assert!(text.contains("1 browser suites are running on other computers") && !text.contains("right before this lands"), "{text}");
+    let Response::Said { text } = c.request(Request::TryOut { session: s }).await.unwrap() else { panic!() };
+    assert!(text.contains("still running"), "asked twice, it runs once: {text}");
+    hub.request(Request::ChecksDone { id: asked[0].id.clone(), ran: CheckRan { command: "./playwright test".into(), ran: true, ok: true, ms: 5, output: String::new() } }).await.unwrap();
+    let by = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !said(&snapshot(&c, s).await).iter().any(|t| t.contains("All 1 browser suites passed on your commit")) {
+        assert!(tokio::time::Instant::now() < by, "the agent hears how it went");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    if let Some(p) = snapshot(&c, s).await.pending.first() {
+        c.request(Request::PermissionRespond { cmd_id: Uuid::new_v4(), session: s, request_id: p.request_id.clone(), decision: PermissionDecision::Allow { updated_input: None } }).await.unwrap();
+    }
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "quick\nquick\n", "once with loose files, once for the commit, and nothing heavy here");
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+        assert!(!matches!(ev, Event::ChecksWanted { .. }), "nobody was asked to run it again");
+    }
 }
 
 #[tokio::test]

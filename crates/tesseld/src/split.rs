@@ -118,6 +118,33 @@ impl Away {
         self.heavy.iter().any(|c| c == command)
     }
 
+    pub fn sent(&self) -> Vec<String> {
+        self.heavy.clone()
+    }
+
+    async fn hear(&mut self) -> bool {
+        let until = self.began + if self.taken { DONE_IN } else { TAKEN_IN };
+        match tokio::time::timeout_at(until, self.answers.recv()).await {
+            Ok(Some(Answer::Taken)) => self.taken = true,
+            Ok(Some(Answer::Ran(r))) => {
+                for command in self.halves.get(&r.command).cloned().unwrap_or_else(|| vec![r.command.clone()]) {
+                    self.ran.insert(command.clone(), CheckRan { command, ..r.clone() });
+                }
+            }
+            Ok(None) | Err(_) => return false,
+        }
+        true
+    }
+
+    pub async fn lent(&mut self) -> bool {
+        while !self.taken {
+            if !self.hear().await {
+                return false;
+            }
+        }
+        true
+    }
+
     pub async fn next(&mut self, left: &[String]) -> Option<(String, Option<(Verified, String)>)> {
         let mine: Vec<&String> = left.iter().filter(|c| self.has(c)).collect();
         let first = (*mine.first()?).clone();
@@ -131,15 +158,8 @@ impl Away {
             if mine.iter().all(|c| self.ran.contains_key(*c)) {
                 return Some((first, None));
             }
-            let until = self.began + if self.taken { DONE_IN } else { TAKEN_IN };
-            match tokio::time::timeout_at(until, self.answers.recv()).await {
-                Ok(Some(Answer::Taken)) => self.taken = true,
-                Ok(Some(Answer::Ran(r))) => {
-                    for command in self.halves.get(&r.command).cloned().unwrap_or_else(|| vec![r.command.clone()]) {
-                        self.ran.insert(command.clone(), CheckRan { command, ..r.clone() });
-                    }
-                }
-                Ok(None) | Err(_) => return Some((first, None)),
+            if !self.hear().await {
+                return Some((first, None));
             }
         }
     }
@@ -153,6 +173,65 @@ impl Drop for Away {
             rt.spawn(async move { git(&ws, &["push", "-q", "origin", &format!(":{at}")]).await });
         }
     }
+}
+
+pub struct Trying {
+    pub tree: String,
+    pub done: tokio::sync::watch::Receiver<bool>,
+    pub stop: tokio::task::AbortHandle,
+}
+
+impl Drop for Trying {
+    fn drop(&mut self) {
+        self.stop.abort();
+    }
+}
+
+pub struct Suites {
+    pub ws: PathBuf,
+    pub root: PathBuf,
+    pub verify: Vec<String>,
+    pub base: String,
+    pub changed: Vec<String>,
+    pub sha: String,
+    pub known: crate::passed::Passed,
+}
+
+impl Suites {
+    pub async fn run(mut self, mut away: Away) -> String {
+        let mut left = away.sent();
+        let mut p = tessel_proto::proof::Proof::default();
+        while !left.is_empty() {
+            let Some((command, first)) = away.next(&left).await else { break };
+            left.retain(|c| *c != command);
+            let Some(first) = first else { continue };
+            let same = crate::passed::tree(&self.ws).await.as_deref() == Some(self.known.tree.as_str());
+            let v = if first.0.ok || same {
+                let against = crate::surely::Against { root: &self.root, base: &self.base, verify: &self.verify };
+                crate::surely::after(&self.ws, &command, first, true, Some(&against), &self.changed).await
+            } else {
+                Verified { output: format!("(not run again here: you've changed things since)\n{}", first.0.output), ..first.0 }
+            };
+            if v.ok {
+                self.known.remember(&command, v.ms);
+            }
+            p.verify.push(v);
+        }
+        said(&self.sha, &p.verify)
+    }
+}
+
+fn said(sha: &str, ran: &[Verified]) -> String {
+    let at: String = sha.chars().take(9).collect();
+    let bad: Vec<&Verified> = ran.iter().filter(|v| !v.ok).collect();
+    if ran.is_empty() {
+        return format!("The browser suites couldn't run on other computers for your commit {at}. They run when you stop.");
+    }
+    if bad.is_empty() {
+        return format!("All {} browser suites passed on your commit {at}. They only run again if the code changes.", ran.len());
+    }
+    let told: Vec<String> = bad.iter().map(|v| format!("✗ {}\n{}", v.command, v.output)).collect();
+    format!("The browser suites ran on your commit {at}, on other computers. {} of {} failed:\n\n{}\n\nFix what's real as you go on, then commit and call tessel_prove again for another full run.", bad.len(), ran.len(), told.join("\n\n"))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

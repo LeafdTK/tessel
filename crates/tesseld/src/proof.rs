@@ -364,13 +364,30 @@ pub fn matched(rules: &[Rule], c: &Change) -> Vec<Finding> {
     out
 }
 
+const LINE_CAP: usize = 240;
+const NAMED_CAP: usize = 25;
+
+fn quiet(line: &str) -> bool {
+    let l = line.trim_start();
+    l.starts_with(['✓', '✔', '√']) || l.starts_with("ok ") || l.starts_with("PASS ") || l.starts_with("--- PASS") || l.ends_with(" ... ok") || l.contains("ExperimentalWarning") || l.contains("--trace-warnings")
+}
+
+fn told_loudly(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    let numbered = l.trim_start().split_once(") ").is_some_and(|(n, rest)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && rest.contains(" › "));
+    numbered || l.trim_start().starts_with(['✘', '×', '✗']) || ["error", "failed", "panicked", "fail:", "assert"].iter().any(|w| l.contains(w))
+}
+
 pub fn trimmed(output: &str) -> String {
-    let lines: Vec<&str> = output.lines().collect();
-    let loud = |l: &str| {
-        let l = l.to_ascii_lowercase();
-        l.contains("error") || l.contains("failed") || l.contains("panicked") || l.contains("fail:") || l.contains("assert")
-    };
-    let mut keep: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| loud(l)).map(|(i, _)| i).take(40).collect();
+    let failed = crate::surely::failing(output);
+    let mut seen = std::collections::HashSet::new();
+    let lines: Vec<String> = output
+        .lines()
+        .map(crate::surely::plain)
+        .filter(|l| !quiet(l))
+        .map(|l| if l.chars().count() > LINE_CAP { format!("{}…", l.chars().take(LINE_CAP).collect::<String>()) } else { l })
+        .collect();
+    let mut keep: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| told_loudly(l) && seen.insert(l.trim().to_owned())).map(|(i, _)| i).take(40).collect();
     keep.extend(lines.len().saturating_sub(20)..lines.len());
     keep.sort_unstable();
     keep.dedup();
@@ -380,16 +397,26 @@ pub fn trimmed(output: &str) -> String {
         if last.is_some_and(|l| l + 1 != i) {
             out.push_str("…\n");
         }
-        out.push_str(lines[i]);
+        out.push_str(&lines[i]);
         out.push('\n');
         last = Some(i);
     }
-    if out.len() > OUTPUT_CAP {
-        let cut = out.len() - OUTPUT_CAP;
+    let mut head = String::new();
+    if !failed.is_empty() {
+        head = format!("Failed, {}:\n", if failed.len() == 1 { "one test".to_owned() } else { format!("{} tests", failed.len()) });
+        head.extend(failed.iter().take(NAMED_CAP).map(|t| format!("- {t}\n")));
+        if failed.len() > NAMED_CAP {
+            head.push_str(&format!("- and {} more\n", failed.len() - NAMED_CAP));
+        }
+        head.push('\n');
+    }
+    let room = OUTPUT_CAP.saturating_sub(head.len());
+    if out.len() > room {
+        let cut = out.len() - room;
         let cut = (cut..out.len()).find(|&i| out.is_char_boundary(i)).unwrap_or(out.len());
         out = format!("…{}", &out[cut..]);
     }
-    out.trim_end().to_owned()
+    format!("{head}{}", out.trim_end()).trim_end().to_owned()
 }
 
 pub fn pages_said(text: &str) -> Vec<String> {
@@ -502,7 +529,7 @@ const NOT_THERE: &str = "No tests found";
 pub const QUICK: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 pub const CUT: &str = "didn't fit in a quick check";
 
-pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64, within: std::time::Duration) -> Proof {
+pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64, within: std::time::Duration, suites_too: bool) -> Proof {
     let mut p = Proof { started_ms, ..Default::default() };
     let change = match change(ws).await {
         Ok(c) => c,
@@ -523,19 +550,30 @@ pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64, 
     rules.retain(|r| crate::rules::applies(&r.paths, &change.paths));
     p.findings = matched(&rules, &change);
     p.findings.extend(removed_tests(&change));
-    let (now, suites) = for_the_change(ws, &crate::rules::at_landing(root, ws).verify, &by_size(&change));
+    let mut known = crate::passed::here(ws).await;
+    let verify = crate::rules::at_landing(root, ws).verify;
+    let (now, suites) = for_the_change(ws, &verify, &if suites_too { by_size(&change) } else { Vec::new() });
+    let due = known.as_ref().map_or_else(|| now.clone(), |k| k.due(&now));
+    p.verify.extend(now.iter().filter(|c| !due.contains(c)).map(|c| Verified { command: c.clone(), ok: true, output: String::new(), ms: known.as_ref().and_then(|k| k.took(c)).unwrap_or(0), rule: None }));
     let until = Instant::now() + within;
     let mut cut = Vec::new();
-    for command in now {
+    for command in due {
         let left = until.saturating_duration_since(Instant::now());
         let ran = if left.is_zero() { None } else { tokio::time::timeout(left, run_check(ws, &command, None)).await.ok() };
         match ran {
-            Some(v) if v.ok || !v.output.contains(NOT_THERE) => p.verify.push(v),
+            Some(v) if v.ok || !v.output.contains(NOT_THERE) => {
+                if let Some(k) = known.as_mut().filter(|_| v.ok) {
+                    k.remember(&v.command, v.ms);
+                }
+                p.verify.push(v);
+            }
             Some(_) => {}
             None => cut.push(Verified { command, ok: true, output: CUT.into(), ms: 0, rule: None }),
         }
     }
-    p.later = suites.into_iter().map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }).collect();
+    if suites_too {
+        p.later = suites.into_iter().map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }).collect();
+    }
     p.later.extend(cut);
     p
 }
@@ -864,6 +902,7 @@ pub struct Places {
     pub settled: Option<PathBuf>,
     pub patience_ms: u64,
     pub helpers: Option<crate::split::Helpers>,
+    pub trying: Option<std::sync::Arc<crate::split::Trying>>,
 }
 
 impl Places {
@@ -1221,13 +1260,40 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
         }
         _ => None,
     };
-    if lab.is_none() {
+    if let Some(t) = places.trying.take()
+        && crate::passed::tree(&ws).await.as_deref() == Some(t.tree.as_str())
+    {
+        p.stage = "Waiting for the browser tests that are running already".into();
+        tell(&p);
+        let mut done = t.done.clone();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(20 * 60), done.wait_for(|d| *d)).await;
+    }
+    let mut known = if lab.is_none() { crate::passed::here(&ws).await } else { None };
+    if let Some(k) = &known {
+        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+        let due = k.due(&mine);
+        p.verify.extend(mine.iter().filter(|c| !due.contains(c)).map(|c| Verified { command: c.clone(), ok: true, output: String::new(), ms: k.took(c).unwrap_or(0), rule: None }));
+        commands.retain(|(c, rule)| rule.is_some() || due.contains(c));
+    }
+    let mut away = None;
+    if let Some(h) = places.helpers.as_ref().filter(|_| lab.is_none()) {
+        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+        p.stage = "Finding computers for the browser tests".into();
+        tell(&p);
+        away = h.start(&ws, &root, &crate::land::with_installs(&cfg.verify, &mine)).await;
+        if let Some(a) = away.as_mut()
+            && !a.lent().await
+        {
+            away = None;
+        }
+    }
+    if lab.is_none() && away.is_none() {
         p.later = places.later.iter().filter(|v| commands.iter().any(|(c, rule)| rule.is_none() && *c == v.command)).cloned().collect();
     }
-    if lab.is_none() && places.suites_last {
+    if lab.is_none() && away.is_none() && places.suites_last {
         let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
         let (now, suites) = for_the_change(&ws, &mine, &by_size(&change));
-        if suites.len() < mine.len() {
+        if suites.len() < mine.len() || !p.verify.is_empty() {
             commands.extend(now.into_iter().filter(|c| !mine.contains(c)).map(|c| (c, None)));
             let known: Vec<String> = p.later.iter().map(|v| v.command.clone()).collect();
             p.later.extend(suites.into_iter().filter(|c| !known.contains(c)).map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }));
@@ -1239,11 +1305,12 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
     let (fine, passed) = tokio::sync::watch::channel(None::<bool>);
     let checking = async {
         commands.retain(|(command, rule)| rule.is_some() || !p.later.iter().any(|v| v.command == *command));
-        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
-        let mut away = match &places.helpers {
-            Some(h) if lab.is_none() && !mine.is_empty() => h.start(&ws, &root, &mine).await,
-            _ => None,
-        };
+        if away.is_none()
+            && let Some(h) = places.helpers.as_ref().filter(|_| lab.is_none())
+        {
+            let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+            away = h.start(&ws, &root, &mine).await;
+        }
         while !commands.is_empty() {
             let here = commands.iter().position(|(c, rule)| rule.is_some() || away.as_ref().is_none_or(|a| !a.has(c)));
             let (at, first) = match (here, away.as_mut()) {
@@ -1271,6 +1338,9 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
                 continue;
             }
             fine.send_if_modified(|f| !v.ok && f.replace(false).is_none());
+            if let Some(k) = known.as_mut().filter(|_| v.ok && v.rule.is_none()) {
+                k.remember(&v.command, v.ms);
+            }
             p.verify.push(v);
             tell(&p);
         }
@@ -1733,7 +1803,7 @@ mod tests {
         }
         std::fs::write(ws.join("a.rs"), "x\n").unwrap();
         let began = Instant::now();
-        let p = so_far(ws, ws, false, 0, std::time::Duration::from_millis(700)).await;
+        let p = so_far(ws, ws, false, 0, std::time::Duration::from_millis(700), true).await;
         assert!(began.elapsed().as_secs() < 5);
         assert_eq!(p.verify.iter().map(|v| (v.command.as_str(), v.ok)).collect::<Vec<_>>(), [("true", true)]);
         assert_eq!(p.later.iter().map(|v| v.command.as_str()).collect::<Vec<_>>(), ["sh slow.sh", "echo never"]);
@@ -2195,5 +2265,11 @@ diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1
         }
         let t = trimmed(&out);
         assert!(t.contains("error[E0308]") && t.contains("note 99") && !t.contains("compiling crate 3\n"));
+        let suite = format!("{}  1) [wide-dark] › tests/motion.spec.ts:12:3 › an app fades ───\n\n    Error: blank\n\n  1 failed\n    [wide-dark] › tests/motion.spec.ts:12:3 › an app fades ───\n  300 passed (9.1m)\n", "  \u{1b}[32m✓\u{1b}[39m  12 tests/look/auth.spec.ts:157:5 › org login error at 390 (2.0s)\n".repeat(300));
+        let t = trimmed(&suite);
+        assert!(t.starts_with("Failed, one test:\n- tests/motion.spec.ts › an app fades\n") && t.contains("Error: blank") && !t.contains("login error"), "{t}");
+        let t = trimmed(&format!("{}a.ts:3 error: no\n", "      help: Supported methods are: warn, error.\n".repeat(60)));
+        assert!(t.matches("Supported methods").count() < 25 && t.contains("a.ts:3"), "{t}");
+        assert!(trimmed(&"error x".repeat(5000)).len() < 300);
     }
 }

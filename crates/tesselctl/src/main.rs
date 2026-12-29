@@ -1770,7 +1770,7 @@ fn too_much() {
     let mine = std::env::var_os("TESSEL_SUITE_MINE").is_some();
     let here = asked["cwd"].as_str().map(std::path::PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
     let why = tessel_proto::shell::too_much(command, input["run_in_background"].as_bool().unwrap_or(false), &pictures, mine);
-    if let Some(why) = why.or_else(|| (!mine && tessel_proto::shell::browser_script_here(command, &here)).then_some(tessel_proto::shell::SUITE)) {
+    if let Some(why) = why.or_else(|| (!mine && tessel_proto::shell::browser_script_here(command, &here)).then_some(tessel_proto::shell::SUITE)).or_else(|| (!mine && tessel_proto::local::home().join("worker").exists() && tessel_proto::shell::specs_named(command, &here) > tessel_proto::shell::FEW).then_some(tessel_proto::shell::MANY)) {
         println!("{}", serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}));
     }
 }

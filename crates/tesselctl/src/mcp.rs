@@ -826,7 +826,7 @@ pub async fn serve() -> anyhow::Result<()> {
                 let ruled = on_a_task() || std::env::current_dir().is_ok_and(|d| tessel_proto::proof::has_house_rules(&d));
                 let mut all = tools();
                 if on_a_task() && let Some(t) = all.as_array_mut().into_iter().flatten().find(|t| t["name"] == "tessel_prove") {
-                    t["description"] = json!("Check your change so far: the project's quick checks, and the browser specs you changed. The whole suites run right before it merges.");
+                    t["description"] = json!("Check your committed change so far: the quick checks answer now. When other computers are free, the whole browser suites run there while you carry on, and what they find comes to you as a message.");
                 }
                 let slack = !cfg!(target_os = "macos") || std::fs::read_to_string(tessel_proto::local::home().join("keys.toml")).is_ok_and(|k| k.lines().any(|l| l.trim().trim_start_matches("name").trim_start_matches([' ', '=']).trim_matches('"') == "slack"));
                 let (teamed, foreman) = (std::env::var_os("TESSEL_TEAM").is_some(), std::env::var_os("TESSEL_FOREMAN").is_some());

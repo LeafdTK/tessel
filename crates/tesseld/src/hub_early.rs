@@ -15,6 +15,40 @@ pub(super) struct Reads {
     left: HashMap<String, String>,
 }
 
+async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, session: SessionId, going: Option<String>, tx: &mpsc::UnboundedSender<HubMsg>) -> Option<String> {
+    let verify = crate::rules::at_landing(root, ws).verify;
+    let heavy: Vec<String> = crate::split::heavy(ws, &verify).into_iter().map(|h| h.command).collect();
+    if heavy.is_empty() {
+        return None;
+    }
+    let Some(known) = crate::passed::here(ws).await else {
+        return Some("Commit your work and call this again: tessel then runs the whole browser suites too, on other computers, while you carry on.".into());
+    };
+    if going.as_deref() == Some(known.tree.as_str()) {
+        return Some("The browser suites are still running on other computers for this commit. What they find comes to you as a message.".into());
+    }
+    let due = known.due(&heavy);
+    if due.is_empty() {
+        return Some(format!("All {} browser suites passed on this exact code already.", heavy.len()));
+    }
+    let change = crate::proof::change(ws).await.ok()?;
+    let mut away = helpers.start(ws, root, &crate::land::with_installs(&verify, &due)).await?;
+    if !away.lent().await {
+        return None;
+    }
+    let (tree, sha, n) = (known.tree.clone(), change.head.clone(), due.len());
+    let suites = crate::split::Suites { ws: ws.to_owned(), root: root.to_owned(), verify, base: change.base, changed: change.paths, sha, known };
+    let (ended, done) = tokio::sync::watch::channel(false);
+    let (out, at) = (tx.clone(), tree.clone());
+    let job = tokio::spawn(async move {
+        let text = suites.run(away).await;
+        let _ = ended.send(true);
+        let _ = out.send(HubMsg::Tried { session, tree: at, text });
+    });
+    let _ = tx.send(HubMsg::Trying { session, trying: std::sync::Arc::new(crate::split::Trying { tree, done, stop: job.abort_handle() }) });
+    Some(format!("{n} browser suites are running on other computers for this commit, usually about 10 minutes. What they find comes to you as a message: carry on, and don't run them yourself."))
+}
+
 impl Hub {
     pub(super) fn try_out(&mut self, client: ClientId, id: u64, session: SessionId) -> Option<Result<Response, RpcError>> {
         let Some(live) = self.sessions.get(&session) else { return Some(Err(not_found(session))) };
@@ -23,9 +57,17 @@ impl Hub {
         }
         let ws = std::path::PathBuf::from(&live.state.meta.cwd);
         let root = live.state.meta.worktree.as_ref().map_or_else(|| ws.clone(), |w| std::path::PathBuf::from(&w.repo));
-        let (tx, no_comments) = (self.tx.clone(), self.settings.no_comments);
+        let (tx, no_comments, helpers) = (self.tx.clone(), self.settings.no_comments, self.helpers());
+        let going = self.tries.get(&session).filter(|t| !*t.done.borrow()).map(|t| t.tree.clone());
         let job = tokio::spawn(async move {
-            let text = crate::proof::so_far(&ws, &root, no_comments, now_ms(), crate::proof::QUICK).await.so_far();
+            let heavy = match &helpers {
+                Some(h) => suites_there(h, &ws, &root, session, going, &tx).await,
+                None => None,
+            };
+            let mut text = crate::proof::so_far(&ws, &root, no_comments, now_ms(), crate::proof::QUICK, helpers.is_none() || heavy.is_none()).await.so_far();
+            if let Some(heavy) = heavy {
+                text = format!("{}\n\n{heavy}", text.trim_end());
+            }
             let _ = tx.send(HubMsg::Reply { client, id, result: Ok(Response::Said { text }) });
         });
         let jobs = self.proof_jobs.entry(session).or_default();
@@ -35,6 +77,24 @@ impl Hub {
             self.read_early(&task, true);
         }
         None
+    }
+
+    pub(super) fn tried(&mut self, session: SessionId, tree: &str, text: String) {
+        if self.tries.get(&session).is_none_or(|t| t.tree != tree) {
+            return;
+        }
+        self.tries.remove(&session);
+        let working = self.tasks.values().any(|t| t.session == Some(session) && t.state == TaskState::Running) && self.sessions.get(&session).is_some_and(|l| l.state.turn_open());
+        if working {
+            self.tell_agent(session, text);
+        }
+    }
+
+    pub(super) fn footprint(&mut self, id: &str, changes: Vec<tessel_proto::task::FileStat>) {
+        if let Some(t) = self.tasks.get_mut(id).filter(|t| t.state == TaskState::Running && t.attempts == 0 && t.changes != changes) {
+            t.changes = changes;
+            self.task_saved(id);
+        }
     }
 
     pub(super) fn reads_tick(&mut self) {
@@ -65,6 +125,7 @@ impl Hub {
         tokio::spawn(async move {
             let result = async {
                 let change = crate::proof::change(&ws).await?;
+                let _ = tx.send(HubMsg::Footprint { task: task.clone(), changes: crate::proof::file_stats(&change.diff) });
                 if change.changed < WORTH_IT {
                     return Ok(None);
                 }

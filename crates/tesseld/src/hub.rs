@@ -57,6 +57,7 @@ pub struct Config {
     /// `tesselctl`, to give every agent tessel's tools. none: agents get none.
     pub tools_bin: Option<std::path::PathBuf>,
     pub slow_ms: u64,
+    pub helped: bool,
     pub early_ms: u64,
     pub titles: bool,
     /// sessions whose agents the previous daemon handed over: theirs aren't leftovers to stop.
@@ -97,6 +98,7 @@ impl Config {
             events_every: None,
             tools_bin: None,
             slow_ms: crate::proof::SLOW_MS,
+            helped: false,
             early_ms: 45 * 60 * 1000,
             titles: false,
             adopted: HashSet::new(),
@@ -134,6 +136,9 @@ pub enum HubMsg {
     LandStep { task: String, step: crate::land::Step },
     ChecksAsk { ask: tessel_proto::checks::ChecksAsk, answers: mpsc::UnboundedSender<crate::split::Answer> },
     ChecksOver { id: String },
+    Trying { session: SessionId, trying: std::sync::Arc<crate::split::Trying> },
+    Tried { session: SessionId, tree: String, text: String },
+    Footprint { task: String, changes: Vec<tessel_proto::task::FileStat> },
     Freshened { task: String, session: SessionId, fresh: crate::land::Fresh },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     AlsoLanded { task: String, repo: String, pr: String },
@@ -377,6 +382,7 @@ pub struct Hub {
     landing_at: Millis,
     landing_checks: bool,
     checks: HashMap<String, checks_state::Asked>,
+    tries: HashMap<SessionId, std::sync::Arc<crate::split::Trying>>,
     told_late: HashMap<String, Vec<String>>,
     seen_heads: HashMap<String, String>,
     ci_polled: HashMap<String, std::time::Instant>,
@@ -599,6 +605,7 @@ impl Hub {
             landing_at: 0,
             landing_checks: false,
             checks: HashMap::new(),
+            tries: HashMap::new(),
             told_late: HashMap::new(),
             seen_heads: HashMap::new(),
             ci_polled: Default::default(),
@@ -870,6 +877,7 @@ impl Hub {
     }
 
     fn stop_jobs(&mut self) {
+        self.tries.clear();
         if let Some(job) = self.land_job.take() {
             job.abort();
         }
@@ -1120,6 +1128,11 @@ impl Hub {
             HubMsg::RunAdvance { run } => self.advance_run(run),
             HubMsg::Freshened { task, session, fresh } => self.freshened(task, session, fresh),
             HubMsg::ChecksAsk { ask, answers } => self.checks_ask(ask, answers),
+            HubMsg::Trying { session, trying } => {
+                self.tries.insert(session, trying);
+            }
+            HubMsg::Tried { session, tree, text } => self.tried(session, &tree, text),
+            HubMsg::Footprint { task, changes } => self.footprint(&task, changes),
             HubMsg::ChecksOver { id } => self.checks_over(&id),
             HubMsg::LandStep { task, step } => self.land_step(task, step),
             HubMsg::Landed { task, result } => self.task_landed(task, result),
@@ -3435,6 +3448,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
         let live = &self.sessions[&session];
         let later = live.state.proof.as_ref().filter(|_| lands && !all && !anyway).map(|p| crate::proof::slow_ones(p, self.cfg.slow_ms)).unwrap_or_default();
         self.proving.insert(session);
+        let trying = self.tries.remove(&session);
         let room = crate::proof::room(&self.usage, (now_ms() / 1000) as i64, anyway);
         let places = crate::proof::Places {
             holdouts: Some(crate::rules::holdouts(&self.cfg.paths.home, &root)),
@@ -3469,6 +3483,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
             settled: task_id.as_deref().map(|id| crate::proof::settled_at(&self.cfg.paths.home, id)),
             patience_ms: self.cfg.slow_ms.min(crate::proof::PATIENCE_MS),
             helpers: self.helpers(),
+            trying,
         };
         let (tx, backend) = (self.tx.clone(), self.backend.clone());
         let job = tokio::spawn(async move {

@@ -367,7 +367,9 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         }
     }
     let same = regenerate.is_empty() && started.as_deref().map(str::trim) == Some(pinned.as_str());
-    let mut due: Vec<String> = verify.iter().filter(|c| concerns.is_none() && !(same && proven.contains(c)) && !slow.contains(c)).cloned().collect();
+    let mut known = crate::passed::here(ws).await;
+    let left = known.as_ref().map_or_else(|| verify.to_vec(), |k| k.due(verify));
+    let mut due: Vec<String> = left.iter().filter(|c| concerns.is_none() && !(same && proven.contains(c)) && !slow.contains(c)).cloned().collect();
     let mut away = match helpers {
         Some(h) if !due.is_empty() => h.start(ws, root, &with_installs(verify, &due)).await,
         _ => None,
@@ -384,6 +386,9 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         due.retain(|c| *c != command);
         let command = &command;
         let v = checked(ws, root, command, verify, &pinned, first, tell).await?;
+        if let Some(k) = known.as_mut() {
+            k.remember(command, v.ms);
+        }
         if v.ms >= crate::proof::SLOW_MS {
             slow.push(command.clone());
         }

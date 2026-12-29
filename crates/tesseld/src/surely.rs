@@ -16,6 +16,11 @@ pub struct Against<'a> {
     pub verify: &'a [String],
 }
 
+pub fn plain(line: &str) -> String {
+    let start = line.len() - line.trim_start().len();
+    format!("{}{}", &line[..start], bare(line))
+}
+
 fn bare(line: &str) -> String {
     let mut out = String::new();
     let mut chars = line.chars().peekable();

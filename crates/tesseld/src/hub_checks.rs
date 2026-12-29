@@ -13,7 +13,7 @@ pub(super) struct Asked {
 
 impl Hub {
     pub(super) fn helpers(&self) -> Option<crate::split::Helpers> {
-        crate::workers::is_worker(&self.cfg.paths.home).then(|| crate::split::Helpers::new(self.tx.clone()))
+        (self.cfg.helped || crate::workers::is_worker(&self.cfg.paths.home)).then(|| crate::split::Helpers::new(self.tx.clone()))
     }
 
     pub(super) fn checks_ask(&mut self, ask: ChecksAsk, answers: mpsc::UnboundedSender<Answer>) {

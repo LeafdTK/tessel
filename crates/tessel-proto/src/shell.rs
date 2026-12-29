@@ -98,7 +98,10 @@ pub fn read_shell(command: &str) -> Read {
 
 pub const WAIT: &str = "Nothing happens while a sleep holds your turn. Run what you're waiting for with run_in_background and carry on: you're told when it ends. To wait for a server, poll it with short sleeps (until curl -sf URL; do sleep 1; done).";
 
-pub const SUITE: &str = "This runs the project's whole browser suite, which takes many minutes and which tessel runs itself, all of it, right before your work merges. Run only what covers your change: name the spec files after the command, or add -g with a test's name. tessel_prove does that for you: it runs the quick checks and the specs you changed.";
+pub const SUITE: &str = "This runs the project's whole browser suite, which takes many minutes and which tessel runs itself. Commit and call tessel_prove for that. Here, run only what you're working on: name a spec file or two after the command, or add -g with a test's name.";
+
+pub const MANY: &str = "That many spec files take this computer a long time, and tessel runs all of them faster on several others: commit and call tessel_prove, then carry on. What they find comes to you as a message. Here, run only the one or two files you're working on.";
+pub const FEW: usize = 6;
 
 pub const PICTURES: &str = "This takes pictures of the whole app, screen by screen. Take only the ones your change shows: open the page with tessel_browser and screenshot it, or name the screens after the command if it takes names.";
 

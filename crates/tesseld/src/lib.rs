@@ -36,6 +36,7 @@ pub mod issues;
 pub mod mcp;
 pub mod oauth;
 pub mod orphans;
+pub mod passed;
 pub mod peer;
 pub mod procs;
 pub mod profile;
