@@ -70,7 +70,12 @@ is about 5 hours whatever the work is.
   chain 3".
 - **At most 8 of one plan's tasks run at once.** The hub's cap of 8 covers
   everything.
-- **A task waits for its dependency's real merge,** not just a ready PR.
+- **A task merges only after its dependency has.** It can start sooner: once a
+  whole check of the first task leaves 3 problems or fewer, that code is shared
+  and the next task starts on it. When it's finished it holds until the first
+  has landed, then only its own commits move onto the final version, and every
+  check and reviewer runs there. Never two deep, and never for work that lands
+  through a PR, since a squash merge would have to be undone underneath it.
 
 - **Files are a lock, but a light one.** Each spec ends with an `Owns:` line, and
   a task waits while another one that claims the same files is starting. Once
@@ -115,12 +120,5 @@ is about 5 hours whatever the work is.
 
 ## Not built, on purpose
 
-- **Stacked starts.** Starting on a dependency's open PR saves its CI and merge
-  wait, about 5–10 minutes a step. But the child's PR would target the parent's
-  branch, and after a squash merge it has to be rebased and proved again. Every
-  task's landing would have to know about it. With chains of 4 or fewer, that's
-  20–40 minutes saved for a change to how everything lands. Stacks work well in
-  Sapling and badly in plain git
-  ([ezyang](https://blog.ezyang.com/2026/03/parallel-agents-heart-sapling/)).
 - **A planner that wakes.** It would look again when a task lands or fails and
   replan the rest. Worth it once plans run long enough to drift.
