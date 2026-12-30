@@ -52,6 +52,14 @@ pub async fn create(cwd: &str, spec: &WorktreeSpec, root: &Path, hint: &str) -> 
     }
 
     let base = match &spec.base {
+        Some(b) if b.starts_with(EARLY) => {
+            for _ in 0..3 {
+                if git(&repo_path, &["fetch", "--quiet", "origin", &format!("+{b}:{b}")], Duration::from_secs(60)).await.is_ok() {
+                    break;
+                }
+            }
+            b.clone()
+        }
         Some(b) if b != "HEAD" => remote_or_local(&repo_path, b).await,
         Some(b) => b.clone(),
         None => match &spec.lands {
@@ -217,6 +225,8 @@ pub fn own_target(ws: &Path, root: &Path) {
         }
     }
 }
+
+pub const EARLY: &str = "refs/tessel/early/";
 
 pub fn base_ref(branch: &str) -> String {
     format!("refs/tessel/base/{branch}")

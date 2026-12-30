@@ -249,7 +249,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None,
+            outcome: None, snoozed: None, branch: None, resume: None, early: None, stands: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None,
             tweaks: None, starts: None, worker: None,
             created_ms: now,
             updated_ms: now,
@@ -609,6 +609,7 @@ impl Hub {
                 }
                 return Ok(Response::Task { task: self.tasks[id].clone() });
             }
+            TaskAct::Stand { on } => return self.stand_asked(id, on),
             TaskAct::Lands { .. } | TaskAct::Unknown => return Err(RpcError::new(ErrorCode::Invalid, "tessel doesn't know that")),
         }
         if let Some(t) = self.tasks.get_mut(id)
@@ -730,6 +731,7 @@ impl Hub {
             let Some(t) = self.tasks.get(&id) else { continue };
             match self.worker_for(t) {
                 Some((image, vcpus)) => self.place(&id, image, vcpus),
+                None if board::stood_on(t, &self.tasks).is_some() => {}
                 None if pooled && !t.plan && !hands_on(&t.spec) && here >= at_most => {}
                 None => {
                     here += usize::from(!t.plan && !hands_on(&t.spec));
@@ -758,6 +760,9 @@ impl Hub {
         }
         prompt.push_str("\n\n");
         prompt.push_str(&board::machines(std::path::Path::new(repo)));
+        if let Some(on) = t.stands.as_ref().filter(|s| !s.free) {
+            prompt.push_str(&board::stands_brief(on));
+        }
         if let Some(b) = &t.resume {
             prompt.push_str(&format!("\n\nThis task already ran in another sandbox, which is gone. Its work so far should be in this workspace, from {b}: read `git log` and `git status` to see where it got to, then carry on from there; don't start over. If `git log` shows none of it, that work was lost with the sandbox: do the task from the start."));
         }
@@ -801,7 +806,7 @@ impl Hub {
         let on_pr = self.tasks.get(id).filter(|t| t.source.as_deref().and_then(crate::mentions::thread_of).is_some_and(|(_, _, pr)| pr));
         let base = match on_pr.and_then(|t| t.land.as_deref()).map(board::parse_land) {
             Some(board::Land::Branch(b)) => Some(b),
-            _ => None,
+            _ => self.tasks.get(id).and_then(|t| t.stands.as_ref()).map(|s| s.at.clone()),
         };
         self.gather(id);
         let lands = self.onto_branch(id);
@@ -1091,13 +1096,17 @@ impl Hub {
             }
             return true;
         }
+        if self.waits_for_first(&id) {
+            self.task_saved(&id);
+            return true;
+        }
         if self.advance_fact(&id, TaskState::Proving, Fact::new(Kind::TurnEnded, "its agent finished a turn: proving it").cost(cost)).is_ok() && !self.proving.contains(&session) {
             self.bring_up_to_date(&id, session);
         }
         true
     }
 
-    fn bring_up_to_date(&mut self, id: &str, session: SessionId) {
+    pub(super) fn bring_up_to_date(&mut self, id: &str, session: SessionId) {
         let place = self.task_place(id).filter(|_| self.tasks.get(id).is_some_and(|t| t.also.is_empty() && !t.walk));
         let mode = self.lands_of(id).map(|l| board::parse_land(&l)).filter(|m| *m != board::Land::Keep);
         let (Some((_, ws, root)), Some(mode)) = (place, mode) else {
@@ -1105,8 +1114,13 @@ impl Hub {
             return;
         };
         let (tx, task) = (self.tx.clone(), id.to_owned());
+        let on = self.tasks.get(id).and_then(|t| t.stands.clone());
         tokio::spawn(async move {
-            let fresh = tokio::time::timeout(std::time::Duration::from_secs(180), crate::land::freshen(&ws, &root, &mode)).await.unwrap_or(crate::land::Fresh::Same);
+            let within = std::time::Duration::from_secs(180);
+            let fresh = match &on {
+                Some(on) => tokio::time::timeout(within, crate::land::step_off(&ws, &root, &mode, &on.at)).await.unwrap_or(crate::land::Fresh::Conflict(Vec::new())),
+                None => tokio::time::timeout(within, crate::land::freshen(&ws, &root, &mode)).await.unwrap_or(crate::land::Fresh::Same),
+            };
             let _ = tx.send(HubMsg::Freshened { task, session, fresh });
         });
     }
@@ -1130,6 +1144,10 @@ impl Hub {
                     crate::workers::push_work(ws);
                 }
             }
+            Fresh::Conflict(files) if self.tasks.get(&id).is_some_and(|t| t.stands.is_some()) => {
+                self.step_off(&id, session, &files, &onto);
+                return;
+            }
             Fresh::Conflict(files) => {
                 let root = std::path::PathBuf::from(self.tasks.get(&id).map(|t| t.repo.clone()).unwrap_or_default());
                 if self.tell_agent(session, crate::land::conflict_prompt(&root, &onto, &files, false)) {
@@ -1140,6 +1158,9 @@ impl Hub {
                     return;
                 }
             }
+        }
+        if let Some(t) = self.tasks.get_mut(&id) {
+            t.stands = None;
         }
         self.start_proof(session, false, false);
         self.task_saved(&id);
@@ -1251,6 +1272,7 @@ impl Hub {
             t.shots = proof.shots.clone();
             t.tried = proof.tried.iter().filter(|x| t.accept.iter().any(|a| a.id == x.id)).cloned().collect();
         }
+        self.share(&id, proof, &next);
         for v in proof.verify.iter().filter(|v| v.ok && v.output.starts_with(tessel_proto::proof::FLAKY)) {
             self.saw_flaky(&id, v.output.clone());
         }
@@ -1824,7 +1846,7 @@ Then stop."
         }
     }
 
-    fn task_place(&self, id: &str) -> Option<(SessionId, std::path::PathBuf, std::path::PathBuf)> {
+    pub(super) fn task_place(&self, id: &str) -> Option<(SessionId, std::path::PathBuf, std::path::PathBuf)> {
         let s = self.tasks.get(id)?.session?;
         let live = self.sessions.get(&s)?;
         let ws = std::path::PathBuf::from(&live.state.meta.cwd);
@@ -1984,6 +2006,10 @@ Then stop."
                 self.hold(&id, FailureClass::EnvBlocked, "its workspace is gone, so there's nothing to merge");
                 continue;
             };
+            if let Some(on) = &t.stands {
+                self.hold(&id, FailureClass::EnvBlocked, format!("it can't merge before it sits on the final version of “{}”", on.title));
+                continue;
+            }
             let root = std::path::PathBuf::from(&t.repo);
             let (pr, issue) = (t.pr.clone(), t.issue.clone());
             let concerns = drafted(&t);

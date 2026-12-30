@@ -824,6 +824,27 @@ async fn push_kept(home: &Path, repo: &Path, task: &str, branch: &str) -> anyhow
     Ok(true)
 }
 
+pub fn forget_early(home: &Path, repo: &str, at: &str) {
+    let Some(family) = at.strip_prefix(crate::worktree::EARLY).and_then(|r| r.rsplit_once('-')).map(|(id, _)| format!("{}{id}-", crate::worktree::EARLY)) else { return };
+    let (home, repo) = (home.to_owned(), repo.to_owned());
+    tokio::spawn(async move {
+        let git = |args: Vec<String>| {
+            let mut cmd = std::process::Command::new("git");
+            crate::projects::github_helper(&mut cmd);
+            crate::projects::github_auth(&home, &mut cmd);
+            cmd.arg("-C").arg(&repo).args(args).stdin(std::process::Stdio::null());
+            async move { tokio::time::timeout(KEEP_FOR, tokio::process::Command::from(cmd).kill_on_drop(true).output()).await.ok()?.ok() }
+        };
+        let Some(there) = git(vec!["ls-remote".into(), "origin".into(), format!("{family}*")]).await else { return };
+        let gone: Vec<String> = String::from_utf8_lossy(&there.stdout).lines().filter_map(|l| l.split_whitespace().nth(1)).filter(|r| r.starts_with(&family)).map(|r| format!(":{r}")).collect();
+        if !gone.is_empty() {
+            let mut push: Vec<String> = ["push", "-q", "origin"].map(str::to_owned).to_vec();
+            push.extend(gone);
+            git(push).await;
+        }
+    });
+}
+
 async fn keep_work(home: &Path, worker: &str, k: &Keep, hub: &mpsc::UnboundedSender<HubMsg>) {
     let kept = tokio::time::timeout(KEEP_WITHIN, keep_from(home, worker, k)).await.unwrap_or_else(|_| Err(anyhow::anyhow!("the machine didn't answer")));
     if let Ok(Some(_)) = &kept {
@@ -1024,8 +1045,13 @@ async fn place(home: &Path, task: &Task, image: &str, vcpus: u32) -> anyhow::Res
         };
         match c.client.request(create.clone()).await {
             Ok(Response::Task { task: made }) => {
+                if let Some(on) = &task.stands {
+                    c.client.request(Request::TaskAct { id: made.id.clone(), act: TaskAct::Stand { on: on.clone() } }).await.map_err(|e| anyhow::anyhow!("{name} didn't take what it starts from: {e}"))?;
+                }
                 if let Some(b) = &task.resume {
                     c.client.request(Request::TaskEdit { id: made.id.clone(), title: None, spec: None, deps: None, note: None, resume: Some(b.clone()) }).await.map_err(|e| anyhow::anyhow!("{name} didn't take where to carry on from: {e}"))?;
+                }
+                if !starts_at_once(task) {
                     c.client.request(Request::TaskAct { id: made.id.clone(), act: TaskAct::Ready }).await.map_err(|e| anyhow::anyhow!("{name} didn't start it: {e}"))?;
                 }
                 return Ok(made.id);
@@ -1043,6 +1069,10 @@ fn settings_to_send(home: &Path) -> Vec<u8> {
     serde_json::to_vec_pretty(&theirs).unwrap_or_default()
 }
 
+fn starts_at_once(task: &Task) -> bool {
+    task.resume.is_none() && task.stands.is_none()
+}
+
 fn handed(home: &Path, task: &Task) -> Request {
     Request::TaskCreate {
         repo: task.repo.clone(),
@@ -1050,7 +1080,7 @@ fn handed(home: &Path, task: &Task) -> Request {
         spec: task.spec.clone(),
         deps: Vec::new(),
         parent: None,
-        ready: task.resume.is_none(),
+        ready: starts_at_once(task),
         budget_usd: task.budget_usd,
         plan: false,
         from: None,

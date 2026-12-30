@@ -109,10 +109,29 @@ pub enum Fresh {
 }
 
 pub async fn freshen(ws: &Path, root: &Path, mode: &Land) -> Fresh {
-    freshened(ws, root, mode).await.unwrap_or(Fresh::Same)
+    freshened(ws, root, mode, false).await.unwrap_or(Fresh::Same)
 }
 
-async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String> {
+pub async fn step_off(ws: &Path, root: &Path, mode: &Land, at: &str) -> Fresh {
+    let fresh = freshened(ws, root, mode, true).await.unwrap_or(Fresh::Same);
+    let sha = async |r: String| git(ws, &["rev-parse", "--verify", "--quiet", &r]).await.map(|s| s.trim().to_owned()).ok();
+    let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await.unwrap_or_default().trim().to_owned();
+    let still = sha(crate::worktree::base_ref(&branch)).await == sha(format!("{at}^{{commit}}")).await;
+    match fresh {
+        Fresh::Same | Fresh::Moved if still => Fresh::Conflict(Vec::new()),
+        fresh => fresh,
+    }
+}
+
+pub fn step_off_prompt(onto: &str, on: &tessel_proto::task::Stands, files: &[String]) -> String {
+    let clash = if files.is_empty() { String::new() } else { format!(" It conflicts in: {}.", files.join(", ")) };
+    format!(
+        "You started from “{}” before it had landed. It's finished now, so your work has to sit on the final version before it's checked.{clash} Commit anything loose, then run `git fetch origin` and `git rebase --onto origin/{onto} {}`: that moves only your own commits. Resolve conflicts keeping what both sides meant, and where “{}” changed since, follow its final version. Change nothing else, then stop. Run only the tests for the files you resolved; the whole list runs when you stop.",
+        on.title, on.at, on.title
+    )
+}
+
+async fn freshened(ws: &Path, root: &Path, mode: &Land, standing: bool) -> Result<Fresh, String> {
     if *mode == Land::Keep || !git(ws, &["status", "--porcelain", "--untracked-files=no"]).await?.trim().is_empty() {
         return Ok(Fresh::Same);
     }
@@ -139,8 +158,10 @@ async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String>
     let Some(onto) = onto else { return Ok(Fresh::Same) };
     let branch = git(ws, &["rev-parse", "--abbrev-ref", "HEAD"]).await?.trim().to_owned();
     let base = crate::worktree::base_ref(&branch);
-    if git(ws, &["merge-base", "--is-ancestor", &onto, "HEAD"]).await.is_ok() {
-        return on_top(ws, &branch, &base, &onto).await;
+    let holds = async |a: &str| git(ws, &["merge-base", "--is-ancestor", a, "HEAD"]).await.is_ok();
+    let on_theirs = standing && holds(&base).await && git(ws, &["rev-list", "--count", "--merges", &format!("{base}..HEAD")]).await?.trim() == "0";
+    if !on_theirs && holds(&onto).await {
+        return on_top(ws, &branch, &base, &onto, standing).await;
     }
     let started = match git(ws, &["rev-parse", "--verify", "--quiet", &base]).await {
         Ok(b) => b.trim().to_owned(),
@@ -152,7 +173,7 @@ async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String>
         list.push(&local);
     }
     let own: Vec<String> = git(ws, &list).await?.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect();
-    if own.is_empty() || own.len() as u64 > MOST_OWN {
+    if (own.is_empty() && !standing) || own.len() as u64 > MOST_OWN {
         return Ok(Fresh::Same);
     }
     let before = git(ws, &["rev-parse", "HEAD"]).await?.trim().to_owned();
@@ -160,7 +181,7 @@ async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String>
     git(ws, &["reset", "-q", "--hard", &onto]).await?;
     let mut pick = vec!["cherry-pick", "--allow-empty", "--keep-redundant-commits"];
     pick.extend(own.iter().map(String::as_str));
-    if git(ws, &pick).await.is_err() {
+    if !own.is_empty() && git(ws, &pick).await.is_err() {
         let files: Vec<String> = git(ws, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default().lines().map(str::to_owned).collect();
         let _ = git(ws, &["cherry-pick", "--abort"]).await;
         git(ws, &["reset", "-q", "--hard", &before]).await?;
@@ -170,12 +191,12 @@ async fn freshened(ws: &Path, root: &Path, mode: &Land) -> Result<Fresh, String>
     Ok(Fresh::Moved)
 }
 
-async fn on_top(ws: &Path, branch: &str, base: &str, onto: &str) -> Result<Fresh, String> {
+async fn on_top(ws: &Path, branch: &str, base: &str, onto: &str, standing: bool) -> Result<Fresh, String> {
     let started = git(ws, &["rev-parse", "--verify", "--quiet", base]).await.unwrap_or_default().trim().to_owned();
     if started.is_empty() && crate::proof::base_of(ws, &crate::ship::main_branch(ws).await).await.is_some_and(|b| b.trim() == onto) {
         return Ok(Fresh::Same);
     }
-    if started == onto || (!started.is_empty() && git(ws, &["merge-base", "--is-ancestor", &started, onto]).await.is_err()) {
+    if started == onto || (!standing && !started.is_empty() && git(ws, &["merge-base", "--is-ancestor", &started, onto]).await.is_err()) {
         return Ok(Fresh::Same);
     }
     let since = format!("{onto}..HEAD");
@@ -676,6 +697,56 @@ mod tests {
         assert_eq!(crate::proof::change(&ws).await.unwrap().paths, ["a.txt"], "what others did isn't its change");
         assert_eq!(freshen(&ws, &root, &Land::Main).await, Fresh::Same);
         assert!(matches!(land(backend(), &ws, &root, "Count", &[], Land::Main, None, None, None, None).await, Ok(Landed::Merged { .. })));
+    }
+
+    #[tokio::test]
+    async fn work_that_started_early_keeps_only_its_own_part_once_the_first_task_is_done() {
+        for (how, theirs) in [("landed as it was", "one\n"), ("landed with a fix", "one, fixed\n"), ("dropped", ""), ("clashes", "one\n")] {
+            let (_base, root, ws) = repo();
+            let commit = |at: &Path, file: &str, text: &str, said: &str| {
+                std::fs::write(at.join(file), text).unwrap();
+                sh(at, &["add", "-A"]);
+                sh(at, &["commit", "-q", "-m", said]);
+            };
+            commit(&ws, "theirs.txt", "one\n", "feat: theirs, first try");
+            commit(&ws, "more.txt", "m\n", "feat: theirs, second try");
+            let at = "refs/tessel/early/t1-abc";
+            sh(&ws, &["update-ref", at, "HEAD"]);
+            let branch = sh(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]);
+            sh(&ws, &["update-ref", &crate::worktree::base_ref(&branch), "HEAD"]);
+            commit(&ws, "mine.txt", "mine\n", "feat: mine");
+            assert_eq!(crate::proof::change(&ws).await.unwrap().paths, ["mine.txt"], "only its own work is read as its change");
+            if how == "clashes" {
+                commit(&root, "mine.txt", "somebody else's\n", "feat: clash");
+            }
+            if !theirs.is_empty() {
+                std::fs::write(root.join("more.txt"), "m\n").unwrap();
+                commit(&root, "theirs.txt", theirs, "feat: theirs");
+            }
+            let fresh = step_off(&ws, &root, &Land::Main, at).await;
+            if how == "clashes" {
+                assert_eq!(fresh, Fresh::Conflict(vec!["mine.txt".into()]));
+                let _ = git(&ws, &["rebase", "-q", "--onto", "main", at]).await;
+                std::fs::write(ws.join("mine.txt"), "both\n").unwrap();
+                sh(&ws, &["add", "-A"]);
+                sh(&ws, &["-c", "core.editor=true", "rebase", "--continue"]);
+                assert_eq!(step_off(&ws, &root, &Land::Main, at).await, Fresh::Moved, "its agent sorted it out");
+            } else {
+                assert_eq!(fresh, Fresh::Moved, "{how}");
+                assert_eq!(std::fs::read_to_string(ws.join("theirs.txt")).unwrap_or_default(), theirs, "{how}");
+            }
+            assert_eq!(sh(&ws, &["log", "--format=%s", "main..HEAD"]), "feat: mine", "{how}");
+            assert_eq!(crate::proof::change(&ws).await.unwrap().paths, ["mine.txt"], "{how}");
+            std::fs::write(ws.join("loose.txt"), "x").unwrap();
+        }
+        let (_base, root, ws) = repo();
+        let branch = sh(&ws, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        std::fs::write(ws.join("a.txt"), "theirs\n").unwrap();
+        sh(&ws, &["commit", "-q", "-am", "feat: theirs"]);
+        sh(&ws, &["update-ref", "refs/tessel/early/t1-abc", "HEAD"]);
+        sh(&ws, &["update-ref", &crate::worktree::base_ref(&branch), "HEAD"]);
+        std::fs::write(ws.join("a.txt"), "loose\n").unwrap();
+        assert_eq!(step_off(&ws, &root, &Land::Main, "refs/tessel/early/t1-abc").await, Fresh::Conflict(Vec::new()), "loose work is never carried on in silence");
     }
 
     #[tokio::test]

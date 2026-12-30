@@ -4301,6 +4301,82 @@ async fn the_last_checks_run_even_when_only_the_goals_branch_says_which_they_are
     assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1, "it passed on this exact code already");
 }
 
+fn with_origin(d: &Daemon, repo: &std::path::Path) -> std::path::PathBuf {
+    let origin = d.cfg.paths.home.join("origin.git");
+    git(repo, &["clone", "-q", "--bare", ".", origin.to_str().unwrap()]);
+    git(repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(repo, &["fetch", "-q", "origin"]);
+    git(repo, &["remote", "set-head", "origin", "main"]);
+    std::fs::write(d.cfg.paths.home.join("worker"), "").unwrap();
+    origin
+}
+
+#[tokio::test]
+async fn a_task_that_started_early_is_checked_and_lands_only_on_the_final_version() {
+    use tessel_proto::task::{Stands, TaskAct, TaskState};
+    let mut d = Daemon::start(&["plain+"]).await;
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", &format!("[proof]\nverify = [\"cat first.txt >> {}\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n", ran.display()));
+    let origin = with_origin(&d, &repo);
+    let other = d.cfg.paths.home.join("other");
+    git(&repo, &["clone", "-q", origin.to_str().unwrap(), other.to_str().unwrap()]);
+    let write = |text: &str, said: &str| {
+        std::fs::write(other.join("first.txt"), text).unwrap();
+        git(&other, &["add", "-A"]);
+        git(&other, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", said]);
+    };
+    write("draft\n", "feat: first, a draft");
+    let at = "refs/tessel/early/tfirst-123456789";
+    git(&other, &["push", "-q", "origin", &format!("HEAD:{at}")]);
+    git(&other, &["reset", "-q", "--hard", "origin/main"]);
+
+    let (c, _) = d.client().await;
+    let Request::TaskCreate { repo: r, title, spec, deps, parent, budget_usd, plan, from, attachments, accept, walk, about, .. } = new_task(&repo, "Build on it", vec![], None) else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { repo: r, title, spec, deps, parent, ready: false, budget_usd, plan, from, attachments, land: Some("main".into()), accept, walk, about }).await.unwrap() else { panic!() };
+    let on = |free: bool| TaskAct::Stand { on: Stands { at: at.into(), task: "tfirst".into(), title: "The first one".into(), free } };
+    let act = |act: TaskAct| Request::TaskAct { id: task.id.clone(), act };
+    c.request(act(on(false))).await.unwrap();
+    c.request(act(TaskAct::Ready)).await.unwrap();
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "mine.txt").await;
+    let waits = |t: &tessel_proto::task::Task| t.notes.iter().any(|n| n.text == "finished early: it's checked once “The first one” has landed");
+    task_until(&c, &task.id, "waiting", waits).await;
+    assert!(d.backend.written.lock().unwrap().iter().any(|l| l.contains("You start before “The first one” has landed")));
+    d.stop().await;
+    d.boot(&["plain+"]).await;
+    let (c, _) = d.client().await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let t = task_until(&c, &task.id, "still waiting", |_| true).await;
+    assert_eq!((t.state, ran.exists()), (TaskState::Running, false), "nothing is checked on a version that isn't final, not after a restart either");
+
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    write("final\n", "feat: first");
+    git(&other, &["push", "-q", "origin", "HEAD:main"]);
+    c.request(act(on(true))).await.unwrap();
+    c.request(act(on(true))).await.unwrap();
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!((done.state, done.stands.clone()), (TaskState::Landed, None), "{:?}", done.notes);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>(), ["final"], "every check ran on what was merged");
+    let log = git(&origin, &["log", "--format=%s", "main"]);
+    assert_eq!((log.matches("feat: first").count(), log.contains("a draft")), (1, false), "{log}");
+    assert_eq!(git(&origin, &["show", "main:first.txt"]).trim(), "final");
+}
+
+#[tokio::test]
+async fn work_with_little_left_to_fix_is_shared_so_the_next_task_can_start() {
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"test ! -f b.txt\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    let origin = with_origin(&d, &repo);
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("main"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    let t = task_until(&c, &task.id, "shared", |t| t.early.is_some()).await;
+    let at = t.early.unwrap();
+    assert!(at.starts_with(&format!("refs/tessel/early/{}-", task.id)), "{at}");
+    assert!(git(&origin, &["ls-tree", "--name-only", &at]).contains("b.txt"));
+}
+
 #[tokio::test]
 async fn work_that_conflicts_with_what_landed_is_merged_before_anyone_reads_it() {
     let d = Daemon::start(&["plain+"]).await;

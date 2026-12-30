@@ -140,6 +140,7 @@ pub enum HubMsg {
     Tried { session: SessionId, tree: String, text: String, over: bool },
     Footprint { task: String, changes: Vec<tessel_proto::task::FileStat> },
     Freshened { task: String, session: SessionId, fresh: crate::land::Fresh },
+    Shared { task: String, at: String },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
     AlsoLanded { task: String, repo: String, pr: String },
     Followed { session: SessionId, url: String, result: Result<crate::ci::Ci, String> },
@@ -384,6 +385,7 @@ pub struct Hub {
     checks: HashMap<String, checks_state::Asked>,
     tries: HashMap<SessionId, std::sync::Arc<crate::split::Trying>>,
     told_late: HashMap<String, Vec<String>>,
+    let_off: HashMap<String, std::time::Instant>,
     seen_heads: HashMap<String, String>,
     ci_polled: HashMap<String, std::time::Instant>,
     placed: HashMap<String, crate::workers::Placement>,
@@ -607,6 +609,7 @@ impl Hub {
             checks: HashMap::new(),
             tries: HashMap::new(),
             told_late: HashMap::new(),
+            let_off: HashMap::new(),
             seen_heads: HashMap::new(),
             ci_polled: Default::default(),
             placed: Default::default(),
@@ -1127,6 +1130,7 @@ impl Hub {
             HubMsg::Recover => self.recover_tasks(),
             HubMsg::RunAdvance { run } => self.advance_run(run),
             HubMsg::Freshened { task, session, fresh } => self.freshened(task, session, fresh),
+            HubMsg::Shared { task, at } => self.shared(&task, at),
             HubMsg::ChecksAsk { ask, answers } => self.checks_ask(ask, answers),
             HubMsg::Trying { session, trying } => {
                 self.tries.insert(session, trying);
@@ -4456,6 +4460,8 @@ mod tasks;
 
 #[path = "hub_early.rs"]
 mod early_state;
+#[path = "hub_stand.rs"]
+mod stand_state;
 #[path = "hub_checks.rs"]
 mod checks_state;
 #[path = "hub_flow.rs"]

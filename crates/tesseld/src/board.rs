@@ -187,11 +187,34 @@ pub fn reshape_prompt(s: Option<Shape>) -> String {
     )
 }
 
+pub const FEW_LEFT: usize = 3;
+pub const FINISHED_EARLY: &str = "finished early: it's checked once ";
+
+pub fn stood_on<'a>(t: &Task, tasks: &'a BTreeMap<String, Task>) -> Option<&'a Task> {
+    if t.branch.is_some() || t.resume.is_some() || t.walk || t.plan || !t.also.is_empty() || tessel_proto::task::hands_on(&t.spec) {
+        return None;
+    }
+    let [d] = blocked_by(t, tasks)[..] else { return None };
+    let going = matches!(d.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking);
+    (going && d.early.is_some() && d.stands.is_none() && d.repo == t.repo && d.land == t.land).then_some(d)
+}
+
+pub fn finished_early(t: &Task) -> bool {
+    t.state == TaskState::Running && t.stands.as_ref().is_some_and(|s| !s.free) && t.notes.iter().rev().find(|n| n.by == "tessel").is_some_and(|n| n.text.starts_with(FINISHED_EARLY))
+}
+
+pub fn stands_brief(s: &tessel_proto::task::Stands) -> String {
+    format!(
+        "\n\nYou start before “{}” has landed: it passed nearly all its checks, and its code so far is already in your workspace. Build on it as it is. Don't change or fix its part: its own agent is doing that, and its final version is brought in under your work before you're checked. If something of its is wrong or missing and you can't go on without it, say so in your last message.",
+        s.title
+    )
+}
+
 pub fn ready(tasks: &BTreeMap<String, Task>) -> Vec<String> {
     let planning = |t: &Task| t.parent.as_ref().and_then(|p| tasks.get(p)).is_some_and(|p| p.plan && p.state == TaskState::Running);
     let mut out: Vec<&Task> = tasks
         .values()
-        .filter(|t| t.state == TaskState::Ready && !planning(t) && t.deps.iter().all(|d| tasks.get(d).is_some_and(done)))
+        .filter(|t| t.state == TaskState::Ready && !planning(t) && (t.deps.iter().all(|d| tasks.get(d).is_some_and(done)) || stood_on(t, tasks).is_some()))
         .collect();
     out.sort_by_key(|t| t.created_ms);
     out.into_iter().map(|t| t.id.clone()).collect()
@@ -227,7 +250,8 @@ pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::
             continue;
         }
         let mine = tessel_proto::task::owns(&t.spec);
-        if writing.iter().any(|w| tessel_proto::task::in_the_way(&mine, w).is_some()) {
+        let under = stood_on(t, tasks).map(|d| d.id.as_str());
+        if writing.iter().any(|w| under != Some(w.id.as_str()) && tessel_proto::task::in_the_way(&mine, w).is_some()) {
             continue;
         }
         writing.push(t);
@@ -970,7 +994,7 @@ mod tests {
             tokens: None,
             week_share: None,
             also: Vec::new(),
-            outcome: None, snoozed: None, branch: None, resume: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None,
+            outcome: None, snoozed: None, branch: None, resume: None, early: None, stands: None, accept: Vec::new(), walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None, worker: None,
             created_ms: at,
             updated_ms: at,
         }
@@ -1231,6 +1255,35 @@ mod tests {
         let plan = plan_prompt(&task("p", TaskState::Ready, &[], 0));
         assert!(plan.contains("design comes before the screens") && plan.contains("screenshots"), "an app with a face is designed first");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_task_starts_early_on_one_that_is_nearly_done_and_never_on_less() {
+        let mut first = task("d", TaskState::Running, &[], 0);
+        first.branch = Some("tessel/d".into());
+        let on = |first: &Task, edit: &dyn Fn(&mut Task)| {
+            let mut t = task("n", TaskState::Ready, &["d", "old"], 1);
+            t.spec = "Owns: ui/".into();
+            edit(&mut t);
+            let all: BTreeMap<String, Task> = [first.clone(), task("old", TaskState::Landed, &[], 0), t].into_iter().map(|t| (t.id.clone(), t)).collect();
+            pick(&all, 4).contains(&"n".to_owned())
+        };
+        assert!(!on(&first, &|_| {}), "nothing checked yet");
+        first.early = Some("refs/tessel/early/d-abc".into());
+        first.changes = (0..40).map(|n| tessel_proto::task::FileStat { path: format!("ui/{n}.ts"), added: 90, removed: 0 }).collect();
+        assert!(on(&first, &|_| {}), "it builds on that code, so touching the same files is fine");
+        assert!(!on(&first, &|t| t.branch = Some("tessel/n".into())), "one that already has work of its own waits");
+        assert!(!on(&first, &|t| t.walk = true));
+        assert!(!on(&first, &|t| t.land = Some("branch:other".into())), "they'd land in different places");
+        for state in [TaskState::Review, TaskState::Ready] {
+            assert!(!on(&Task { state, ..first.clone() }, &|_| {}), "{state:?}: it could be a long wait");
+        }
+        let under = Some(tessel_proto::task::Stands { at: "x".into(), task: "z".into(), title: "Z".into(), free: false });
+        assert!(!on(&Task { stands: under, ..first.clone() }, &|_| {}), "never two deep");
+        let mut two = task("n", TaskState::Ready, &["d", "e"], 1);
+        two.repo = first.repo.clone();
+        let all: BTreeMap<String, Task> = [first, task("e", TaskState::Running, &[], 0), two].into_iter().map(|t| (t.id.clone(), t)).collect();
+        assert!(ready(&all).is_empty(), "two unfinished ones are too much to build on");
     }
 
     #[test]

@@ -9,6 +9,7 @@ impl Hub {
         for (id, why) in broken {
             self.replace(&id, &why);
         }
+        self.stands_tick();
     }
 
     pub(super) fn let_go(&mut self, id: &str) {
@@ -89,11 +90,18 @@ impl Hub {
     }
 
     pub(super) fn place(&mut self, id: &str, image: String, vcpus: u32) {
+        let stands = self.starts_from(id);
         if self.advance(id, TaskState::Running, Kind::Dispatched, format!("dispatched: making a {vcpus}-CPU worker from {image}")).is_err() {
             return;
         }
         self.told_late.remove(id);
         self.note(id, "tessel", format!("making a worker for it from {image}"));
+        if let Some(on) = stands.as_ref().filter(|s| !s.free) {
+            self.note(id, "tessel", format!("started early, on what “{}” has so far: it's checked once that has landed", on.title));
+        }
+        if let Some(t) = self.tasks.get_mut(id) {
+            t.stands = stands;
+        }
         self.gather(id);
         let Some(t) = self.tasks.get(id).cloned() else { return };
         self.task_saved(id);
@@ -231,6 +239,9 @@ impl Hub {
         t.risk = r.risk;
         t.review = r.review;
         t.building = r.building;
+        t.stands = r.stands;
+        let shared = r.early.is_some() && t.early != r.early;
+        t.early = r.early.or(t.early.take());
         if r.branch.is_some() {
             t.branch = r.branch;
         }
@@ -267,6 +278,9 @@ impl Hub {
         if let Some(why) = self.tasks.get(id).and_then(|t| broken_box(t, from)) {
             self.replace(id, &why);
             return;
+        }
+        if shared {
+            self.dispatch();
         }
         let on = self.tasks.get(id).filter(|t| !walk && !t.state.finished()).map(|t| board::blocked_on(t, &self.tasks)).unwrap_or_default();
         if !on.is_empty() {

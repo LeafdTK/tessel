@@ -71,6 +71,15 @@ pub struct Snoozed {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stands {
+    pub at: String,
+    pub task: String,
+    pub title: String,
+    #[serde(default)]
+    pub free: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
     pub title: String,
@@ -159,6 +168,10 @@ pub struct Task {
     pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands: Option<Stands>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accept: Vec<Accept>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -382,6 +395,7 @@ pub enum TaskAct {
     Due { due_ms: Option<Millis> },
     Lands { land: String },
     Walk,
+    Stand { on: Stands },
     #[serde(other)]
     Unknown,
 }

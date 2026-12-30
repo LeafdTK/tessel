@@ -1,4 +1,5 @@
 use super::*;
+use crate::board;
 use crate::machine::{self, Bark};
 use crate::store::EventRow;
 use tessel_proto::task::{FailureClass, TaskEvent, TaskEventKind as Kind, TaskState};
@@ -305,6 +306,7 @@ impl Hub {
             .values()
             .filter(|t| matches!(t.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking))
             .filter(|t| !self.shooting.contains(&t.id) && !self.redo.contains(&t.id) && !self.placed.contains_key(&t.id))
+            .filter(|t| !board::finished_early(t) || t.session.and_then(|s| self.sessions.get(&s)).is_some_and(|l| l.state.turn_open()))
             .filter(|t| !self.after_setup.values().any(|w| w.0 == t.id))
             .filter(|t| !t.session.is_some_and(|s| self.at_page(s) && self.sessions.get(&s).is_some_and(|l| !l.state.turn_open())))
             .filter(|t| t.session.and_then(|s| self.sessions.get(&s)).is_none_or(|l| l.state.pending().is_empty()))
@@ -489,7 +491,9 @@ impl Hub {
                 TaskState::Proving => match live {
                     Some(s) => {
                         self.record(&id, Kind::Recovered, "tessel restarted while it was being proved: proving it again");
-                        if !self.proving.contains(&s) {
+                        if self.tasks.get(&id).is_some_and(|t| t.stands.is_some()) {
+                            self.bring_up_to_date(&id, s);
+                        } else if !self.proving.contains(&s) {
                             self.start_proof(s, false, false);
                         }
                     }
@@ -536,6 +540,10 @@ impl Hub {
                 self.note(id, "tessel", tasks::PAUSED);
             }
             self.record(id, Kind::Recovered, "tessel restarted while it ran: it carries on when the factory resumes");
+            return;
+        }
+        if self.tasks.get(id).is_some_and(board::finished_early) {
+            self.record(id, Kind::Recovered, "tessel restarted after its agent finished: it still waits for the task it started from");
             return;
         }
         if last.as_deref() == Some(tasks::WAITING) {
