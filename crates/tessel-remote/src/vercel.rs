@@ -247,6 +247,10 @@ impl Account {
     }
 
     async fn api(&self, method: &str, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
+        patient(MOST_PATIENCE, || self.api_once(method, path, body.clone())).await
+    }
+
+    async fn api_once(&self, method: &str, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
         let body = body.map(|b| serde_json::to_vec(&b)).transpose()?.or_else(|| (method == "POST").then(|| b"{}".to_vec()));
         let (code, text) = match self.call(method, path, body.clone(), "application/json", &[], API_LIMIT_S).await {
             Ok(r) => r,
@@ -259,6 +263,31 @@ impl Account {
         }
         Ok(v)
     }
+}
+
+const MOST_PATIENCE: Duration = Duration::from_secs(150);
+
+async fn patient<T, F: Future<Output = anyhow::Result<T>>>(most: Duration, mut ask: impl FnMut() -> F) -> anyhow::Result<T> {
+    let since = std::time::Instant::now();
+    for turn in 0.. {
+        let e = match ask().await {
+            Ok(v) => return Ok(v),
+            Err(e) => e,
+        };
+        let Some(full) = e.downcast_ref::<ApiError>().filter(|a| a.code == 429) else { return Err(e) };
+        let wait = pause(&full.why, turn, rand_u64());
+        if since.elapsed() + wait > most {
+            return Err(e);
+        }
+        tokio::time::sleep(wait).await;
+    }
+    unreachable!()
+}
+
+fn pause(why: &str, turn: u32, dice: u64) -> Duration {
+    let said = why.split("wait about ").nth(1).and_then(|s| s.split(' ').next()?.parse::<u64>().ok()).unwrap_or(2);
+    let base = (said.clamp(1, 20) * 1000).saturating_mul(1 << turn.min(4)).min(20_000);
+    Duration::from_millis(base + dice % (base / 2 + 1))
 }
 
 #[derive(Debug)]
@@ -1175,6 +1204,45 @@ pub async fn setup(home: &Path, host: &mut Host, opts: &Options, say: &mut (dyn 
     };
     host.build = Some(c.welcome.build.clone());
     Ok(())
+}
+
+#[cfg(test)]
+mod patience_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn refused(code: u16, why: &str) -> anyhow::Error {
+        ApiError { code, why: why.into() }.into()
+    }
+
+    #[test]
+    fn a_refusal_says_how_long_to_wait_and_repeats_wait_longer() {
+        let said = "Sandbox vCPU allocation limit exceeded; Retry: wait about 4 seconds before retrying this same request";
+        assert_eq!(pause(said, 0, 0), Duration::from_secs(4));
+        assert_eq!(pause(said, 1, 0), Duration::from_secs(8));
+        assert_eq!(pause(said, 30, 0), Duration::from_secs(20));
+        assert_eq!(pause("slow down", 0, 0), Duration::from_secs(2));
+        assert_eq!(pause("wait about 9000 seconds", 0, 0), Duration::from_secs(20));
+        assert!((0..500).all(|d| pause(said, 0, d * 7919) <= Duration::from_secs(6)));
+    }
+
+    #[tokio::test]
+    async fn only_a_full_account_is_asked_again_and_not_forever() {
+        let asked = AtomicU32::new(0);
+        let got = patient(Duration::from_secs(30), || async {
+            if asked.fetch_add(1, Ordering::Relaxed) == 0 { Err(refused(429, "wait about 1 seconds")) } else { Ok(7) }
+        });
+        assert_eq!(got.await.unwrap(), 7);
+        assert_eq!(asked.swap(0, Ordering::Relaxed), 2);
+        for (code, most) in [(500, 30_000), (429, 100)] {
+            let got = patient(Duration::from_millis(most), || async {
+                asked.fetch_add(1, Ordering::Relaxed);
+                Err::<(), _>(refused(code, "no"))
+            });
+            assert!(got.await.is_err());
+            assert_eq!(asked.swap(0, Ordering::Relaxed), 1);
+        }
+    }
 }
 
 #[cfg(test)]

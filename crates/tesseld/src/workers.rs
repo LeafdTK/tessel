@@ -313,12 +313,17 @@ async fn sweep(home: PathBuf) {
             && let Ok(there) = acct.named(HELPER).await
         {
             let gone = strays(&there, &LENT.lock().unwrap());
+            let mut going = tokio::task::JoinSet::new();
             for name in gone {
-                match write_off(&home, &named(&name)).await {
-                    Ok(()) => eprintln!("tesseld: {} removed {name}, which nobody was using", clock()),
-                    Err(e) => eprintln!("tesseld: removing {name}: {e:#}"),
-                }
+                let home = home.clone();
+                going.spawn(async move {
+                    match write_off(&home, &named(&name)).await {
+                        Ok(()) => eprintln!("tesseld: {} removed {name}, which nobody was using", clock()),
+                        Err(e) => eprintln!("tesseld: removing {name}: {e:#}"),
+                    }
+                });
             }
+            going.join_all().await;
         }
         tokio::time::sleep(SWEEPS).await;
     }
@@ -429,15 +434,18 @@ async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &Checks
     use base64::Engine as _;
     let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
     let next = || queue.lock().unwrap().pop_front();
+    if now.is_none() && queue.lock().unwrap().is_empty() {
+        return Ok(());
+    }
+    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true, image: None })?;
+    let snapshot = snapshot_for(home, &acct, image).await?;
+    acct.remove(name).await?;
+    let made = acct.lend(name, vcpus, &snapshot, HELP_FOR).await?;
     if now.is_none() {
         *now = next();
     }
     let Some(piece) = now.as_ref() else { return Ok(()) };
     let items = b64(&piece.run);
-    let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true, image: None })?;
-    let snapshot = snapshot_for(home, &acct, image).await?;
-    acct.remove(name).await?;
-    let made = acct.lend(name, vcpus, &snapshot, HELP_FOR).await?;
     let _ = acct.run(&made.id, "sh", &["-c", SWAP], &[]).await;
     let gh = std::fs::read_to_string(home.join("remote").join("gh-token")).unwrap_or_default().trim().to_owned();
     let first = ask.first.iter().map(|c| b64(c)).collect::<Vec<_>>().join(" ");
