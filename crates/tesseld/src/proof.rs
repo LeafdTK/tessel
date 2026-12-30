@@ -366,6 +366,8 @@ pub fn matched(rules: &[Rule], c: &Change) -> Vec<Finding> {
 
 const LINE_CAP: usize = 240;
 const NAMED_CAP: usize = 25;
+const COMPARE_WITHIN: usize = 40;
+const MOST_COMPARED: usize = 16;
 
 fn quiet(line: &str) -> bool {
     let l = line.trim_start();
@@ -378,6 +380,24 @@ fn told_loudly(line: &str) -> bool {
     numbered || l.trim_start().starts_with(['✘', '×', '✗']) || ["error", "failed", "panicked", "fail:", "assert"].iter().any(|w| l.contains(w))
 }
 
+fn compares(line: &str) -> bool {
+    let l = line.trim_start().to_ascii_lowercase();
+    l.starts_with(['+', '-']) || ["expected", "received", "actual", "left:", "right:", "locator", "got:", "want:"].iter().any(|w| l.starts_with(w))
+}
+
+fn compared(lines: &[String], at: usize) -> Vec<usize> {
+    let after = (at + 1..lines.len()).take(COMPARE_WITHIN).take_while(|i| !told_loudly(&lines[*i]));
+    after.filter(|i| compares(&lines[*i])).take(MOST_COMPARED).collect()
+}
+
+pub fn named_failures(output: &str) -> Vec<String> {
+    let Some((head, rest)) = output.split_once('\n') else { return Vec::new() };
+    if !head.starts_with("Failed, ") {
+        return Vec::new();
+    }
+    rest.lines().map_while(|l| l.strip_prefix("- ")).filter(|l| !(l.starts_with("and ") && l.ends_with(" more"))).map(str::to_owned).collect()
+}
+
 pub fn trimmed(output: &str) -> String {
     let failed = crate::surely::failing(output);
     let mut seen = std::collections::HashSet::new();
@@ -388,6 +408,8 @@ pub fn trimmed(output: &str) -> String {
         .map(|l| if l.chars().count() > LINE_CAP { format!("{}…", l.chars().take(LINE_CAP).collect::<String>()) } else { l })
         .collect();
     let mut keep: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| told_loudly(l) && seen.insert(l.trim().to_owned())).map(|(i, _)| i).take(40).collect();
+    let compare: Vec<usize> = keep.iter().flat_map(|i| compared(&lines, *i)).take(80).collect();
+    keep.extend(compare);
     keep.extend(lines.len().saturating_sub(20)..lines.len());
     keep.sort_unstable();
     keep.dedup();
@@ -2272,5 +2294,17 @@ diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1,1 +1
         let t = trimmed(&format!("{}a.ts:3 error: no\n", "      help: Supported methods are: warn, error.\n".repeat(60)));
         assert!(t.matches("Supported methods").count() < 25 && t.contains("a.ts:3"), "{t}");
         assert!(trimmed(&"error x".repeat(5000)).len() < 300);
+    }
+
+    #[test]
+    fn a_failure_says_what_was_there_and_what_should_have_been() {
+        let one = |n: u32, el: &str| format!("  {n}) [wide] › e2e/accept.spec.ts:161:3 › page {n} ───\n\n    Error: keyboard focus shows a ring\n\n    expect(received).toEqual(expected) // deep equality\n\n    - Expected  - 1\n    + Received  + 3\n\n    - Array []\n    + Array [\n    +   \"{el}\",\n    + ]\n\n      86 | code\n    > 88 |   expect.soft(found)\n        at close (accept.spec.ts:88:47)\n\n");
+        let noise = "    some trace line\n".repeat(60);
+        let t = trimmed(&format!("{}{}{noise}  2 failed\n    [wide] › e2e/accept.spec.ts:161:3 › page 1 ───\n    [wide] › e2e/accept.spec.ts:161:3 › page 2 ───\n", one(1, "button.close"), one(2, "a.toast")));
+        assert!(t.contains("button.close") && t.contains("Received") && !t.contains("86 | code"), "{t}");
+        assert_eq!(named_failures(&t), vec!["e2e/accept.spec.ts › page 1", "e2e/accept.spec.ts › page 2"]);
+        let t = trimmed(&format!("thread 'a' panicked at src/a.rs:4:\nassertion `left == right` failed\n  left: 3\n right: 4\n{noise}"));
+        assert!(t.contains("left: 3") && t.contains("right: 4"), "{t}");
+        assert!(named_failures("error: no\n- a").is_empty());
     }
 }
