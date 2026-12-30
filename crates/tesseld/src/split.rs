@@ -213,7 +213,7 @@ impl Suites {
                 Verified { output: format!("(not run again here: you've changed things since)\n{}", first.0.output), ..first.0 }
             };
             if v.ok {
-                self.known.remember(&command, v.ms);
+                self.known.remember(&v);
             } else {
                 tell(failed(&self.sha, &v));
             }

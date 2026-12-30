@@ -387,7 +387,7 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         let command = &command;
         let v = checked(ws, root, command, verify, &pinned, first, tell).await?;
         if let Some(k) = known.as_mut() {
-            k.remember(command, v.ms);
+            k.remember(&v);
         }
         if v.ms >= crate::proof::SLOW_MS {
             slow.push(command.clone());

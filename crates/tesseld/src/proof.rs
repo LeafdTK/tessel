@@ -576,7 +576,7 @@ pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64, 
     let verify = crate::rules::at_landing(root, ws).verify;
     let (now, suites) = for_the_change(ws, &verify, &if suites_too { by_size(&change) } else { Vec::new() });
     let due = known.as_ref().map_or_else(|| now.clone(), |k| k.due(&now));
-    p.verify.extend(now.iter().filter(|c| !due.contains(c)).map(|c| Verified { command: c.clone(), ok: true, output: String::new(), ms: known.as_ref().and_then(|k| k.took(c)).unwrap_or(0), rule: None }));
+    p.verify.extend(known.iter().flat_map(|k| now.iter().filter(|c| !due.contains(c)).map(|c| k.already(c))));
     let until = Instant::now() + within;
     let mut cut = Vec::new();
     for command in due {
@@ -585,7 +585,7 @@ pub async fn so_far(ws: &Path, root: &Path, no_comments: bool, started_ms: u64, 
         match ran {
             Some(v) if v.ok || !v.output.contains(NOT_THERE) => {
                 if let Some(k) = known.as_mut().filter(|_| v.ok) {
-                    k.remember(&v.command, v.ms);
+                    k.remember(&v);
                 }
                 p.verify.push(v);
             }
@@ -1300,7 +1300,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
         if let Some(k) = &known {
             let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
             let due = k.due(&mine);
-            p.verify.extend(mine.iter().filter(|c| !due.contains(c)).map(|c| Verified { command: c.clone(), ok: true, output: String::new(), ms: k.took(c).unwrap_or(0), rule: None }));
+            p.verify.extend(mine.iter().filter(|c| !due.contains(c)).map(|c| k.already(c)));
             commands.retain(|(c, rule)| rule.is_some() || due.contains(c));
         }
         let mut away = None;
@@ -1362,7 +1362,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             }
             fine.send_if_modified(|f| !v.ok && f.replace(false).is_none());
             if let Some(k) = known.as_mut().filter(|_| v.ok && v.rule.is_none()) {
-                k.remember(&v.command, v.ms);
+                k.remember(&v);
             }
             p.verify.push(v);
             tell(&p);

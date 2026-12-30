@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use tessel_proto::proof::{FLAKY, Verified};
+
 const KEPT: usize = 40;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -8,6 +10,8 @@ struct Known {
     at_ms: u64,
     #[serde(default)]
     commands: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    flaky: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -15,6 +19,7 @@ pub struct Passed {
     file: PathBuf,
     pub tree: String,
     commands: BTreeMap<String, u64>,
+    flaky: BTreeMap<String, String>,
 }
 
 static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -33,8 +38,8 @@ pub async fn tree(ws: &Path) -> Option<String> {
 pub async fn here(ws: &Path) -> Option<Passed> {
     let tree = tree(ws).await?;
     let file = PathBuf::from(crate::ship::git(ws, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await.ok()?).join("tessel-passed.json");
-    let commands = read(&file).remove(&tree).unwrap_or_default().commands;
-    Some(Passed { file, tree, commands })
+    let known = read(&file).remove(&tree).unwrap_or_default();
+    Some(Passed { file, tree, commands: known.commands, flaky: known.flaky })
 }
 
 impl Passed {
@@ -47,13 +52,21 @@ impl Passed {
         if left.iter().all(|c| crate::surely::installs(c)) && left.len() < commands.len() { Vec::new() } else { left }
     }
 
-    pub fn remember(&mut self, command: &str, ms: u64) {
+    pub fn already(&self, command: &str) -> Verified {
+        Verified { command: command.to_owned(), ok: true, output: self.flaky.get(command).cloned().unwrap_or_default(), ms: self.took(command).unwrap_or(0), rule: None }
+    }
+
+    pub fn remember(&mut self, v: &Verified) {
+        let (command, ms) = (v.command.as_str(), v.ms);
+        let flaky = v.output.starts_with(FLAKY).then(|| v.output.clone());
         self.commands.insert(command.to_owned(), ms);
+        self.flaky.extend(flaky.clone().map(|f| (command.to_owned(), f)));
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = read(&self.file);
         let known = all.entry(self.tree.clone()).or_default();
         known.at_ms = crate::hub::now_ms();
         known.commands.insert(command.to_owned(), ms);
+        known.flaky.extend(flaky.map(|f| (command.to_owned(), f)));
         while all.len() > KEPT {
             let Some(oldest) = all.iter().min_by_key(|(_, k)| k.at_ms).map(|(t, _)| t.clone()) else { break };
             all.remove(&oldest);
@@ -86,18 +99,22 @@ mod tests {
         };
         commit("one");
         let all: Vec<String> = ["pnpm install", "lint", "e2e"].map(str::to_owned).to_vec();
+        let ran = |command: &str, ms: u64, output: &str| Verified { command: command.into(), ok: true, output: output.into(), ms, rule: None };
         let mut p = here(ws).await.unwrap();
         assert_eq!(p.due(&all), all);
-        p.remember("lint", 5);
+        p.remember(&ran("lint", 5, "all good"));
         assert_eq!(p.due(&all), ["pnpm install", "e2e"], "what's left still needs its packages");
-        p.remember("e2e", 9);
-        p.remember("pnpm install", 1);
+        let wobbled = format!("{FLAKY}a.spec.ts › opens: failed once, then passed twice with nothing changed");
+        p.remember(&ran("e2e", 9, &wobbled));
+        p.remember(&ran("pnpm install", 1, ""));
         assert_eq!(p.due(&all), Vec::<String>::new());
         assert_eq!(p.due(&all[..1]), all[..1], "an install alone is never skipped");
         commit("two");
         assert_eq!(here(ws).await.unwrap().due(&all), all, "other code has passed nothing");
         commit("one");
-        assert_eq!(here(ws).await.unwrap().took("e2e"), Some(9), "the same code again, whatever its commit is called");
+        let p = here(ws).await.unwrap();
+        assert_eq!(p.took("e2e"), Some(9), "the same code again, whatever its commit is called");
+        assert_eq!((p.already("e2e").output, p.already("lint").output), (wobbled, String::new()), "a test that wobbled is still said");
         std::fs::write(ws.join("b"), "loose").unwrap();
         assert!(here(ws).await.is_none(), "what isn't committed was never checked");
     }
