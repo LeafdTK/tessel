@@ -1070,8 +1070,8 @@ async fn write_off(home: &Path, sb: &Sandbox) -> anyhow::Result<()> {
     match acct.spent(&sb.name).await {
         Ok(s) if s.hours > 0.0 => {
             use std::io::Write as _;
-            let line = serde_json::json!({"worker": sb.name, "ended_ms": crate::hub::now_ms(), "hours": s.hours, "cpu_hours": s.cpu_hours, "vcpus": s.vcpus, "usd": s.usd()});
-            let _ = std::fs::OpenOptions::new().create(true).append(true).open(home.join("boxes.jsonl")).and_then(|mut f| writeln!(f, "{line}"));
+            let line = format!("{}\n", serde_json::json!({"worker": sb.name, "ended_ms": crate::hub::now_ms(), "hours": s.hours, "cpu_hours": s.cpu_hours, "vcpus": s.vcpus, "usd": s.usd()}));
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(home.join("boxes.jsonl")).and_then(|mut f| f.write_all(line.as_bytes()));
         }
         _ => {}
     }
