@@ -354,13 +354,15 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
     eprintln!("tesseld: {} {worker}: {} checks on {} boxes at {}", clock(), ask.heavy.len(), plan.len(), ask.sha.chars().take(9).collect::<String>());
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut going = tokio::task::JoinSet::new();
-    for (lent, pieces) in boxes.into_iter().zip(plan.clone()) {
-        let (home, ask, image, tx) = (home.clone(), ask.clone(), image.clone(), tx.clone());
+    let queue: Queue = Arc::new(Mutex::new(crate::split::queue(&plan)));
+    let still = Arc::new(std::sync::atomic::AtomicUsize::new(boxes.len()));
+    for lent in boxes {
+        let (home, ask, image, tx, queue, still) = (home.clone(), ask.clone(), image.clone(), tx.clone(), queue.clone(), still.clone());
         going.spawn(async move {
-            let mut left: std::collections::VecDeque<crate::split::Piece> = pieces.into();
+            let mut now = None;
             let mut lent = lent;
             for again in 1..=BOX_TRIES {
-                let Err(e) = on_a_box(&home, &lent.name, &image, vcpus, &ask, &mut left, &tx).await else { break };
+                let Err(e) = on_a_box(&home, &lent.name, &image, vcpus, &ask, &queue, &mut now, &tx).await else { break };
                 let more = again < BOX_TRIES && !e.to_string().starts_with(ON_ITS_OWN);
                 eprintln!("tesseld: {} {}: {e:#}{}", clock(), lent.name, if more { ": trying another box" } else { "" });
                 if !more {
@@ -370,7 +372,9 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
                 lent = Lent::new(&home, format!("{}r{again}", lent.name.split('r').next().unwrap_or(&lent.name)));
             }
             drop(lent);
-            for p in left {
+            let last = still.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1;
+            let nobodys: Vec<crate::split::Piece> = if last { queue.lock().unwrap().drain(..).collect() } else { Vec::new() };
+            for p in now.into_iter().chain(nobodys) {
                 let _ = tx.send(CheckRan { command: p.command, ..Default::default() });
             }
         });
@@ -383,7 +387,7 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
         if whole.ran && whole.ok {
             let pieces = plan.iter().flatten().filter(|p| p.command == whole.command).count();
             if ask.heavy.iter().any(|h| h.command == whole.command && h.specs == 0) {
-                crate::split::learn(&mut learned, &whole.command, pieces, sum);
+                crate::split::learn(&mut learned, &whole.command, pieces, sum, whole.ms);
                 crate::split::keep_times(&home, &repo, learned.clone());
             }
         }
@@ -418,16 +422,24 @@ async fn tell(links: &Links, worker: &str, said: Request) -> bool {
     false
 }
 
-async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &ChecksAsk, left: &mut std::collections::VecDeque<crate::split::Piece>, tx: &mpsc::UnboundedSender<CheckRan>) -> anyhow::Result<()> {
+type Queue = Arc<Mutex<std::collections::VecDeque<crate::split::Piece>>>;
+
+#[allow(clippy::too_many_arguments)]
+async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &ChecksAsk, queue: &Queue, now: &mut Option<crate::split::Piece>, tx: &mpsc::UnboundedSender<CheckRan>) -> anyhow::Result<()> {
     use base64::Engine as _;
     let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let next = || queue.lock().unwrap().pop_front();
+    if now.is_none() {
+        *now = next();
+    }
+    let Some(piece) = now.as_ref() else { return Ok(()) };
+    let items = b64(&piece.run);
     let acct = Account::load(home, &Sandbox { name: image.to_owned(), team: None, project: None, vcpus, path: None, persistent: true, image: None })?;
     let snapshot = snapshot_for(home, &acct, image).await?;
     acct.remove(name).await?;
     let made = acct.lend(name, vcpus, &snapshot, HELP_FOR).await?;
     let _ = acct.run(&made.id, "sh", &["-c", SWAP], &[]).await;
     let gh = std::fs::read_to_string(home.join("remote").join("gh-token")).unwrap_or_default().trim().to_owned();
-    let items = left.iter().map(|p| b64(&p.run)).collect::<Vec<_>>().join(" ");
     let first = ask.first.iter().map(|c| b64(c)).collect::<Vec<_>>().join(" ");
     let setup = if ask.setup.trim().is_empty() { String::new() } else { b64(&ask.setup) };
     let there = tessel_remote::vercel::service_env("/vercel", None);
@@ -435,7 +447,7 @@ async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &Checks
     env.extend(there.iter().filter(|(k, _)| k == "SHELL").map(|(k, v)| (k.as_str(), v.as_str())));
     acct.start(&made.id, "sh", &["-c", crate::split::RUN], &env).await?;
     let (mut n, mut blind) = (0, 0);
-    while !left.is_empty() {
+    while now.is_some() {
         tokio::time::sleep(GLANCE).await;
         let at = n.to_string();
         let text = match acct.run(&made.id, "sh", &["-c", crate::split::LOOK], &[("N", at.as_str())]).await {
@@ -451,10 +463,17 @@ async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &Checks
             crate::split::Seen::Waiting => {}
             crate::split::Seen::Failed(why) => anyhow::bail!("{ON_ITS_OWN}{why}"),
             crate::split::Seen::Done { ok, ms, output } => {
-                if let Some(p) = left.pop_front() {
+                if let Some(p) = now.take() {
                     let _ = tx.send(CheckRan { command: p.command, ran: true, ok, ms, output });
                 }
                 n += 1;
+                *now = next();
+                if let Some(p) = now.as_ref() {
+                    let (at, item) = (n.to_string(), b64(&p.run));
+                    let mut env = vec![("REPO", ask.repo.as_str()), ("N", at.as_str()), ("ITEM", item.as_str()), ("PYTHONDONTWRITEBYTECODE", "1")];
+                    env.extend(there.iter().filter(|(k, _)| k == "SHELL").map(|(k, v)| (k.as_str(), v.as_str())));
+                    acct.start(&made.id, "sh", &["-c", crate::split::MORE], &env).await?;
+                }
             }
         }
     }

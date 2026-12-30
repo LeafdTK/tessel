@@ -246,6 +246,8 @@ pub struct Took {
     pub ms: u64,
     #[serde(default)]
     pub whole: bool,
+    #[serde(default)]
+    pub cut: usize,
 }
 
 type Times = BTreeMap<String, BTreeMap<String, Took>>;
@@ -275,7 +277,7 @@ pub fn plan(heavy: &[Heavy], took: &BTreeMap<String, Took>, most: usize) -> Vec<
         let known = took.get(&h.command);
         let ms = known.map_or(if h.specs > 0 { START_MS + SPEC_MS * h.specs as u64 } else { UNKNOWN_MS }, |t| t.ms);
         let may = h.splits && (known.is_some_and(|t| !t.whole) || (known.is_none() && h.specs > 0));
-        let n = if may { (ms.div_ceil(PIECE_MS) as usize).clamp(1, MOST_PIECES) } else { 1 };
+        let n = if may { (ms.div_ceil(PIECE_MS) as usize).max(known.map_or(0, |t| t.cut)).clamp(1, MOST_PIECES) } else { 1 };
         for i in 1..=n {
             let run = if n == 1 { h.command.clone() } else { format!("{}{} --shard={i}/{n}", h.command.trim_end(), if h.loose { " --no-deps" } else { "" }) };
             pieces.push(Piece { command: h.command.clone(), run, ms: if n == 1 { ms } else { START_MS + ms.saturating_sub(START_MS) / n as u64 } });
@@ -331,14 +333,21 @@ impl Gathered {
     }
 }
 
-pub fn learn(took: &mut BTreeMap<String, Took>, command: &str, pieces: usize, sum_ms: u64) {
+pub fn queue(plan: &[Vec<Piece>]) -> std::collections::VecDeque<Piece> {
+    let mut all: Vec<Piece> = plan.iter().flatten().cloned().collect();
+    all.sort_by_key(|p| std::cmp::Reverse(p.ms));
+    all.into()
+}
+
+pub fn learn(took: &mut BTreeMap<String, Took>, command: &str, pieces: usize, sum_ms: u64, longest_ms: u64) {
     let work = sum_ms.saturating_sub(START_MS * pieces.saturating_sub(1) as u64);
     let was = took.get(command).copied();
     let no_faster = pieces > 1 && was.is_some_and(|w| work as f64 > w.ms as f64 * NO_FASTER);
+    let cut = if pieces > 1 && longest_ms > PIECE_MS * 3 / 2 { pieces + 1 } else { was.map_or(0, |w| w.cut) };
     let next = match was {
-        Some(w) if no_faster => Took { ms: w.ms, whole: true },
-        Some(w) => Took { ms: work, whole: w.whole },
-        None => Took { ms: work, whole: false },
+        Some(w) if no_faster => Took { ms: w.ms, whole: true, cut: 0 },
+        Some(w) => Took { ms: work, whole: w.whole, cut },
+        None => Took { ms: work, whole: false, cut },
     };
     took.insert(command.to_owned(), next);
 }
@@ -366,6 +375,17 @@ for c in $ITEMS; do
   n=$((n + 1))
 done
 ) > "$d/log" 2>&1
+"#;
+
+pub const MORE: &str = r#"umask 077
+d="$HOME/.cache/tessel-checks"
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+cd "$REPO" || exit 1
+printf %s "$ITEM" | base64 -d > "$d/$N.sh"
+s=$(date +%s)
+timeout 1500 sh "$d/$N.sh" > "$d/$N.out" 2>&1 < /dev/null
+r=$?
+echo "$r $(( $(date +%s) - s ))" > "$d/$N.tmp" && mv "$d/$N.tmp" "$d/$N.rc"
 "#;
 
 pub const LOOK: &str = r#"d="$HOME/.cache/tessel-checks"
@@ -468,7 +488,7 @@ mod tests {
     #[test]
     fn heavy_checks_are_spread_so_the_boxes_finish_together() {
         let min = |m: u64| m * 60_000;
-        let took = BTreeMap::from([("sweeps".to_owned(), Took { ms: min(14), whole: false }), ("look".to_owned(), Took { ms: min(9), whole: false }), ("e2e".to_owned(), Took { ms: min(9), whole: true }), ("motion".to_owned(), Took { ms: min(3), whole: false })]);
+        let took = BTreeMap::from([("sweeps".to_owned(), Took { ms: min(14), whole: false, cut: 0 }), ("look".to_owned(), Took { ms: min(9), whole: false, cut: 0 }), ("e2e".to_owned(), Took { ms: min(9), whole: true, cut: 0 }), ("motion".to_owned(), Took { ms: min(3), whole: false, cut: 0 })]);
         let boxes = plan(&[h("sweeps", true), h("look", true), h("e2e", true), h("motion", true)], &took, 5);
         let runs: Vec<&str> = boxes.iter().flatten().map(|p| p.run.as_str()).collect();
         assert!(["sweeps --shard=1/4", "sweeps --shard=4/4", "look --shard=1/3", "look --shard=3/3", "e2e", "motion"].iter().all(|r| runs.contains(r)) && runs.len() == 9, "what was no faster in pieces stays whole: {runs:?}");
@@ -482,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_check_in_pieces_passes_only_when_every_piece_did() {
-        let took = BTreeMap::from([("s".to_owned(), Took { ms: 8 * 60_000, whole: false })]);
+        let took = BTreeMap::from([("s".to_owned(), Took { ms: 8 * 60_000, whole: false, cut: 0 })]);
         let boxes = plan(&[h("s", true), h("t", false)], &took, 5);
         let ran = |command: &str, ran: bool, ok: bool| CheckRan { command: command.into(), ran, ok, ms: 5, output: format!("{command} {ok}") };
         let mut g = Gathered::new(&boxes);
@@ -501,16 +521,22 @@ mod tests {
     }
 
     #[test]
-    fn it_learns_how_long_each_takes_and_when_pieces_dont_help() {
+    fn it_learns_how_long_each_takes_and_how_finely_to_cut_it() {
+        let took = |ms: u64, whole: bool, cut: usize| Took { ms, whole, cut };
         let mut t = BTreeMap::new();
-        learn(&mut t, "s", 1, 600_000);
-        assert_eq!(t["s"], Took { ms: 600_000, whole: false });
-        learn(&mut t, "s", 2, 660_000);
-        assert_eq!(t["s"], Took { ms: 600_000, whole: false }, "starting twice isn't the check's own time");
-        learn(&mut t, "s", 2, 1_200_000);
-        assert_eq!(t["s"], Took { ms: 600_000, whole: true }, "each piece ran nearly all of it");
-        learn(&mut t, "s", 1, 500_000);
-        assert_eq!(t["s"], Took { ms: 500_000, whole: true });
+        learn(&mut t, "s", 1, 600_000, 600_000);
+        assert_eq!(t["s"], took(600_000, false, 0));
+        learn(&mut t, "s", 2, 660_000, 330_000);
+        assert_eq!(t["s"], took(600_000, false, 0), "starting twice isn't the check's own time");
+        learn(&mut t, "s", 3, 720_000, 480_000);
+        assert_eq!(t["s"], took(600_000, false, 4), "one piece was far longer than the others: cut finer next time");
+        let pieces = plan(&[h("s", true)], &t, 12);
+        assert_eq!(pieces.iter().flatten().count(), 4);
+        assert!(queue(&pieces).iter().map(|p| p.ms).is_sorted_by(|a, b| a >= b));
+        learn(&mut t, "s", 2, 1_200_000, 600_000);
+        assert_eq!(t["s"], took(600_000, true, 0), "each piece ran nearly all of it");
+        learn(&mut t, "s", 1, 500_000, 500_000);
+        assert_eq!(t["s"], took(500_000, true, 0));
     }
 
     #[test]
@@ -552,6 +578,8 @@ mod tests {
         assert!(matches!(look("0"), Seen::Done { ok: true, output, .. } if output == "new\nsetup\nfirst\nkey::\n"));
         assert!(matches!(look("1"), Seen::Done { ok: false, output, .. } if output.contains("x ... FAILED")));
         assert_eq!(look("2"), Seen::Waiting);
+        sh(MORE, &[("N", "2".into()), ("ITEM", b64("cat a.txt made; exit 1"))]);
+        assert!(matches!(look("2"), Seen::Done { ok: false, output, .. } if output == "new\nsetup\nfirst\n"), "one more on the same box, on the same work");
         sh(RUN, &[("GHT", String::new()), ("AT", "refs/tessel/check/gone".into()), ("SHA", sha), ("SETUP", String::new()), ("FIRST", String::new()), ("ITEMS", items)]);
         assert!(matches!(look("0"), Seen::Failed(why) if why.starts_with("couldn't fetch the work")));
     }
