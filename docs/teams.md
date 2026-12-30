@@ -72,13 +72,19 @@ is about 5 hours whatever the work is.
   everything.
 - **A task waits for its dependency's real merge,** not just a ready PR.
 
-- **Files are a lock.** Each spec ends with an `Owns:` line. The dispatcher
-  never runs two tasks whose files overlap (a folder covers what's inside it).
-  It checks a running task's changed files too, and a waiting task says which
-  one it waits for.
-- **Agents test their change, tessel tests everything.** `tessel_prove` runs what
-  the change touches, in five minutes at most. Starting the whole suite is stopped with a pointer there.
-  The whole suite runs right before the merge.
+- **Files are a lock, but a light one.** Each spec ends with an `Owns:` line, and
+  a task waits while another one that claims the same files is starting. Once
+  it's known what that one really changes, only a real overlap holds others
+  back: over 100 changed lines or 12 files. Less than that is merged instead.
+- **Too much for one agent isn't filed.** Escher's tasks need an `Owns:` line when
+  other work is open, and a `Parts:` line when they're long. Over 6 parts, it's
+  told to split it or let a planner do it.
+- **Every check runs once per version of the code.** What passed is kept with the
+  exact code it passed on. The agent's own check, the check before review and
+  the merge share it, so a merge with nothing new takes seconds.
+- **Agents ask, tessel runs.** `tessel_prove` answers with the quick checks and
+  starts all browser suites on helper boxes. The agent keeps working and hears
+  each failure when it's found.
 - **A big step is read twice.** A reviewer looks at the first working version
   while the agent keeps building, and again at the end.
 - **A flaky test isn't the step's fault.** A failed test that isn't part of the
@@ -90,8 +96,9 @@ is about 5 hours whatever the work is.
   tests the change. If one comes up after approval, the reviewer reads only the
   merged files.
 - **Heavy checks run side by side on helper boxes.** Browser suites go to up to
-  8 boxes made from the project's warm image. Tessel learns how long each suite
-  takes and cuts the long ones into pieces. A failure on a helper is run again
+  12 boxes made from the project's warm image. Tessel learns how long each suite
+  takes, cuts the long ones into pieces, and each box takes the next piece when
+  it's free. A box that breaks is replaced. A failure on a helper is run again
   in the task's own box, just the tests that failed, before anything is blamed.
   When no helper can be had, everything runs in the task's own box. Only the hub
   can report what a helper found, never an agent.
