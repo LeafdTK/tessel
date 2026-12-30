@@ -137,7 +137,7 @@ pub enum HubMsg {
     ChecksAsk { ask: tessel_proto::checks::ChecksAsk, answers: mpsc::UnboundedSender<crate::split::Answer> },
     ChecksOver { id: String },
     Trying { session: SessionId, trying: std::sync::Arc<crate::split::Trying> },
-    Tried { session: SessionId, tree: String, text: String },
+    Tried { session: SessionId, tree: String, text: String, over: bool },
     Footprint { task: String, changes: Vec<tessel_proto::task::FileStat> },
     Freshened { task: String, session: SessionId, fresh: crate::land::Fresh },
     Landed { task: String, result: Result<crate::land::Landed, crate::land::Stuck> },
@@ -1131,7 +1131,7 @@ impl Hub {
             HubMsg::Trying { session, trying } => {
                 self.tries.insert(session, trying);
             }
-            HubMsg::Tried { session, tree, text } => self.tried(session, &tree, text),
+            HubMsg::Tried { session, tree, text, over } => self.tried(session, &tree, text, over),
             HubMsg::Footprint { task, changes } => self.footprint(&task, changes),
             HubMsg::ChecksOver { id } => self.checks_over(&id),
             HubMsg::LandStep { task, step } => self.land_step(task, step),

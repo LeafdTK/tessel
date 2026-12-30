@@ -198,7 +198,7 @@ pub struct Suites {
 }
 
 impl Suites {
-    pub async fn run(mut self, mut away: Away) -> String {
+    pub async fn run(mut self, mut away: Away, tell: impl Fn(String)) -> String {
         let mut left = away.sent();
         let mut p = tessel_proto::proof::Proof::default();
         while !left.is_empty() {
@@ -214,11 +214,18 @@ impl Suites {
             };
             if v.ok {
                 self.known.remember(&command, v.ms);
+            } else {
+                tell(failed(&self.sha, &v));
             }
             p.verify.push(v);
         }
         said(&self.sha, &p.verify)
     }
+}
+
+fn failed(sha: &str, v: &Verified) -> String {
+    let at: String = sha.chars().take(9).collect();
+    format!("One of the browser suites failed on your commit {at}, on another computer:\n\n✗ {}\n{}\n\nFix what's real as you go on. The other suites are still running.", v.command, v.output)
 }
 
 fn said(sha: &str, ran: &[Verified]) -> String {
@@ -230,8 +237,8 @@ fn said(sha: &str, ran: &[Verified]) -> String {
     if bad.is_empty() {
         return format!("All {} browser suites passed on your commit {at}. They only run again if the code changes.", ran.len());
     }
-    let told: Vec<String> = bad.iter().map(|v| format!("✗ {}\n{}", v.command, v.output)).collect();
-    format!("The browser suites ran on your commit {at}, on other computers. {} of {} failed:\n\n{}\n\nFix what's real as you go on, then commit and call tessel_prove again for another full run.", bad.len(), ran.len(), told.join("\n\n"))
+    let names: Vec<String> = bad.iter().map(|v| format!("✗ {}", v.command)).collect();
+    format!("All the browser suites have run on your commit {at}. {} of {} failed, as you heard:\n{}\n\nOnce those are fixed, commit and call tessel_prove again for another full run.", bad.len(), ran.len(), names.join("\n"))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -432,6 +439,30 @@ mod tests {
         for left in [&halves[..], &halves[1..]] {
             assert!(matches!(away.next(left).await, Some((c, Some((v, _)))) if c == left[0] && v.ok && v.command == left[0]));
         }
+    }
+
+    #[tokio::test]
+    async fn an_agent_hears_each_failure_when_its_found_and_how_it_all_went() {
+        let d = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| crate::board::git(d.path(), args).unwrap_or_else(|| panic!("{args:?}"));
+        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["config", "commit.gpgsign", "false"], &["commit", "-q", "--allow-empty", "-m", "feat: start"]] {
+            git(a);
+        }
+        let known = crate::passed::here(d.path()).await.unwrap();
+        std::fs::write(d.path().join("since"), "loose").unwrap();
+        let (hub, _kept) = mpsc::unbounded_channel();
+        let (tx, answers) = mpsc::unbounded_channel();
+        let ran = |command: &str, ok: bool, output: &str| Answer::Ran(CheckRan { command: command.into(), ran: true, ok, ms: 1, output: output.into() });
+        for a in [ran("a", true, ""), ran("b", false, "test one ... ok\ntest menu_closes ... FAILED")] {
+            tx.send(a).ok().unwrap();
+        }
+        let away = Away { id: "x".into(), ws: d.path().into(), at: "refs/x".into(), hub, answers, taken: true, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: vec!["a".into(), "b".into()], halves: HashMap::new() };
+        let suites = Suites { ws: d.path().into(), root: d.path().into(), verify: vec![], base: "HEAD".into(), changed: vec![], sha: "0123456789ab".into(), known };
+        let heard = std::sync::Mutex::new(Vec::new());
+        let last = suites.run(away, |t| heard.lock().unwrap().push(t)).await;
+        let heard = heard.into_inner().unwrap();
+        assert!(heard.len() == 1 && heard[0].contains("commit 012345678") && heard[0].contains("- menu_closes") && heard[0].contains("you've changed things since"), "{heard:?}");
+        assert!(last.contains("1 of 2 failed, as you heard:\n✗ b") && !last.contains("menu_closes"), "{last}");
     }
 
     #[test]

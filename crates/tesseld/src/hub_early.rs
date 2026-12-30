@@ -24,8 +24,9 @@ async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, s
     let Some(known) = crate::passed::here(ws).await else {
         return Some("Commit your work and call this again: tessel then runs the whole browser suites too, on other computers, while you carry on.".into());
     };
-    if going.as_deref() == Some(known.tree.as_str()) {
-        return Some("The browser suites are still running on other computers for this commit. What they find comes to you as a message.".into());
+    if let Some(tree) = going {
+        let which = if tree == known.tree { "this commit" } else { "an earlier commit of yours, and aren't stopped for this one" };
+        return Some(format!("The browser suites are still running on other computers for {which}. Each failure comes to you as a message when it's found, and one more when all are done: call this again after that."));
     }
     let due = known.due(&heavy);
     if due.is_empty() {
@@ -41,12 +42,13 @@ async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, s
     let (ended, done) = tokio::sync::watch::channel(false);
     let (out, at) = (tx.clone(), tree.clone());
     let job = tokio::spawn(async move {
-        let text = suites.run(away).await;
+        let part = |text: String| drop(out.send(HubMsg::Tried { session, tree: at.clone(), text, over: false }));
+        let text = suites.run(away, part).await;
         let _ = ended.send(true);
-        let _ = out.send(HubMsg::Tried { session, tree: at, text });
+        let _ = out.send(HubMsg::Tried { session, tree: at.clone(), text, over: true });
     });
     let _ = tx.send(HubMsg::Trying { session, trying: std::sync::Arc::new(crate::split::Trying { tree, done, stop: job.abort_handle() }) });
-    Some(format!("{n} browser suites are running on other computers for this commit, usually about 10 minutes. What they find comes to you as a message: carry on, and don't run them yourself."))
+    Some(format!("{n} browser suites are running on other computers for this commit, usually about 10 minutes. Each failure comes to you as a message when it's found: carry on, and don't run them yourself."))
 }
 
 impl Hub {
@@ -79,11 +81,13 @@ impl Hub {
         None
     }
 
-    pub(super) fn tried(&mut self, session: SessionId, tree: &str, text: String) {
+    pub(super) fn tried(&mut self, session: SessionId, tree: &str, text: String, over: bool) {
         if self.tries.get(&session).is_none_or(|t| t.tree != tree) {
             return;
         }
-        self.tries.remove(&session);
+        if over {
+            self.tries.remove(&session);
+        }
         let working = self.tasks.values().any(|t| t.session == Some(session) && t.state == TaskState::Running) && self.sessions.get(&session).is_some_and(|l| l.state.turn_open());
         if working {
             self.tell_agent(session, text);
