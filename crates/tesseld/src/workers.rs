@@ -330,6 +330,8 @@ fn strays(there: &[String], lent: &std::collections::HashSet<String>) -> Vec<Str
     there.iter().filter(|n| n.starts_with(HELPER) && n.matches('-').count() == 3 && !lent.contains(*n)).cloned().collect()
 }
 const MOST_BUSY: usize = 24;
+const BOX_TRIES: u32 = 3;
+const ON_ITS_OWN: &str = "there: ";
 const HELP_FOR: Duration = Duration::from_secs(50 * 60);
 const GLANCE: Duration = Duration::from_secs(6);
 const BLIND: u32 = 10;
@@ -347,7 +349,7 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
     let ready = image.filter(|_| free > 0 && !plan.is_empty() && !ask.sha.is_empty());
     let said = tell(&links, &worker, Request::ChecksTaken { id: ask.id.clone(), yes: ready.is_some() }).await;
     let Some((image, vcpus)) = ready.filter(|_| said) else { return };
-    let short: String = ask.id.chars().take(8).collect();
+    let short: String = ask.id.chars().take(8).chain(uuid::Uuid::new_v4().simple().to_string().chars().take(4)).collect();
     let boxes: Vec<Lent> = (0..plan.len()).map(|n| Lent::new(&home, format!("{HELPER}{}-{short}-{n}", worker.trim_start_matches("w-")))).collect();
     eprintln!("tesseld: {} {worker}: {} checks on {} boxes at {}", clock(), ask.heavy.len(), plan.len(), ask.sha.chars().take(9).collect::<String>());
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -356,8 +358,16 @@ async fn help(home: PathBuf, worker: String, links: Links, ask: ChecksAsk) {
         let (home, ask, image, tx) = (home.clone(), ask.clone(), image.clone(), tx.clone());
         going.spawn(async move {
             let mut left: std::collections::VecDeque<crate::split::Piece> = pieces.into();
-            if let Err(e) = on_a_box(&home, &lent.name, &image, vcpus, &ask, &mut left, &tx).await {
-                eprintln!("tesseld: {}: {e:#}", lent.name);
+            let mut lent = lent;
+            for again in 1..=BOX_TRIES {
+                let Err(e) = on_a_box(&home, &lent.name, &image, vcpus, &ask, &mut left, &tx).await else { break };
+                let more = again < BOX_TRIES && !e.to_string().starts_with(ON_ITS_OWN);
+                eprintln!("tesseld: {} {}: {e:#}{}", clock(), lent.name, if more { ": trying another box" } else { "" });
+                if !more {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                lent = Lent::new(&home, format!("{}r{again}", lent.name.split('r').next().unwrap_or(&lent.name)));
             }
             drop(lent);
             for p in left {
@@ -439,7 +449,7 @@ async fn on_a_box(home: &Path, name: &str, image: &str, vcpus: u32, ask: &Checks
         blind = 0;
         match crate::split::seen(&text) {
             crate::split::Seen::Waiting => {}
-            crate::split::Seen::Failed(why) => anyhow::bail!("{why}"),
+            crate::split::Seen::Failed(why) => anyhow::bail!("{ON_ITS_OWN}{why}"),
             crate::split::Seen::Done { ok, ms, output } => {
                 if let Some(p) = left.pop_front() {
                     let _ = tx.send(CheckRan { command: p.command, ran: true, ok, ms, output });
