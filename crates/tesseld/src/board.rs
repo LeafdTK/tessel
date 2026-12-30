@@ -992,7 +992,7 @@ mod tests {
             all.get_mut(id).unwrap().spec = format!("Do it.\n\nOwns: {owns}");
         }
         assert_eq!(pick(&all, 8), ["springs", "materials"], "only the one that writes in the same place waits");
-        all.get_mut("tokens").unwrap().changes = vec![tessel_proto::task::FileStat { path: "ui/src/tokens/materials.css".into(), added: 1, removed: 0 }];
+        all.get_mut("tokens").unwrap().changes = vec![tessel_proto::task::FileStat { path: "ui/src/tokens/materials.css".into(), added: 90, removed: 40 }];
         assert_eq!(pick(&all, 8), ["springs", "colours"], "once it is known what it changes, only that is taken, whatever it said");
     }
 

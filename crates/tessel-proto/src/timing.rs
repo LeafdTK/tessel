@@ -10,6 +10,8 @@ pub struct Spent {
     pub queued_ms: u64,
     pub review_ms: u64,
     pub checks_ms: u64,
+    #[serde(default)]
+    pub proving_ms: u64,
     pub starts: u32,
 }
 
@@ -34,17 +36,22 @@ fn stretches(events: &[TaskEvent], now: Millis) -> Vec<(&TaskEvent, u64, u64)> {
 
 pub fn spent(events: &[TaskEvent], now: Millis) -> Spent {
     let mut s = Spent::default();
-    let mut attempt = 0;
+    let (mut attempt, mut proving) = (0, 0);
     for (e, from, to) in stretches(events, now) {
         if e.kind == TaskEventKind::Dispatched {
             s.starts += 1;
         }
         if e.to == TaskState::Ready {
             s.lost_ms += std::mem::take(&mut attempt);
+            proving = 0;
         }
         let ms = to - from;
         match e.to {
-            TaskState::Running | TaskState::Proving | TaskState::Landing => attempt += ms,
+            TaskState::Running => attempt += ms,
+            TaskState::Proving | TaskState::Landing => {
+                attempt += ms;
+                proving += ms;
+            }
             TaskState::Ready => s.queued_ms += ms,
             TaskState::Review => s.review_ms += ms,
             TaskState::Checking => s.checks_ms += ms,
@@ -52,6 +59,7 @@ pub fn spent(events: &[TaskEvent], now: Millis) -> Spent {
         }
     }
     s.working_ms = attempt;
+    s.proving_ms = proving;
     s
 }
 
@@ -98,7 +106,7 @@ mod tests {
         use TaskEventKind as K;
         use TaskState::*;
         let events = log(&[(0, K::Filed, Ready), (10, K::Dispatched, Running), (110, K::Watchdog, Review), (120, K::Recovered, Ready), (125, K::Dispatched, Running), (200, K::Proof, Proving), (230, K::Landing, Landing), (235, K::OpenedPr, Checking), (300, K::Merged, Landed)]);
-        assert_eq!(spent(&events, 999), Spent { working_ms: 110, lost_ms: 100, queued_ms: 15, review_ms: 10, checks_ms: 65, starts: 2 });
+        assert_eq!(spent(&events, 999), Spent { working_ms: 110, lost_ms: 100, queued_ms: 15, review_ms: 10, checks_ms: 65, proving_ms: 35, starts: 2 });
         assert_eq!(together(&[events], 999), Together { wall_ms: 300, idle_ms: 90, most: 1 });
     }
 

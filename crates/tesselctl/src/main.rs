@@ -2445,8 +2445,8 @@ fn span(ms: u64) -> String {
 }
 
 fn time_table(family: &[&Task], spent: &[Spent], together: tessel_proto::timing::Together) -> String {
-    let row = |id: &str, s: &Spent, title: &str| format!("{id:<8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>8}  {title}\n", span(s.working_ms), span(s.lost_ms), span(s.queued_ms), span(s.review_ms), span(s.checks_ms), s.starts);
-    let mut out = format!("{:<8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>8}\n", "task", "working", "lost", "queued", "review", "checks", "starts");
+    let row = |id: &str, s: &Spent, title: &str| format!("{id:<8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>8}  {title}\n", span(s.working_ms - s.proving_ms), span(s.proving_ms + s.checks_ms), span(s.queued_ms), span(s.review_ms), span(s.lost_ms), s.starts);
+    let mut out = format!("{:<8}{:>9}{:>9}{:>9}{:>9}{:>9}{:>8}\n", "task", "building", "checking", "waiting", "on you", "lost", "starts");
     let mut all = Spent::default();
     for (t, s) in family.iter().zip(spent) {
         out += &row(&t.id, s, &t.title);
@@ -2455,6 +2455,7 @@ fn time_table(family: &[&Task], spent: &[Spent], together: tessel_proto::timing:
         all.queued_ms += s.queued_ms;
         all.review_ms += s.review_ms;
         all.checks_ms += s.checks_ms;
+        all.proving_ms += s.proving_ms;
         all.starts += s.starts;
     }
     if family.len() > 1 {
