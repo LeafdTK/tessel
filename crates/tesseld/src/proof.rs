@@ -1260,50 +1260,51 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
         }
         _ => None,
     };
-    if let Some(t) = places.trying.take()
-        && crate::passed::tree(&ws).await.as_deref() == Some(t.tree.as_str())
-    {
-        p.stage = "Waiting for the browser tests that are running already".into();
-        tell(&p);
-        let mut done = t.done.clone();
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(20 * 60), done.wait_for(|d| *d)).await;
-    }
-    let mut known = if lab.is_none() { crate::passed::here(&ws).await } else { None };
-    if let Some(k) = &known {
-        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
-        let due = k.due(&mine);
-        p.verify.extend(mine.iter().filter(|c| !due.contains(c)).map(|c| Verified { command: c.clone(), ok: true, output: String::new(), ms: k.took(c).unwrap_or(0), rule: None }));
-        commands.retain(|(c, rule)| rule.is_some() || due.contains(c));
-    }
-    let mut away = None;
-    if let Some(h) = places.helpers.as_ref().filter(|_| lab.is_none()) {
-        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
-        p.stage = "Finding computers for the browser tests".into();
-        tell(&p);
-        away = h.start(&ws, &root, &crate::land::with_installs(&cfg.verify, &mine)).await;
-        if let Some(a) = away.as_mut()
-            && !a.lent().await
-        {
-            away = None;
-        }
-    }
-    if lab.is_none() && away.is_none() {
-        p.later = places.later.iter().filter(|v| commands.iter().any(|(c, rule)| rule.is_none() && *c == v.command)).cloned().collect();
-    }
-    if lab.is_none() && away.is_none() && places.suites_last {
-        let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
-        let (now, suites) = for_the_change(&ws, &mine, &by_size(&change));
-        if suites.len() < mine.len() || !p.verify.is_empty() {
-            commands.extend(now.into_iter().filter(|c| !mine.contains(c)).map(|c| (c, None)));
-            let known: Vec<String> = p.later.iter().map(|v| v.command.clone()).collect();
-            p.later.extend(suites.into_iter().filter(|c| !known.contains(c)).map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }));
-        }
-    }
+    let trying = places.trying.take();
     let testing: Vec<Scenario> = picked.iter().filter(|s| s.run.is_none() && !resolved).take(cfg.testers).cloned().collect();
     let work = Work { backend: &backend, ws: &ws, root: &root, places: &places, ask: &ask, change: &change, cfg: &cfg, room };
     let enough = room.used < 0.95 || room.anyway;
     let (fine, passed) = tokio::sync::watch::channel(None::<bool>);
     let checking = async {
+        if let Some(t) = trying
+            && crate::passed::tree(&ws).await.as_deref() == Some(t.tree.as_str())
+        {
+            p.stage = "Waiting for the browser tests that are running already".into();
+            tell(&p);
+            let mut done = t.done.clone();
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(20 * 60), done.wait_for(|d| *d)).await;
+        }
+        let mut known = if lab.is_none() { crate::passed::here(&ws).await } else { None };
+        if let Some(k) = &known {
+            let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+            let due = k.due(&mine);
+            p.verify.extend(mine.iter().filter(|c| !due.contains(c)).map(|c| Verified { command: c.clone(), ok: true, output: String::new(), ms: k.took(c).unwrap_or(0), rule: None }));
+            commands.retain(|(c, rule)| rule.is_some() || due.contains(c));
+        }
+        let mut away = None;
+        if let Some(h) = places.helpers.as_ref().filter(|_| lab.is_none()) {
+            let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+            p.stage = "Finding computers for the browser tests".into();
+            tell(&p);
+            away = h.start(&ws, &root, &crate::land::with_installs(&cfg.verify, &mine)).await;
+            if let Some(a) = away.as_mut()
+                && !a.lent().await
+            {
+                away = None;
+            }
+        }
+        if lab.is_none() && away.is_none() {
+            p.later = places.later.iter().filter(|v| commands.iter().any(|(c, rule)| rule.is_none() && *c == v.command)).cloned().collect();
+        }
+        if lab.is_none() && away.is_none() && places.suites_last {
+            let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
+            let (now, suites) = for_the_change(&ws, &mine, &by_size(&change));
+            if suites.len() < mine.len() || !p.verify.is_empty() {
+                commands.extend(now.into_iter().filter(|c| !mine.contains(c)).map(|c| (c, None)));
+                let known: Vec<String> = p.later.iter().map(|v| v.command.clone()).collect();
+                p.later.extend(suites.into_iter().filter(|c| !known.contains(c)).map(|command| Verified { command, ok: true, output: String::new(), ms: 0, rule: None }));
+            }
+        }
         commands.retain(|(command, rule)| rule.is_some() || !p.later.iter().any(|v| v.command == *command));
         if away.is_none()
             && let Some(h) = places.helpers.as_ref().filter(|_| lab.is_none())

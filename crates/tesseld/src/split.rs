@@ -9,9 +9,9 @@ use tokio::sync::mpsc;
 const TAKEN_IN: Duration = Duration::from_secs(60);
 const DONE_IN: Duration = Duration::from_secs(45 * 60);
 const FEW_SPECS: usize = 3;
-pub const MOST_BOXES: usize = 8;
-const MOST_PIECES: usize = 4;
-const PIECE_MS: u64 = 5 * 60_000;
+pub const MOST_BOXES: usize = 12;
+const MOST_PIECES: usize = 6;
+const PIECE_MS: u64 = 4 * 60_000;
 const UNKNOWN_MS: u64 = 6 * 60_000;
 const SPEC_MS: u64 = 75_000;
 const START_MS: u64 = 60_000;
@@ -440,7 +440,7 @@ mod tests {
         let took = BTreeMap::from([("sweeps".to_owned(), Took { ms: min(14), whole: false }), ("look".to_owned(), Took { ms: min(9), whole: false }), ("e2e".to_owned(), Took { ms: min(9), whole: true }), ("motion".to_owned(), Took { ms: min(3), whole: false })]);
         let boxes = plan(&[h("sweeps", true), h("look", true), h("e2e", true), h("motion", true)], &took, 5);
         let runs: Vec<&str> = boxes.iter().flatten().map(|p| p.run.as_str()).collect();
-        assert!(["sweeps --shard=1/3", "sweeps --shard=2/3", "sweeps --shard=3/3", "look --shard=1/2", "look --shard=2/2", "e2e", "motion"].iter().all(|r| runs.contains(r)) && runs.len() == 7, "what was no faster in pieces stays whole: {runs:?}");
+        assert!(["sweeps --shard=1/4", "sweeps --shard=4/4", "look --shard=1/3", "look --shard=3/3", "e2e", "motion"].iter().all(|r| runs.contains(r)) && runs.len() == 9, "what was no faster in pieces stays whole: {runs:?}");
         let longest = boxes.iter().map(|b| b.iter().map(|p| p.ms).sum::<u64>()).max().unwrap();
         assert!(longest <= min(11), "35 minutes of checks in {} min on {} boxes", longest / 60_000, boxes.len());
         let first = plan(&[h("a", true), h("b", true)], &BTreeMap::new(), MOST_BOXES);
@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_check_in_pieces_passes_only_when_every_piece_did() {
-        let took = BTreeMap::from([("s".to_owned(), Took { ms: 10 * 60_000, whole: false })]);
+        let took = BTreeMap::from([("s".to_owned(), Took { ms: 8 * 60_000, whole: false })]);
         let boxes = plan(&[h("s", true), h("t", false)], &took, 5);
         let ran = |command: &str, ran: bool, ok: bool| CheckRan { command: command.into(), ran, ok, ms: 5, output: format!("{command} {ok}") };
         let mut g = Gathered::new(&boxes);

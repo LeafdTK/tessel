@@ -329,7 +329,7 @@ const HELPER: &str = "h-";
 fn strays(there: &[String], lent: &std::collections::HashSet<String>) -> Vec<String> {
     there.iter().filter(|n| n.starts_with(HELPER) && n.matches('-').count() == 3 && !lent.contains(*n)).cloned().collect()
 }
-const MOST_BUSY: usize = 24;
+const MOST_BUSY: usize = 40;
 const BOX_TRIES: u32 = 3;
 const ON_ITS_OWN: &str = "there: ";
 const HELP_FOR: Duration = Duration::from_secs(50 * 60);
