@@ -1240,6 +1240,7 @@ impl Hub {
         let unchanged = !proof.fingerprint.is_empty() && self.seen_heads.insert(id.clone(), proof.fingerprint.clone()).is_some_and(|h| h == proof.fingerprint);
         let seen = board::problems(proof);
         let shrinking = board::shrinking(&t.troubles, &seen);
+        let closer = if seen.len() < t.troubles.len() { "fewer problems than before" } else { "the last problems are fixed" };
         let next = board::after_proof(&t, proof, &f, shrinking);
         {
             let t = self.tasks.get_mut(&id).unwrap();
@@ -1260,7 +1261,7 @@ impl Hub {
             Next::Fix(_) if unchanged && !self.tie_broken(&id) && self.tiebreak(&id, &format!("Its agent changed nothing and says the findings are wrong: {}", first_problem(proof).unwrap_or_else(|| word.clone()))) => {}
             Next::Fix(text) => {
                 self.tasks.get_mut(&id).unwrap().attempts += 1;
-                let said = format!("{word}: sent back to fix ({}){problem}", if board::more_rounds(t.attempts, &f, false) { format!("{} of {}", t.attempts + 1, f.fix_rounds.min(board::MOST_ROUNDS)) } else { format!("{}, fewer problems than before", t.attempts + 1) });
+                let said = format!("{word}: sent back to fix ({}){problem}", if board::more_rounds(t.attempts, &f, false) { format!("{} of {}", t.attempts + 1, f.fix_rounds.min(board::MOST_ROUNDS)) } else { format!("{}, {closer}", t.attempts + 1) });
                 let fix = Fix { session, text, said };
                 match (!proof.reviewers.is_empty() && self.mode() != "me").then(|| self.read_change(&id, session, proof, true)).flatten() {
                     Some(round) => {

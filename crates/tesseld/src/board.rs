@@ -290,6 +290,7 @@ pub enum Next {
 
 pub const MOST_ROUNDS: u32 = 2;
 pub const MOST_WHILE_SHRINKING: u32 = 5;
+const A_TEST: &str = "test: ";
 
 pub const SENT_BACK: &str = "sent back by the reviewer: ";
 pub const ALSO: &str = "the reviewer read it along with the checks and wants more: ";
@@ -382,12 +383,19 @@ pub fn more_rounds(attempts: u32, f: &Factory, shrinking: bool) -> bool {
 }
 
 pub fn shrinking(before: &[String], now: &[String]) -> bool {
-    !now.is_empty() && now.len() < before.len()
+    let fixed = !before.is_empty() && before.iter().all(|b| b.starts_with(A_TEST) && !now.contains(b));
+    !now.is_empty() && (now.len() < before.len() || (fixed && now.len() == before.len()))
 }
 
 pub fn problems(p: &Proof) -> Vec<String> {
     let mut all: Vec<String> = p.standing().filter(|f| f.severity == tessel_proto::proof::Severity::Block).map(|f| format!("{} {}", f.file.as_deref().unwrap_or(""), f.title)).collect();
-    all.extend(p.verify.iter().filter(|v| !v.ok).map(|v| v.command.clone()));
+    for v in p.verify.iter().filter(|v| !v.ok) {
+        let tests = crate::proof::named_failures(&v.output);
+        if tests.is_empty() {
+            all.push(v.command.clone());
+        }
+        all.extend(tests.into_iter().map(|t| format!("{A_TEST}{t}")));
+    }
     all.extend(p.tried.iter().filter(|t| !t.ok && !t.broken).map(|t| t.title.clone()));
     all.sort();
     all.dedup();
@@ -1259,6 +1267,14 @@ mod tests {
         assert!(matches!(after_proof(&t, &failed, &f, true), Next::Fix(_)), "fewer problems than last time: it's nearly there");
         let list = |n: usize| (0..n).map(|i| format!("problem {i}")).collect::<Vec<_>>();
         assert!(shrinking(&list(6), &list(1)) && !shrinking(&list(1), &list(1)) && !shrinking(&list(1), &list(3)) && !shrinking(&[], &list(1)));
+        let suite = |tests: &[&str]| {
+            let output = format!("Failed, {} tests:\n{}\n\nmore", tests.len(), tests.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n"));
+            problems(&Proof { verify: vec![tessel_proto::proof::Verified { command: "pnpm test:e2e".into(), ok: false, output, ms: 1, rule: None }], ..Default::default() })
+        };
+        assert!(shrinking(&suite(&["a", "b", "c"]), &suite(&["a"])), "one suite, fewer of its tests");
+        assert!(shrinking(&suite(&["a"]), &suite(&["b"])), "what it was told is fixed, something else turned up");
+        assert!(!shrinking(&suite(&["a"]), &suite(&["a"])) && !shrinking(&suite(&["a"]), &suite(&["b", "c"])));
+        assert!(!shrinking(&["x.rs it leaks".into()], &["x.rs memory leaks".into()]), "a reviewer's rewording isn't progress");
         assert!(!more_rounds(MOST_WHILE_SHRINKING, &f, true), "and even that ends");
         assert!(!more_rounds(0, &Factory { fix_rounds: 0, ..f.clone() }, true), "a repository that wants none gets none");
         let skipped = Proof { skipped: true, ..failed.clone() };
