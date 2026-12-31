@@ -8646,6 +8646,50 @@ async fn commit_in(c: &Client, session: tessel_proto::SessionId, file: &str) {
     git(&ws, &["commit", "-q", "-m", "feat: change it"]);
 }
 
+#[tokio::test]
+async fn work_you_can_look_at_is_shown_once_while_its_still_being_built() {
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+", "interrupt"]).await;
+    let repo = site_repo(&d);
+    let (c, _) = d.client().await;
+    let Response::Foreman { session: Some(foreman), .. } = c.request(Request::Foreman { repo: String::new(), text: "hi".into(), session: None, fresh: false, attachments: vec![] }).await.unwrap() else { panic!() };
+    until(&c, foreman, "its answer", |s| wants(s) == Some(AttentionReason::Finished)).await;
+    let Request::TaskCreate { about, repo: r, title, spec, deps, parent, ready, budget_usd, plan, attachments, land, accept, walk, .. } = new_task(&repo, "Rounder cards", vec![], None) else { panic!() };
+    let Response::Task { task } = c.request(Request::TaskCreate { about, repo: r, title, spec, deps, parent, ready, budget_usd, plan, from: Some(foreman), attachments, land, accept, walk }).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    until(&c, s, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+    commit_in(&c, s, "notes.txt").await;
+    c.request(Request::TryOut { session: s }).await.unwrap();
+    let t = task_until(&c, &task.id, "measured", |t| !t.changes.is_empty()).await;
+    assert!(!t.notes.iter().any(|n| n.text.contains("first version")), "there's nothing to see in a text file");
+    commit_in(&c, s, "card.css").await;
+    c.request(Request::TryOut { session: s }).await.unwrap();
+    task_until(&c, &task.id, "worth a look", |t| t.notes.iter().any(|n| n.text == "there's a first version to look at")).await;
+    let heard = |said: &[String]| said.iter().filter(|t| t.contains("“Rounder cards” is still being built") && t.contains("http://localhost:") && t.contains(&format!("goes to {} with tell", task.id))).count();
+    let by = tokio::time::Instant::now() + Duration::from_secs(30);
+    while heard(&said(&snapshot(&c, foreman).await)) == 0 {
+        assert!(tokio::time::Instant::now() < by, "the chat never heard");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    commit_in(&c, s, "more.css").await;
+    c.request(Request::TryOut { session: s }).await.unwrap();
+    let t = task_until(&c, &task.id, "measured again", |t| t.changes.len() == 3).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!((t.state, heard(&said(&snapshot(&c, foreman).await))), (TaskState::Running, 1), "once is enough, and its agent goes on");
+}
+
+#[tokio::test]
+async fn what_a_task_touches_is_known_without_asking_its_agent() {
+    let d = Daemon::start_with(&["interrupt"], |cfg| cfg.settles_ms = 600).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\"]\n");
+    let (c, _) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    let t = task_until(&c, &task.id, "measured", |t| !t.changes.is_empty()).await;
+    assert_eq!(t.changes.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.txt"]);
+}
+
 async fn link_to_change(c: &Client, task: &str) -> (String, u16, String) {
     let ask = |id: &str| Request::AppLink { task: Some(id.to_owned()), session: None, port: None, close: false, edits: true, routes: vec![], see: String::new(), place: None };
     let mut made = task.to_owned();

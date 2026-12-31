@@ -11,6 +11,8 @@ const KEPT_ASKS: usize = 30;
 
 const ASK_EVERY: Millis = 2000;
 const COMES_UP: Millis = 10 * 60 * 1000;
+const LOOK_EVERY: Millis = 5000;
+const FIRST_LOOK: &str = "there's a first version to look at";
 
 pub struct Up {
     since: Millis,
@@ -178,6 +180,10 @@ impl Up {
     pub fn now() -> Up {
         Up { since: now_ms(), asked: now_ms() }
     }
+}
+
+fn shows(changes: &[tessel_proto::task::FileStat]) -> bool {
+    changes.iter().any(|f| [".svelte", ".tsx", ".jsx", ".vue", ".css", ".scss", ".html", ".astro"].iter().any(|e| f.path.ends_with(e)))
 }
 
 impl Hub {
@@ -447,9 +453,20 @@ impl Hub {
         Ok(made)
     }
 
+    pub(super) fn first_look(&mut self, id: &str) {
+        let Some(t) = self.tasks.get(id).filter(|t| t.state == TaskState::Running && t.tweaks.is_none() && !t.plan && !t.walk && !hands_on(&t.spec) && !builds(&t.spec) && shows(&t.changes)) else { return };
+        if t.filed_by.is_none_or(|by| !self.is_foreman(by)) || t.notes.iter().any(|n| n.by == "tessel" && n.text == FIRST_LOOK) {
+            return;
+        }
+        self.note(id, "tessel", FIRST_LOOK.to_owned());
+        self.tweaks_up.insert(id.to_owned(), Up { since: now_ms(), asked: 0 });
+        self.task_saved(id);
+    }
+
     fn tweaks_tick(&mut self) {
         let now = now_ms();
-        let due: Vec<String> = self.tweaks_up.iter().filter(|(_, u)| now.saturating_sub(u.asked) >= ASK_EVERY).map(|(id, _)| id.clone()).collect();
+        let every = |id: &String| if self.tasks.get(id).is_some_and(|t| t.tweaks.is_none() && !builds(&t.spec)) { LOOK_EVERY } else { ASK_EVERY };
+        let due: Vec<String> = self.tweaks_up.iter().filter(|(id, u)| now.saturating_sub(u.asked) >= every(id)).map(|(id, _)| id.clone()).collect();
         for id in due {
             if self.tasks.get(&id).is_some_and(|t| builds(&t.spec)) {
                 if let Some(u) = self.tweaks_up.get_mut(&id) {
@@ -487,8 +504,14 @@ impl Hub {
     pub(super) fn tweak_up(&mut self, id: &str, result: Result<(String, Vec<String>), String>) {
         let Some(since) = self.tweaks_up.get(id).map(|u| u.since) else { return };
         let Some(t) = self.tasks.get(id).cloned() else { return };
+        let first = t.tweaks.is_none() && !hands_on(&t.spec);
         let (dm, chat) = match (&result, now_ms().saturating_sub(since) > COMES_UP) {
-            (Ok((url, apps)), _) => (format!("<{url}|Open it> to look around and change things right on the page. Press Done there when you like it."), format!("The page for “{}” is up: {url}\n\nGive them that link exactly as it is, in one line. They change things right on it and press Done when they like it.{}", t.title, tessel_proto::task::other_apps(apps))),
+            (Ok((url, _)), _) if first => (format!("“{}” isn't done, but <{url}|you can look at it already>. Say here what to change.", t.title), format!("“{}” is still being built, but there's a first version to look at: {url}\n\nGive them that link exactly as it is, in one line, and say it keeps changing until it's done. What they say about it goes to {} with tell.", t.title, t.id)),
+            (Err(_), true) if first => {
+                self.tweaks_up.remove(id);
+                return;
+            }
+            (Ok((url, apps)), _) => (format!("<{url}|Open it> to look around and change things right on the page. Press Done there when you like it."), format!("The page for “{}” is up: {url}\n\nGive them that link exactly as it is, in one line. They change things right on it and press Done when they like it. What they tell you about how it looks goes to {} with tell, a message for each thing: it changes on that page while they watch.{}", t.title, t.id, tessel_proto::task::other_apps(apps))),
             (Err(e), true) => (format!("The page for {} didn't come up: {e}", t.title), format!("The page for “{}” didn't come up: {e}\n\nTell them in a line, and what you'd do about it.", t.title)),
             _ => return,
         };

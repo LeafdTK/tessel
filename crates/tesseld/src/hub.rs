@@ -59,6 +59,7 @@ pub struct Config {
     pub slow_ms: u64,
     pub helped: bool,
     pub early_ms: u64,
+    pub settles_ms: u64,
     pub titles: bool,
     /// sessions whose agents the previous daemon handed over: theirs aren't leftovers to stop.
     pub adopted: HashSet<SessionId>,
@@ -100,6 +101,7 @@ impl Config {
             slow_ms: crate::proof::SLOW_MS,
             helped: false,
             early_ms: 45 * 60 * 1000,
+            settles_ms: 10 * 60 * 1000,
             titles: false,
             adopted: HashSet::new(),
             carried: HashSet::new(),

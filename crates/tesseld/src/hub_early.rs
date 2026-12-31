@@ -5,6 +5,7 @@ use tessel_proto::task::{TaskEventKind as Kind, TaskState};
 
 const WORTH_IT: usize = 150;
 const ASK_AGAIN: Duration = Duration::from_secs(5 * 60);
+const MEASURE_AGAIN: Duration = Duration::from_secs(3 * 60);
 
 pub(super) type Early = Result<Option<(Decision, f64, tessel_proto::TurnUsage)>, String>;
 
@@ -12,6 +13,7 @@ pub(super) type Early = Result<Option<(Decision, f64, tessel_proto::TurnUsage)>,
 pub(super) struct Reads {
     asked: HashMap<String, std::time::Instant>,
     busy: HashSet<String>,
+    measured: HashMap<String, std::time::Instant>,
     left: HashMap<String, String>,
 }
 
@@ -98,10 +100,33 @@ impl Hub {
         if let Some(t) = self.tasks.get_mut(id).filter(|t| t.state == TaskState::Running && t.attempts == 0 && t.changes != changes) {
             t.changes = changes;
             self.task_saved(id);
+            self.first_look(id);
+        }
+    }
+
+    fn measure(&mut self) {
+        let (now, settles) = (now_ms(), self.cfg.settles_ms);
+        let (tasks, reads) = (&self.tasks, &mut self.reads);
+        reads.measured.retain(|id, _| tasks.get(id).is_some_and(|t| t.state == TaskState::Running));
+        let due: Vec<(String, std::path::PathBuf)> = tasks
+            .values()
+            .filter(|t| t.state == TaskState::Running && t.attempts == 0 && !t.plan && !t.walk && !tessel_proto::task::hands_on(&t.spec) && !self.placed.contains_key(&t.id))
+            .filter(|t| now.saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(now)) >= settles && reads.measured.get(&t.id).is_none_or(|at| at.elapsed() >= MEASURE_AGAIN))
+            .filter_map(|t| Some((t.id.clone(), std::path::PathBuf::from(&self.sessions.get(&t.session?)?.state.meta.cwd))))
+            .collect();
+        for (task, ws) in due {
+            reads.measured.insert(task.clone(), std::time::Instant::now());
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                if let Ok(change) = crate::proof::change(&ws).await {
+                    let _ = tx.send(HubMsg::Footprint { task, changes: crate::proof::file_stats(&change.diff) });
+                }
+            });
         }
     }
 
     pub(super) fn reads_tick(&mut self) {
+        self.measure();
         let long = self.cfg.early_ms;
         let now = now_ms();
         let due: Vec<String> = self.tasks.values().filter(|t| t.state == TaskState::Running && now.saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(now)) >= long).map(|t| t.id.clone()).collect();

@@ -227,6 +227,7 @@ impl Hub {
         t.pr = r.pr;
         t.landed = r.landed;
         t.link = r.link;
+        let spread = t.changes != r.changes;
         t.changes = r.changes;
         t.shots = r.shots;
         t.files = r.files;
@@ -279,7 +280,10 @@ impl Hub {
             self.replace(id, &why);
             return;
         }
-        if shared {
+        if spread {
+            self.first_look(id);
+        }
+        if shared || spread {
             self.dispatch();
         }
         let on = self.tasks.get(id).filter(|t| !walk && !t.state.finished()).map(|t| board::blocked_on(t, &self.tasks)).unwrap_or_default();
