@@ -530,9 +530,22 @@ pub(crate) fn new_tests(command: &str) -> Option<&str> {
     command.strip_prefix(NEW_TESTS)?.trim().strip_prefix('(')?.strip_suffix(')')
 }
 
+fn kind_of_test(command: &str) -> Option<String> {
+    let mut words = command.split_whitespace().map(|w| w.trim_matches(['"', '\'', ';', ')']));
+    let kind = words.find_map(|w| w.strip_prefix("test:"))?.trim_end_matches('s');
+    if kind.is_empty() || ["e2e", "unit", "lint", "type", "ci", "all", "run"].contains(&kind) || !kind.chars().all(|c| c.is_alphanumeric() || c == '-') {
+        return None;
+    }
+    let shard = words.find_map(|w| w.strip_prefix("--shard=")).and_then(|s| s.split_once('/')).map(|(n, of)| format!(", {n} of {of}")).unwrap_or_default();
+    Some(format!("{} tests{shard}", super::sentence(&kind.replace('-', " "))))
+}
+
 pub(crate) fn check_name(command: &str, rule: Option<&str>) -> String {
     if let Some(r) = rule {
         return super::sentence(&r.replace(['-', '_'], " "));
+    }
+    if let Some(kind) = kind_of_test(command) {
+        return kind;
     }
     let c = command.to_ascii_lowercase();
     let named = [
@@ -1085,6 +1098,8 @@ mod tests {
         assert_eq!(super::new_tests("cargo test"), None);
         assert_eq!(check_name("pnpm format:check", None), "Format");
         assert_eq!(check_name("make it", Some("no-comments")), "No comments");
+        assert_eq!(check_name("PORT=${P:-5180} pnpm --filter ui-docs test:contrast --shard=1/2", None), "Contrast tests, 1 of 2");
+        assert_eq!((check_name("pnpm test:sweeps", None), check_name("pnpm --filter docs test:e2e", None)), ("Sweep tests".to_owned(), "End to end".to_owned()));
     }
 
     #[test]

@@ -58,8 +58,9 @@ pub(crate) fn check_lines(checks: &[LiveCheck], room: usize, now: u64) -> Vec<Li
     out.extend(all.into_iter().filter(|(s, _)| passed < 2 || *s != CheckState::Passed).map(|(_, l)| l));
     if out.len() > room {
         let more = out.len() - room + 1;
-        out.truncate(room - 1);
-        out.push(Line { mark: Mark::Queued, name: format!("{more} more"), side: String::new() });
+        let rest = out.split_off(room - 1);
+        let mark = if rest.iter().all(|l| l.mark == Mark::Working) { Mark::Working } else { Mark::Queued };
+        out.push(Line { mark, name: format!("{more} more"), side: String::new() });
     }
     out
 }
@@ -107,13 +108,20 @@ fn step_lines(look: &TaskLook, most: usize, now: u64) -> Vec<(String, String, St
         .collect()
 }
 
-pub(crate) fn at_it(live: &Live, look: &TaskLook, tall: f32, now: u64, p: &Palette) -> AnyElement {
+fn all_at_once(checks: &[LiveCheck], now: u64) -> Vec<Line> {
+    let since = checks.iter().filter_map(|c| c.since_ms).min();
+    vec![Line { mark: Mark::Working, name: format!("{} checks", checks.len()), side: since.map(|at| age_of(at, now)).unwrap_or_default() }]
+}
+
+pub(crate) fn at_it(live: &Live, look: &TaskLook, building: bool, tall: f32, now: u64, p: &Palette) -> AnyElement {
     let pane = v_flex().size_full().overflow_hidden().px(theme::z(12.)).py(theme::z(10.));
     let room = ((tall - 20.) / ROW).floor() as usize;
-    if live.checks.len() > 1 || live.says.is_empty() && !live.checks.is_empty() {
+    let many = live.checks.len() > 1;
+    let talks = building && !live.says.is_empty();
+    if many && !talks || live.says.is_empty() && !live.checks.is_empty() {
         return pane.child(lines_el(check_lines(&live.checks, room, now), p)).into_any_element();
     }
-    let under = check_lines(&live.checks, 1, now);
+    let under = if many { all_at_once(&live.checks, now) } else { check_lines(&live.checks, 1, now) };
     let quiet = live.says.is_empty();
     let steps = step_lines(look, if quiet { room } else { 2 } - under.len(), now);
     pane.when(!quiet, |d| d.justify_between())

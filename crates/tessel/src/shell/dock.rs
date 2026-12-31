@@ -263,7 +263,7 @@ impl Shell {
                     .when(at_work, |d| d.child(super::frame::mark(super::frame::Mark::Working, true, &p))),
             )
             .child(div().w_full().h(theme::z(GLASS)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).when(!at_work, |d| d.opacity(0.6)).child(match &live {
-                Some(l) => at_it(l, &look, GLASS, now, &p),
+                Some(l) => at_it(l, &look, matches!(x, Thing::Task(t) if t.state == TaskState::Running), GLASS, now, &p),
                 None => glass(&screen.show, GLASS, &p),
             }));
         h_flex()
