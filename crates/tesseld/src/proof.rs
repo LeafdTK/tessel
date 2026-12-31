@@ -1312,7 +1312,8 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             let _ = tokio::time::timeout(std::time::Duration::from_secs(20 * 60), done.wait_for(|d| *d)).await;
         }
         let mut known = if lab.is_none() { crate::passed::here(&ws).await } else { None };
-        if let Some(k) = &known {
+        if let Some(k) = known.as_mut() {
+            crate::reach::settle(&ws, &verify, &change.base, k).await;
             let mine: Vec<String> = commands.iter().filter(|(_, rule)| rule.is_none()).map(|(c, _)| c.clone()).collect();
             let due = k.due(&mine);
             p.verify.extend(mine.iter().filter(|c| !due.contains(c)).map(|c| k.already(c)));

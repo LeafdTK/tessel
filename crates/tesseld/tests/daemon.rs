@@ -4650,7 +4650,7 @@ async fn a_whole_browser_suite_runs_once_right_before_the_work_merges() {
     let d = Daemon::start(&["plain+"]).await;
     let ran = d.cfg.paths.home.join("ran");
     let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
-    std::fs::write(repo.join("playwright"), format!("#!/bin/sh\necho \"$@\" >> {}\n", ran.display())).unwrap();
+    std::fs::write(repo.join("playwright"), format!("#!/bin/sh\necho \"$@\" >> {}\ntest -e menus.ts\n", ran.display())).unwrap();
     std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
@@ -4661,6 +4661,7 @@ async fn a_whole_browser_suite_runs_once_right_before_the_work_merges() {
     let Response::Said { text } = c.request(Request::TryOut { session: s }).await.unwrap() else { panic!() };
     assert_eq!(text, "Nothing has changed yet.");
     commit_in(&c, s, "menus.spec.ts").await;
+    commit_in(&c, s, "menus.ts").await;
     let Response::Said { text } = c.request(Request::TryOut { session: s }).await.unwrap() else { panic!() };
     assert!(text.starts_with("Good so far.") && text.contains("✓ ./playwright test 'menus.spec.ts'") && text.contains("./playwright test (all of it runs right before this lands)"), "{text}");
     task_until(&c, &task.id, "sent back", |t| t.notes.iter().any(|n| n.text.starts_with("sent back by the reviewer"))).await;
@@ -4672,6 +4673,33 @@ async fn a_whole_browser_suite_runs_once_right_before_the_work_merges() {
     let all = std::fs::read_to_string(&ran).unwrap();
     assert_eq!(all.lines().filter(|l| *l == "test").count(), 1, "{all}");
     assert_eq!(all.lines().last(), Some("test"));
+}
+
+#[tokio::test]
+async fn a_change_no_browser_test_can_notice_runs_none_of_them() {
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    std::fs::write(repo.join("playwright"), format!("#!/bin/sh\necho \"$@\" >> {}\n", ran.display())).unwrap();
+    std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let landed = async |title: &str, file: &str| {
+        let Response::Task { task } = c.request(new_task(&repo, title, vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+        let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+        commit_in(&c, s, file).await;
+        let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+        assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+        std::fs::read_to_string(&ran).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(landed("Write down what we learned", "findings.md").await, Vec::<String>::new());
+    let one = landed("Fix a flaky test", "menus.spec.ts").await;
+    assert!(!one.is_empty() && one.iter().all(|l| l == "test menus.spec.ts"), "{one:?}");
+    assert_eq!(landed("Change the menu", "menus.ts").await.last().map(String::as_str), Some("test"), "anything else still gets all of it");
 }
 
 #[tokio::test]

@@ -136,6 +136,7 @@ pub struct Rulebook {
 }
 
 pub const FLAKY: &str = "flaky, not this change: ";
+pub const NOT_REACHED: &str = "not needed: ";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Verified {
@@ -146,6 +147,12 @@ pub struct Verified {
     pub ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
+}
+
+impl Verified {
+    pub fn not_needed(&self) -> Option<&str> {
+        self.output.strip_prefix(NOT_REACHED).filter(|_| self.ok)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -283,6 +290,10 @@ impl Proof {
             out.push_str(&format!("{p}\n"));
         }
         for v in &self.verify {
+            if let Some(why) = v.not_needed() {
+                out.push_str(&format!("· {} (not run in full: {why})\n", v.command));
+                continue;
+            }
             out.push_str(&format!("{} {}\n", if v.ok { "✓" } else { "✗" }, v.command));
             if (!v.ok || v.output.starts_with(FLAKY)) && !v.output.is_empty() {
                 for l in v.output.lines() {
@@ -345,3 +356,16 @@ With run: <command> it's a script that passes when it exits 0; without, a tester
 - .tessel/knowledge/<id>.md: how part of the system works and why, what is allowed and what isn't, with examples. paths: in its header says when it's relevant. Reviewers and agents read it when a change touches those paths.\n\
 - .tessel/settings.toml [proof]: verify = [\"fast, reliable commands\"], risk = [\"globs that get every reviewer\"], auto = true to check each turn's change by itself, look = [\"commands that save screenshots as PNGs into $TESSEL_SHOTS\"] with look_paths = [\"globs\"] for when to take them.\n\
 Prefer a run or pattern rule when a command or a regex can check it. Keep each rule to one idea.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_that_wasnt_needed_never_reads_as_passed() {
+        let v = |output: String| Verified { command: "pnpm test:e2e".into(), ok: true, output, ms: 0, rule: None };
+        let said = Proof { verify: vec![v(format!("{NOT_REACHED}nothing in this change reaches it"))], ..Proof::default() }.report();
+        assert!(said.contains("· pnpm test:e2e (not run in full: nothing in this change reaches it)") && !said.contains("✓"), "{said}");
+        assert!(Proof { verify: vec![v(String::new())], ..Proof::default() }.report().contains("✓ pnpm test:e2e"));
+    }
+}

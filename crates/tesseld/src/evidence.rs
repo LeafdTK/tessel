@@ -145,6 +145,10 @@ pub fn body(format: &str, t: &Task, proof: Option<&Proof>, shots: &[(String, Str
     let (mut checks, mut open) = (Vec::new(), Vec::new());
     if let Some(p) = proof {
         for v in &p.verify {
+            if let Some(why) = v.not_needed() {
+                checks.push(format!("- ➖ `{}` not run in full: {why}", v.command));
+                continue;
+            }
             checks.push(format!("- {} `{}` ({:.0}s)", if v.ok { "✅" } else { "❌" }, v.command, v.ms as f64 / 1000.0));
         }
         for tr in &p.tried {

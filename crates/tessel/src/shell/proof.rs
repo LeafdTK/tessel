@@ -437,7 +437,7 @@ impl Shell {
         let passed: Vec<_> = proof.verify.iter().enumerate().filter(|(_, v)| v.ok).collect();
         let tried: Vec<_> = proof.tried.iter().enumerate().filter(|(_, t)| t.ok || t.broken).collect();
         for (ix, _) in passed {
-            col = col.child(check_row(("proof-verify", ix), frame::mark(Mark::Done, false, &p)).child(command_el(("proof-command", ix), proof, ix, &p)));
+            col = col.child(check_row(("proof-verify", ix), frame::mark(if proof.verify[ix].not_needed().is_some() { Mark::Queued } else { Mark::Done }, false, &p)).child(command_el(("proof-command", ix), proof, ix, &p)));
         }
         for (ix, t) in tried {
             let key = format!("{} tried-{ix}", proof.started_ms);

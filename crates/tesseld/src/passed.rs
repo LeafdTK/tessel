@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use tessel_proto::proof::{FLAKY, Verified};
+use tessel_proto::proof::{FLAKY, NOT_REACHED, Verified};
 
 const KEPT: usize = 40;
 
@@ -58,7 +58,7 @@ impl Passed {
 
     pub fn remember(&mut self, v: &Verified) {
         let (command, ms) = (v.command.as_str(), v.ms);
-        let flaky = v.output.starts_with(FLAKY).then(|| v.output.clone());
+        let flaky = [FLAKY, NOT_REACHED].iter().any(|s| v.output.starts_with(s)).then(|| v.output.clone());
         self.commands.insert(command.to_owned(), ms);
         self.flaky.extend(flaky.clone().map(|f| (command.to_owned(), f)));
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());

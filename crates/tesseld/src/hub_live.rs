@@ -17,7 +17,7 @@ fn at_step(said: &str) -> LiveCheck {
 }
 
 pub(super) fn checks_of(p: &Proof) -> Vec<LiveCheck> {
-    let done = p.verify.iter().map(|v| LiveCheck { rule: v.rule.clone(), took_ms: Some(v.ms), ..named(&v.command, if v.ok { CheckState::Passed } else { CheckState::Failed }) });
+    let done = p.verify.iter().filter(|v| v.not_needed().is_none()).map(|v| LiveCheck { rule: v.rule.clone(), took_ms: Some(v.ms), ..named(&v.command, if v.ok { CheckState::Passed } else { CheckState::Failed }) });
     let step = Some(p.stage.as_str()).filter(|s| !s.is_empty() && p.going.is_empty() && !p.verdict.done()).map(at_step);
     done.chain(p.going.iter().map(|c| named(c, CheckState::Running))).chain(step).chain(p.next.iter().map(|c| named(c, CheckState::Next))).collect()
 }

@@ -86,6 +86,7 @@ fn proof(shot: Option<&Path>) -> Proof {
         verify: vec![
             Verified { command: "cargo test -q".into(), ok: true, output: String::new(), ms: 41_000, rule: None },
             Verified { command: "cargo clippy -q -- -D warnings".into(), ok: true, output: String::new(), ms: 22_000, rule: None },
+            Verified { command: "pnpm --filter web test:motion".into(), ok: true, output: format!("{}nothing in this change reaches it", tessel_proto::proof::NOT_REACHED), ms: 0, rule: None },
         ],
         tried: vec![
             Tried { id: "checkout".into(), title: "Checking out with a coupon".into(), ok: true, said: String::new(), plain: String::new(), ms: 61_000, cost_usd: 0.03, holdout: false, broken: false, how: None },

@@ -5186,8 +5186,12 @@ fn a_task_that_fails_its_checks_lists_them(cx: &mut TestAppContext) {
     rig.feed(cx, vec![UiEvent::Session(chat.clone())]);
     assert!(rig.exists(cx, "task-checks-failed") && !rig.exists(cx, "task-checks"), "all of them in one list");
     chat.proof = Some(Proof { verify: vec![ran("cargo fmt --check", true)], ..Proof::default() });
+    rig.feed(cx, vec![UiEvent::Session(chat.clone())]);
+    assert!(!rig.exists(cx, "task-checks-failed") && rig.exists(cx, "task-checks") && !rig.exists(cx, "task-checks-skipped"));
+    let idle = Verified { output: format!("{}nothing in this change reaches it", tessel_proto::proof::NOT_REACHED), ..ran("pnpm test:e2e", true) };
+    chat.proof = Some(Proof { verify: vec![ran("cargo fmt --check", true), idle], ..Proof::default() });
     rig.feed(cx, vec![UiEvent::Session(chat)]);
-    assert!(!rig.exists(cx, "task-checks-failed") && rig.exists(cx, "task-checks"));
+    assert!(rig.exists(cx, "task-checks-skipped"), "a suite that didn't run isn't shown as passed");
 }
 
 #[gpui_kit::test]

@@ -941,20 +941,22 @@ impl Shell {
         if all.is_empty() || all.iter().any(|(ok, _)| !ok) {
             return None;
         }
-        let passed = all.len();
+        let skipped: Vec<bool> = proof.verify.iter().map(|v| v.not_needed().is_some()).chain(proof.tried.iter().map(|_| false)).collect();
+        let idle = skipped.iter().filter(|s| **s).count();
+        let passed = all.len() - idle;
         let mut list = v_flex().w_full().gap(theme::z(2.));
-        for (_, name) in &all {
+        for ((_, name), skipped) in all.iter().zip(skipped) {
             list = list.child(
                 h_flex()
                     .w_full()
                     .py(theme::z(5.))
                     .gap(theme::z(8.))
                     .items_start()
-                    .child(div().mt(theme::z(1.)).child(mark(Mark::Done, false, p)))
-                    .child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(name.clone())),
+                    .child(div().mt(theme::z(1.)).child(mark(if skipped { Mark::Queued } else { Mark::Done }, false, p)))
+                    .child(div().flex_1().min_w_0().set(Type::Body).text_color(if skipped { p.secondary } else { p.label }).child(name.clone())),
             );
         }
-        let count = div().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("{passed} passed"));
+        let count = div().id(if idle == 0 { "task-checks-count" } else { "task-checks-skipped" }).test_support().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(if idle == 0 { format!("{passed} passed") } else { format!("{passed} passed, {idle} not needed") });
         Some(
             v_flex()
                 .id("task-checks")
@@ -999,7 +1001,7 @@ impl Shell {
             return None;
         }
         let failed = rows.len();
-        let passed: Vec<String> = proof.iter().flat_map(|x| x.verify.iter().filter(|v| v.ok).map(|v| check_name(&v.command, v.rule.as_deref())).chain(x.tried.iter().filter(|t| t.ok).map(|t| t.title.clone()))).collect();
+        let passed: Vec<String> = proof.iter().flat_map(|x| x.verify.iter().filter(|v| v.ok && v.not_needed().is_none()).map(|v| check_name(&v.command, v.rule.as_deref())).chain(x.tried.iter().filter(|t| t.ok).map(|t| t.title.clone()))).collect();
         let list = page_card(p)
             .children(rows.into_iter().enumerate().map(|(i, r)| page_row(p, i).items_start().py(theme::z(12.)).child(div().mt(theme::z(1.)).child(mark(Mark::Failed, false, p))).child(r.flex_1().min_w_0())))
             .children(passed.into_iter().map(|name| page_row(p, 1).py(theme::z(10.)).child(mark(Mark::Done, false, p)).child(div().flex_1().min_w_0().set(Type::Body).text_color(p.label).child(name))));

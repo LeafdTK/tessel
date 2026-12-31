@@ -376,6 +376,11 @@ pub fn splits(command: &str, dir: &Path) -> bool {
     ends && !command.contains("--shard") && runs_playwright(command, dir).is_some_and(|args| !args.iter().any(|a| a.starts_with("--shard")))
 }
 
+pub fn specs_of(command: &str, dir: &Path) -> Option<Vec<String>> {
+    let args = runs_playwright(command, dir)?;
+    Some(positionals(&args).into_iter().filter(|a| !WHOLE_FOLDERS.contains(&a.trim_start_matches("./").trim_end_matches('/'))).cloned().collect())
+}
+
 pub fn specs_named(command: &str, dir: &Path) -> usize {
     runs_playwright(command, dir).map_or(0, |args| positionals(&args).iter().filter(|a| a.contains(".spec.") || a.contains(".e2e.") || a.contains(".test.")).count())
 }

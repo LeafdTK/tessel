@@ -24,18 +24,20 @@ async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, s
     if heavy.is_empty() {
         return None;
     }
-    let Some(known) = crate::passed::here(ws).await else {
+    let Some(mut known) = crate::passed::here(ws).await else {
         return Some("Commit your work and call this again: tessel then runs the whole browser suites too, on other computers, while you carry on.".into());
     };
     if let Some(tree) = going {
         let which = if tree == known.tree { "this commit" } else { "an earlier commit of yours, and aren't stopped for this one" };
         return Some(format!("The browser suites are still running on other computers for {which}. Each failure comes to you as a message when it's found, and one more when all are done: call this again after that."));
     }
+    let change = crate::proof::change(ws).await.ok()?;
+    crate::reach::settle(ws, &heavy, &change.base, &mut known).await;
     let due = known.due(&heavy);
     if due.is_empty() {
-        return Some(format!("All {} browser suites passed on this exact code already.", heavy.len()));
+        let skipped = heavy.iter().all(|c| known.already(c).output.starts_with(tessel_proto::proof::NOT_REACHED));
+        return Some(if skipped { "Nothing else in the browser suites can notice this change, so they don't run for it.".into() } else { format!("All {} browser suites passed on this exact code already.", heavy.len()) });
     }
-    let change = crate::proof::change(ws).await.ok()?;
     let mut away = helpers.start(ws, root, &crate::land::with_installs(&verify, &due)).await?;
     if !away.lent().await {
         return None;

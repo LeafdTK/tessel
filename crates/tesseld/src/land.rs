@@ -389,6 +389,9 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
     }
     let same = regenerate.is_empty() && started.as_deref().map(str::trim) == Some(pinned.as_str());
     let mut known = crate::passed::here(ws).await;
+    if let Some(k) = known.as_mut().filter(|_| concerns.is_none()) {
+        crate::reach::settle(ws, verify, &pinned, k).await;
+    }
     let left = known.as_ref().map_or_else(|| verify.to_vec(), |k| k.due(verify));
     let mut due: Vec<String> = left.iter().filter(|c| concerns.is_none() && !(same && proven.contains(c)) && !slow.contains(c)).cloned().collect();
     let mut away = match helpers {
