@@ -119,7 +119,7 @@ impl Away {
         self.heavy.iter().any(|c| c == command)
     }
 
-    fn cut_from(&self, command: &str) -> (String, Vec<String>) {
+    pub fn cut_from(&self, command: &str) -> (String, Vec<String>) {
         let whole = self.halves.iter().find(|(_, parts)| parts.iter().any(|p| p == command));
         whole.map_or_else(|| (command.to_owned(), vec![command.to_owned()]), |(whole, parts)| (whole.clone(), parts.clone()))
     }

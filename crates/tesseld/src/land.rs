@@ -409,9 +409,13 @@ async fn land_once(backend: Arc<dyn Backend>, ws: &Path, root: &Path, title: &st
         };
         due.retain(|c| *c != command);
         let command = &command;
+        let parts = away.as_ref().filter(|_| first.is_some()).map_or_else(|| vec![command.clone()], |a| a.cut_from(command).1);
         let v = checked(ws, root, command, verify, &pinned, first, tell).await?;
-        if let Some(k) = known.as_mut() {
-            k.remember(&v);
+        due.retain(|c| !parts.contains(c));
+        for command in parts {
+            if let Some(k) = known.as_mut() {
+                k.remember(&tessel_proto::proof::Verified { command, ..v.clone() });
+            }
         }
         if v.ms >= crate::proof::SLOW_MS {
             slow.push(command.clone());

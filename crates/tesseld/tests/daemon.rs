@@ -4583,6 +4583,48 @@ async fn the_next_task_can_start_once_the_agents_own_full_run_is_nearly_clean() 
 }
 
 #[tokio::test]
+async fn a_suite_written_as_two_halves_is_doubted_once() {
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::checks::{CheckRan, ChecksAsk};
+    use tessel_proto::task::TaskState;
+    let d = Daemon::start(&["plain+"]).await;
+    std::fs::write(d.cfg.paths.home.join("worker"), "").unwrap();
+    let ran = d.cfg.paths.home.join("ran");
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test --shard=1/2\", \"./playwright test --shard=2/2\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    std::fs::write(repo.join("playwright"), format!("#!/bin/sh\necho \"$@\" >> {}\necho '  1 passed (1s)'\n", ran.display())).unwrap();
+    std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let bare = d.cfg.paths.home.join("origin.git");
+    git(&repo, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    let (c, _) = d.client().await;
+    let (hub, mut events) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("branch:staging"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    let ask: ChecksAsk = tokio::time::timeout(Duration::from_secs(40), async {
+        loop {
+            if let Some(Event::ChecksWanted { ask }) = events.recv().await {
+                break ask;
+            }
+        }
+    })
+    .await
+    .expect("it asks for helpers");
+    assert_eq!(ask.heavy.iter().map(|h| h.command.as_str()).collect::<Vec<_>>(), ["./playwright test"]);
+    hub.request(Request::ChecksTaken { id: ask.id.clone(), yes: true }).await.unwrap();
+    let output = "  1 failed\n    [wide] › tests/fit.spec.ts:9:3 › card fits ────\n  40 passed (2.1m)\n".to_owned();
+    hub.request(Request::ChecksDone { id: ask.id.clone(), ran: CheckRan { command: "./playwright test".into(), ran: true, ok: false, ms: 5, output } }).await.unwrap();
+    let done = task_until(&c, &task.id, "landed", |t| t.state.finished()).await;
+    assert_eq!(done.state, TaskState::Landed, "{:?}", done.notes);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().filter(|l| l.contains("fit.spec.ts:9") && l.contains("-g (card fits)")).count(), 2, "twice in all, not twice for each half");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 2);
+}
+
+#[tokio::test]
 async fn heavy_checks_run_on_helpers_the_hub_lends_and_here_when_it_cant() {
     use std::os::unix::fs::PermissionsExt;
     use tessel_proto::checks::{CheckRan, ChecksAsk};

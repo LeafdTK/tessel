@@ -1373,6 +1373,7 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             }
             tell(&p);
             let against = crate::surely::Against { root: &root, base: &change.base, verify: &cfg.verify };
+            let (whole, parts) = away.as_ref().filter(|_| first.is_some()).map_or_else(|| (command.clone(), vec![command.clone()]), |a| a.cut_from(&command));
             let mut v = match &lab {
                 Some(l) => l.run(&command, &[]).await,
                 None if first.is_some() => crate::surely::after(&ws, &command, first.expect("it ran"), true, Some(&against), &change.paths).await,
@@ -1384,11 +1385,19 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
                 continue;
             }
             fine.send_if_modified(|f| !v.ok && f.replace(false).is_none());
-            if let Some(k) = known.as_mut().filter(|_| v.ok && v.rule.is_none()) {
-                k.remember(&v);
+            commands.retain(|(c, rule)| rule.is_some() || !parts.contains(c));
+            p.going.retain(|c| *c != command && !parts.contains(c));
+            if v.ok && v.rule.is_none() {
+                for command in parts {
+                    let v = Verified { command, ..v.clone() };
+                    if let Some(k) = known.as_mut() {
+                        k.remember(&v);
+                    }
+                    p.verify.push(v);
+                }
+            } else {
+                p.verify.push(if parts.len() > 1 { Verified { command: whole, ..v } } else { v });
             }
-            p.going.retain(|c| *c != command);
-            p.verify.push(v);
             tell(&p);
         }
         p.going.clear();
