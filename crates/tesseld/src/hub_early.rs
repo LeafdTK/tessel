@@ -44,6 +44,7 @@ async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, s
     let suites = crate::split::Suites { ws: ws.to_owned(), root: root.to_owned(), verify, base: change.base, changed: change.paths, sha, known };
     let (ended, done) = tokio::sync::watch::channel(false);
     let (out, at) = (tx.clone(), tree.clone());
+    let commands = away.sent();
     let job = tokio::spawn(async move {
         let sha = suites.sha.clone();
         let part = |text: String| drop(out.send(HubMsg::Tried { session, tree: at.clone(), text, over: false, good: None }));
@@ -52,7 +53,7 @@ async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, s
         let _ = ended.send(true);
         let _ = out.send(HubMsg::Tried { session, tree: at.clone(), text, over: true, good });
     });
-    let _ = tx.send(HubMsg::Trying { session, trying: std::sync::Arc::new(crate::split::Trying { tree, done, stop: job.abort_handle() }) });
+    let _ = tx.send(HubMsg::Trying { session, trying: std::sync::Arc::new(crate::split::Trying { tree, commands, done, stop: job.abort_handle() }) });
     Some(format!("{n} browser suites are running on other computers for this commit, usually about 10 minutes. Each failure comes to you as a message when it's found: carry on, and don't run them yourself."))
 }
 

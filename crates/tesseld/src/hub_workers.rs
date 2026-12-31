@@ -241,6 +241,7 @@ impl Hub {
         t.review = r.review;
         t.building = r.building;
         t.stands = r.stands;
+        t.live = r.live;
         let shared = r.early.is_some() && t.early != r.early;
         t.early = r.early.or(t.early.take());
         if r.branch.is_some() {
@@ -262,6 +263,8 @@ impl Hub {
                 None => self.record(id, mirrored_kind(to), format!("in its sandbox: {}", to.word())),
             }
             self.slack_moved(id, from);
+        } else if moved && self.tasks.get(id).is_some_and(|t| *t == Task { live: t.live.clone(), ..was.clone() }) {
+            self.live_moved(id);
         } else if moved {
             self.task_saved(id);
         }

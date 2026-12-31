@@ -4215,6 +4215,7 @@ lowercase after a conventional prefix (feat:, fix: or chore:), under 60 characte
 
     fn tick(&mut self) {
         self.tasks_tick();
+        self.live_tick();
         self.pages_tick();
         self.threads_look();
         self.decide_for_away();
@@ -4460,6 +4461,8 @@ const SIGN_INS: [(&str, &str); 2] = [("CLAUDE_CODE_OAUTH_TOKEN", "claude-token")
 #[path = "hub_tasks.rs"]
 mod tasks;
 
+#[path = "hub_live.rs"]
+mod live_state;
 #[path = "hub_early.rs"]
 mod early_state;
 #[path = "hub_stand.rs"]

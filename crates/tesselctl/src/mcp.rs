@@ -1012,6 +1012,15 @@ fn show_task(t: &tessel_proto::task::Task) -> String {
     if let Some(a) = &t.ask {
         out.push(format!("asks: {a}"));
     }
+    if let Some(l) = &t.live {
+        if !l.says.is_empty() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            out.push(format!("doing now, in its agent's words ({} min ago): {}", now.saturating_sub(l.at_ms) / 60_000, l.says));
+        }
+        for c in &l.checks {
+            out.push(format!("check {:?}: {}", c.state, c.command));
+        }
+    }
     if let Some(d) = t.due_ms {
         out.push(format!("due: {}", crate::due_word(d)));
     }

@@ -207,6 +207,10 @@ pub struct Proof {
     pub fingerprint: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub stage: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub going: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next: Vec<String>,
     #[serde(default)]
     pub verdict: Verdict,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

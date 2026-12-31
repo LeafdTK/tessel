@@ -4501,6 +4501,26 @@ async fn the_whole_suites_run_once_for_an_agent_at_work_and_not_again_for_the_sa
     }
 }
 
+#[tokio::test]
+async fn what_an_agent_is_doing_is_told_in_its_own_words_and_check_by_check() {
+    use tessel_proto::task::{CheckState, TaskState};
+    let d = Daemon::start(&["plain+"]).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"sleep 2\", \"echo last\"]\nlenses = [\"correctness\"]\n[scripts]\nsetup = \"sleep 1\"\n");
+    let (c, _) = d.client().await;
+    d.backend.reviews.lock().unwrap().push(("final reviewer".to_owned(), "```json\n{\"decision\": \"land\", \"why\": \"Does what was asked.\"}\n```".to_owned()));
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], None)).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    commit_in(&c, s, "b.txt").await;
+    let t = task_until(&c, &task.id, "slow check", |t| t.live.as_ref().is_some_and(|l| l.running().is_some_and(|r| r.command == "sleep 2"))).await;
+    let live = t.live.unwrap();
+    assert_eq!(live.checks.iter().map(|c| (c.command.as_str(), c.state)).collect::<Vec<_>>(), [("true", CheckState::Passed), ("sleep 2", CheckState::Running), ("echo last", CheckState::Next)]);
+    assert!(live.running().unwrap().since_ms.is_some() && live.done() == 1);
+    let wrote = snapshot(&c, s).await.items.iter().rev().find_map(|i| match &i.body { ItemBody::Text { text, .. } => Some(text.clone()), _ => None }).unwrap();
+    assert!(!live.says.is_empty() && live.says.to_lowercase().starts_with(&wrote.chars().take(4).collect::<String>().to_lowercase()), "{} / {wrote}", live.says);
+    let done = task_until(&c, &task.id, "landed", |t| t.state == TaskState::Landed && t.live.is_none()).await;
+    assert_eq!(done.attempts, 0);
+}
+
 async fn shared_after_its_own_run(failing: usize) -> Option<String> {
     use std::os::unix::fs::PermissionsExt;
     use tessel_proto::checks::CheckRan;

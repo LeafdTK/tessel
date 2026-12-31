@@ -177,6 +177,7 @@ impl Drop for Away {
 
 pub struct Trying {
     pub tree: String,
+    pub commands: Vec<String>,
     pub done: tokio::sync::watch::Receiver<bool>,
     pub stop: tokio::task::AbortHandle,
 }

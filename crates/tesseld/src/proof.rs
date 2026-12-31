@@ -1252,6 +1252,8 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
         }
         p.verdict = verdict(&p);
         p.stage.clear();
+        p.going.clear();
+        p.next.clear();
         p.finished_ms = Some(now());
         tell(&p);
         p
@@ -1335,6 +1337,9 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             away = h.start(&ws, &root, &mine).await;
         }
         while !commands.is_empty() {
+            let away_has = |c: &str| away.as_ref().is_some_and(|a| a.has(c));
+            p.going = commands.iter().filter(|(c, _)| away_has(c)).map(|(c, _)| c.clone()).collect();
+            p.next = commands.iter().filter(|(c, _)| !away_has(c)).map(|(c, _)| c.clone()).collect();
             let here = commands.iter().position(|(c, rule)| rule.is_some() || away.as_ref().is_none_or(|a| !a.has(c)));
             let (at, first) = match (here, away.as_mut()) {
                 (None, Some(a)) => {
@@ -1348,6 +1353,10 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             };
             let (command, rule) = commands.remove(at);
             p.stage = format!("Running {command}");
+            p.next.retain(|c| *c != command);
+            if !p.going.contains(&command) {
+                p.going.push(command.clone());
+            }
             tell(&p);
             let against = crate::surely::Against { root: &root, base: &change.base, verify: &cfg.verify };
             let mut v = match &lab {
@@ -1364,9 +1373,11 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             if let Some(k) = known.as_mut().filter(|_| v.ok && v.rule.is_none()) {
                 k.remember(&v);
             }
+            p.going.retain(|c| *c != command);
             p.verify.push(v);
             tell(&p);
         }
+        p.going.clear();
         if cfg.fail_before && lab.is_none() && !cfg.verify.is_empty() && p.verify.iter().all(|v| v.ok) {
             let tests: Vec<String> = change.paths.iter().filter(|x| is_test(x) && ws.join(x).is_file()).cloned().collect();
             let code = change.paths.iter().any(|x| !is_test(x) && !is_doc(x));

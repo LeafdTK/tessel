@@ -171,6 +171,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub early: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<Live>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands: Option<Stands>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accept: Vec<Accept>,
@@ -403,6 +405,56 @@ pub enum TaskAct {
 pub const FINISH_PR: &str = "Finish what's still open in this pull request";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Live {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub says: String,
+    #[serde(default)]
+    pub at_ms: Millis,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<LiveCheck>,
+}
+
+impl Live {
+    pub fn done(&self) -> usize {
+        self.checks.iter().filter(|c| matches!(c.state, CheckState::Passed | CheckState::Failed)).count()
+    }
+
+    pub fn running(&self) -> Option<&LiveCheck> {
+        self.checks.iter().find(|c| c.state == CheckState::Running)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckState {
+    Passed,
+    Failed,
+    Running,
+    #[default]
+    #[serde(other)]
+    Next,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LiveCheck {
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    #[serde(default)]
+    pub state: CheckState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<Millis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Words {
+    pub at_ms: Millis,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TaskLook {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -419,6 +471,8 @@ pub struct TaskLook {
     pub frame: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<LookStep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Words>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<FileStat>,
 }

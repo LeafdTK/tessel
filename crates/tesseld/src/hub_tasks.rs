@@ -3,6 +3,7 @@ use super::flow::{Fact, Retry};
 use crate::board::{self, Next};
 use tessel_proto::task::{Accept, FailureClass, Task, TaskAct, TaskEventKind as Kind, TaskNote, TaskOption, TaskState, hands_on};
 
+pub(super) const IN_REVIEW: &str = "in final review";
 pub(super) const NOBODY: ClientId = ClientId::MAX;
 
 pub const DEFAULT_PARALLEL: u32 = 3;
@@ -249,7 +250,7 @@ impl Hub {
             tokens: None,
             week_share: None,
             also,
-            outcome: None, snoozed: None, branch: None, resume: None, early: None, stands: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None,
+            outcome: None, snoozed: None, branch: None, resume: None, early: None, live: None, stands: None, accept, walk: false, tried: Vec::new(), found: Vec::new(), due_ms: None, onto: None, finish: None,
             tweaks: None, starts: None, worker: None,
             created_ms: now,
             updated_ms: now,
@@ -1645,7 +1646,7 @@ Then stop."
             self.escalate(id, Some(FailureClass::EnvBlocked), "Its workspace is gone.".into());
             return;
         }
-        self.note(id, "tessel", "in final review");
+        self.note(id, "tessel", IN_REVIEW);
         self.read_change(id, session, proof, false);
     }
 

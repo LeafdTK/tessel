@@ -1,11 +1,13 @@
 use crate::item::{Item, ItemBody, ToolStatus};
-use crate::task::{LookStep, TaskLook};
+use crate::task::{LookStep, TaskLook, Words};
 
 const LINES: usize = 18;
 const WIDE: usize = 200;
 const CODE: usize = 1600;
 const STEPS: usize = 8;
 const STEP_WIDE: usize = 160;
+const SAID: usize = 6;
+const SAID_MOST: usize = 280;
 
 fn clean(line: &str) -> String {
     let mut out = String::new();
@@ -70,6 +72,42 @@ fn short(input: &serde_json::Value, wide: usize, code: usize) -> serde_json::Val
         .into()
 }
 
+pub fn plainly(text: &str, most: usize) -> String {
+    let first = text.split("\n\n").map(str::trim).find(|p| !p.is_empty() && !p.starts_with("```") && !p.starts_with('#') && !p.starts_with('|')).unwrap_or_default();
+    let line = first.lines().map(|l| l.trim().trim_start_matches(['>', '-', '*', '•']).trim_start()).collect::<Vec<_>>().join(" ").replace("**", "").replace('`', "");
+    let mut out = String::new();
+    let mut rest = line.as_str();
+    while let Some(at) = rest.find("](") {
+        let (Some(open), Some(shut)) = (rest[..at].rfind('['), rest[at..].find(')')) else { break };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 1..at]);
+        rest = &rest[at + shut + 1..];
+    }
+    out.push_str(rest);
+    let mut chars = out.trim().chars();
+    let out: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+    if out.chars().count() <= most {
+        return out.trim_end_matches(':').to_owned();
+    }
+    let cut: String = out.chars().take(most).collect();
+    match cut.rfind(". ").filter(|at| *at * 2 > cut.len()) {
+        Some(at) => cut[..=at].to_owned(),
+        None => format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(whole, _)| whole).trim_end_matches([',', ';', ':'])),
+    }
+}
+
+pub fn said(items: &[Item], most: usize) -> Vec<Words> {
+    items
+        .iter()
+        .rev()
+        .filter_map(|i| match &i.body {
+            ItemBody::Text { text, streaming: false } => Some(Words { at_ms: i.created_ms, text: plainly(text, SAID_MOST) }).filter(|s| !s.text.is_empty()),
+            _ => None,
+        })
+        .take(most)
+        .collect()
+}
+
 pub fn look_at(id: &str, items: &[Item]) -> TaskLook {
     let mut look = TaskLook { id: id.to_owned(), ..Default::default() };
     let last = items.iter().rev().find_map(|i| match &i.body {
@@ -98,6 +136,7 @@ pub fn look_at(id: &str, items: &[Item]) -> TaskLook {
         })
         .take(STEPS)
         .collect();
+    look.said = said(items, SAID);
     look
 }
 
@@ -111,6 +150,16 @@ mod tests {
         assert_eq!(tail(said, 6), ["   Compiling tessel", "three", "four", "100%", "five", "link"]);
         assert_eq!(tail(&"x".repeat(5_000), 6)[0].len(), WIDE);
         assert!(tail("\n\n  \n", 6).is_empty());
+    }
+
+    #[test]
+    fn what_an_agent_says_reads_as_one_plain_line() {
+        assert_eq!(plainly("fixing the **last** places in `Button.svelte`:\n\n- a", 200), "Fixing the last places in Button.svelte");
+        assert_eq!(plainly("## Done\n\nSee [the page](https://x.dev/a) for more.", 200), "See the page for more.");
+        assert_eq!(plainly("```sh\nls\n```", 200), "");
+        assert_eq!(plainly("Corners are clean at both widths. Now the full checks run while I record it.", 50), "Corners are clean at both widths.");
+        assert_eq!(plainly(&"word, ".repeat(40), 20), "Word, word, word…");
+        assert_eq!(plainly("é [half", 50), "É [half");
     }
 
     #[test]
