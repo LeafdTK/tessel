@@ -4885,12 +4885,21 @@ fn a_goal_s_machines_are_looked_at_only_while_its_page_is_shown(cx: &mut TestApp
     assert_eq!(first, ["gb05", "gb06", "gb07"], "each machine at work is asked once, and only once until it answers");
     rig.settle(cx);
     assert_eq!(looks(&mut rig), vec![]);
-    let screen = crate::shots::goal::answer(&tessel_proto::Request::TaskLook { id: "gb05".into(), frame: true }).unwrap();
-    let text = crate::shots::goal::answer(&tessel_proto::Request::TaskLook { id: "gb06".into(), frame: true }).unwrap();
-    rig.feed(cx, vec![UiEvent::Answer { tag: "goal.look", result: Ok(screen) }, UiEvent::Answer { tag: "goal.look", result: Ok(text) }]);
+    let look = |id: &str, frame: bool| UiEvent::Answer { tag: "goal.look", result: Ok(crate::shots::goal::answer(&tessel_proto::Request::TaskLook { id: id.into(), frame }).unwrap()) };
+    rig.feed(cx, vec![look("gb05", false), look("gb06", false)]);
     let again = looks(&mut rig);
-    assert!(again.contains(&("gb05".into(), true)), "a machine with a screen is asked for its next frame: {again:?}");
-    assert!(again.contains(&("gb06".into(), false)), "one without is asked for its command only: {again:?}");
+    assert!(again.contains(&("gb05".into(), false)) && again.contains(&("gb06".into(), false)), "a tile shows words, so no picture is made for it: {again:?}");
+    rig.feed(cx, vec![look("gb05", false)]);
+    looks(&mut rig);
+    rig.shell.update(cx, |s, cx| {
+        s.stage_pick_now(Some("gb05".into()));
+        cx.notify();
+    });
+    rig.settle(cx);
+    rig.feed(cx, vec![look("gb05", false)]);
+    assert!(looks(&mut rig).contains(&("gb05".into(), true)), "its own page asks for the picture right away");
+    rig.feed(cx, vec![look("gb05", true)]);
+    assert!(looks(&mut rig).contains(&("gb05".into(), true)), "and keeps asking while there is one");
     rig.shell.update(cx, |s, cx| {
         s.stage_pick_now(Some("gb08".into()));
         cx.notify();
@@ -5120,7 +5129,7 @@ fn a_question_can_be_answered_as_soon_as_its_task_opens(cx: &mut TestAppContext)
     assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-change-send") && !rig.exists(cx, "task-change-gb08"), "the answer goes right under the question");
     cx.update_window(rig.window, |_, window, cx| rig.shell.update(cx, |s, cx| s.task_change.update(cx, |i, cx| i.set_value("one hour", window, cx)))).unwrap();
     open(&mut rig, cx, "gb05");
-    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-stages") && rig.exists(cx, "big-screen"), "a running task can be steered");
+    assert!(rig.exists(cx, "task-change") && rig.exists(cx, "task-stages") && rig.exists(cx, "right-now"), "a running task can be steered");
     assert_eq!(says(&rig, cx), "", "what was typed for one task never goes to another");
     open(&mut rig, cx, "gb08");
     assert_eq!(says(&rig, cx), "one hour", "and it is still there on the way back");

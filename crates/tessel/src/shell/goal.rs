@@ -25,6 +25,7 @@ pub(super) struct Machine {
     asked: Option<Instant>,
     framed: bool,
     bare: u32,
+    alone: bool,
 }
 
 #[derive(Default)]
@@ -484,6 +485,10 @@ impl Shell {
                 continue;
             }
             m.asked = Some(Instant::now());
+            if alone && !std::mem::replace(&mut m.alone, alone) {
+                m.bare = 0;
+            }
+            m.alone = alone;
             m.framed = alone && (m.frame.is_some() || m.bare.is_multiple_of(FRAME_AGAIN));
             let frame = m.framed;
             self.cmd(Cmd::Ask { tag: "goal.look", req: Request::TaskLook { id, frame } });
