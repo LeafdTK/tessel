@@ -105,6 +105,10 @@ is about 5 hours whatever the work is.
 - **Every check runs once per version of the code.** What passed is kept with the
   exact code it passed on. The agent's own check, the check before review and
   the merge share it, so a merge with nothing new takes seconds.
+- **A suite runs only if the change can reach it.** When a change is only notes
+  no code reads, the browser suites don't run. When it's only browser test files
+  nothing imports, just those files run. One other changed file and all of them
+  run. The task page shows what wasn't needed in grey, never as passed.
 - **Agents ask, tessel runs.** `tessel_prove` answers with the quick checks and
   starts all browser suites on helper boxes. The agent keeps working and hears
   each failure when it's found.
