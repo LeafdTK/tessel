@@ -16,6 +16,7 @@ const UNKNOWN_MS: u64 = 6 * 60_000;
 const SPEC_MS: u64 = 75_000;
 const START_MS: u64 = 60_000;
 const NO_FASTER: f64 = 1.7;
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
 pub enum Answer {
     Taken,
@@ -118,6 +119,11 @@ impl Away {
         self.heavy.iter().any(|c| c == command)
     }
 
+    fn cut_from(&self, command: &str) -> (String, Vec<String>) {
+        let whole = self.halves.iter().find(|(_, parts)| parts.iter().any(|p| p == command));
+        whole.map_or_else(|| (command.to_owned(), vec![command.to_owned()]), |(whole, parts)| (whole.clone(), parts.clone()))
+    }
+
     pub fn sent(&self) -> Vec<String> {
         self.heavy.clone()
     }
@@ -198,31 +204,87 @@ pub struct Suites {
     pub known: crate::passed::Passed,
 }
 
-impl Suites {
-    pub async fn run(mut self, mut away: Away, tell: impl Fn(String)) -> (String, Option<usize>) {
-        let mut left = away.sent();
-        let sent = left.len();
-        let mut p = tessel_proto::proof::Proof::default();
-        while !left.is_empty() {
-            let Some((command, first)) = away.next(&left).await else { break };
-            left.retain(|c| *c != command);
-            let Some(first) = first else { continue };
-            let same = crate::passed::tree(&self.ws).await.as_deref() == Some(self.known.tree.as_str());
-            let v = if first.0.ok || same {
-                let against = crate::surely::Against { root: &self.root, base: &self.base, verify: &self.verify };
-                crate::surely::after(&self.ws, &command, first, true, Some(&against), &self.changed).await
-            } else {
-                Verified { output: format!("(not run again here: you've changed things since)\n{}", first.0.output), ..first.0 }
-            };
-            if v.ok {
-                self.known.remember(&v);
-            } else {
-                tell(failed(&self.sha, &v));
+struct Doubted {
+    parts: Vec<String>,
+    first: (Verified, String),
+}
+
+struct Heard<'a, F: Fn(String)> {
+    sha: &'a str,
+    known: crate::passed::Passed,
+    proof: tessel_proto::proof::Proof,
+    tell: F,
+}
+
+impl<F: Fn(String)> Heard<'_, F> {
+    fn settle(&mut self, v: Verified, parts: &[String]) {
+        if v.ok {
+            for command in parts {
+                self.known.remember(&Verified { command: command.clone(), ..v.clone() });
             }
-            p.verify.push(v);
+        } else {
+            (self.tell)(failed(self.sha, &v));
         }
-        let problems = (p.verify.len() == sent).then(|| crate::board::problems(&p).len());
-        (said(&self.sha, &p.verify), problems)
+        self.proof.verify.push(v);
+    }
+
+    fn outdated(&mut self, d: Doubted) {
+        let v = Verified { output: format!("(not run again here: you've changed things since)\n{}", d.first.0.output), ..d.first.0 };
+        self.settle(v, &d.parts);
+    }
+
+    async fn same(&self, ws: &Path) -> bool {
+        crate::passed::tree(ws).await.as_deref() == Some(self.known.tree.as_str())
+    }
+}
+
+impl Suites {
+    pub async fn run(self, mut away: Away, tell: impl Fn(String)) -> (String, Option<usize>) {
+        let Suites { ws, root, verify, base, changed, sha, known } = self;
+        let (ws, changed) = (&ws, &changed);
+        let against = &crate::surely::Against { root: &root, base: &base, verify: &verify };
+        let mut heard = Heard { sha: &sha, known, proof: Default::default(), tell };
+        let mut left = away.sent();
+        let mut all = true;
+        let mut doubted: std::collections::VecDeque<Doubted> = Default::default();
+        let mut again: Option<(Vec<String>, std::pin::Pin<Box<dyn Future<Output = Verified> + Send + '_>>)> = None;
+        loop {
+            if !doubted.is_empty() && !heard.same(ws).await {
+                doubted.drain(..).for_each(|d| heard.outdated(d));
+            }
+            if again.is_none()
+                && let Some(d) = doubted.pop_front()
+            {
+                again = Some((d.parts, Box::pin(async move { crate::surely::after(ws, &d.first.0.command.clone(), d.first, true, Some(against), changed).await })));
+            }
+            if left.is_empty() && again.is_none() {
+                break;
+            }
+            tokio::select! {
+                next = away.next(&left), if !left.is_empty() => {
+                    let Some((command, first)) = next else {
+                        (all, left) = (false, Vec::new());
+                        continue;
+                    };
+                    let (whole, parts) = away.cut_from(&command);
+                    left.retain(|c| !parts.contains(c));
+                    match first {
+                        Some((v, said)) => {
+                            let v = Verified { command: whole, ..v };
+                            if v.ok { heard.settle(v, &parts) } else { doubted.push_back(Doubted { parts, first: (v, said) }) }
+                        }
+                        None => all = false,
+                    }
+                }
+                v = async { again.as_mut().expect("one is running").1.as_mut().await }, if again.is_some() => {
+                    let parts = again.take().map(|(parts, _)| parts).unwrap_or_default();
+                    heard.settle(v, &parts);
+                }
+                _ = tokio::time::sleep(LOOK_AGAIN), if !doubted.is_empty() => {}
+            }
+        }
+        let problems = all.then(|| crate::board::kinds_left(&heard.proof));
+        (said(&sha, &heard.proof.verify), problems)
     }
 }
 
@@ -486,6 +548,45 @@ mod tests {
         let heard = heard.into_inner().unwrap();
         assert!(heard.len() == 1 && heard[0].contains("commit 012345678") && heard[0].contains("- menu_closes") && heard[0].contains("you've changed things since"), "{heard:?}");
         assert!(problems == Some(1) && last.contains("1 of 2 failed, as you heard:\n✗ b") && !last.contains("menu_closes"), "{last}");
+    }
+
+    #[tokio::test]
+    async fn one_failure_run_again_never_holds_up_word_of_the_others() {
+        let d = tempfile::tempdir().unwrap();
+        let ws = d.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let git = |args: &[&str]| crate::board::git(&ws, args).unwrap_or_else(|| panic!("{args:?}"));
+        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@example.invalid"], &["config", "commit.gpgsign", "false"], &["commit", "-q", "--allow-empty", "-m", "feat: start"]] {
+            git(a);
+        }
+        let known = crate::passed::here(&ws).await.unwrap();
+        let (hub, _kept) = mpsc::unbounded_channel();
+        let (tx, answers) = mpsc::unbounded_channel();
+        let (began, go) = (d.path().join("began"), d.path().join("go"));
+        let slow = format!("touch {}; until [ -f {} ]; do sleep 0.05; done; echo 'test one ... ok'", began.display(), go.display());
+        let ran = |command: &str, output: &str| Answer::Ran(CheckRan { command: command.into(), ran: true, ok: false, ms: 1, output: output.into() });
+        tx.send(ran(&slow, "test one ... ok\ntest menu_closes ... FAILED")).ok().unwrap();
+        let halves = ["x test --shard=1/2", "x test --shard=2/2"].map(str::to_owned).to_vec();
+        let heavy = std::iter::once(slow.clone()).chain(halves.clone()).collect();
+        let away = Away { id: "x".into(), ws: ws.clone(), at: "refs/x".into(), hub, answers, taken: true, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy, halves: HashMap::from([("x test".to_owned(), halves)]) };
+        let suites = Suites { ws: ws.clone(), root: ws.clone(), verify: vec![], base: "HEAD".into(), changed: vec![], sha: "0123456789ab".into(), known };
+        let heard = std::sync::Mutex::new(Vec::new());
+        let told = |t: String| {
+            heard.lock().unwrap().push(t);
+            std::fs::write(&go, "").unwrap();
+        };
+        let meanwhile = async {
+            while !began.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tx.send(ran("x test", "test two ... ok\ntest colours_read ... FAILED")).ok().unwrap();
+            std::fs::write(ws.join("since"), "loose").unwrap();
+        };
+        let both = async { tokio::join!(suites.run(away, told), meanwhile) };
+        let ((last, problems), ()) = tokio::time::timeout(Duration::from_secs(30), both).await.expect("the second failure is told while the first is still run again");
+        let heard = heard.into_inner().unwrap();
+        assert!(heard.len() == 1 && heard[0].contains("✗ x test\n") && heard[0].contains("- colours_read"), "a suite cut in two is told once: {heard:?}");
+        assert!(problems == Some(1) && last.contains("1 of 2 failed"), "{last}");
     }
 
     #[test]
