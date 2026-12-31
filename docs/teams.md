@@ -71,8 +71,9 @@ is about 5 hours whatever the work is.
 - **At most 8 of one plan's tasks run at once.** The hub's cap of 8 covers
   everything.
 - **A task merges only after its dependency has.** It can start sooner: once a
-  whole check of the first task leaves 3 problems or fewer, that code is shared
-  and the next task starts on it. When it's finished it holds until the first
+  whole check of the first task leaves 3 problems or fewer, or its agent's own
+  full test run does while it's still working, that code is shared and the next
+  task starts on it. When it's finished it holds until the first
   has landed, then only its own commits move onto the final version, and every
   check and reviewer runs there. Never two deep, and never for work that lands
   through a PR, since a squash merge would have to be undone underneath it.
@@ -91,6 +92,12 @@ is about 5 hours whatever the work is.
 - **A first version is shown while it's built.** Work asked for in a chat that
   changes how something looks gets its link there once, about 10 minutes in. What
   the person says about a page they have open goes to that page's own agent.
+- **You see what each agent says and which checks run.** A computer shows its
+  agent's last words, its last steps, and each check with its time once they
+  start. It's all read from what the agent already writes: nobody asks it
+  anything, and no picture of the app is made until its task is opened.
+- **A goal is done when its tasks are.** One that gets more work after it was
+  done opens again by itself.
 - **Too much for one agent isn't filed.** Escher's tasks need an `Owns:` line when
   other work is open, and a `Parts:` line when they're long. Over 6 parts, it's
   told to split it or let a planner do it.
