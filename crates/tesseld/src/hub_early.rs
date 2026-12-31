@@ -18,7 +18,7 @@ pub(super) struct Reads {
     left: HashMap<String, String>,
 }
 
-async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, session: SessionId, going: Option<String>, tx: &mpsc::UnboundedSender<HubMsg>) -> Option<String> {
+async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, session: SessionId, going: Option<String>, quick: Arc<std::sync::atomic::AtomicUsize>, tx: &mpsc::UnboundedSender<HubMsg>) -> Option<String> {
     let verify = crate::rules::at_landing(root, ws).verify;
     let heavy: Vec<String> = crate::split::heavy(ws, &verify).into_iter().map(|h| h.command).collect();
     if heavy.is_empty() {
@@ -45,10 +45,12 @@ async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, s
     let (ended, done) = tokio::sync::watch::channel(false);
     let (out, at) = (tx.clone(), tree.clone());
     let job = tokio::spawn(async move {
-        let part = |text: String| drop(out.send(HubMsg::Tried { session, tree: at.clone(), text, over: false }));
-        let text = suites.run(away, part).await;
+        let sha = suites.sha.clone();
+        let part = |text: String| drop(out.send(HubMsg::Tried { session, tree: at.clone(), text, over: false, good: None }));
+        let (text, problems) = suites.run(away, part).await;
+        let good = problems.is_some_and(|n| n + quick.load(std::sync::atomic::Ordering::Relaxed) <= board::FEW_LEFT).then_some(sha);
         let _ = ended.send(true);
-        let _ = out.send(HubMsg::Tried { session, tree: at.clone(), text, over: true });
+        let _ = out.send(HubMsg::Tried { session, tree: at.clone(), text, over: true, good });
     });
     let _ = tx.send(HubMsg::Trying { session, trying: std::sync::Arc::new(crate::split::Trying { tree, done, stop: job.abort_handle() }) });
     Some(format!("{n} browser suites are running on other computers for this commit, usually about 10 minutes. Each failure comes to you as a message when it's found: carry on, and don't run them yourself."))
@@ -65,11 +67,14 @@ impl Hub {
         let (tx, no_comments, helpers) = (self.tx.clone(), self.settings.no_comments, self.helpers());
         let going = self.tries.get(&session).filter(|t| !*t.done.borrow()).map(|t| t.tree.clone());
         let job = tokio::spawn(async move {
+            let quick = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let heavy = match &helpers {
-                Some(h) => suites_there(h, &ws, &root, session, going, &tx).await,
+                Some(h) => suites_there(h, &ws, &root, session, going, quick.clone(), &tx).await,
                 None => None,
             };
-            let mut text = crate::proof::so_far(&ws, &root, no_comments, now_ms(), crate::proof::QUICK, helpers.is_none() || heavy.is_none()).await.so_far();
+            let so_far = crate::proof::so_far(&ws, &root, no_comments, now_ms(), crate::proof::QUICK, helpers.is_none() || heavy.is_none()).await;
+            quick.store(board::problems(&so_far).len(), std::sync::atomic::Ordering::Relaxed);
+            let mut text = so_far.so_far();
             if let Some(heavy) = heavy {
                 text = format!("{}\n\n{heavy}", text.trim_end());
             }
@@ -84,12 +89,15 @@ impl Hub {
         None
     }
 
-    pub(super) fn tried(&mut self, session: SessionId, tree: &str, text: String, over: bool) {
+    pub(super) fn tried(&mut self, session: SessionId, tree: &str, text: String, over: bool, good: Option<String>) {
         if self.tries.get(&session).is_none_or(|t| t.tree != tree) {
             return;
         }
         if over {
             self.tries.remove(&session);
+        }
+        if let Some((sha, id)) = good.zip(self.tasks.values().find(|t| t.session == Some(session) && !t.state.finished()).map(|t| t.id.clone())) {
+            self.share_at(&id, sha);
         }
         let working = self.tasks.values().any(|t| t.session == Some(session) && t.state == TaskState::Running) && self.sessions.get(&session).is_some_and(|l| l.state.turn_open());
         if working {

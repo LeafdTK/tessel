@@ -198,8 +198,9 @@ pub struct Suites {
 }
 
 impl Suites {
-    pub async fn run(mut self, mut away: Away, tell: impl Fn(String)) -> String {
+    pub async fn run(mut self, mut away: Away, tell: impl Fn(String)) -> (String, Option<usize>) {
         let mut left = away.sent();
+        let sent = left.len();
         let mut p = tessel_proto::proof::Proof::default();
         while !left.is_empty() {
             let Some((command, first)) = away.next(&left).await else { break };
@@ -219,7 +220,8 @@ impl Suites {
             }
             p.verify.push(v);
         }
-        said(&self.sha, &p.verify)
+        let problems = (p.verify.len() == sent).then(|| crate::board::problems(&p).len());
+        (said(&self.sha, &p.verify), problems)
     }
 }
 
@@ -479,10 +481,10 @@ mod tests {
         let away = Away { id: "x".into(), ws: d.path().into(), at: "refs/x".into(), hub, answers, taken: true, began: tokio::time::Instant::now(), ran: HashMap::new(), heavy: vec!["a".into(), "b".into()], halves: HashMap::new() };
         let suites = Suites { ws: d.path().into(), root: d.path().into(), verify: vec![], base: "HEAD".into(), changed: vec![], sha: "0123456789ab".into(), known };
         let heard = std::sync::Mutex::new(Vec::new());
-        let last = suites.run(away, |t| heard.lock().unwrap().push(t)).await;
+        let (last, problems) = suites.run(away, |t| heard.lock().unwrap().push(t)).await;
         let heard = heard.into_inner().unwrap();
         assert!(heard.len() == 1 && heard[0].contains("commit 012345678") && heard[0].contains("- menu_closes") && heard[0].contains("you've changed things since"), "{heard:?}");
-        assert!(last.contains("1 of 2 failed, as you heard:\n✗ b") && !last.contains("menu_closes"), "{last}");
+        assert!(problems == Some(1) && last.contains("1 of 2 failed, as you heard:\n✗ b") && !last.contains("menu_closes"), "{last}");
     }
 
     #[test]

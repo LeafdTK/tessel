@@ -4501,6 +4501,59 @@ async fn the_whole_suites_run_once_for_an_agent_at_work_and_not_again_for_the_sa
     }
 }
 
+async fn shared_after_its_own_run(failing: usize) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    use tessel_proto::checks::CheckRan;
+    let d = Daemon::start_with(&["perm_allow+"], |cfg| cfg.helped = true).await;
+    let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\"]\nlenses = [\"correctness\"]\n");
+    let output: String = std::iter::once("test menu ... ok".to_owned()).chain((0..failing).map(|n| format!("test nav_{n} ... FAILED"))).collect::<Vec<_>>().join("\n");
+    std::fs::write(repo.join("playwright"), format!("#!/bin/sh\n[ -f b.txt ] || exit 0\nprintf '%s\\n' '{output}'\nexit {}\n", failing.min(1))).unwrap();
+    std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "chore: browser tests"]);
+    let (c, _) = d.client().await;
+    let (hub, mut events) = d.client().await;
+    let Response::Task { task } = c.request(new_task(&repo, "Count higher", vec![], Some("main"))).await.unwrap() else { panic!() };
+    let s = task_until(&c, &task.id, "at work", |t| t.session.is_some()).await.session.unwrap();
+    until(&c, s, "mid-turn", |s| s.run_state == RunState::NeedsPermission).await;
+    snapshot(&c, s).await;
+    let origin = with_origin(&d, &repo);
+    commit_in(&c, s, "b.txt").await;
+    let lending = async {
+        while let Some(ev) = events.recv().await {
+            if let Event::ChecksWanted { ask } = ev {
+                hub.request(Request::ChecksTaken { id: ask.id.clone(), yes: true }).await.unwrap();
+                hub.request(Request::ChecksDone { id: ask.id, ran: CheckRan { command: "./playwright test".into(), ran: true, ok: failing == 0, ms: 5, output: output.clone() } }).await.unwrap();
+                break;
+            }
+        }
+    };
+    let (heard, ()) = tokio::join!(c.request(Request::TryOut { session: s }), lending);
+    let Response::Said { text } = heard.unwrap() else { panic!() };
+    assert!(text.contains("1 browser suites are running on other computers"), "{text}");
+    let by = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !said(&snapshot(&c, s).await).iter().any(|t| t.contains("browser suites passed on your commit") || t.contains("browser suites have run on your commit")) {
+        assert!(tokio::time::Instant::now() < by, "the agent hears how it went");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    for _ in 0..20 {
+        let Response::Tasks { tasks } = c.request(Request::TaskList).await.unwrap() else { panic!() };
+        if let Some(at) = tasks[0].early.clone() {
+            assert!(!tasks[0].state.finished() && git(&origin, &["ls-tree", "--name-only", &at]).contains("b.txt"), "before it lands");
+            return Some(at);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
+}
+
+#[tokio::test]
+async fn the_next_task_can_start_once_the_agents_own_full_run_is_nearly_clean() {
+    let (clean, few, many) = tokio::join!(shared_after_its_own_run(0), shared_after_its_own_run(3), shared_after_its_own_run(4));
+    assert!(clean.is_some() && few.is_some(), "{clean:?} {few:?}");
+    assert_eq!(many, None, "four tests still fail");
+}
+
 #[tokio::test]
 async fn heavy_checks_run_on_helpers_the_hub_lends_and_here_when_it_cant() {
     use std::os::unix::fs::PermissionsExt;

@@ -10,15 +10,23 @@ const SAY_AGAIN: Duration = Duration::from_secs(5 * 60);
 
 impl Hub {
     pub(super) fn share(&mut self, id: &str, proof: &tessel_proto::proof::Proof, next: &Next) {
-        let Some(t) = self.tasks.get(id).filter(|_| crate::workers::is_worker(&self.cfg.paths.home)).cloned() else { return };
-        let merges = self.lands_of(id).is_some_and(|l| matches!(board::parse_land(&l), board::Land::Main | board::Land::Branch(_)));
         let whole = !proof.skipped && !proof.verify.is_empty() && proof.later.is_empty();
-        let left = board::problems(proof).len();
-        if !merges || !whole || left > board::FEW_LEFT || t.stands.is_some() || t.walk || t.plan || !t.also.is_empty() || matches!(next, Next::Land) {
+        if !whole || board::problems(proof).len() > board::FEW_LEFT || matches!(next, Next::Land) {
             return;
         }
         let Some((_, ws, _)) = self.task_place(id) else { return };
-        let Some(sha) = board::git(&ws, &["rev-parse", "HEAD"]).map(|s| s.trim().to_owned()).filter(|s| s.len() >= 9) else { return };
+        if let Some(sha) = board::git(&ws, &["rev-parse", "HEAD"]) {
+            self.share_at(id, sha.trim().to_owned());
+        }
+    }
+
+    pub(super) fn share_at(&mut self, id: &str, sha: String) {
+        let Some(t) = self.tasks.get(id).filter(|_| crate::workers::is_worker(&self.cfg.paths.home)) else { return };
+        let merges = self.lands_of(id).is_some_and(|l| matches!(board::parse_land(&l), board::Land::Main | board::Land::Branch(_)));
+        if !merges || sha.len() < 9 || t.stands.is_some() || t.walk || t.plan || !t.also.is_empty() {
+            return;
+        }
+        let Some((_, ws, _)) = self.task_place(id) else { return };
         let at = format!("{}{id}-{}", crate::worktree::EARLY, &sha[..9]);
         let (tx, task) = (self.tx.clone(), id.to_owned());
         tokio::spawn(async move {
