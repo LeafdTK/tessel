@@ -904,6 +904,19 @@ impl Hub {
         }
     }
 
+    fn goals_with_more(&mut self) {
+        let on = |t: &Task| !t.state.finished() && t.state != TaskState::Draft;
+        let more: HashSet<&String> = self.tasks.values().filter(|t| on(t)).filter_map(|t| t.parent.as_ref()).collect();
+        let more: Vec<String> = more.into_iter().filter(|p| self.tasks.get(*p).is_some_and(|g| g.plan && g.state == TaskState::Landed && g.pr.is_none())).cloned().collect();
+        for id in more {
+            if let Some(g) = self.tasks.get_mut(&id) {
+                g.landed = None;
+                g.cleared = false;
+            }
+            self.plan_settled(&id, "it got more tasks".into());
+        }
+    }
+
     pub(super) fn goal_again(&mut self, id: &str) {
         let held = |g: &Task| g.plan && g.state == TaskState::Review && g.ask.as_deref().is_some_and(|a| a.contains(DROPPED_REST));
         if self.tasks.get(id).is_some_and(held) {
@@ -2849,6 +2862,7 @@ Then stop."
         self.poll_issues();
         self.poll_mentions();
         self.rest_tick();
+        self.goals_with_more();
         self.factory_tick();
         let over: Vec<(String, SessionId)> = self
             .tasks

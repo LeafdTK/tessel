@@ -2509,6 +2509,14 @@ async fn a_big_task_is_planned_into_small_ones_and_lands_when_they_all_have() {
     assert_eq!(done.state, TaskState::Landed);
     assert!(done.notes.iter().any(|n| n.text == "all 2 of its tasks landed"));
     assert_eq!(git(&repo, &["log", "--format=%s", "-n", "2"]), "feat: charge monthly\nfeat: add the plans table");
+
+    let more = |ready: bool| Request::TaskCreate { about: String::new(), repo: big.repo.clone(), title: "Send receipts".into(), spec: String::new(), deps: vec![], parent: Some(big.id.clone()), ready, budget_usd: None, plan: false, from: None, attachments: vec![], land: None, accept: Vec::new(), walk: false };
+    c.request(more(false)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(task_until(&c, &big.id, "there", |_| true).await.state, TaskState::Landed, "a draft nobody started doesn't reopen it");
+    c.request(more(true)).await.unwrap();
+    let again = task_until(&c, &big.id, "going on", |t| t.state == TaskState::Planned).await;
+    assert_eq!(again.landed, None, "a goal with work left isn't done");
 }
 
 #[tokio::test]
