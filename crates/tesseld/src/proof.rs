@@ -471,6 +471,19 @@ pub fn adds_inline_tests(diff: &str) -> bool {
     diff.lines().any(|l| l.starts_with('+') && ["#[test]", "#[tokio::test]", "#[gpui::test]"].iter().any(|t| l.contains(t)))
 }
 
+fn to_fail(ws: &Path, verify: &[String], tests: &[String]) -> Option<Vec<String>> {
+    const PICTURES: [&str; 5] = [".png", ".jpg", ".jpeg", ".webp", ".snap"];
+    let tests: Vec<String> = tests.iter().filter(|t| !PICTURES.iter().any(|e| t.ends_with(e))).cloned().collect();
+    if tests.is_empty() {
+        return None;
+    }
+    let (now, suites) = for_the_change(ws, verify, &tests);
+    let browser = |t: &String| t.contains(".spec.") || t.contains(".e2e.");
+    let narrowed = now.iter().any(|c| !verify.contains(c));
+    let told = if tests.iter().any(browser) { narrowed } else { tests.iter().any(|t| t.contains(".test.") || t.contains("_test.")) };
+    Some(if suites.is_empty() || !told { verify.to_vec() } else { now })
+}
+
 pub async fn fail_before(ws: &Path, base: &str, tests: &[String], commands: &[String]) -> Option<Verified> {
     let start = Instant::now();
     let dir = std::env::temp_dir().join(format!("tessel-before-{}", uuid::Uuid::new_v4().simple()));
@@ -1384,7 +1397,9 @@ pub async fn prove(backend: Arc<dyn Backend>, ws: PathBuf, root: PathBuf, mut pl
             if !tests.is_empty() && code {
                 p.stage = "Running the new tests without the change".into();
                 tell(&p);
-                if let Some(v) = fail_before(&ws, &change.base, &tests, &cfg.verify).await {
+                if let Some(due) = to_fail(&ws, &cfg.verify, &tests)
+                    && let Some(v) = fail_before(&ws, &change.base, &tests, &due).await
+                {
                     p.verify.push(v);
                     tell(&p);
                 }
@@ -2201,6 +2216,23 @@ mod tests {
         }
         assert!(is_doc("docs/operate.md") && is_doc("apps/docs/src/a.mdx") && !is_doc("src/doc.rs"));
         assert!(adds_inline_tests("+    #[tokio::test]\n+    async fn x() {}"));
+    }
+
+    #[test]
+    fn only_the_new_tests_run_without_the_change() {
+        let d = tempfile::tempdir().unwrap();
+        let of = |v: &[&str], t: &[&str]| {
+            let own = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            to_fail(d.path(), &own(v), &own(t))
+        };
+        let all = ["pnpm install", "pnpm test", "npx playwright test"];
+        let narrow = of(&all, &["tests/menu.spec.ts", "tests/look/menu.png"]).unwrap();
+        assert_eq!(narrow[..2], ["pnpm install", "pnpm test"]);
+        assert!(narrow.len() == 3 && narrow[2].contains("menu.spec.ts"), "{narrow:?}");
+        assert_eq!(of(&all, &["src/menu.test.ts"]).unwrap(), ["pnpm install", "pnpm test"]);
+        assert_eq!(of(&all, &["tests/helpers.ts"]).unwrap(), all, "when it can't be told which tests these are, all of them run");
+        assert_eq!(of(&["cargo test"], &["tests/daemon.rs"]).unwrap(), ["cargo test"]);
+        assert_eq!(of(&all, &["tests/look/menu.png"]), None, "a new picture isn't a test");
     }
 
     #[tokio::test]
