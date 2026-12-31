@@ -281,7 +281,7 @@ impl Hub {
             return;
         }
         if spread {
-            self.first_look(id);
+            self.first_look(id, &was.changes);
         }
         if shared || spread {
             self.dispatch();
@@ -348,7 +348,7 @@ const MOST_REPLACED: usize = 3;
 fn both_notes(ours: &[TaskNote], theirs: &[TaskNote], before: usize) -> Vec<TaskNote> {
     let mut notes: Vec<TaskNote> = ours.iter().take(before).cloned().collect();
     notes.extend(theirs.iter().cloned());
-    notes.extend(ours.iter().skip(before).filter(|n| (n.by == "you" || n.by == "decided") && !theirs.iter().any(|m| m.text == n.text && m.by == n.by)).cloned());
+    notes.extend(ours.iter().skip(before).filter(|n| (n.by == "you" || n.by == "decided" || n.text == super::page_state::FIRST_LOOK) && !theirs.iter().any(|m| m.text == n.text && m.by == n.by)).cloned());
     notes.sort_by_key(|n| n.at_ms);
     notes
 }
@@ -437,6 +437,8 @@ mod tests {
         let note = |at_ms: u64, by: &str, text: &str| TaskNote { at_ms, by: by.into(), text: text.into() };
         let ours = [note(1, "tessel", "making a worker"), note(3, "tessel", "in its sandbox"), note(4, "decided", "it decided: keep going"), note(5, "you", "let it decide")];
         let theirs = [note(2, "tessel", "at work"), note(5, "you", "let it decide")];
+        let shown = note(9, "tessel", crate::hub::page_state::FIRST_LOOK);
+        assert!(both_notes(&[ours.to_vec(), vec![shown.clone()]].concat(), &theirs, 1).iter().any(|n| n.text == shown.text), "what was shown once isn't shown again after the next sync");
         let both = both_notes(&ours, &theirs, 1);
         assert_eq!(both.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["making a worker", "at work", "it decided: keep going", "let it decide"], "so its two calls are counted, not forgotten each time the worker reports");
     }

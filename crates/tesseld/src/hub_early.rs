@@ -99,9 +99,9 @@ impl Hub {
 
     pub(super) fn footprint(&mut self, id: &str, changes: Vec<tessel_proto::task::FileStat>) {
         if let Some(t) = self.tasks.get_mut(id).filter(|t| t.state == TaskState::Running && t.attempts == 0 && t.changes != changes) {
-            t.changes = changes;
+            let before = std::mem::replace(&mut t.changes, changes);
             self.task_saved(id);
-            self.first_look(id);
+            self.first_look(id, &before);
         }
     }
 

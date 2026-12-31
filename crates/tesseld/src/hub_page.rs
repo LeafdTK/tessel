@@ -12,7 +12,7 @@ const KEPT_ASKS: usize = 30;
 const ASK_EVERY: Millis = 2000;
 const COMES_UP: Millis = 10 * 60 * 1000;
 const LOOK_EVERY: Millis = 5000;
-const FIRST_LOOK: &str = "there's a first version to look at";
+pub(super) const FIRST_LOOK: &str = "there's a first version to look at";
 
 pub struct Up {
     since: Millis,
@@ -453,8 +453,8 @@ impl Hub {
         Ok(made)
     }
 
-    pub(super) fn first_look(&mut self, id: &str) {
-        let Some(t) = self.tasks.get(id).filter(|t| t.state == TaskState::Running && t.tweaks.is_none() && !t.plan && !t.walk && !hands_on(&t.spec) && !builds(&t.spec) && shows(&t.changes)) else { return };
+    pub(super) fn first_look(&mut self, id: &str, before: &[tessel_proto::task::FileStat]) {
+        let Some(t) = self.tasks.get(id).filter(|t| t.state == TaskState::Running && t.tweaks.is_none() && !t.plan && !t.walk && !hands_on(&t.spec) && !builds(&t.spec) && !shows(before) && shows(&t.changes)) else { return };
         if t.filed_by.is_none_or(|by| !self.is_foreman(by)) || t.notes.iter().any(|n| n.by == "tessel" && n.text == FIRST_LOOK) {
             return;
         }
