@@ -86,7 +86,7 @@ impl Hub {
         if let Some(d) = board::stood_on(t, &self.tasks) {
             return Some(Stands { at: d.early.clone()?, task: d.id.clone(), title: d.title.clone(), free: false });
         }
-        t.stands.clone().filter(|_| t.resume.is_some()).map(|s| Stands { free: board::blocked_by(t, &self.tasks).is_empty(), ..s })
+        t.stands.clone().filter(|_| t.resume.is_some()).map(|s| Stands { free: self.tasks.get(&s.task).is_none_or(board::done), ..s })
     }
 
     pub(super) fn stands_tick(&mut self) {

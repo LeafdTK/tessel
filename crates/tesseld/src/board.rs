@@ -183,7 +183,7 @@ pub fn reshape_prompt(s: Option<Shape>) -> String {
         Some(s) => format!("Your plan has {} tasks, but its longest chain is {} in a row and at most {} can run at once: nearly everything waits on something, so it'll take {} rounds of build, review and merge.", s.tasks, s.chain, s.widest, s.chain),
     };
     format!(
-        "{what} Nothing has started. Reshape it so most tasks run at the same time, the way a team splits work: the first task lays down only what the others can't start without (the types, the interfaces between parts, and a fake that stands in for what isn't built yet), in about 15 minutes, and every other task waits only on what it truly can't be built without, usually just that first one. Aim for a longest chain of {LONGEST_CHAIN} or fewer. Change what a task waits for with tessel_task op note (id, text: why, after: the ids it should wait for, empty for none). Then stop."
+        "{what} Nothing has started. Reshape it so most tasks run at the same time, the way a team splits work: the first task lays down only what the others can't start without (the types, the interfaces between parts, and a fake that stands in for what isn't built yet), in about 15 minutes, and every other task waits only on what it truly can't be built without, usually just that first one. Aim for a longest chain of {LONGEST_CHAIN} or fewer. Change what a task waits for with tessel_task op note (id, text: why, after: every id it should wait for, empty for none, alone: true). Then stop."
     )
 }
 
@@ -194,7 +194,12 @@ pub fn stood_on<'a>(t: &Task, tasks: &'a BTreeMap<String, Task>) -> Option<&'a T
     if t.branch.is_some() || t.resume.is_some() || t.walk || t.plan || !t.also.is_empty() || tessel_proto::task::hands_on(&t.spec) {
         return None;
     }
-    let [d] = blocked_by(t, tasks)[..] else { return None };
+    let mut first = blocked_by(t, tasks);
+    if first.is_empty() {
+        let mine = tessel_proto::task::owns(&t.spec);
+        first = tasks.values().filter(|x| x.id != t.id && x.state.active() && tessel_proto::task::in_the_way(&mine, x).is_some()).collect();
+    }
+    let [d] = first[..] else { return None };
     let going = matches!(d.state, TaskState::Running | TaskState::Proving | TaskState::Landing | TaskState::Checking);
     (going && d.early.is_some() && d.stands.is_none() && d.repo == t.repo && d.land == t.land).then_some(d)
 }
@@ -1284,6 +1289,27 @@ mod tests {
         two.repo = first.repo.clone();
         let all: BTreeMap<String, Task> = [first, task("e", TaskState::Running, &[], 0), two].into_iter().map(|t| (t.id.clone(), t)).collect();
         assert!(ready(&all).is_empty(), "two unfinished ones are too much to build on");
+    }
+
+    #[test]
+    fn a_task_held_back_only_by_files_starts_on_nearly_done_work_too() {
+        let change = |dir: &str| (0..40).map(|n| tessel_proto::task::FileStat { path: format!("{dir}/{n}.ts"), added: 90, removed: 0 }).collect::<Vec<_>>();
+        let mut first = task("d", TaskState::Running, &[], 0);
+        first.changes = change("ui");
+        let mut t = task("n", TaskState::Ready, &[], 1);
+        t.spec = "Owns: ui/".into();
+        let all = |list: Vec<Task>| -> BTreeMap<String, Task> { list.into_iter().map(|t| (t.id.clone(), t)).collect() };
+        assert!(pick(&all(vec![first.clone(), t.clone()]), 4).is_empty(), "it's changing the same files and isn't close to done");
+        first.early = Some("refs/tessel/early/d-abc".into());
+        let both = all(vec![first.clone(), t.clone()]);
+        assert_eq!(pick(&both, 4), ["n"]);
+        assert_eq!(stood_on(&both["n"], &both).map(|d| d.id.as_str()), Some("d"));
+        let mut other = task("e", TaskState::Running, &[], 0);
+        other.changes = change("ui");
+        assert!(pick(&all(vec![first.clone(), other, t.clone()]), 4).is_empty(), "two in the way are too much to build on");
+        first.changes = change("docs");
+        let apart = all(vec![first, t]);
+        assert!(stood_on(&apart["n"], &apart).is_none() && pick(&apart, 4) == ["n"], "nothing in the way: it starts from what has landed");
     }
 
     #[test]
