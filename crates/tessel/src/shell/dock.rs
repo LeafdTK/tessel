@@ -191,7 +191,7 @@ impl Shell {
 
     fn live_seat(&self, x: &Thing<'_>, look: &tessel_proto::task::TaskLook) -> Option<Live> {
         let told = if let Thing::Task(t) = x { t.live.clone() } else { None };
-        told.or_else(|| look.said.first().map(|s| Live { says: s.text.clone(), at_ms: s.at_ms, checks: Vec::new() })).filter(|l| *l != Live::default() && self.at_work(x))
+        told.or_else(|| look.said.first().map(|s| Live { says: s.text.clone(), at_ms: s.at_ms, checks: Vec::new() })).or_else(|| (!look.steps.is_empty()).then(Live::default)).filter(|_| self.at_work(x))
     }
 
     fn computer(&self, x: &Thing<'_>, widest: f32, cx: &mut Context<Self>) -> AnyElement {

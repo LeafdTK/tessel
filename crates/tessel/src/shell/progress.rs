@@ -114,9 +114,10 @@ pub(crate) fn at_it(live: &Live, look: &TaskLook, tall: f32, now: u64, p: &Palet
         return pane.child(lines_el(check_lines(&live.checks, room, now), p)).into_any_element();
     }
     let under = check_lines(&live.checks, 1, now);
-    let steps = step_lines(look, 2 - under.len(), now);
-    pane.justify_between()
-        .child(div().w_full().line_clamp(3).text_ellipsis().set(Type::Body).line_height(theme::z(WORD)).text_color(p.label).child(live.says.clone()))
+    let quiet = live.says.is_empty();
+    let steps = step_lines(look, if quiet { room } else { 2 } - under.len(), now);
+    pane.when(!quiet, |d| d.justify_between())
+        .when(!quiet, |d| d.child(div().w_full().line_clamp(3).text_ellipsis().set(Type::Body).line_height(theme::z(WORD)).text_color(p.label).child(live.says.clone())))
         .child(
             v_flex()
                 .w_full()
