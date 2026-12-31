@@ -472,6 +472,7 @@ impl Shell {
     }
 
     fn goal_ask_machines(&mut self) {
+        let alone = matches!(self.stage_focus(), super::stage::Focus::Task(t) if !self.is_goal(t));
         let ids: Vec<String> = self.machines_shown().into_iter().map(|t| t.id.clone()).collect();
         self.goal.forget_machines(|id| ids.iter().any(|i| i == id));
         for id in ids {
@@ -483,7 +484,7 @@ impl Shell {
                 continue;
             }
             m.asked = Some(Instant::now());
-            m.framed = m.frame.is_some() || m.bare.is_multiple_of(FRAME_AGAIN);
+            m.framed = alone && (m.frame.is_some() || m.bare.is_multiple_of(FRAME_AGAIN));
             let frame = m.framed;
             self.cmd(Cmd::Ask { tag: "goal.look", req: Request::TaskLook { id, frame } });
         }
@@ -874,6 +875,7 @@ impl Shell {
                 }
             }
             Lane::Working if t.session.is_none() && t.worker.is_none() => "Starting".to_owned(),
+            Lane::Working if t.live.as_ref().is_some_and(|l| !l.says.is_empty()) => first_sentences(&self.stage_doing(t), 80),
             Lane::Working | Lane::Checking => match self.stage_doing(t) {
                 doing if matches!(doing.as_str(), "Building" | "Checking" | "Working") => String::new(),
                 doing => doing,

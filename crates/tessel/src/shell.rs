@@ -43,6 +43,7 @@ pub(crate) mod to_fix;
 mod board;
 mod dock;
 mod screen;
+mod progress;
 mod draft;
 pub(crate) mod escher;
 pub(crate) mod feed;

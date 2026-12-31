@@ -12,7 +12,7 @@ const READ_W: f32 = 700.;
 const TAB_H: f32 = 36.;
 const MAT: f32 = theme::R_CARD;
 const MAT_PAD: f32 = 12.;
-const LATEST: usize = 9;
+const LATEST: usize = 14;
 const CHANGED: usize = 12;
 const SHOT_WIDE: f32 = 520.;
 const SHOT_LEAVES: f32 = 430.;
@@ -368,10 +368,10 @@ impl Shell {
             Part::Activity => Body::Scrolls(self.task_activity(t, cx).into_any_element()),
             Part::Request => Body::Scrolls(div().max_w(theme::z(READ_W)).set(Type::Prose).text_color(p.label).child(TextView::markdown(SharedString::from(format!("task-brief-{}", t.id)), spec).selectable(true).style(theme::prose(&p))).into_any_element()),
             _ => {
-                let said: Vec<(u64, String)> = t.notes.iter().filter(|n| n.by == "you").map(|n| (n.at_ms, n.text.clone())).collect();
+                let said: Vec<(u64, String)> = t.notes.iter().filter(|n| n.by == "you" && !n.text.contains(": sent to w-")).map(|n| (n.at_ms, n.text.clone())).collect();
                 let steps = super::screen::latest(&look, &said, LATEST, super::now_ms(), &p);
                 let looks = self.stage_pictures(t, &t.shots, None, &p, cx).map(|x| pieces(&p, vec![x]));
-                let el = v_flex().w_full().gap(theme::z(16.)).children(self.big_screen(t)).children(looks).children(steps).into_any_element();
+                let el = v_flex().w_full().gap(theme::z(16.)).children(self.right_now(t)).children(self.big_screen(t)).children(looks).children(steps).into_any_element();
                 match self.steering().is_some() {
                     true => Body::Steers(el, self.steer_box(t, cx)),
                     false => Body::Scrolls(el),
@@ -447,6 +447,34 @@ impl Shell {
             .child(div().flex_1().min_w_0().text_size(theme::z(14.)).child(Input::new(&self.task_change).id("task-change").appearance(false)))
             .child(super::composer::submit(&p, "task-change-send", "Send", ready).on_click(cx.listener(|this, _, window, cx| this.change_task(window, cx))).test_support())
             .into_any_element()
+    }
+
+    fn right_now(&self, t: &Task) -> Option<AnyElement> {
+        let p = self.palette.get();
+        let live = t.live.as_ref()?;
+        let (agent, now) = (self.agent_of(t), super::now_ms());
+        let far = super::progress::how_far(live);
+        let side = if far.is_empty() { Some(live.at_ms).filter(|at| *at > 0).map(|at| format!("{} ago", age_of(at, now))).unwrap_or_default() } else { far };
+        let lines = super::progress::check_lines(&live.checks, usize::MAX, now);
+        Some(
+            v_flex()
+                .id("right-now")
+                .test_support()
+                .w_full()
+                .gap(theme::z(10.))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(theme::z(8.))
+                        .items_center()
+                        .child(super::face::face(&agent.key, theme::z(18.), agent.mood, &p))
+                        .child(div().flex_1().min_w_0().truncate().set(Type::Body).font_weight(FontWeight::MEDIUM).text_color(p.label).child(agent.role))
+                        .child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(side)),
+                )
+                .when(!live.says.is_empty(), |d| d.child(div().w_full().max_w(theme::z(READ_W)).set(Type::Prose).text_color(p.label).child(live.says.clone())))
+                .when(!lines.is_empty(), |d| d.child(super::progress::lines_el(lines, &p)))
+                .into_any_element(),
+        )
     }
 
     fn changed_so_far(&self, changed: &[tessel_proto::task::FileStat]) -> AnyElement {

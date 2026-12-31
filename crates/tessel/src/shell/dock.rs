@@ -1,17 +1,19 @@
 use super::face::{Mood, face};
 use super::frame::{Mark, Thing};
 use super::goal::Lane;
-use super::screen::{Screen, glass, latest, screen_of};
+use super::progress::{at_it, how_far};
+use super::screen::{Screen, glass, screen_of};
 use super::agents::{Agent, Opens};
 use super::stage::Focus;
 use super::team::on_a_machine;
 use super::*;
 use gpui_kit::component::Icon;
-use tessel_proto::task::{Task, TaskState};
+use tessel_proto::task::{Live, Task, TaskState};
 
 const TILE: f32 = 252.;
 const WIDEST: f32 = 360.;
-const BESIDE: f32 = 280.;
+const WIDEST_FEW: f32 = 520.;
+const FEW: usize = 2;
 const BAR: f32 = 30.;
 const GLASS: f32 = 132.;
 const BIG_LEAVES: f32 = 470.;
@@ -152,10 +154,9 @@ impl Shell {
         let on = seats.awake.len();
         let shown = on.min(SHOWN);
         let count = shown + seats.asleep.len().min(SHOWN - shown);
-        let room = self.stage_w.get() - f32::from(theme::z(super::frame::GUTTER * 2.));
-        let steps = count > 0 && room / count as f32 >= f32::from(theme::z(TILE + BESIDE)) && seats.awake.iter().any(|x| !self.seat_look(x).steps.is_empty());
-        let mut tiles: Vec<AnyElement> = seats.awake.iter().take(shown).map(|x| self.computer(x, steps, cx)).collect();
-        tiles.extend(seats.asleep.iter().take(SHOWN - shown).map(|t| self.computer(&Thing::Task(t), steps, cx)));
+        let widest = if count <= FEW { WIDEST_FEW } else { WIDEST };
+        let mut tiles: Vec<AnyElement> = seats.awake.iter().take(shown).map(|x| self.computer(x, widest, cx)).collect();
+        tiles.extend(seats.asleep.iter().take(SHOWN - shown).map(|t| self.computer(&Thing::Task(t), widest, cx)));
         let more = on.saturating_sub(SHOWN);
         h_flex()
             .id("computers")
@@ -163,7 +164,7 @@ impl Shell {
             .w_full()
             .when(wrap, |d| d.flex_wrap())
             .items_start()
-            .gap(theme::z(if steps { 24. } else { GAP }))
+            .gap(theme::z(GAP))
             .children(tiles)
             .when(more > 0, |d| d.child(h_flex().flex_shrink_0().h(theme::z(BAR + GLASS)).px(theme::z(12.)).items_center().set(Type::Body).text_color(p.secondary).child(format!("{more} more"))))
             .into_any_element()
@@ -188,7 +189,12 @@ impl Shell {
         (screen.unwrap_or_else(|| Screen::plain(self.goal_doing(t))), look)
     }
 
-    fn computer(&self, x: &Thing<'_>, steps: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn live_seat(&self, x: &Thing<'_>, look: &tessel_proto::task::TaskLook) -> Option<Live> {
+        let told = if let Thing::Task(t) = x { t.live.clone() } else { None };
+        told.or_else(|| look.said.first().map(|s| Live { says: s.text.clone(), at_ms: s.at_ms, checks: Vec::new() })).filter(|l| *l != Live::default() && self.at_work(x))
+    }
+
+    fn computer(&self, x: &Thing<'_>, widest: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette.get();
         let at_work = self.at_work(x);
         let (agent, screen, look) = match x {
@@ -224,7 +230,16 @@ impl Shell {
         };
         let id = seat_id(x);
         let opens = agent.opens.clone();
-        let said = matches!(&screen.show, super::screen::Show::Plain(s) if *s == screen.doing);
+        let live = self.live_seat(x, &look);
+        let now = now_ms();
+        let aside = match (&live, x) {
+            (Some(l), _) if !how_far(l).is_empty() => how_far(l),
+            (Some(_), Thing::Task(t)) => self.began(t).map(|at| super::stage::age_of(at, now)).unwrap_or_default(),
+            (Some(_), _) => String::new(),
+            _ if matches!(&screen.show, super::screen::Show::Plain(s) if *s == screen.doing) => String::new(),
+            _ => screen.doing.clone(),
+        };
+        let (added, removed) = if let Thing::Task(t) = x { t.changes.iter().fold((0u32, 0u32), |(a, r), f| (a + f.added, r + f.removed)) } else { (0, 0) };
         let machine = v_flex()
             .w_full()
             .overflow_hidden()
@@ -244,12 +259,13 @@ impl Shell {
                     .border_color(p.separator)
                     .child(face(&agent.key, theme::z(16.), agent.mood, &p))
                     .child(div().flex_shrink_0().max_w(theme::z(110.)).truncate().set(Type::Subheadline).font_weight(FontWeight::SEMIBOLD).text_color(if at_work { p.label } else { p.secondary }).child(agent.role.clone()))
-                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).text_color(p.secondary).child(if said { String::new() } else { screen.doing.clone() }))
+                    .child(div().flex_1().min_w_0().truncate().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).when(live.is_some(), |d| d.text_right()).child(aside))
                     .when(at_work, |d| d.child(super::frame::mark(super::frame::Mark::Working, true, &p))),
             )
-            .child(div().w_full().h(theme::z(GLASS)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).when(!at_work, |d| d.opacity(0.6)).child(glass(&screen.show, GLASS, &p)));
-        let list = steps.then(|| latest(&look, &[], ((GLASS + BAR - 4.) / 24.) as usize, now_ms(), &p)).flatten();
-        let alone = steps;
+            .child(div().w_full().h(theme::z(GLASS)).flex_shrink_0().overflow_hidden().rounded_b(theme::z(theme::R_CARD - 1.)).when(!at_work, |d| d.opacity(0.6)).child(match &live {
+                Some(l) => at_it(l, &look, GLASS, now, &p),
+                None => glass(&screen.show, GLASS, &p),
+            }));
         h_flex()
             .id(SharedString::from(format!("computer-{id}")))
             .test_support()
@@ -257,28 +273,40 @@ impl Shell {
             .flex_grow(1.0)
             .flex_shrink_0()
             .w(theme::z(TILE))
-            .when(!alone, |d| d.max_w(theme::z(WIDEST)))
-            .gap(theme::z(16.))
+            .max_w(theme::z(widest))
             .items_start()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.open_agent(opens.clone(), cx)))
             .child(
                 v_flex()
-                    .map(|d| if alone { d.w(theme::z(TILE + 28.)).flex_shrink_0() } else { d.w_full() })
+                    .w_full()
                     .gap(theme::z(6.))
                     .child(machine)
-                    .child(div().w_full().h(theme::z(18.)).px(theme::z(2.)).truncate().set(Type::Body).line_height(theme::z(18.)).text_color(if at_work { p.label } else { p.secondary }).child(agent.on.clone())),
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .h(theme::z(18.))
+                            .px(theme::z(2.))
+                            .gap(theme::z(8.))
+                            .items_center()
+                            .child(div().flex_1().min_w_0().truncate().set(Type::Body).line_height(theme::z(18.)).text_color(if at_work { p.label } else { p.secondary }).child(agent.on.clone()))
+                            .when(added + removed > 0, |d| d.child(div().flex_shrink_0().set(Type::Subheadline).font_features(theme::tabular()).text_color(p.secondary).child(format!("+{added} −{removed}")))),
+                    ),
             )
-            .when(alone, |d| d.child(div().flex_1().min_w_0().max_w(theme::z(420.)).children(list)))
             .into_any_element()
     }
 
     pub(crate) fn big_screen(&self, t: &Task) -> Option<AnyElement> {
         let p = self.palette.get();
         let (screen, _) = self.screen_for(t);
+        let bare = matches!(&screen.show, super::screen::Show::Plain(_)) || matches!(&screen.show, super::screen::Show::Terminal { output, .. } if output.is_empty());
+        if bare && t.live.is_some() {
+            return None;
+        }
         let most = if matches!(screen.show, super::screen::Show::Picture(_)) { BIG_PICTURE } else { BIG_MOST };
         let most = if t.shots.iter().any(|s| !self.shots_gone.contains(s)) { BIG_BESIDE.min(most) } else { most };
         let big = (self.viewport.1 / f32::from(theme::z(1.)) - BIG_LEAVES).clamp(BIG_LEAST, most);
+        let big = super::screen::needs(&screen.show).map_or(big, |tall| tall.min(big));
         Some(
             v_flex()
                 .id("big-screen")

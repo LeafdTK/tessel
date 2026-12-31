@@ -238,9 +238,10 @@ impl Shell {
             TaskState::Running if limit_wait(t).is_some() => limit_wait(t).unwrap_or_default(),
             TaskState::Running if t.plan => "Planning".into(),
             TaskState::Running if t.session.is_none() && t.worker.is_none() => "Starting".into(),
+            TaskState::Running if t.live.as_ref().is_some_and(|l| !l.says.is_empty()) => t.live.as_ref().map(|l| l.says.clone()).unwrap_or_default(),
             TaskState::Running => t.session.and_then(|s| self.model.sessions.iter().find(|x| x.id == s)).and_then(|s| s.activity.clone()).map(|a| super::sentence(&a)).unwrap_or_else(|| "Building".into()),
             TaskState::Proving if t.notes.last().is_some_and(|n| n.text == "in final review") => "Final review".into(),
-            TaskState::Proving => "Checking".into(),
+            TaskState::Proving => t.live.as_ref().and_then(super::progress::checking).map_or_else(|| "Checking".into(), |c| format!("Checking: {c}")),
             TaskState::Landing => "Merging".into(),
             TaskState::Checking => "Waiting for CI".into(),
             TaskState::Planned => {

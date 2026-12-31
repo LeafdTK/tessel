@@ -112,6 +112,15 @@ fn terminal_lines(command: &str, output: &[String], room: usize) -> (Vec<String>
     (typed, output.iter().skip(output.len().saturating_sub(left)).cloned().collect())
 }
 
+pub(crate) fn needs(screen: &Show) -> Option<f32> {
+    let lines = match screen {
+        Show::Terminal { command, output } => command.lines().filter(|l| !l.trim().is_empty()).count() + output.len(),
+        Show::Code(lines) => lines.len(),
+        Show::Picture(_) | Show::Plain(_) => return None,
+    };
+    Some(lines.max(1) as f32 * LINE + PAD * 2.)
+}
+
 pub(crate) fn glass(screen: &Show, tall: f32, p: &Palette) -> AnyElement {
     let room = ((tall - PAD * 2.) / LINE).floor().max(1.) as usize;
     let line = || div().w_full().h(theme::z(LINE)).flex_shrink_0().overflow_hidden().whitespace_nowrap();
@@ -157,6 +166,7 @@ struct Row {
     what: String,
     side: String,
     failed: bool,
+    words: bool,
     at_ms: u64,
 }
 
@@ -167,10 +177,11 @@ pub(crate) fn latest(look: &TaskLook, said: &[(u64, String)], most: usize, now: 
         .map(|s| {
             let (_, verb, what) = step_says(&s.tool, &s.input);
             let side = if s.failed { "Failed".to_owned() } else if s.running { "Now".to_owned() } else { super::stage::age_of(s.at_ms, now) };
-            Row { verb, what, side, failed: s.failed, at_ms: s.at_ms }
+            Row { verb, what, side, failed: s.failed, words: false, at_ms: s.at_ms }
         })
         .collect();
-    rows.extend(said.iter().map(|(at, text)| Row { verb: "You said".into(), what: text.split_whitespace().collect::<Vec<_>>().join(" "), side: super::stage::age_of(*at, now), failed: false, at_ms: *at }));
+    rows.extend(look.said.iter().skip(1).map(|w| Row { verb: "Said".into(), what: w.text.clone(), side: super::stage::age_of(w.at_ms, now), failed: false, words: true, at_ms: w.at_ms }));
+    rows.extend(said.iter().map(|(at, text)| Row { verb: "You said".into(), what: text.split_whitespace().collect::<Vec<_>>().join(" "), side: super::stage::age_of(*at, now), failed: false, words: true, at_ms: *at }));
     if rows.is_empty() {
         return None;
     }
@@ -190,7 +201,7 @@ pub(crate) fn latest(look: &TaskLook, said: &[(u64, String)], most: usize, now: 
                     .gap(theme::z(10.))
                     .items_center()
                     .set(Type::Subheadline)
-                    .text_color(if i == 0 { p.label } else { p.secondary })
+                    .text_color(if i == 0 || r.words { p.label } else { p.secondary })
                     .child(div().w(theme::z(64.)).flex_shrink_0().truncate().font_weight(FontWeight::MEDIUM).child(r.verb))
                     .child(div().flex_1().min_w_0().truncate().child(r.what))
                     .child(div().flex_shrink_0().font_features(theme::tabular()).text_color(if r.failed { p.failed } else { p.secondary }).child(r.side))

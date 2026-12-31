@@ -12,9 +12,13 @@ fn named(command: &str, state: CheckState) -> LiveCheck {
     LiveCheck { command: command.to_owned(), state, ..Default::default() }
 }
 
+fn at_step(said: &str) -> LiveCheck {
+    LiveCheck { rule: Some(said.to_owned()), ..named(said, CheckState::Running) }
+}
+
 pub(super) fn checks_of(p: &Proof) -> Vec<LiveCheck> {
     let done = p.verify.iter().map(|v| LiveCheck { rule: v.rule.clone(), took_ms: Some(v.ms), ..named(&v.command, if v.ok { CheckState::Passed } else { CheckState::Failed }) });
-    let step = Some(p.stage.as_str()).filter(|s| !s.is_empty() && p.going.is_empty() && !p.verdict.done()).map(|s| named(s, CheckState::Running));
+    let step = Some(p.stage.as_str()).filter(|s| !s.is_empty() && p.going.is_empty() && !p.verdict.done()).map(at_step);
     done.chain(p.going.iter().map(|c| named(c, CheckState::Running))).chain(step).chain(p.next.iter().map(|c| named(c, CheckState::Next))).collect()
 }
 
@@ -29,7 +33,7 @@ impl Hub {
         let live = self.sessions.get(&t.session.filter(|_| at_work(t))?)?;
         let said = tessel_proto::look::said(live.state.items(), 1).pop().unwrap_or_default();
         let mut checks = match t.state {
-            TaskState::Proving if t.notes.last().is_some_and(|n| n.text == tasks::IN_REVIEW) => vec![named(FINAL_REVIEW, CheckState::Running)],
+            TaskState::Proving if t.notes.last().is_some_and(|n| n.text == tasks::IN_REVIEW) => vec![at_step(FINAL_REVIEW)],
             TaskState::Proving => live.state.proof.as_ref().filter(|p| !p.verdict.done()).map(checks_of).unwrap_or_default(),
             TaskState::Running => t.session.and_then(|s| self.tries.get(&s)).filter(|t| !*t.done.borrow()).map(|t| t.commands.iter().map(|c| named(c, CheckState::Running)).collect()).unwrap_or_default(),
             _ => Vec::new(),

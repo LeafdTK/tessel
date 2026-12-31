@@ -578,7 +578,7 @@ impl Shell {
         way = way.child(
             h_flex()
                 .id("place-title")
-                .flex_shrink(if deep { 0. } else { 1. })
+                .flex_shrink(1.)
                 .min_w_0()
                 .when(deep, |d| d.max_w(relative(0.75)))
                 .px(theme::z(6.))
