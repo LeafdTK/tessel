@@ -81,6 +81,14 @@ is about 5 hours whatever the work is.
   a task waits while another one that claims the same files is starting. Once
   it's known what that one really changes, only a real overlap holds others
   back: over 100 changed lines or 12 files. Less than that is merged instead.
+  That's measured 10 minutes in, then every 3. Docs, lock files and package.json
+  never hold anything back.
+- **Sharing files isn't a reason to wait in line.** Escher makes a task wait only
+  for one whose result it needs, and hears about it when a line gets longer than
+  3. Work held back by files can start early too, on nearly finished code.
+- **A first version is shown while it's built.** Work asked for in a chat that
+  changes how something looks gets its link there once, about 10 minutes in. What
+  the person says about a page they have open goes to that page's own agent.
 - **Too much for one agent isn't filed.** Escher's tasks need an `Owns:` line when
   other work is open, and a `Parts:` line when they're long. Over 6 parts, it's
   told to split it or let a planner do it.
