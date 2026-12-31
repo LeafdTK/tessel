@@ -875,6 +875,7 @@ A reviewer who hasn't seen any of this reads the whole change afterwards.\n\n\
 Your time goes on waiting for commands, so don't wait for nothing. Run anything that takes over a minute in the background and carry on with something else; you're told when it ends. Never sleep to wait for it: when there's nothing else left to do, wait on the thing itself. \
 Give each command a timeout close to what it should take, so one that hangs costs you a minute and not ten. Run checks that don't touch each other at the same time. \
 Run only the checks for what you just changed. Tessel runs the whole set itself, once you stop and again before your work merges.\n\n\
+The person follows along by what you write. When you begin a part, write one plain sentence about what you're doing and why, together with its first command: no command names, no file paths.\n\n\
 The person can open the app from this task: when the repository has something to look at in a browser, [scripts.run.dev] in .tessel/settings.toml starts it on $TESSEL_PORT. Add it when it's missing, and keep it working.";
 
 const JUST_ACTS: [&str; 2] = ["land it", "take it as it is"];
@@ -1490,7 +1491,7 @@ mod tests {
         let p = task_prompt(&t);
         assert!(p.starts_with("do a\n\nUse the existing theme tokens."));
         assert!(p.contains("Do what isn't done yet:\n\nkeep the old shortcut\n") && !p.contains("proved: failed"));
-        assert!(p.contains("look it up on the web") && p.contains("to a subagent when") && p.contains("A reviewer who hasn't seen any of this"), "{p}");
+        assert!(p.contains("look it up on the web") && p.contains("to a subagent when") && p.contains("A reviewer who hasn't seen any of this") && p.contains("one plain sentence about what you're doing"), "{p}");
         assert!(!p.contains("tessel_prove"), "how a task works is the agent's to know, not something shown as yours");
     }
 }
