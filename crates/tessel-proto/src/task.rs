@@ -849,8 +849,9 @@ pub fn clash<'a>(mine: &[String], theirs: &'a [String]) -> Option<&'a str> {
     theirs.iter().filter(real).find(|t| mine.iter().filter(real).any(|m| overlaps(m, t) && !left_out(mine, t) && !left_out(theirs, m))).map(String::as_str)
 }
 
-pub const LINES_SHARED: u32 = 100;
-pub const FILES_SHARED: usize = 12;
+pub const LINES_SHARED: u32 = 800;
+pub const LINES_IN_ONE: u32 = 100;
+pub const FILES_SHARED: usize = 40;
 pub const MOST_PARTS: usize = 6;
 
 fn merges_easily(path: &str) -> bool {
@@ -865,6 +866,9 @@ pub fn in_the_way(mine: &[String], other: &Task) -> Option<String> {
         return clash(mine, &hard(&owns(&other.spec))).map(str::to_owned);
     }
     let shared: Vec<&FileStat> = other.changes.iter().filter(|f| !merges_easily(&f.path) && clash(mine, std::slice::from_ref(&f.path)).is_some()).collect();
+    if let Some(named) = shared.iter().find(|f| mine.contains(&f.path) && f.added + f.removed > LINES_IN_ONE) {
+        return Some(named.path.clone());
+    }
     let lines: u32 = shared.iter().map(|f| f.added + f.removed).sum();
     let worst = shared.iter().max_by_key(|f| f.added + f.removed)?;
     (lines > LINES_SHARED || shared.len() > FILES_SHARED).then(|| worst.path.clone())
@@ -882,7 +886,11 @@ mod owns_tests {
         let file = |p: &str, added: u32| super::FileStat { path: p.into(), added, removed: 0 };
         other.changes = (0..40).map(|i| file(&format!("ui/cards/{i}.css"), 90)).chain((0..8).map(|i| file(&format!("ui/motion/{i}.ts"), 7))).collect();
         assert_eq!(super::in_the_way(&mine, &other), None, "a few small edits are merged, not waited for");
-        other.changes.push(file("ui/motion/big.ts", 60));
+        other.changes.push(file("ui/motion/big.ts", 600));
+        assert_eq!(super::in_the_way(&mine, &other), None, "a merge takes minutes, waiting takes the whole task");
+        assert_eq!(super::in_the_way(&["ui/motion/big.ts".to_owned()], &other).as_deref(), Some("ui/motion/big.ts"), "two that rewrite one file take turns");
+        other.changes.pop();
+        other.changes.push(file("ui/motion/big.ts", 900));
         assert_eq!(super::in_the_way(&mine, &other).as_deref(), Some("ui/motion/big.ts"));
         assert_eq!(super::in_the_way(&["ui/cards/3.css".to_owned()], &other), None);
         assert_eq!(super::in_the_way(&[], &other), None);

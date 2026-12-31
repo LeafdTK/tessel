@@ -226,10 +226,10 @@ pub fn ready(tasks: &BTreeMap<String, Task>) -> Vec<String> {
 }
 
 pub fn pick(tasks: &BTreeMap<String, Task>, parallel: usize) -> Vec<String> {
-    pick_but(tasks, parallel, &std::collections::HashSet::new())
+    pick_but(tasks, parallel, &Default::default(), &Default::default())
 }
 
-pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::collections::HashSet<String>) -> Vec<String> {
+pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::collections::HashSet<String>, settled: &std::collections::HashSet<String>) -> Vec<String> {
     let mut active = tasks.values().filter(|t| t.state.active() && !hands_on(&t.spec)).count();
     let mut per_plan: HashMap<&str, usize> = HashMap::new();
     let mut writing: Vec<&Task> = Vec::new();
@@ -237,7 +237,9 @@ pub fn pick_but(tasks: &BTreeMap<String, Task>, parallel: usize, unready: &std::
         if let Some(p) = &t.parent {
             *per_plan.entry(p.as_str()).or_default() += 1;
         }
-        writing.push(t);
+        if !t.changes.is_empty() || !settled.contains(&t.id) {
+            writing.push(t);
+        }
     }
     let mut out = Vec::new();
     let (pages, work): (Vec<String>, Vec<String>) = ready(tasks).into_iter().partition(|id| hands_on(&tasks[id].spec));
@@ -1229,6 +1231,8 @@ mod tests {
         assert!(!picked.contains(&"inside".to_owned()), "it writes inside what's running");
         assert!(picked.contains(&"says-nothing".to_owned()));
         assert_eq!(picked.iter().filter(|p| p.contains("elsewhere")).count(), 1, "two ready ones on the same file: one now, one after");
+        let settled = ["running".to_owned()].into_iter().collect();
+        assert!(pick_but(&all, 8, &Default::default(), &settled).contains(&"inside".to_owned()), "one that has changed nothing after a while is reading, not writing");
 
         let mut plan = task("p", TaskState::Planned, &[], 0);
         plan.plan = true;

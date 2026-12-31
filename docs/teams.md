@@ -80,7 +80,9 @@ is about 5 hours whatever the work is.
 - **Files are a lock, but a light one.** Each spec ends with an `Owns:` line, and
   a task waits while another one that claims the same files is starting. Once
   it's known what that one really changes, only a real overlap holds others
-  back: over 100 changed lines or 12 files. Less than that is merged instead.
+  back: over 800 changed lines or 40 files. Less than that is merged instead:
+  a merge takes about 3 minutes, waiting takes as long as the other task. A
+  file the spec names itself holds at 100 lines.
   That's measured 10 minutes in, then every 3. Docs, lock files and package.json
   never hold anything back.
 - **Sharing files isn't a reason to wait in line.** Escher makes a task wait only

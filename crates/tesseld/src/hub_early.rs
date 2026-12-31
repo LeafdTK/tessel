@@ -14,6 +14,7 @@ pub(super) struct Reads {
     asked: HashMap<String, std::time::Instant>,
     busy: HashSet<String>,
     measured: HashMap<String, std::time::Instant>,
+    settled: HashSet<String>,
     left: HashMap<String, String>,
 }
 
@@ -125,8 +126,18 @@ impl Hub {
         }
     }
 
+    pub(super) fn settled(&self) -> HashSet<String> {
+        let (now, settles) = (now_ms(), self.cfg.settles_ms + MEASURE_AGAIN.as_millis() as u64 / 2);
+        self.tasks.values().filter(|t| t.state == TaskState::Running && now.saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(now)) >= settles).map(|t| t.id.clone()).collect()
+    }
+
     pub(super) fn reads_tick(&mut self) {
         self.measure();
+        let settled = self.settled();
+        if settled != self.reads.settled {
+            self.reads.settled = settled;
+            self.dispatch();
+        }
         let long = self.cfg.early_ms;
         let now = now_ms();
         let due: Vec<String> = self.tasks.values().filter(|t| t.state == TaskState::Running && now.saturating_sub(self.state_since.get(&t.id).copied().unwrap_or(now)) >= long).map(|t| t.id.clone()).collect();

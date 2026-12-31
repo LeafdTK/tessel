@@ -727,7 +727,7 @@ impl Hub {
         let unready = self.tasks.values().filter(|t| self.unlisted(t)).map(|t| t.id.clone()).collect();
         let at_most = self.settings.parallel.unwrap_or(DEFAULT_PARALLEL).min(DEFAULT_PARALLEL) as usize;
         let mut here = if pooled { self.tasks.values().filter(|t| t.state.active() && !t.plan && !hands_on(&t.spec) && self.worker_for(t).is_none()).count() } else { 0 };
-        for id in board::pick_but(&self.tasks, parallel, &unready) {
+        for id in board::pick_but(&self.tasks, parallel, &unready, &self.settled()) {
             let Some(t) = self.tasks.get(&id) else { continue };
             match self.worker_for(t) {
                 Some((image, vcpus)) => self.place(&id, image, vcpus),
