@@ -1362,16 +1362,15 @@ fn told(text: &str) -> Option<String> {
     if CHATTER.iter().any(|c| text.starts_with(c)) {
         return None;
     }
-    if let Some((_, what)) = text.split_once(": sent back to fix") {
-        let what = what.split_once("): ").map(|(_, w)| w.trim_end_matches('.'));
-        return Some(what.map_or_else(|| "Sent back to fix its checks".to_owned(), |w| format!("Sent back: {w}")));
+    if text.contains(": sent back to fix") {
+        return Some(super::stage::sent_back_for(text).map_or_else(|| "Sent back to fix its checks".to_owned(), |w| format!("Sent back: {w}")));
     }
     if let Some(name) = text.strip_prefix("stopped ").filter(|t| t.contains("this computer's memory")).and_then(|t| t.split(" at ").next()) {
         return Some(format!("Stopped {name}, which was using too much memory"));
     }
     for (start, word) in SAID {
         if let Some(rest) = text.strip_prefix(start) {
-            return Some(if word.ends_with(": ") { format!("{word}{}", rest.trim_end_matches('.')) } else { word.to_owned() });
+            return Some(if word.ends_with(": ") { format!("{word}{}", super::stage::failed_in_words(rest.trim_end_matches('.'))) } else { word.to_owned() });
         }
     }
     let one = text.trim_end_matches('.');
@@ -1429,7 +1428,7 @@ mod tests {
         for quiet in ["its sandbox w-t9b6ff is deleted: the work is in https://x/pull/1", "making a worker for it from warm-ports-1c93b5f", "in final review", "GitHub runs no checks here, and this repository makes its own calls"] {
             assert_eq!(told(quiet), None, "{quiet}");
         }
-        assert_eq!(told("failed, 1 blocking: sent back to fix (1 of 3): `scripts/look.sh` fails").as_deref(), Some("Sent back: `scripts/look.sh` fails"));
+        assert_eq!(told("failed, 1 blocking: sent back to fix (1 of 3): `scripts/look.sh` fails").as_deref(), Some("Sent back: scripts/look.sh failed"));
         assert_eq!(told("failed, 2 blocking: sent back to fix (1 of 3)").as_deref(), Some("Sent back to fix its checks"));
         assert_eq!(told("sent back by the reviewer: The table leaves out two keys.").as_deref(), Some("Sent back: The table leaves out two keys"));
         assert_eq!(told("stopped python3 at 13.2 GB: it was about to use up this computer's memory").as_deref(), Some("Stopped python3, which was using too much memory"));

@@ -151,7 +151,7 @@ fn in_words(text: &str) -> String {
 }
 
 pub(super) fn plain(text: &str) -> String {
-    let text = in_words(&text.replace('`', "").split_whitespace().collect::<Vec<_>>().join(" "));
+    let text = in_words(&super::stage::failed_in_words(text).replace('`', "").split_whitespace().collect::<Vec<_>>().join(" "));
     let text = first_sentences(&text, 180);
     text.trim_end_matches('.').to_owned()
 }
@@ -164,8 +164,8 @@ pub(super) fn sent_back(detail: &str, proof: Option<&str>) -> String {
         return if why.starts_with("it still fails") { plain(why) } else { plain(&format!("stopped after several tries: {why}")) };
     }
     let Some((before, after)) = detail.split_once(": sent back to fix") else { return plain(detail) };
-    if let Some((_, why)) = after.split_once("): ") {
-        return plain(why);
+    if let Some(why) = super::stage::sent_back_for(detail) {
+        return plain(&why);
     }
     match proof.and_then(|p| p.strip_prefix("proved: ")?.split_once(": ")) {
         Some((_, why)) if !after.is_empty() => plain(why),
@@ -1105,6 +1105,10 @@ mod tests {
         assert_eq!(sent_back("failed, 1 blocking: sent back to fix (1 of 3): The list drops lines", None), "The list drops lines");
         assert_eq!(sent_back("failed, 1 blocking: sent back to fix (1 of 3)", Some("proved: failed, 1 blocking: The list drops lines")), "The list drops lines");
         assert_eq!(sent_back("failed, 1 blocking: sent back to fix (1 of 3)", None), "failed, 1 blocking");
+        let look = "LOOK_PORT=${TESSEL_PORT:-3100} PW_CHROMIUM_PATH=${PW_CHROMIUM_PATH:-$(command -v chromium || true)} pnpm --filter frontend test:look";
+        assert_eq!(sent_back(&format!("failed, 4 blocking: sent back to fix (1 of 2): `{look}` fails"), None), "Look tests failed, and 3 more");
+        assert_eq!(sent_back("failed, 1 blocking: sent back to fix (1 of 2): `pnpm lint` fails", None), "Lint failed");
+        assert_eq!(plain(&format!("it still fails its checks after 2 tries: `{look}` fails")), "stopped after 2 tries. Look tests failed");
         assert_eq!(sent_back("sent back by the reviewer: the export breaks on empty rows.", None), "the export breaks on empty rows");
     }
 

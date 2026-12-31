@@ -530,6 +530,23 @@ pub(crate) fn new_tests(command: &str) -> Option<&str> {
     command.strip_prefix(NEW_TESTS)?.trim().strip_prefix('(')?.strip_suffix(')')
 }
 
+pub(crate) fn failed_in_words(text: &str) -> String {
+    let Some((before, command, after)) = text.split_once("` fails").and_then(|(head, after)| head.rsplit_once('`').map(|(before, command)| (before, command, after))) else { return text.to_owned() };
+    if command.starts_with(NEW_TESTS) {
+        return text.to_owned();
+    }
+    let name = if command.contains(' ') { check_name(command, None) } else { command.to_owned() };
+    format!("{before}{name} failed{after}")
+}
+
+pub(crate) fn sent_back_for(detail: &str) -> Option<String> {
+    let (before, after) = detail.split_once(": sent back to fix")?;
+    let (_, why) = after.split_once("): ")?;
+    let said = failed_in_words(why.trim_end_matches('.'));
+    let more = before.strip_prefix("failed, ").and_then(|b| b.split(' ').next()?.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1);
+    Some(if why.starts_with('`') && more > 0 { format!("{said}, and {more} more") } else { said })
+}
+
 fn kind_of_test(command: &str) -> Option<String> {
     let mut words = command.split_whitespace().map(|w| w.trim_matches(['"', '\'', ';', ')']));
     let kind = words.find_map(|w| w.strip_prefix("test:"))?.trim_end_matches('s');
