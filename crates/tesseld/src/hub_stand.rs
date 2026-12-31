@@ -11,7 +11,7 @@ const SAY_AGAIN: Duration = Duration::from_secs(5 * 60);
 impl Hub {
     pub(super) fn share(&mut self, id: &str, proof: &tessel_proto::proof::Proof, next: &Next) {
         let whole = !proof.skipped && !proof.verify.is_empty() && proof.later.is_empty();
-        if !whole || board::problems(proof).len() > board::FEW_LEFT || matches!(next, Next::Land) {
+        if !whole || !board::nearly_done(proof) || matches!(next, Next::Land) {
             return;
         }
         let Some((_, ws, _)) = self.task_place(id) else { return };

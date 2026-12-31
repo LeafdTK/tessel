@@ -71,7 +71,8 @@ is about 5 hours whatever the work is.
 - **At most 8 of one plan's tasks run at once.** The hub's cap of 8 covers
   everything.
 - **A task merges only after its dependency has.** It can start sooner: once a
-  whole check of the first task leaves 3 problems or fewer, or its agent's own
+  whole check of the first task leaves little to fix (at most 3 review findings
+  and 8 kinds of failing tests; one test at six sizes is one kind), or its agent's own
   full test run does while it's still working, that code is shared and the next
   task starts on it. When it's finished it holds until the first
   has landed, then only its own commits move onto the final version, and every

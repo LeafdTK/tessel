@@ -188,6 +188,7 @@ pub fn reshape_prompt(s: Option<Shape>) -> String {
 }
 
 pub const FEW_LEFT: usize = 3;
+pub const FEW_KINDS: usize = 8;
 pub const FINISHED_EARLY: &str = "finished early: it's checked once ";
 
 pub fn stood_on<'a>(t: &Task, tasks: &'a BTreeMap<String, Task>) -> Option<&'a Task> {
@@ -431,6 +432,23 @@ pub fn problems(p: &Proof) -> Vec<String> {
     all.sort();
     all.dedup();
     all
+}
+
+fn kind_of(problem: &str) -> &str {
+    let Some(test) = problem.strip_prefix(A_TEST) else { return problem };
+    let from = test.find(" › ").unwrap_or(0);
+    let to = test[from..].find(|c: char| c.is_ascii_digit()).map_or(test.len(), |at| from + at);
+    if to > from + 8 { test[..to].trim_end() } else { test }
+}
+
+pub fn kinds_left(p: &Proof) -> usize {
+    let hidden: usize = p.verify.iter().filter(|v| !v.ok).flat_map(|v| v.output.lines()).filter_map(|l| l.strip_prefix("- and ")?.strip_suffix(" more")?.parse::<usize>().ok()).sum();
+    let all = problems(p);
+    all.iter().map(|x| kind_of(x)).collect::<std::collections::BTreeSet<_>>().len() + hidden
+}
+
+pub fn nearly_done(p: &Proof) -> bool {
+    p.standing().filter(|f| f.severity == tessel_proto::proof::Severity::Block).count() <= FEW_LEFT && kinds_left(p) <= FEW_KINDS
 }
 
 pub fn after_proof(task: &Task, p: &Proof, f: &Factory, shrinking: bool) -> Next {
@@ -1480,6 +1498,23 @@ mod tests {
         assert!(p.contains("reports: CAN'T REPRODUCE") && p.contains("If any way is left to try, it isn't true yet"));
         assert_eq!(read_checked("ok\n```json\n{\"true\": false, \"why\": \"never ran it with 10 components\", \"next\": \"add 10 components, then load the page\"}\n```"), (false, "never ran it with 10 components".to_owned(), "add 10 components, then load the page".to_owned()));
         assert!(!read_checked("no json at all").0, "no clear yes is a no");
+    }
+
+    #[test]
+    fn the_same_test_at_six_sizes_is_one_thing_left_to_fix() {
+        let failed = |tests: &[&str]| {
+            let list: String = tests.iter().map(|t| format!("- {t}\n")).collect();
+            tessel_proto::proof::Verified { command: "pnpm test:look".into(), ok: false, output: format!("Failed, {} tests:\n{list}", tests.len()), ms: 1, rule: None }
+        };
+        let of = |tests: &[&str]| kinds_left(&Proof { verify: vec![failed(tests)], ..Default::default() });
+        assert_eq!(of(&["tests/look/spacing.spec.ts › an open pod card shows everything at 1100 by 900 after a crash", "tests/look/spacing.spec.ts › an open pod card shows everything at 1440 by 780 with no exit"]), 1);
+        assert_eq!(of(&["tests/a.spec.ts › contrast › screens/app", "tests/a.spec.ts › contrast › screens/logs", "tests/b.spec.ts › 2 rows"]), 3);
+        assert_eq!(of(&["tests/a.spec.ts › one", "and 140 more"]), 141, "what isn't listed counts too");
+        let many = Proof { verify: vec![failed(&["a › one", "a › two", "a › three", "a › four", "a › five", "a › six", "a › seven", "a › eight"])], ..Default::default() };
+        assert!(nearly_done(&many));
+        let found: tessel_proto::proof::Finding = serde_json::from_value(serde_json::json!({"severity": "block", "title": "It leaks", "lens": "correctness"})).unwrap();
+        let findings = |n: usize| Proof { findings: (0..n).map(|i| tessel_proto::proof::Finding { title: format!("It leaks {i}"), ..found.clone() }).collect(), ..Default::default() };
+        assert!(nearly_done(&findings(3)) && !nearly_done(&findings(4)), "what a reviewer finds can change how it's built");
     }
 
     #[test]

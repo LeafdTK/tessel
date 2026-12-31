@@ -49,7 +49,7 @@ async fn suites_there(helpers: &crate::split::Helpers, ws: &Path, root: &Path, s
         let sha = suites.sha.clone();
         let part = |text: String| drop(out.send(HubMsg::Tried { session, tree: at.clone(), text, over: false, good: None }));
         let (text, problems) = suites.run(away, part).await;
-        let good = problems.is_some_and(|n| n + quick.load(std::sync::atomic::Ordering::Relaxed) <= board::FEW_LEFT).then_some(sha);
+        let good = problems.is_some_and(|n| n + quick.load(std::sync::atomic::Ordering::Relaxed) <= board::FEW_KINDS).then_some(sha);
         let _ = ended.send(true);
         let _ = out.send(HubMsg::Tried { session, tree: at.clone(), text, over: true, good });
     });

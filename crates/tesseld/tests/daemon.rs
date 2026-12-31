@@ -4534,7 +4534,7 @@ async fn shared_after_its_own_run(failing: usize) -> Option<String> {
     use tessel_proto::checks::CheckRan;
     let d = Daemon::start_with(&["perm_allow+"], |cfg| cfg.helped = true).await;
     let repo = task_repo(&d, "repo", "[proof]\nverify = [\"true\", \"./playwright test\"]\nlenses = [\"correctness\"]\n");
-    let output: String = std::iter::once("test menu ... ok".to_owned()).chain((0..failing).map(|n| format!("test nav_{n} ... FAILED"))).collect::<Vec<_>>().join("\n");
+    let output: String = std::iter::once("test menu ... ok".to_owned()).chain((0..failing).map(|n| format!("test {}_opens ... FAILED", ["menu", "card", "list", "tab", "sheet", "alert", "toast", "chart", "table"][n]))).collect::<Vec<_>>().join("\n");
     std::fs::write(repo.join("playwright"), format!("#!/bin/sh\n[ -f b.txt ] || exit 0\nprintf '%s\\n' '{output}'\nexit {}\n", failing.min(1))).unwrap();
     std::fs::set_permissions(repo.join("playwright"), std::fs::Permissions::from_mode(0o755)).unwrap();
     git(&repo, &["add", "-A"]);
@@ -4577,9 +4577,9 @@ async fn shared_after_its_own_run(failing: usize) -> Option<String> {
 
 #[tokio::test]
 async fn the_next_task_can_start_once_the_agents_own_full_run_is_nearly_clean() {
-    let (clean, few, many) = tokio::join!(shared_after_its_own_run(0), shared_after_its_own_run(3), shared_after_its_own_run(4));
+    let (clean, few, many) = tokio::join!(shared_after_its_own_run(0), shared_after_its_own_run(8), shared_after_its_own_run(9));
     assert!(clean.is_some() && few.is_some(), "{clean:?} {few:?}");
-    assert_eq!(many, None, "four tests still fail");
+    assert_eq!(many, None, "too much still fails");
 }
 
 #[tokio::test]
