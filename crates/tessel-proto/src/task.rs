@@ -853,11 +853,18 @@ pub const LINES_SHARED: u32 = 100;
 pub const FILES_SHARED: usize = 12;
 pub const MOST_PARTS: usize = 6;
 
+fn merges_easily(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.ends_with(".md") || name.ends_with(".lock") || matches!(name, "package.json" | "package-lock.json" | "pnpm-lock.yaml" | "go.sum")
+}
+
 pub fn in_the_way(mine: &[String], other: &Task) -> Option<String> {
+    let hard = |list: &[String]| list.iter().filter(|p| !merges_easily(p)).cloned().collect::<Vec<_>>();
+    let mine = &hard(mine)[..];
     if other.changes.is_empty() {
-        return clash(mine, &owns(&other.spec)).map(str::to_owned);
+        return clash(mine, &hard(&owns(&other.spec))).map(str::to_owned);
     }
-    let shared: Vec<&FileStat> = other.changes.iter().filter(|f| clash(mine, std::slice::from_ref(&f.path)).is_some()).collect();
+    let shared: Vec<&FileStat> = other.changes.iter().filter(|f| !merges_easily(&f.path) && clash(mine, std::slice::from_ref(&f.path)).is_some()).collect();
     let lines: u32 = shared.iter().map(|f| f.added + f.removed).sum();
     let worst = shared.iter().max_by_key(|f| f.added + f.removed)?;
     (lines > LINES_SHARED || shared.len() > FILES_SHARED).then(|| worst.path.clone())
@@ -879,6 +886,17 @@ mod owns_tests {
         assert_eq!(super::in_the_way(&mine, &other).as_deref(), Some("ui/motion/big.ts"));
         assert_eq!(super::in_the_way(&["ui/cards/3.css".to_owned()], &other), None);
         assert_eq!(super::in_the_way(&[], &other), None);
+    }
+
+    #[test]
+    fn docs_and_lock_files_everyone_touches_never_hold_a_task_back() {
+        let mut other: super::Task = serde_json::from_value(serde_json::json!({"id": "t1", "title": "Charts", "repo": "/r", "spec": "Owns: `ui/data/`, `ui/DESIGN.md`, `package.json`, `pnpm-lock.yaml`", "created_ms": 1, "updated_ms": 1})).unwrap();
+        let fonts = owns("Owns: `ui/fonts/`, `ui/DESIGN.md`, `package.json`, `pnpm-lock.yaml`");
+        assert_eq!(super::in_the_way(&fonts, &other), None);
+        assert_eq!(super::in_the_way(&owns("Owns: `ui/`, `ui/DESIGN.md`"), &other).as_deref(), Some("ui/data/"));
+        let file = |p: &str, added: u32| super::FileStat { path: p.into(), added, removed: 0 };
+        other.changes = vec![file("pnpm-lock.yaml", 4000), file("ui/DESIGN.md", 600), file("ui/data/a.ts", 20)];
+        assert_eq!(super::in_the_way(&owns("Owns: `ui/`, `pnpm-lock.yaml`"), &other), None);
     }
 
     #[test]
