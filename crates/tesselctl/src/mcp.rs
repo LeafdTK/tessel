@@ -92,7 +92,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_workflow_save",
-            "description": "Save a tessel workflow (YAML), so the person can run it again from a form. It answers with problems and the format: fix and save until it's clean.",
+            "description": "Save a tessel workflow (YAML), to run again from a form. It answers with problems: fix and save until it's clean.",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string"},
                 "yaml": {"type": "string"}
@@ -105,7 +105,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
         },
         {
             "name": "tessel_task",
-            "description": "Tasks, ids by prefix. add (title, about: one plain sentence for them, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after), tell, decide, remember, outcome, due (text), finish (land), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port, or download): a URL to try, slack (text, files, id): tells them",
+            "description": "Tasks, ids by prefix. add (title, about: one plain line for them, spec, repo, after, goal, ready, land, plan, accept), accept (items: a goal's; id, accept: a step's), note (text, after; alone: only those), tell, decide, remember, outcome, due (text), finish (land), choose (index), settings (patch), repo (title, owner, design), notify (kind, text), link (id, port, download): a URL, slack (text, files, id): tells them",
             "inputSchema": {"type": "object", "properties": {
                 "op": {"type": "string", "enum": ["add", "list", "show", "note", "start", "land", "drop", "clear", "restore", "tell", "choose", "settings", "outcome", "presence", "decide", "repo", "notify", "remember", "accept", "walk", "due", "link", "slack", "finish"]},
                 "plan": {"type": "boolean"},
@@ -124,6 +124,7 @@ ops: open (url?), back, forward, reload, snapshot (root?), read (text, with sele
                 "about": {"type": "string"},
                 "text": {"type": "string"},
                 "after": {"type": "array", "items": {"type": "string"}},
+                "alone": {"type": "boolean"},
                 "accept": {"type": "array", "items": {"type": "string"}},
                 "items": {"type": "array", "items": {"type": "object"}},
                 "ready": {"type": "boolean"},
@@ -544,7 +545,7 @@ impl Server {
                             fits(&s("spec"), open.iter().any(|t| t.repo == repo && !t.plan && !t.state.finished()))?;
                         }
                         match self.ask(Request::TaskCreate { repo, title: s("title"), spec: s("spec"), deps, parent, ready, budget_usd: None, plan, from: self.session, attachments: Vec::new(), land: land_asked(&s("land"))?, accept: accept_ids(args), walk: false, about: s("about") }).await? {
-                            Response::Task { task } => format!("added {}{}{}", line(&task), waits_for_a_start(&task), waits_for_files(&task, &open)),
+                            Response::Task { task } => format!("added {}{}{}{}", line(&task), waits_for_a_start(&task), waits_for_files(&task, &open), one_after_another(&task, &open)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
@@ -713,8 +714,11 @@ impl Server {
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         };
                         let id = own_task(&s("id").trim_start_matches('@').to_lowercase(), &tasks, std::env::var("TESSEL_TASK").ok()).ok_or_else(|| anyhow::anyhow!("note needs the id of the task it belongs to"))?;
-                        match self.ask(Request::TaskEdit { id, title: None, spec: None, resume: None, deps: args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()), note: Some(s("text")) }).await? {
-                            Response::Task { task } => format!("noted on {}", line(&task)),
+                        let asked: Option<Vec<String>> = args.get("after").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+                        let alone = args.get("alone").and_then(Value::as_bool).unwrap_or(false);
+                        let waits = asked.map(|asked| waits_for(tasks.iter().find(|t| t.id == id).map_or(&[], |t| &t.deps), asked, alone));
+                        match self.ask(Request::TaskEdit { id, title: None, spec: None, resume: None, deps: waits, note: Some(s("text")) }).await? {
+                            Response::Task { task } => format!("noted on {}{}", line(&task), one_after_another(&task, &tasks)),
                             other => anyhow::bail!("unexpected reply: {other:?}"),
                         }
                     }
@@ -1080,11 +1084,34 @@ fn fits(spec: &str, others: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn waits_for(now: &[String], asked: Vec<String>, alone: bool) -> Vec<String> {
+    if alone {
+        return asked;
+    }
+    let mut all = now.to_vec();
+    all.extend(asked.into_iter().filter(|a| !now.contains(a)));
+    all
+}
+
+const LONG_LINE: usize = 3;
+
+fn one_after_another(task: &tessel_proto::task::Task, open: &[tessel_proto::task::Task]) -> String {
+    fn deep(t: &tessel_proto::task::Task, open: &[tessel_proto::task::Task], left: usize) -> usize {
+        let first = |d: &String| open.iter().find(|o| o.id == *d && !o.state.finished());
+        1 + if left == 0 { 0 } else { t.deps.iter().filter_map(first).map(|o| deep(o, open, left - 1)).max().unwrap_or(0) }
+    }
+    let n = deep(task, open, 12);
+    if n <= LONG_LINE {
+        return String::new();
+    }
+    format!("\nThat's {n} tasks one after another, so it takes as long as all of them together. Where one only shares files with the one before it and doesn't need what it makes, let them run side by side: note (id, after: only what it really needs, alone: true). Tessel keeps real clashes apart by itself.")
+}
+
 fn waits_for_files(task: &tessel_proto::task::Task, open: &[tessel_proto::task::Task]) -> String {
     let mine = tessel_proto::task::owns(&task.spec);
     open.iter()
-        .filter(|o| o.repo == task.repo && o.id != task.id && o.state.active())
-        .find_map(|o| tessel_proto::task::in_the_way(&mine, o).map(|p| format!("\nIt waits for @{} (“{}”), which is changing {p} too. If they can really work side by side, drop this one and file it with a narrower Owns line.", o.id, o.title)))
+        .filter(|o| o.repo == task.repo && o.id != task.id && o.state.active() && !task.deps.contains(&o.id))
+        .find_map(|o| tessel_proto::task::in_the_way(&mine, o).map(|p| format!("\nIt waits for @{} (“{}”), which is changing {p} too. That's handled: it starts by itself once that one is nearly done or turns out to touch little of it.", o.id, o.title)))
         .unwrap_or_default()
 }
 
@@ -1138,6 +1165,13 @@ mod tests {
     #[test]
     fn work_that_is_too_big_or_claims_no_files_isnt_filed() {
         assert!(super::fits("Fix the typo.", false).is_ok());
+        let t = |id: &str, deps: &[&str]| -> tessel_proto::task::Task { serde_json::from_value(serde_json::json!({"id": id, "title": id, "repo": "/r", "deps": deps, "created_ms": 1, "updated_ms": 1})).unwrap() };
+        let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::waits_for(&own(&["type", "dark"]), own(&["shimmer", "dark"]), false), ["type", "dark", "shimmer"], "one more to wait for doesn't forget the others");
+        assert_eq!(super::waits_for(&own(&["type"]), own(&["dark"]), true), ["dark"]);
+        let open = [t("a", &[]), t("b", &["a"]), t("c", &["b"])];
+        assert_eq!(super::one_after_another(&open[2], &open), "");
+        assert!(super::one_after_another(&t("d", &["c"]), &open).contains("4 tasks one after another"));
         assert!(super::fits("Fix the typo.", true).unwrap_err().to_string().contains("`Owns:`"));
         assert!(super::fits("Fix it.\nOwns: `src/a.rs`", true).is_ok());
         assert!(super::fits("Parts: a, b, c, d, e, f, g\nOwns: `src/`", true).unwrap_err().to_string().contains("7 parts"));
