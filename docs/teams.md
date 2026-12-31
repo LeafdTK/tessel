@@ -108,7 +108,8 @@ is about 5 hours whatever the work is.
 - **A suite runs only if the change can reach it.** When a change is only notes
   no code reads, the browser suites don't run. When it's only browser test files
   nothing imports, just those files run. One other changed file and all of them
-  run. The task page shows what wasn't needed in grey, never as passed.
+  run. A suite that passed keeps its pass the same way when others land only
+  tests or notes meanwhile. The task page shows what wasn't needed in grey, never as passed.
 - **Agents ask, tessel runs.** `tessel_prove` answers with the quick checks and
   starts all browser suites on helper boxes. The agent keeps working and hears
   each failure when it's found.

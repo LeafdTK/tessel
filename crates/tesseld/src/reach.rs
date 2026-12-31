@@ -5,6 +5,7 @@ use tessel_proto::proof::{NOT_REACHED, Verified};
 const SHOWN: [&str; 17] = ["src", "content", "pages", "routes", "posts", "public", "static", "assets", "mock", "mocks", "fixtures", "test", "tests", "e2e", "docs", "registry", "templates"];
 const CODE: [&str; 6] = [".ts", ".tsx", ".js", ".mjs", ".jsx", ".cjs"];
 const MOST: usize = 12;
+const LOOKED_AT: usize = 5;
 
 #[derive(Debug, PartialEq)]
 enum Kind {
@@ -59,6 +60,12 @@ async fn specs_only(ws: &Path, paths: &[String]) -> Option<Vec<String>> {
     Some(specs)
 }
 
+async fn since(ws: &Path, from: &str) -> Option<Vec<String>> {
+    let changed = crate::ship::git(ws, &["diff", "--name-only", "--no-renames", from, "HEAD"]).await.ok()?;
+    let paths: Vec<String> = changed.lines().map(str::to_owned).collect();
+    specs_only(ws, &paths).await
+}
+
 fn runs(names: Option<&[String]>, spec: &str) -> bool {
     let file = |n: &String| [".spec", ".e2e"].iter().any(|k| n.contains(k));
     names.is_none_or(|n| n.is_empty() || !n.iter().all(file) || n.iter().any(|n| spec.starts_with(n.rsplit('/').next().unwrap_or(n))))
@@ -70,15 +77,22 @@ pub async fn settle(ws: &Path, commands: &[String], base: &str, known: &mut Pass
     if suites.is_empty() {
         return;
     }
-    let Ok(changed) = crate::ship::git(ws, &["diff", "--name-only", "--no-renames", base, "HEAD"]).await else { return };
-    let paths: Vec<String> = changed.lines().map(str::to_owned).collect();
-    let Some(specs) = specs_only(ws, &paths).await else { return };
+    let own = since(ws, base).await;
+    let mut before = Vec::new();
+    for b in known.before().into_iter().filter(|b| suites.iter().any(|s| b.passed(s))).take(LOOKED_AT) {
+        if let Some(specs) = since(ws, &b.tree).await {
+            before.push((b, specs));
+        }
+    }
     let mut ran: Vec<(String, Option<u64>)> = Vec::new();
     for suite in suites {
         let names = tessel_proto::shell::specs_of(&suite, ws);
-        let theirs: Vec<String> = specs.iter().filter(|s| runs(names.as_deref(), s)).cloned().collect();
+        let mine = |specs: &[String]| specs.iter().filter(|s| runs(names.as_deref(), s)).cloned().collect::<Vec<String>>();
+        let all = own.iter().map(|specs| (None, mine(specs))).chain(before.iter().filter(|(b, _)| b.passed(&suite)).map(|(b, specs)| (Some(b), mine(specs))));
+        let Some((from, theirs)) = all.min_by_key(|(_, theirs)| theirs.len()) else { continue };
         let (why, ms) = if theirs.is_empty() {
-            ("nothing in this change reaches it".to_owned(), 0)
+            let why = from.map_or("nothing in this change reaches it", |b| b.unneeded(&suite).unwrap_or("it passed already, and nothing since then reaches it"));
+            (why.to_owned(), 0)
         } else {
             let Some(narrow) = tessel_proto::shell::only_these(&suite, ws, &theirs).or_else(|| tessel_proto::shell::only_here(&suite, ws, &theirs)) else { continue };
             let before = ran.iter().find(|(c, _)| *c == narrow).map(|(_, ms)| *ms);
@@ -92,7 +106,8 @@ pub async fn settle(ws: &Path, commands: &[String], base: &str, known: &mut Pass
                 }
             };
             let Some(ms) = took else { continue };
-            (format!("only {} changed, so only that ran", theirs.join(", ")), ms)
+            let since = if from.is_some() { " since it last passed" } else { "" };
+            (format!("only {} changed{since}, so only that ran", theirs.join(", ")), ms)
         };
         if crate::passed::tree(ws).await.as_deref() != Some(known.tree.as_str()) {
             return;
@@ -148,6 +163,37 @@ mod tests {
         assert_eq!(specs_only(d.path(), &paths(&["packages/ui/research/systems.md", "apps/web/tests/menu.spec.ts"])).await, Some(vec!["menu.spec.ts".into()]));
         assert_eq!(specs_only(d.path(), &paths(&["packages/ui/research/systems.md", "apps/web/load.ts"])).await, None, "one file that matters is enough");
         assert_eq!(specs_only(d.path(), &[]).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_pass_is_kept_while_only_other_tests_and_notes_change() {
+        let d = repo(&[("playwright", "#!/bin/sh\necho \"$@\" >> \"$(git rev-parse --git-dir)/ran\"\n"), ("app.ts", "1"), ("tests/menu.spec.ts", "x"), ("tests/tabs.spec.ts", "x")]);
+        std::fs::set_permissions(d.path().join("playwright"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let edit = |path: &str, text: &str| {
+            std::fs::write(d.path().join(path), text).unwrap();
+            crate::board::git(d.path(), &["add", "-A"]);
+            crate::board::git(d.path(), &["commit", "-qm", "feat: x"]);
+        };
+        let suite = "./playwright test".to_owned();
+        let all = [suite.clone(), "./playwright test tabs.spec.ts a.spec.ts b.spec.ts c.spec.ts".to_owned()];
+        let ran = || std::fs::read_to_string(d.path().join(".git/ran")).unwrap_or_default();
+        edit("app.ts", "2");
+        let mut known = crate::passed::here(d.path()).await.unwrap();
+        settle(d.path(), &all, "HEAD~1", &mut known).await;
+        assert_eq!(known.due(&all).len(), 2, "code changed and nothing has passed yet");
+        for command in all.clone() {
+            known.remember(&Verified { command, ok: true, output: String::new(), ms: 9, rule: None });
+        }
+        edit("tests/menu.spec.ts", "y");
+        edit("found.md", "what others learned");
+        let mut known = crate::passed::here(d.path()).await.unwrap();
+        settle(d.path(), &all, "HEAD~3", &mut known).await;
+        assert!(known.due(&all).is_empty() && ran() == "test menu.spec.ts\n", "{}", ran());
+        assert!(known.already(&all[0]).output.contains("since it last passed") && known.already(&all[1]).output.contains("it passed already"));
+        edit("app.ts", "3");
+        let mut known = crate::passed::here(d.path()).await.unwrap();
+        settle(d.path(), &all, "HEAD~4", &mut known).await;
+        assert_eq!(known.due(&all).len(), 2, "code changed: all of it runs again");
     }
 
     #[tokio::test]

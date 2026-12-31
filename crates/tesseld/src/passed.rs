@@ -42,7 +42,29 @@ pub async fn here(ws: &Path) -> Option<Passed> {
     Some(Passed { file, tree, commands: known.commands, flaky: known.flaky })
 }
 
+pub struct Before {
+    pub tree: String,
+    commands: BTreeMap<String, u64>,
+    flaky: BTreeMap<String, String>,
+}
+
+impl Before {
+    pub fn passed(&self, command: &str) -> bool {
+        self.commands.contains_key(command)
+    }
+
+    pub fn unneeded(&self, command: &str) -> Option<&str> {
+        self.flaky.get(command)?.strip_prefix(NOT_REACHED)
+    }
+}
+
 impl Passed {
+    pub fn before(&self) -> Vec<Before> {
+        let mut all: Vec<(String, Known)> = read(&self.file).into_iter().filter(|(t, _)| *t != self.tree).collect();
+        all.sort_by_key(|(_, k)| std::cmp::Reverse(k.at_ms));
+        all.into_iter().map(|(tree, k)| Before { tree, commands: k.commands, flaky: k.flaky }).collect()
+    }
+
     pub fn took(&self, command: &str) -> Option<u64> {
         self.commands.get(command).copied().filter(|_| !crate::surely::installs(command))
     }
