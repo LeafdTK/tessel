@@ -8,6 +8,7 @@ const SETUP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 const NAMED: usize = 8;
 const SPOTS: usize = 20;
 const SHORT: usize = 40;
+pub const NONE_FOUND: &str = "No tests found";
 const INSTALLS: [&str; 9] = ["pnpm install", "pnpm i ", "npm ci", "npm install", "yarn install", "bun install", "bundle install", "pip install", "uv sync"];
 
 pub struct Against<'a> {
@@ -120,6 +121,25 @@ fn spots(output: &str, failed: &BTreeSet<String>) -> Option<Vec<String>> {
     (at.len() == failed.len() && all.len() <= SPOTS).then(|| all.into_iter().collect())
 }
 
+fn by_name(command: &str, failed: &BTreeSet<String>) -> Option<String> {
+    if failed.len() > SPOTS || !command.contains("playwright test") {
+        return None;
+    }
+    let titles = failed
+        .iter()
+        .map(|t| {
+            let (_, title) = t.split_once(" › ")?;
+            let mut words: Vec<&str> = title.split(' ').collect();
+            while words.last().is_some_and(|w| w.starts_with('@')) {
+                words.pop();
+            }
+            let title = words.join(" ").replace(" › ", " ");
+            (!title.trim().is_empty()).then(|| title.chars().flat_map(|c| if "\\^$.*+?()[]{}|/".contains(c) { vec!['\\', c] } else { vec![c] }).collect::<String>())
+        })
+        .collect::<Option<Vec<String>>>()?;
+    Some(format!("{command} -g '({})'", titles.join("|").replace('\'', "'\\''")))
+}
+
 fn some_passed(output: &str) -> bool {
     output.lines().map(bare).any(|l| {
         l.ends_with(" ... ok")
@@ -182,9 +202,14 @@ pub async fn after(ws: &Path, command: &str, first: (Verified, String), elsewher
     if narrow.is_none() && v.ms > RERUN_MS && !elsewhere {
         return v;
     }
-    let again = narrow.clone().unwrap_or_else(|| command.to_owned());
+    let named = narrow.as_deref().and_then(|n| by_name(n, &failed));
+    let mut again = named.clone().or_else(|| narrow.clone()).unwrap_or_else(|| command.to_owned());
     let fine = |how: String, ms: u64| Verified { ok: true, output: format!("{FLAKY}{}: {how}", listed(&failed)), ms: v.ms + ms, ..v.clone() };
-    let (second, said) = crate::proof::run_whole(ws, &again, &[]).await;
+    let (mut second, mut said) = crate::proof::run_whole(ws, &again, &[]).await;
+    if let Some(n) = narrow.as_ref().filter(|_| named.is_some() && said.contains(NONE_FOUND)) {
+        again = n.clone();
+        (second, said) = crate::proof::run_whole(ws, &again, &[]).await;
+    }
     if second.ok {
         if !some_passed(&said) && narrow.is_some() {
             return v;
@@ -268,6 +293,10 @@ mod tests {
         assert_eq!(failing(browser), set(&["tests/menu.spec.ts › Menu › closes"]), "what passed on its own retry isn't a failure");
         assert_eq!(spots(browser, &failing(browser)), Some(vec!["menu.spec.ts:12".to_owned()]), "only that test runs again, not its whole file");
         assert_eq!(spots("nothing here", &failing(browser)), None);
+        let one = set(&["tests/look.spec.ts › Look › every page's fit, 1 of 32 (R-1) @both-themes"]);
+        assert_eq!(by_name("pnpm exec playwright test look.spec.ts:9", &one).unwrap(), r"pnpm exec playwright test look.spec.ts:9 -g '(Look every page'\''s fit, 1 of 32 \(R-1\))'", "one line can make a hundred tests");
+        assert_eq!(by_name("npx cypress run", &one), None);
+        assert_eq!(by_name("npx playwright test a.spec.ts", &set(&["tests/a.spec.ts"])), None);
         assert_eq!(failing("\u{1b}[31m FAIL \u{1b}[39m src/a.test.ts > menu > closes\n Tests  1 failed | 3 passed (4)"), set(&["src/a.test.ts › menu › closes"]));
         assert_eq!(failing("test board::tests::it_works ... FAILED\ntest other ... ok"), set(&["board::tests::it_works"]));
         assert_eq!(failing("--- FAIL: TestPush/slow (0.02s)\nFAIL\nFAIL\tgithub.com/a/b\t0.1s"), set(&["TestPush/slow"]));
@@ -321,6 +350,25 @@ mod tests {
         let against = Against { root: d.path(), base: &base, verify: &[] };
         let v = after(d.path(), "sh check.sh", there("test nav ... ok\ntest menu_closes ... FAILED"), true, Some(&against), &changed).await;
         assert!(!v.ok && v.output.contains("FAILED here"), "and what it says is what happened here: {v:?}");
+    }
+
+    #[tokio::test]
+    async fn only_the_failing_test_runs_again_even_when_one_line_makes_many() {
+        let script = "#!/bin/sh\necho \"$@\" >> \"$(git rev-parse --git-dir)/ran\"\ncase \"$*\" in *odd*) echo 'Error: No tests found'; exit 1;; esac\necho '  1 passed (1s)'\n";
+        let (d, base) = repo("true\n");
+        std::fs::write(d.path().join("playwright"), script).unwrap();
+        std::fs::set_permissions(d.path().join("playwright"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let against = Against { root: d.path(), base: &base, verify: &[] };
+        let there = |title: &str| {
+            let text = format!("  1 failed\n    [wide] › tests/fit.spec.ts:9:3 › {title} ────\n  40 passed (2.1m)\n");
+            (Verified { command: "./playwright test".into(), ok: false, output: text.clone(), ms: 1, rule: None }, text)
+        };
+        let ran = || std::fs::read_to_string(d.path().join(".git/ran")).unwrap();
+        let v = after(d.path(), "./playwright test", there("fits › card"), true, Some(&against), &[]).await;
+        assert!(v.ok && ran() == "test fit.spec.ts:9 -g (fits card)\n".repeat(2), "{v:?} {}", ran());
+        std::fs::remove_file(d.path().join(".git/ran")).unwrap();
+        let v = after(d.path(), "./playwright test", there("odd"), true, Some(&against), &[]).await;
+        assert!(v.ok && ran().lines().skip(1).all(|l| l == "test fit.spec.ts:9"), "a name it can't find falls back to the line: {v:?} {}", ran());
     }
 
     #[tokio::test]

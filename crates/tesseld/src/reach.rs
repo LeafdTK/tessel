@@ -4,7 +4,6 @@ use tessel_proto::proof::{NOT_REACHED, Verified};
 
 const SHOWN: [&str; 17] = ["src", "content", "pages", "routes", "posts", "public", "static", "assets", "mock", "mocks", "fixtures", "test", "tests", "e2e", "docs", "registry", "templates"];
 const CODE: [&str; 6] = [".ts", ".tsx", ".js", ".mjs", ".jsx", ".cjs"];
-const NOTHING_THERE: &str = "No tests found";
 const MOST: usize = 12;
 
 #[derive(Debug, PartialEq)]
@@ -87,7 +86,7 @@ pub async fn settle(ws: &Path, commands: &[String], base: &str, known: &mut Pass
                 Some(took) => took,
                 None => {
                     let (v, said) = crate::proof::run_whole(ws, &narrow, &[]).await;
-                    let took = (v.ok || said.contains(NOTHING_THERE)).then_some(v.ms);
+                    let took = (v.ok || said.contains(crate::surely::NONE_FOUND)).then_some(v.ms);
                     ran.push((narrow, took));
                     took
                 }
